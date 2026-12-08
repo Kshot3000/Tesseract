@@ -171,8 +171,8 @@ Header       = HeaderBody
              | Ed25519 signature over SignedBytes (flag u8 + 64 bytes), or 0x00 if none
 ```
 
-At mainnet parameters with hash KES: **2,280 bytes** in the PQ-only era and
-2,344 in the hybrid era. With ML-DSA-44 KES: 4,693 and 4,757 bytes.
+At mainnet parameters with hash KES: **2,281 bytes** in the PQ-only era and
+2,345 in the hybrid era. With ML-DSA-44 KES: 4,694 and 4,758 bytes.
 
 `scheme_id` is looked up in the registry of §11. It's the first byte, and every
 signature covers it, together with the domain string.

@@ -40,8 +40,8 @@ Header size at mainnet parameters:
 
 | Block-signing scheme | Header |
 |---|---|
-| Hash-based KES (default) | **~2.3 KB** (2,278 B) |
-| ML-DSA-44 KES | ~4.7 KB (4,691 B) |
+| Hash-based KES (default) | **~2.3 KB** (2,281 B, PQ-only era) |
+| ML-DSA-44 KES | ~4.7 KB (4,694 B, PQ-only era) |
 | Cardano draft CIP in CIPs PR #1341 (ML-DSA-44 KES leaf, certificate in header) | ~6 KB (their estimate) |
 | Today's Praos (not post-quantum) | ~1 KB |
 

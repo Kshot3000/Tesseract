@@ -21,6 +21,7 @@ Needs Rust 1.85 or newer.
 ```sh
 cargo test --release                 # unit and consensus-rule tests
 cargo run --release --bin sim        # 8 pools, 6 small epochs of block production
+cargo run --release --bin netsim -- delay=2 adv=0.3   # per-node chains, network delay, withholding adversary
 cargo run --release --example bench  # costs and header size at Cardano mainnet parameters
 ```
 
@@ -60,14 +61,16 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
 | `src/block.rs` | Headers, operational certificates, cold keys |
 | `src/ledger.rs` | The consensus rules: header validation and epoch randomness |
 | `src/forge.rs` | What a stake pool runs to produce blocks |
-| `src/bin/sim.rs` | Multi-pool simulator |
+| `src/chain.rs` | Chain selection: competing branches, longest chain, rollback limit `k` |
+| `src/bin/sim.rs` | Multi-pool simulator (single chain) |
+| `src/bin/netsim.rs` | Network simulator: each pool runs its own node, with delays and forks |
 | `examples/bench.rs` | Costs at Cardano mainnet parameters |
 
 ## Roadmap
 
 1. ~~Shrink headers under 5 KB~~ (done: operational certificates on chain, then hash-based KES).
 2. ~~Deterministic leader threshold~~ (done: big-integer fixed point, no floats, `src/leader.rs`).
-3. **Forks and chain selection** in the simulator, with adversarial pools (withholding, grinding, equivocation).
+3. ~~Forks and chain selection~~ (done: `chain.rs` and `netsim`; withholding adversary included. Grinding and equivocation adversaries are still to do).
 4. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9).
 5. **Hybrid mode** (Ed25519 + ML-DSA side by side) for a migration that matches Cardano's "verify old, sign new" plan.
 6. **Light-client verification** on phones and in WASM.

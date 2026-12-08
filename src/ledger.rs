@@ -36,6 +36,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+#[derive(Clone)]
 pub struct Pool {
     pub cold_vk: Vec<u8>,
     pub stake: u64,
@@ -45,6 +46,9 @@ pub struct Pool {
     pub opcert: Option<OpCert>,
 }
 
+/// Chain state as of one block. Cloned per block by `chain::ChainStore`, so
+/// that competing branches can each be validated against their own parent.
+#[derive(Clone)]
 pub struct Ledger {
     pub params: Params,
     /// `-ln(1 - f)` in fixed point, fixed at genesis.

@@ -39,6 +39,7 @@ Each stake pool holds:
 3. **iVRF master seed**: 32 random bytes, from which one iVRF key per epoch is derived.
 4. **Operational certificate** `OC = (kes_pk, counter, start_period, σ_cold)`
    where `σ_cold` is an ML-DSA signature by `csk` over the first three fields.
+   The OC is **registered on chain**, not carried in headers (see §7a).
 
 ## 4. Key-evolving signatures (`src/kes.rs`)
 
@@ -93,9 +94,11 @@ paths from the seed. Verifying takes about 20 hashes.
 ```
 HeaderBody = block_no u64 | slot u64 | prev 32 | body_hash 32 | pool_id 32
            | iVRF proof (v 32 | depth u8 | path 32·depth)
-           | OpCert (kes_pk 32 | counter u64 | start_period u32 | σ_cold 2420)
+           | opcert_counter u64
 Header     = HeaderBody | KES signature over encode(HeaderBody)
 ```
+
+At mainnet parameters: 120 + 640 + 3,929 = **4,689 bytes**.
 
 ## 7. Validity rules (`src/ledger.rs`)
 
@@ -107,8 +110,27 @@ A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is
 2. `s` is greater than the tip's slot, `prev` is the tip hash, and `block_no` is the tip's plus one.
 3. `P` is registered. `π` verifies against `C_{P,e}` at index `i` under `η_e`, with path length `⌈log2 N⌉`.
 4. `y_leader < φ_f(σ_P)`.
-5. `σ_cold` verifies under `P`'s registered `cvk`, and `counter` is not lower than the last one seen for `P`.
-6. `start_period ≤ t < start_period + T`, and the KES signature verifies for relative period `t - start_period`.
+5. `P` has a registered OC, and the header's `opcert_counter` equals its counter.
+6. `start_period ≤ t < start_period + T` for that OC, and the KES signature verifies under its `kes_pk` for relative period `t - start_period`.
+
+## 7a. Operational certificates on chain
+
+Praos puts the OC (with its cold signature) in every header. With ML-DSA that
+costs 2,464 bytes per header and an extra signature check per block. Tesseract
+registers the OC on chain instead:
+
+- `register_opcert(P, OC)` is accepted iff `σ_cold` verifies under `cvk_P` and
+  `OC.counter` is strictly greater than the counter of `P`'s current OC.
+- The new OC **replaces** the old one. Headers signed under the old KES key are
+  rejected from then on. This gives pools an immediate way to revoke a
+  compromised hot key, which is stronger than Praos's rule (where an old
+  certificate stays valid until a header with a higher counter is seen).
+
+Trade-off: rotating the KES key now needs an on-chain transaction, and the
+chain must settle that transaction before the pool's new headers validate.
+In production the registration should take effect after a fixed delay (for
+example the stability window), so that every node agrees on which OC was
+current at every slot, even across rollbacks.
 
 ## 8. Epoch randomness
 
@@ -139,7 +161,8 @@ writing only permissioned validators produce blocks.
 
 ## 10. Open problems and known gaps
 
-- **Header size.** About 7.1 KB against Cardano's 5 KB cap. Registering OpCerts on chain saves about 2.4 KB.
+- **Header size.** 4.7 KB, under Cardano's 5 KB cap but with little room left. Options: FN-DSA (Falcon) for KES leaves (~0.7 KB signatures) once a mature implementation exists, or a shallower iVRF tree that spends a few extra hashes.
+- **OC activation delay.** OCs take effect immediately in the prototype. They need a fixed activation delay (§7a).
 - **Floating-point threshold.** Must become exact rational arithmetic.
 - **Forks.** The simulator is single-chain. Chain selection and rollback are not implemented.
 - **Proof of the iVRF in the Praos model.** The ePrint paper proves its

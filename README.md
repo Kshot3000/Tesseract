@@ -32,12 +32,13 @@ Results on a 2.3 GHz Xeon server core (`bench`):
 | iVRF verify (per block) | ~0.004 ms |
 | KES sign header (ML-DSA-44) | ~0.4 ms |
 | KES verify header | ~0.09 ms |
-| Full header validation in the simulator | ~0.2 ms |
+| Full header validation in the simulator | ~0.1 ms |
 
-A header is **~7.1 KB** at mainnet parameters, compared with ~1 KB today and
-Cardano's current 5,000-byte cap. Cardano's own post-quantum draft for block
-production (CIP-1341, ML-DSA-44) estimates ~6 KB. Moving the operational
-certificate on chain would bring Tesseract to ~4.7 KB (see the roadmap below).
+A header is **~4.7 KB** at mainnet parameters: under Cardano's current
+5,000-byte cap, though well above today's ~1 KB. Cardano's own post-quantum
+draft for block production (CIP-1341, ML-DSA-44) estimates ~6 KB. The saving
+comes from registering each pool's operational certificate on chain once
+instead of repeating its 2.4 KB cold-key signature in every header.
 
 ## Layout
 
@@ -55,8 +56,7 @@ certificate on chain would bring Tesseract to ~4.7 KB (see the roadmap below).
 
 ## Roadmap
 
-1. **Shrink headers under 5 KB.** Register operational certificates on chain once,
-   not in every header (saves ~2.4 KB).
+1. ~~Shrink headers under 5 KB~~ (done: operational certificates on chain).
 2. **Exact-arithmetic leader threshold**, as Cardano does, so every node agrees bit for bit.
 3. **Forks and chain selection** in the simulator, with adversarial pools (withholding, grinding, equivocation).
 4. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9).

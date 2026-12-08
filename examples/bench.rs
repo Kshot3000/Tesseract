@@ -63,24 +63,24 @@ fn main() {
     sig.encode(&mut kes_bytes);
     let mut oc_bytes = Vec::new();
     oc.encode(&mut oc_bytes);
-    let fixed = 8 + 8 + 32 + 32 + 32;
+    let fixed = 8 + 8 + 32 + 32 + 32 + 8;
     println!("\nHeader size breakdown at these parameters:");
-    println!("  slot/block no/prev/body hash/pool id  {fixed:>6} B");
+    println!("  slot/block no/prev/body/pool id/counter {fixed:>6} B");
     println!(
-        "  iVRF proof (value + {:>2}-hash path)    {ivrf_bytes:>6} B",
+        "  iVRF proof (value + {:>2}-hash path)      {ivrf_bytes:>6} B",
         proof.path.len()
     );
     println!(
-        "  operational certificate               {:>6} B",
-        oc_bytes.len()
-    );
-    println!(
-        "  KES signature                         {:>6} B",
+        "  KES signature                           {:>6} B",
         kes_bytes.len()
     );
     println!(
-        "  total                                 {:>6} B",
-        fixed + ivrf_bytes + oc_bytes.len() + kes_bytes.len()
+        "  total                                   {:>6} B",
+        fixed + ivrf_bytes + kes_bytes.len()
+    );
+    println!(
+        "  (operational certificate, {} B, is registered on chain once instead)",
+        oc_bytes.len()
     );
     println!("  (today's Praos header is ~1 KB; Cardano's header cap is 5,000 B)");
 }

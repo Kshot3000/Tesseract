@@ -23,7 +23,7 @@ That would hurt this design:
 
 | Device | Best role | Why |
 |---|---|---|
-| **Phone** | Light client: verify headers and finality | Validating a Tesseract header is ~20 hashes plus two ML-DSA verifies, about 0.2 ms on a server core and a few ms on a phone. Phones can check the chain themselves instead of trusting a server. |
+| **Phone** | Light client: verify headers and finality | Validating a Tesseract header is ~20 hashes plus one ML-DSA verify, about 0.1 ms on a server core and a few ms on a phone. Phones can check the chain themselves instead of trusting a server. |
 | **CPU** | Block production (stake pools) | Signing is under 1 ms. Building an epoch's iVRF commitment is about 230 ms once every 5 days. Any modern CPU is plenty. |
 | **GPU** | Optional batch verification at relays and indexers | Verifying thousands of ML-DSA signatures during chain sync is parallel work. A GPU speeds up sync, but it is an optimisation, not a security property. |
 

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::block::{pool_id, Header};
+use crate::block::{pool_id, Header, OpCert};
 use crate::hash::{h, Hash};
 use crate::ivrf;
 use crate::kes;
@@ -19,8 +19,10 @@ pub enum Error {
     LateCommitment { target: u64, current: u64 },
     BadLeaderProof,
     NotLeader,
+    NoOpCert,
     BadOpCert,
-    OpCertCounterRegressed,
+    OpCertCounterNotIncreased,
+    StaleOpCert,
     KesPeriodOutOfRange,
     BadKesSignature,
 }
@@ -38,6 +40,8 @@ pub struct Pool {
     pub stake: u64,
     /// iVRF commitment per epoch.
     pub commitments: BTreeMap<u64, Hash>,
+    /// The pool's current operational certificate, registered on chain.
+    pub opcert: Option<OpCert>,
 }
 
 pub struct Ledger {
@@ -50,7 +54,6 @@ pub struct Ledger {
     epoch: u64,
     acc: Hash,
     tip: Option<(Hash, u64, u64)>, // (hash, block_no, slot)
-    opcert_counters: BTreeMap<Hash, u64>,
 }
 
 impl Ledger {
@@ -68,7 +71,6 @@ impl Ledger {
             epoch: 1,
             acc: [0; 32],
             tip: None,
-            opcert_counters: BTreeMap::new(),
         }
     }
 
@@ -81,6 +83,7 @@ impl Ledger {
                 cold_vk,
                 stake,
                 commitments: BTreeMap::new(),
+                opcert: None,
             },
         );
         id
@@ -119,6 +122,26 @@ impl Ledger {
         let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
         // First commitment wins: a pool cannot swap it once made.
         p.commitments.entry(target).or_insert(commitment);
+        Ok(())
+    }
+
+    /// Register a new operational certificate for `pool`, replacing the old
+    /// one. Its counter must be higher than the current one, so registering a
+    /// new certificate immediately revokes the previous KES key.
+    ///
+    /// Keeping the certificate on chain, rather than in every header, saves
+    /// ~2.4 KB per header (the ML-DSA cold signature is checked once, here).
+    pub fn register_opcert(&mut self, pool: &Hash, oc: OpCert) -> Result<(), Error> {
+        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        if !oc.verify(&p.cold_vk) {
+            return Err(Error::BadOpCert);
+        }
+        if let Some(cur) = &p.opcert {
+            if oc.counter <= cur.counter {
+                return Err(Error::OpCertCounterNotIncreased);
+            }
+        }
+        p.opcert = Some(oc);
         Ok(())
     }
 
@@ -169,7 +192,7 @@ impl Ledger {
             .commitments
             .get(&epoch)
             .ok_or(Error::NoCommitment { epoch })?;
-        let cold_vk = pool.cold_vk.clone();
+        let oc = pool.opcert.clone().ok_or(Error::NoOpCert)?;
         let sigma = self.relative_stake(&b.pool_id);
         let f = self.params.active_slot_coeff;
         let depth = ivrf::depth_for(self.params.slots_per_epoch);
@@ -185,24 +208,20 @@ impl Ledger {
             return Err(Error::NotLeader);
         }
 
-        // Delegation from cold key to KES key.
-        if !b.opcert.verify(&cold_vk) {
-            return Err(Error::BadOpCert);
-        }
-        if let Some(&last) = self.opcert_counters.get(&b.pool_id) {
-            if b.opcert.counter < last {
-                return Err(Error::OpCertCounterRegressed);
-            }
+        // Delegation from cold key to KES key: only the pool's current
+        // on-chain certificate counts.
+        if b.opcert_counter != oc.counter {
+            return Err(Error::StaleOpCert);
         }
 
         // Block signature.
-        let start = b.opcert.start_period;
+        let start = oc.start_period;
         if kes_period < start || kes_period - start >= max_kes {
             return Err(Error::KesPeriodOutOfRange);
         }
         let kes_depth = (max_kes as u64).next_power_of_two().trailing_zeros() as usize;
         if !kes::verify(
-            &b.opcert.kes_pk,
+            &oc.kes_pk,
             kes_depth,
             kes_period - start,
             &b.encode(),
@@ -215,7 +234,6 @@ impl Ledger {
         if index < cutoff {
             self.acc = h("tesseract/nonce/acc", &[&self.acc, &out.nonce]);
         }
-        self.opcert_counters.insert(b.pool_id, b.opcert.counter);
         self.tip = Some((header.hash(), b.block_no, b.slot));
         Ok(())
     }

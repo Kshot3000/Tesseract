@@ -184,15 +184,14 @@ fn main() {
         // target's previous epoch starts. After that the pools have missed
         // this epoch's registration window; carrying it would invalidate
         // the block.
-        let carrying: Vec<Registration> =
-            if !pending.is_empty()
-                && slot + params.stability_window
-                    <= pending_target.saturating_sub(1) * params.slots_per_epoch
-            {
-                pending.clone()
-            } else {
-                Vec::new()
-            };
+        let carrying: Vec<Registration> = if !pending.is_empty()
+            && slot + params.stability_window
+                <= pending_target.saturating_sub(1) * params.slots_per_epoch
+        {
+            pending.clone()
+        } else {
+            Vec::new()
+        };
 
         // Deliver due blocks. A block whose parent hasn't arrived waits.
         loop {
@@ -200,7 +199,9 @@ fn main() {
             let mut keep = Vec::new();
             for m in inbox.drain(..) {
                 if m.at <= slot && nodes[m.to].contains(&m.block.header.body.prev) {
-                    nodes[m.to].add_block(&m.block).expect("valid block rejected");
+                    nodes[m.to]
+                        .add_block(&m.block)
+                        .expect("valid block rejected");
                     progressed = true;
                 } else {
                     keep.push(m);

@@ -4,17 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tesseract White Paper — Post-Quantum Ouroboros Consensus</title>
-<meta name="description" content="Tesseract white paper draft 0.1: post-quantum Ouroboros consensus for Cardano and Midnight, with proven, cited, measured and conjectured claims labelled.">
+<meta name="description" content="Tesseract white paper draft 0.2: post-quantum Ouroboros consensus for Cardano and Midnight, with proven, cited, measured and conjectured claims labelled.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Tesseract White Paper — Post-Quantum Ouroboros Consensus">
+<meta property="og:description" content="Draft 0.2: Praos with its elliptic-curve VRF, KES and cold keys replaced by hash-based post-quantum primitives. Every claim labelled Proven, Cited, Measured, Conjectured or Gap.">
+<meta property="og:url" content="https://kshot3000.github.io/Tesseract/whitepaper.html">
+<meta property="og:image" content="https://kshot3000.github.io/Tesseract/share-card.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="nav"><div class="wrap nav-in">
   <a class="logo" href="./">TESSERACT</a>
-  <nav class="nav-links"><a href="./">Home</a><a href="tesseract-whitepaper-draft-0.1.pdf">PDF</a><a href="https://github.com/Kshot3000/Tesseract">GitHub</a></nav>
+  <nav class="nav-links"><a href="./">Home</a><a href="tesseract-whitepaper-draft-0.2.pdf">PDF</a><a href="https://github.com/Kshot3000/Tesseract">GitHub</a></nav>
 </div></header>
 <div class="wrap"><div class="paper">
 <h1 id="tesseract-post-quantum-ouroboros-consensus-for-cardano-and-midnight">Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight</h1>
-<p>White paper, draft 0.1, 8 December 2026. Research prototype, not audited.</p>
+<p>White paper, draft 0.2, 8 December 2026. Research prototype, not audited.</p>
+<p>Draft 0.2 changes: header sizes corrected to the bench-measured values on the merged tree
+(2,281 / 2,345 / 4,694 / 4,758 B); section 8.3 updated with the equivocation and nonce-grinding
+adversaries merged in PR #20; roadmap item 1 updated to the merged state of PRs #10–#16, with
+PR #14's two VERIFY-2 must-fixes still open.</p>
 <h2 id="abstract">Abstract</h2>
 <p>Ouroboros Praos, the consensus protocol behind Cardano, depends on elliptic-curve cryptography
 in three places: the verifiable random function (VRF) that privately elects slot leaders, the
@@ -608,23 +618,23 @@ differences under about 20% as noise. There is no measurement on a real phone ye
 <tbody>
 <tr>
 <td>PQ-only, hash KES</td>
-<td>2,280</td>
-<td>PR #16</td>
+<td>2,281</td>
+<td>bench on merged main</td>
 </tr>
 <tr>
 <td>Hybrid, hash KES (+ Ed25519)</td>
-<td>2,344</td>
-<td>PR #16</td>
+<td>2,345</td>
+<td>bench on merged main</td>
 </tr>
 <tr>
 <td>PQ-only, ML-DSA-44 KES</td>
-<td>4,693</td>
-<td>PR #16</td>
+<td>4,694</td>
+<td>bench on merged main</td>
 </tr>
 <tr>
 <td>Hybrid, ML-DSA-44 KES</td>
-<td>4,757</td>
-<td>PR #16</td>
+<td>4,758</td>
+<td>bench on merged main</td>
 </tr>
 <tr>
 <td>Praos today (not PQ)</td>
@@ -695,11 +705,14 @@ a Cortex-A72 (low-end phone class) about 19 times slower (arXiv 2505.02239). By 
 low-end phone validates a Tesseract header in a few milliseconds <strong>[Estimate]</strong>.</p>
 <h3 id="83-simulation-measured-weak-evidence">8.3 Simulation [Measured, weak evidence]</h3>
 <p>The network simulator (PR #13; 10 pools, 3,600 slots, 3-slot delay, $k = 20$) shows common prefix
-holding with a 30% withholding adversary, which takes 28% of the chain. <strong>This is not evidence
-of security.</strong> Independent review (VERIFY-2) found that the simulated adversary never breaks common
-prefix even at 80% stake, so it is too weak to test the bound. It is a smoke test of the
-chain-selection code only. A stronger adversary (private-chain attacks that release at the right
-moment, nonce grinding) is future work.</p>
+holding with a 30% withholding adversary, which takes 28.1% of the chain. <strong>This is not evidence
+of security.</strong> Independent review (VERIFY-2) found that the simulated withholding adversary never
+breaks common prefix even at 80% stake, so that mode is too weak to test the bound; it is a smoke
+test of the chain-selection code only. PR #20 added the two stronger adversary modes VERIFY-2
+asked for, at 30% stake: equivocation, which leaves the adversary 7.1% of the honest chain with
+common prefix holding, and nonce grinding, under which the adversary took 25.6% of the chain
+after dropping 11 blocks — at or below its stake share in both modes, with no amplification.
+A private-chain adversary that releases at the optimal moment is still not modelled.</p>
 <h2 id="9-hardware-and-ai-attacks">9. Hardware and "AI attacks"</h2>
 <p><strong>Hardware adds no cryptographic security [Proven, by definition].</strong> The theorems and
 conjectures above quantify over all adversaries of bounded running time. Which device the honest
@@ -787,8 +800,8 @@ finding the gaps <em>between</em> the model and the deployed system:</p>
 <td>Agreement on the current certificate across rollbacks</td>
 </tr>
 <tr>
-<td>Simulator adversary too weak</td>
-<td>PR #13, VERIFY-2</td>
+<td>Simulator adversaries still weak (no private-chain release-timing attack)</td>
+<td>PR #13, PR #20, VERIFY-2</td>
 <td>Empirical evidence only</td>
 </tr>
 <tr>
@@ -823,7 +836,10 @@ implemented. Midnight's ledger proof system is also curve-based and needs its ow
 <h2 id="12-roadmap-to-a-proven-protocol">12. Roadmap to a proven protocol</h2>
 <p>In order:</p>
 <ol>
-<li>Land the fixes from independent review: PR #14's two must-fixes, then #11, #10, #13, #16.</li>
+<li>Land PR #14's two remaining VERIFY-2 must-fixes (a post-genesis pool entering the current
+   and next epochs' stake snapshots; the small test parameters' stability window sitting below
+   the simulator's $k$), then re-verify and close issue #6. PRs #10, #11, #13 and #16 from the
+   original review list have merged.</li>
 <li>Write the full proof of Conjecture 9 (section 6.3, items 1 to 3), first as a game-based proof in
    the classical ROM.</li>
 <li>Replace or prove the hash KES (item 4), and persist <code>last_signed</code>.</li>
@@ -905,7 +921,7 @@ implemented. Midnight's ledger proof system is also curve-based and needs its ow
 </tr>
 <tr>
 <td>13</td>
-<td>Header sizes 2,280 B / 2,344 B (hash KES)</td>
+<td>Header sizes 2,281 B / 2,345 B (hash KES)</td>
 <td>Measured</td>
 </tr>
 <tr>
@@ -920,8 +936,8 @@ implemented. Midnight's ledger proof system is also curve-based and needs its ow
 </tr>
 <tr>
 <td>16</td>
-<td>Simulator shows common prefix with a 30% adversary</td>
-<td>Measured, but too weak to count as evidence</td>
+<td>Simulator: common prefix holds under withholding, equivocation and nonce-grinding adversaries at 30% stake, with no amplification above stake share</td>
+<td>Measured, but the simulator is still too weak to count as evidence of security</td>
 </tr>
 <tr>
 <td>17</td>
@@ -968,6 +984,6 @@ implemented. Midnight's ledger proof system is also curve-based and needs its ow
   reviews VERIFY-1 and VERIFY-2 on issue #6.</li>
 </ul>
 </div></div>
-<footer><div class="wrap">White paper draft 0.1, 8 December 2026. Research prototype, not audited. <a href="https://github.com/Kshot3000/Tesseract">github.com/Kshot3000/Tesseract</a></div></footer>
+<footer><div class="wrap">White paper draft 0.2, 8 December 2026. Research prototype, not audited. <a href="https://github.com/Kshot3000/Tesseract">github.com/Kshot3000/Tesseract</a></div></footer>
 </body>
 </html>

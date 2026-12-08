@@ -1,7 +1,12 @@
 
 # Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight
 
-White paper, draft 0.1, 8 December 2026. Research prototype, not audited.
+White paper, draft 0.2, 8 December 2026. Research prototype, not audited.
+
+Draft 0.2 changes: header sizes corrected to the bench-measured values on the merged tree
+(2,281 / 2,345 / 4,694 / 4,758 B); section 8.3 updated with the equivocation and nonce-grinding
+adversaries merged in PR #20; roadmap item 1 updated to the merged state of PRs #10–#16, with
+PR #14's two VERIFY-2 must-fixes still open.
 
 ## Abstract
 
@@ -568,10 +573,10 @@ Header sizes are deterministic (byte counts at mainnet parameters, `examples/ben
 
 | Configuration | Header bytes | Source |
 |---|---|---|
-| PQ-only, hash KES | 2,280 | PR #16 |
-| Hybrid, hash KES (+ Ed25519) | 2,344 | PR #16 |
-| PQ-only, ML-DSA-44 KES | 4,693 | PR #16 |
-| Hybrid, ML-DSA-44 KES | 4,757 | PR #16 |
+| PQ-only, hash KES | 2,281 | bench on merged main |
+| Hybrid, hash KES (+ Ed25519) | 2,345 | bench on merged main |
+| PQ-only, ML-DSA-44 KES | 4,694 | bench on merged main |
+| Hybrid, ML-DSA-44 KES | 4,758 | bench on merged main |
 | Praos today (not PQ) | ~0.9 KB | `docs/ouroboros-pq.md` |
 | Cardano CIPs PR #1341 draft (ML-DSA-44 KES leaf, opcert in header) | ~6 KB | **[Cited]**, the draft's own estimate |
 
@@ -608,11 +613,14 @@ low-end phone validates a Tesseract header in a few milliseconds **[Estimate]**.
 ### 8.3 Simulation [Measured, weak evidence]
 
 The network simulator (PR #13; 10 pools, 3,600 slots, 3-slot delay, $k = 20$) shows common prefix
-holding with a 30% withholding adversary, which takes 28% of the chain. **This is not evidence
-of security.** Independent review (VERIFY-2) found that the simulated adversary never breaks common
-prefix even at 80% stake, so it is too weak to test the bound. It is a smoke test of the
-chain-selection code only. A stronger adversary (private-chain attacks that release at the right
-moment, nonce grinding) is future work.
+holding with a 30% withholding adversary, which takes 28.1% of the chain. **This is not evidence
+of security.** Independent review (VERIFY-2) found that the simulated withholding adversary never
+breaks common prefix even at 80% stake, so that mode is too weak to test the bound; it is a smoke
+test of the chain-selection code only. PR #20 added the two stronger adversary modes VERIFY-2
+asked for, at 30% stake: equivocation, which leaves the adversary 7.1% of the honest chain with
+common prefix holding, and nonce grinding, under which the adversary took 25.6% of the chain
+after dropping 11 blocks — at or below its stake share in both modes, with no amplification.
+A private-chain adversary that releases at the optimal moment is still not modelled.
 
 ## 9. Hardware and "AI attacks"
 
@@ -652,7 +660,7 @@ finding the gaps *between* the model and the deployed system:
 | Stake snapshot bug for post-genesis pools; small stability window in test params | PR #14, VERIFY-2 | Rule 7.0 / 7.1 in code |
 | Registrations not carried as transactions in blocks | SPEC §12 | Rule 7.1 across rollbacks |
 | Operational certificates take effect immediately | SPEC §7a | Agreement on the current certificate across rollbacks |
-| Simulator adversary too weak | PR #13, VERIFY-2 | Empirical evidence only |
+| Simulator adversaries still weak (no private-chain release-timing attack) | PR #13, PR #20, VERIFY-2 | Empirical evidence only |
 | $\Delta$ under 2.3 KB headers not measured | Section 8.1 | Praos's honest-stake condition |
 | Vote certificates not implemented | PR #15 | Peras and GRANDPA finality |
 | No phone measurement | `docs/signature-choice.md` | Light-client claims |
@@ -671,7 +679,10 @@ implemented. Midnight's ledger proof system is also curve-based and needs its ow
 
 In order:
 
-1. Land the fixes from independent review: PR #14's two must-fixes, then #11, #10, #13, #16.
+1. Land PR #14's two remaining VERIFY-2 must-fixes (a post-genesis pool entering the current
+   and next epochs' stake snapshots; the small test parameters' stability window sitting below
+   the simulator's $k$), then re-verify and close issue #6. PRs #10, #11, #13 and #16 from the
+   original review list have merged.
 2. Write the full proof of Conjecture 9 (section 6.3, items 1 to 3), first as a game-based proof in
    the classical ROM.
 3. Replace or prove the hash KES (item 4), and persist `last_signed`.
@@ -697,10 +708,10 @@ In order:
 | 10 | Praos's persistence and liveness theorem | Cited |
 | 11 | Tesseract inherits Praos's guarantees | **Conjectured (the open proof)** |
 | 12 | Same against quantum adversaries | Conjectured |
-| 13 | Header sizes 2,280 B / 2,344 B (hash KES) | Measured |
+| 13 | Header sizes 2,281 B / 2,345 B (hash KES) | Measured |
 | 14 | Timings in section 8.2 | Measured (noisy VM) |
 | 15 | ALBA certificates of about 110 to 230 kB | Estimate |
-| 16 | Simulator shows common prefix with a 30% adversary | Measured, but too weak to count as evidence |
+| 16 | Simulator: common prefix holds under withholding, equivocation and nonce-grinding adversaries at 30% stake, with no amplification above stake share | Measured, but the simulator is still too weak to count as evidence of security |
 | 17 | Hardware choice does not affect security | Proven (by definition of the model) |
 | 18 | AI-driven attackers are covered by the model; AI's real impact is on implementations | Proven (by definition) / not a cryptographic claim |
 

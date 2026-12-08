@@ -1,7 +1,7 @@
 # Tesseract website
 
 Static site for https://kshot3000.github.io/Tesseract/ — landing page plus the
-white paper (draft 0.1) as a readable page and a PDF download.
+white paper (draft 0.2) as a readable page and a PDF download.
 
 The landing page design is Gemini's redesign (2026-12-08, via Kyle):
 `index.html` + `styles.css` + `app.js` (4D hypercube canvas, SHA-256 hash lab,
@@ -20,3 +20,8 @@ contents (except this README) to the root of the `gh-pages` branch and push.
 
 `whitepaper.html` is generated from `docs/whitepaper.md`; regenerate it after
 editing the paper rather than hand-editing the HTML.
+
+`share-card.png` (1200x630) is the site's social share image, wired in as
+`og:image` / `twitter:image` on both pages. The PDF is regenerated from
+`docs/whitepaper.md` (markdown -> print HTML -> headless Chrome print-to-pdf)
+whenever the paper's draft number changes.

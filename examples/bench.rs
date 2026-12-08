@@ -53,7 +53,9 @@ fn main() {
     });
 
     let cold = ColdKey::from_seed(&[4; 32]);
-    let oc = cold.issue_opcert(kes_key.public_key(), 0, 0);
+    let oc = time("OpCert: SLH-DSA-128s cold sign (a few/year)", 3, || {
+        cold.issue_opcert(kes_key.public_key(), 0, 0)
+    });
     time("OpCert: verify cold signature", 100, || {
         assert!(oc.verify(&cold.vk))
     });

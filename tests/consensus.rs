@@ -129,3 +129,10 @@ fn header_fits_cardano_cap() {
     let hd = forge_at(&mut ledger, &mut pools, 0, 0);
     assert!(hd.size() < 5_000, "header is {} bytes", hd.size());
 }
+
+#[test]
+fn cold_key_is_hash_based_and_small() {
+    let (_, pools) = setup(1);
+    // SLH-DSA-SHA2-128s public key: 32 bytes, the same size as Ed25519's today.
+    assert_eq!(pools[0].cold.vk.len(), 32);
+}

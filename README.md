@@ -40,13 +40,16 @@ Header size at mainnet parameters:
 
 | Block-signing scheme | Header |
 |---|---|
-| Hash-based KES (default) | **~2.3 KB** |
-| ML-DSA-44 KES | ~4.7 KB |
-| Cardano's CIP-1341 draft (ML-DSA-44, certificate in header) | ~6 KB (their estimate) |
+| Hash-based KES (default) | **~2.3 KB** (2,281 B, PQ-only era) |
+| ML-DSA-44 KES | ~4.7 KB (4,694 B, PQ-only era) |
+| Cardano draft CIP in CIPs PR #1341 (ML-DSA-44 KES leaf, certificate in header) | ~6 KB (their estimate) |
 | Today's Praos (not post-quantum) | ~1 KB |
 
-Both fit Cardano's current 5,000-byte cap because each pool's operational
-certificate is registered on chain once instead of riding in every header.
+Both stay under 5,000 bytes, the most Cardano's constitution allows for the
+`maxBlockHeaderSize` parameter (guardrail MBHS-01), because each pool's operational
+certificate is registered on chain once instead of riding in every header. Mainnet's
+current value is 1,100 bytes, so either would still need a parameter change, but not a
+change to the guardrail.
 The scheme is a protocol parameter (`Params::kes_scheme`).
 
 ## Layout
@@ -95,4 +98,4 @@ SPEC §11 with the reasoning:
 7. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9).
 8. **Post-quantum vote aggregation** for Peras/Leios-style certificates (the main open research item; see `docs/signature-choice.md`).
 9. **Light-client verification** on phones and in WASM.
-10. Track CIP-1341 and align formats once it settles.
+10. Track the ML-DSA KES draft CIP (CIPs PR #1341, no CIP number yet) and align formats once it settles.

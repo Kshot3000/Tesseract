@@ -86,7 +86,7 @@ fn main() {
         assert!(oc.verify(&cold.vk))
     });
 
-    let ivrf_bytes = 32 + 32 * proof.path.len();
+    let ivrf_bytes = 32 + 1 + 32 * proof.path.len(); // value, depth byte, path
     let mut kes_bytes = Vec::new();
     sig.encode(&mut kes_bytes);
     let mut oc_bytes = Vec::new();

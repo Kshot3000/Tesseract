@@ -86,7 +86,7 @@ fn main() {
         assert!(oc.verify(&cold.vk))
     });
 
-    let ivrf_bytes = 32 + 32 * proof.path.len();
+    let ivrf_bytes = 32 + 1 + 32 * proof.path.len(); // value, depth byte, path
     let mut kes_bytes = Vec::new();
     sig.encode(&mut kes_bytes);
     let mut oc_bytes = Vec::new();
@@ -97,7 +97,7 @@ fn main() {
     println!("\nHeader size breakdown at these parameters:     ML-DSA KES   hash KES");
     println!("  slot/block no/prev/body/pool id/counter/tag {fixed:>8} B {fixed:>8} B");
     println!(
-        "  iVRF proof (value + {:>2}-hash path)          {ivrf_bytes:>8} B {ivrf_bytes:>8} B",
+        "  iVRF proof (value + depth + {:>2}-hash path)  {ivrf_bytes:>8} B {ivrf_bytes:>8} B",
         proof.path.len()
     );
     println!(
@@ -110,5 +110,6 @@ fn main() {
         "  (operational certificate, {} B, is registered on chain once instead)",
         oc_bytes.len()
     );
-    println!("  (today's Praos header is ~1 KB; Cardano's header cap is 5,000 B)");
+    println!("  (today's Praos header is ~1 KB; mainnet maxBlockHeaderSize is 1,100 B,");
+    println!("   and the constitution's guardrail MBHS-01 caps it at 5,000 B)");
 }

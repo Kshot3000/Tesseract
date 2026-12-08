@@ -10,11 +10,12 @@ are referenced from the code.
   computer. It can run Shor's algorithm (breaking discrete log and factoring)
   and Grover's algorithm (quadratic speedup on search).
 - **Goal.** Praos's guarantees (common prefix, chain growth, chain quality)
-  must hold against this adversary. Every assumption is either a hash function
-  property or the hardness of Module-LWE/SIS (ML-DSA).
+  must hold against this adversary. With the default parameters every
+  cryptographic assumption is a hash function property. The optional ML-DSA-44
+  KES (§4) adds the hardness of Module-LWE/SIS.
 - **Not in scope yet.** Transaction signatures, addresses, and smart-contract
-  primitives. Those belong to the ledger layer (see Cardano's CIP-1300 draft for
-  Plutus). Consensus is the harder and more urgent part, because a quantum
+  primitives. Those belong to the ledger layer (see CIP-0206, post-quantum
+  signature builtins for Plutus, CIPs PR #1300). Consensus is the harder and more urgent part, because a quantum
   attacker who can forge leader proofs or block signatures can rewrite history.
 
 ## 2. Primitives
@@ -24,12 +25,13 @@ are referenced from the code.
 | `H(tag, parts…)` | Blake2b-256 with length-prefixed parts and a domain tag | 128-bit post-quantum preimage resistance |
 | Signature | ML-DSA-44 (FIPS 204), hedged signing, context string `tesseract/kes` (block signing) | NIST category 2 |
 | Merkle tree | binary, `H("…/merkle/node", l, r)`, padded with `H("…/merkle/empty")` | collision resistance of H |
-
+| Hash KES (§4b, default) | WOTS+ and Merkle trees with n = 16-byte tweakable hashes | NIST category 1, as SLH-DSA-128 |
 | Cold-key signature | SLH-DSA-SHA2-128s (FIPS 205), hedged, context `tesseract/opcert` | NIST category 1, hash functions only |
 
-ML-DSA-44 for block signing matches Cardano's CIP-1341 draft and the
-benchmark recommendation in `docs/signature-choice.md`. Cold keys use
-SLH-DSA-128s: its 7,856-byte signatures and ~0.2 s signing are fine for a
+The optional ML-DSA-44 KES matches the draft CIP in Cardano's CIPs PR #1341
+("ML-DSA-44 KES Leaf", not yet numbered) and the benchmark recommendation in
+`docs/signature-choice.md`. Cold keys use
+SLH-DSA-128s: its 7,856-byte signatures and ~0.3 s signing are fine for a
 certificate registered on chain a few times a year, and never appear in a
 header. It relies on nothing but hash functions and has a 32-byte public key.
 
@@ -53,7 +55,8 @@ Each stake pool holds:
 - Signature for period `t`: `(t, vk_t, ML-DSA.Sign(sk_t, m), path_t)`, 3,929 bytes.
 - Verify: path length equals `log2 T`, `vk_t` is leaf `t`, and ML-DSA verifies.
 - **Forward security.** Evolving replaces `s_t` with `s_{t+1}` and erases `s_t`.
-  Recovering an earlier key requires inverting H. A production version must
+  Recovering an earlier key requires inverting H. The key-generation `seed`
+  must be erased too once `s_0` is derived, since it regenerates every period. A production version must
   zeroize the old seed and keep the key in protected memory.
 
 ## 4b. Hash-based KES (`src/hashkes.rs`, the default)
@@ -70,7 +73,8 @@ signature, the same security setting as SLH-DSA-128.
   from `H(s_t, "bottom")`. The top key `t` signs the bottom tree's root once.
 - **Signature** for slot offset `j` of period `t`: `(t, j, pub_seed, WOTS+ sig on
   H(header), bottom path, top WOTS+ sig on the bottom root, top path)`. At
-  mainnet parameters: 4 + 4 + 16 + 560 + 17·16 + 560 + 6·16 = **1,516 bytes**.
+  mainnet parameters: 4 + 4 + 16 + 560 + 17·16 + 560 + 6·16, plus one length
+  byte for each of the four lists, = **1,516 bytes**.
 - **Verify:** recompute the bottom leaf from the WOTS+ signature, climb to the
   bottom root, recompute top leaf `t` from the top signature, climb to the top
   root, compare with the KES public key. That is at most ~1,100 hash calls (~0.1 ms).
@@ -111,17 +115,38 @@ To evaluate at slot index `i` under epoch nonce `η_e`:
 **Leader check.** Pool `P` with relative stake `σ` leads slot `i` iff
 `int(y_leader[0..8]) / 2^64 < φ_f(σ) = 1 - (1 - f)^σ`.
 
-**Why it is safe.**
+**Security argument (informal).** Esgin et al. prove uniqueness from collision
+resistance, and pseudorandomness only for honestly generated keys, in an
+Algorand setting where they assume the per-round seed is truly random. The
+points below adapt that to Praos; they are an argument, not a proof (see §10).
+Tesseract's construction is the paper's MT-iVRF with hash chains of length one
+(one fresh leaf per slot, a new tree every epoch).
 
 - *Uniqueness:* `C` binds each `v_i`, so a pool has exactly one output per slot.
 - *Unpredictability:* `v_i` is secret until the pool reveals it in a block.
   Others learn nothing about future slots, so leaders stay private until they
   publish, just as in Praos.
-- *No grinding:* `v_i` is fixed when `C` is committed, so `C_{P,e}` must be on chain
+- *Malicious keys:* the paper's pseudorandomness does not cover a pool that
+  builds `C` adversarially. Tesseract instead relies on `H` as a random oracle:
+  `C` is fixed before `η_e` exists and is hashed into `y_leader`, so even the
+  pool that chose `C` cannot predict or steer its outputs.
+- *No key grinding:* `v_i` is fixed when `C` is committed, so `C_{P,e}` must be on chain
   **before any input to `η_e` exists** (rule 7.1). After that, the pool can only
-  choose whether to publish, which is the same power it has in Praos.
+  choose whether to publish, which is the same power it has in Praos. This
+  needs two more conditions that the prototype does not enforce yet:
+  - the registration must be *stable* (deeper than the rollback bound `k`)
+    before the first block that feeds `η_e`, so that a fork rewriting the end of
+    epoch `e-2` cannot swap a commitment after nonce inputs are seen. With
+    mainnet parameters the stability window (3k/f = 129,600 slots) is well
+    inside the nonce cutoff, but the rule should be stated in slots, not epochs.
+  - the **stake distribution** used for epoch `e` must also be fixed before any
+    input to `η_e` exists, as Praos's snapshot rule does. Otherwise an adversary
+    could commit cheaply for many zero-stake pools, wait for `η_e`, and then move
+    its stake to whichever pool drew the best schedule.
+- *Nonce grinding* is not prevented: as in Praos, an adversary can choose which
+  of its pre-cutoff blocks to publish to bias `η_{e+1}` (threat model Q5, A3).
 
-**Cost.** Building `C` takes about 2N hashes (about 230 ms per epoch on one
+**Cost.** Building `C` takes about 3N hashes (about 230 ms per epoch on one
 server core). The pool keeps the tree (about 32 MB at N = 432,000) or recomputes
 paths from the seed. Verifying takes about 20 hashes.
 
@@ -134,8 +159,9 @@ HeaderBody = block_no u64 | slot u64 | prev 32 | body_hash 32 | pool_id 32
 Header     = HeaderBody | scheme tag u8 | KES signature over encode(HeaderBody)
 ```
 
-At mainnet parameters: 120 + 640 + 1 + 1,516 = **2,277 bytes** with hash KES,
-or 4,690 bytes with ML-DSA-44 KES.
+At mainnet parameters: 120 (fixed fields) + 641 (iVRF proof with its depth byte)
++ 1 (scheme tag) + 1,516 = **2,278 bytes** with hash KES, or 4,691 bytes with
+ML-DSA-44 KES (3,929-byte signature: 4 + 1,312 + 2,420 + 1 + 6·32).
 
 ## 7. Validity rules (`src/ledger.rs`)
 
@@ -203,6 +229,9 @@ writing only permissioned validators produce blocks.
 - **OC activation delay.** OCs take effect immediately in the prototype. They need a fixed activation delay (§7a).
 - **Floating-point threshold.** Must become exact rational arithmetic.
 - **Forks.** The simulator is single-chain. Chain selection and rollback are not implemented.
+- **Stake snapshot and commitment stability.** Stake is static in the prototype.
+  Production needs Praos's snapshot rule (stake for epoch `e` fixed before any
+  input to `η_e`) and rule 7.1 restated as "stable before the first nonce input" (§5).
 - **Proof of the iVRF in the Praos model.** The ePrint paper proves its
   security for Algorand-style election. A careful argument (or a formal proof)
   for Praos's dynamic-stake, semi-synchronous setting is still needed.

@@ -22,23 +22,27 @@ are referenced from the code.
 | Name | Instantiation | Security |
 |---|---|---|
 | `H(tag, parts…)` | Blake2b-256 with length-prefixed parts and a domain tag | 128-bit post-quantum preimage resistance |
-| Signature | ML-DSA-44 (FIPS 204), hedged signing, context strings `tesseract/kes` and `tesseract/opcert` | NIST category 2 |
+| Signature | ML-DSA-44 (FIPS 204), hedged signing, context string `tesseract/kes` (block signing) | NIST category 2 |
 | Merkle tree | binary, `H("…/merkle/node", l, r)`, padded with `H("…/merkle/empty")` | collision resistance of H |
 
-ML-DSA-44 matches Cardano's CIP-1341 draft. SLH-DSA (FIPS 205, hash-based) is
-the conservative alternative for **cold keys only**, because it relies on
-nothing but hashes, but its signatures are 7.8 to 17 KB.
+| Cold-key signature | SLH-DSA-SHA2-128s (FIPS 205), hedged, context `tesseract/opcert` | NIST category 1, hash functions only |
+
+ML-DSA-44 for block signing matches Cardano's CIP-1341 draft and the
+benchmark recommendation in `docs/signature-choice.md`. Cold keys use
+SLH-DSA-128s: its 7,856-byte signatures and ~0.2 s signing are fine for a
+certificate registered on chain a few times a year, and never appear in a
+header. It relies on nothing but hash functions and has a 32-byte public key.
 
 ## 3. Keys
 
 Each stake pool holds:
 
-1. **Cold key** `(cvk, csk)`: ML-DSA-44, kept offline. Pool id = `H("pool-id", cvk)`.
+1. **Cold key** `(cvk, csk)`: SLH-DSA-SHA2-128s, kept offline. Pool id = `H("pool-id", cvk)`.
    `cvk` is registered on chain with the pool.
 2. **KES key**: valid for `T = 64` periods of `slots_per_kes_period` slots.
 3. **iVRF master seed**: 32 random bytes, from which one iVRF key per epoch is derived.
 4. **Operational certificate** `OC = (kes_pk, counter, start_period, σ_cold)`
-   where `σ_cold` is an ML-DSA signature by `csk` over the first three fields.
+   where `σ_cold` is an SLH-DSA signature by `csk` over the first three fields.
    The OC is **registered on chain**, not carried in headers (see §7a).
 
 ## 4. Key-evolving signatures (`src/kes.rs`)
@@ -115,7 +119,7 @@ A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is
 
 ## 7a. Operational certificates on chain
 
-Praos puts the OC (with its cold signature) in every header. With ML-DSA that
+Praos puts the OC (with its cold signature) in every header. With an ML-DSA cold key that
 costs 2,464 bytes per header and an extra signature check per block. Tesseract
 registers the OC on chain instead:
 

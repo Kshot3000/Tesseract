@@ -1,26 +1,34 @@
 //! Block headers, operational certificates and cold keys.
 
-use fips204::ml_dsa_44;
-use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
+use fips205::slh_dsa_sha2_128s as slh;
+use fips205::traits::{KeyGen, SerDes, Signer, Verifier};
 
 use crate::hash::{h, Hash};
 use crate::ivrf::IvrfProof;
 use crate::kes::KesSignature;
 
-pub const COLD_VK_LEN: usize = ml_dsa_44::PK_LEN;
-pub const COLD_SIG_LEN: usize = ml_dsa_44::SIG_LEN;
+pub const COLD_VK_LEN: usize = slh::PK_LEN;
+pub const COLD_SIG_LEN: usize = slh::SIG_LEN;
 const OPCERT_CTX: &[u8] = b"tesseract/opcert";
 
-/// A pool's long-lived cold key (ML-DSA-44). In Cardano this is Ed25519 and is
-/// kept offline. It only signs operational certificates.
+/// A pool's long-lived cold key: SLH-DSA-SHA2-128s (FIPS 205). In Cardano this
+/// is Ed25519 and is kept offline. It only signs operational certificates,
+/// which are registered on chain a few times a year, so SLH-DSA's slow signing
+/// (~0.2 s) and 7,856-byte signatures never touch a header. In exchange its
+/// security rests on hash functions alone and its public key is 32 bytes.
 pub struct ColdKey {
     pub vk: Vec<u8>,
-    sk: ml_dsa_44::PrivateKey,
+    sk: slh::PrivateKey,
 }
 
 impl ColdKey {
     pub fn from_seed(seed: &Hash) -> Self {
-        let (vk, sk) = ml_dsa_44::KG::keygen_from_seed(seed);
+        let part = |tag: &str| -> [u8; 16] { h(tag, &[seed])[..16].try_into().unwrap() };
+        let (vk, sk) = slh::KG::keygen_from_seed(
+            &part("tesseract/cold/sk-seed"),
+            &part("tesseract/cold/sk-prf"),
+            &part("tesseract/cold/pk-seed"),
+        );
         ColdKey {
             vk: vk.into_bytes().to_vec(),
             sk,
@@ -40,8 +48,8 @@ impl ColdKey {
         };
         let sig = self
             .sk
-            .try_sign(&oc.signed_bytes(), OPCERT_CTX)
-            .expect("ML-DSA signing failed");
+            .try_sign(&oc.signed_bytes(), OPCERT_CTX, true)
+            .expect("SLH-DSA signing failed");
         oc.cold_sig = sig.to_vec();
         oc
     }
@@ -76,7 +84,7 @@ impl OpCert {
         ) else {
             return false;
         };
-        let Ok(vk) = ml_dsa_44::PublicKey::try_from_bytes(vk) else {
+        let Ok(vk) = slh::PublicKey::try_from_bytes(vk) else {
             return false;
         };
         vk.verify(&self.signed_bytes(), &sig, OPCERT_CTX)

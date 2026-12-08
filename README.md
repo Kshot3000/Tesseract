@@ -9,7 +9,7 @@ computer would break:
 |---|---|---|
 | ECVRF (Ed25519) for private leader election | Yes | **Hash-based indexed VRF** (Esgin et al., ePrint 2022/993) |
 | KES: sum-composed Ed25519 for block signing | Yes | **Merkle tree of ML-DSA-44 keys** (FIPS 204), forward secure |
-| Ed25519 cold key signing the operational certificate | Yes | **ML-DSA-44** |
+| Ed25519 cold key signing the operational certificate | Yes | **SLH-DSA-SHA2-128s** (FIPS 205, hash-based), certificate registered on chain |
 | Blake2b-256 hashing | No (Grover only halves security) | Blake2b-256, domain-separated |
 
 > **Status: research prototype. Not audited. Do not use to secure value.**

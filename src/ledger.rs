@@ -131,7 +131,8 @@ impl Ledger {
         (dist.get(pool).copied().unwrap_or(0), dist.values().sum())
     }
 
-    /// Exact leader check for `pool` in `epoch` with leader output `output`.
+    /// Deterministic fixed-point leader check for `pool` in `epoch` with
+    /// leader output `output`.
     pub fn is_leader(&self, pool: &Hash, epoch: u64, output: &Hash) -> bool {
         let (stake, total) = self.stake_for(pool, epoch);
         is_leader_exact(output, &self.neg_ln_1mf, stake, total)

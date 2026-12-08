@@ -1,0 +1,112 @@
+[
+  {
+    "scheme": "Ed25519 (classical baseline)",
+    "nist_level": 0,
+    "pk_bytes": 32,
+    "sk_bytes": 32,
+    "sig_bytes": 64,
+    "keygen_us": 16.538,
+    "sign_us": 29.982,
+    "verify_us": 48.15,
+    "par_verify_per_s": 82445.62582155777
+  },
+  {
+    "scheme": "ML-DSA-44",
+    "nist_level": 2,
+    "pk_bytes": 1312,
+    "sk_bytes": 2560,
+    "sig_bytes": 2420,
+    "keygen_us": 40.459,
+    "sign_us": 88.15899999999999,
+    "verify_us": 39.451,
+    "par_verify_per_s": 96167.88296599446
+  },
+  {
+    "scheme": "ML-DSA-65",
+    "nist_level": 3,
+    "pk_bytes": 1952,
+    "sk_bytes": 4032,
+    "sig_bytes": 3309,
+    "keygen_us": 70.527,
+    "sign_us": 142.658,
+    "verify_us": 63.882,
+    "par_verify_per_s": 56792.473543368185
+  },
+  {
+    "scheme": "ML-DSA-87",
+    "nist_level": 5,
+    "pk_bytes": 2592,
+    "sk_bytes": 4896,
+    "sig_bytes": 4627,
+    "keygen_us": 77.358,
+    "sign_us": 134.15200000000002,
+    "verify_us": 74.94,
+    "par_verify_per_s": 38850.86371394793
+  },
+  {
+    "scheme": "FN-DSA-512 (Falcon)",
+    "nist_level": 1,
+    "pk_bytes": 897,
+    "sk_bytes": 1281,
+    "sig_bytes": 752,
+    "keygen_us": 7130.206,
+    "sign_us": 246.26299999999998,
+    "verify_us": 41.059000000000005,
+    "par_verify_per_s": 73909.3083267594
+  },
+  {
+    "scheme": "FN-DSA-1024 (Falcon)",
+    "nist_level": 5,
+    "pk_bytes": 1793,
+    "sk_bytes": 2305,
+    "sig_bytes": 1462,
+    "keygen_us": 19857.762000000002,
+    "sign_us": 493.66799999999995,
+    "verify_us": 79.256,
+    "par_verify_per_s": 37486.03504621897
+  },
+  {
+    "scheme": "SLH-DSA-SHA2-128f",
+    "nist_level": 1,
+    "pk_bytes": 32,
+    "sk_bytes": 64,
+    "sig_bytes": 17088,
+    "keygen_us": 386.171,
+    "sign_us": 9312.297,
+    "verify_us": 966.996,
+    "par_verify_per_s": 4219.200859518723
+  },
+  {
+    "scheme": "SLH-DSA-SHA2-128s",
+    "nist_level": 1,
+    "pk_bytes": 32,
+    "sk_bytes": 64,
+    "sig_bytes": 7856,
+    "keygen_us": 28199.069,
+    "sign_us": 213173.60799999998,
+    "verify_us": 464.279,
+    "par_verify_per_s": 10721.038571021501
+  },
+  {
+    "scheme": "SLH-DSA-SHAKE-128f",
+    "nist_level": 1,
+    "pk_bytes": 32,
+    "sk_bytes": 64,
+    "sig_bytes": 17088,
+    "keygen_us": 767.391,
+    "sign_us": 16034.587,
+    "verify_us": 1141.757,
+    "par_verify_per_s": 3026.1717419069573
+  },
+  {
+    "scheme": "Hash-VRF (Merkle, SHA3-256, 2^19 slots)",
+    "nist_level": 1,
+    "pk_bytes": 32,
+    "sk_bytes": 32,
+    "sig_bytes": 640,
+    "keygen_us": 810282.544,
+    "sign_us": 1.193,
+    "verify_us": 8.963999999999999,
+    "par_verify_per_s": 281935.8022310567
+  }
+]

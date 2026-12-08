@@ -260,7 +260,7 @@ density rule for nodes syncing from scratch, and pruning of states older than
 
 **Network simulation** (`src/bin/netsim.rs`, `Params::small()`: 10 pools,
 3 epochs of 2,400 slots, f = 1/20, k = 20, stability window 3k/f = 1,200
-slots; blocks arrive 3 slots after they're forged). Common prefix is checked
+slots; blocks arrive 2 slots after they're forged). Common prefix is checked
 on **every slot**, at depth `settle` (default `k`): no honest node may roll
 back more than `settle` blocks, and every honest chain minus its last
 `settle` blocks must be a prefix of every other honest chain.
@@ -301,7 +301,7 @@ What this shows, and what it doesn't:
   prefix at any depth tried, and `tests/netsim.rs` checks that a 60% attacker
   breaks it at depth 6 while an honest network keeps it.
 - Settlement depth has to grow with the adversary's stake and the network
-  delay, as the Praos analysis says. With a 3-slot delay, depth 6 does not
+  delay, as the Praos analysis says. With a 2-slot delay, depth 6 does not
   survive a 20% attacker, and depth 20 failed once in four runs against 30%
   (a 21-block reorg). That is why mainnet uses k = 2,160, not tens of blocks.
   Nothing here says Praos's bounds hold for Tesseract with these parameters;

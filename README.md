@@ -71,7 +71,13 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
 1. ~~Shrink headers under 5 KB~~ (done: operational certificates on chain, then hash-based KES).
 2. ~~Exact-arithmetic leader threshold~~ (done: big-integer fixed point, `src/leader.rs`).
 3. ~~Forks and chain selection~~ (done: `chain.rs` and `netsim`; withholding adversary included. Grinding and equivocation adversaries are still to do).
-4. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9).
-5. **Hybrid mode** (Ed25519 + ML-DSA side by side) for a migration that matches Cardano's "verify old, sign new" plan.
-6. **Light-client verification** on phones and in WASM.
-7. Track CIP-1341 and align formats once it settles.
+4. ~~Fix each epoch's stake distribution before its randomness exists~~ (done: stake
+   for epoch `e` is the snapshot at the start of epoch `e - 1`, SPEC rule 7.0).
+5. ~~Settle iVRF commitments deeply before they count~~ (done: a commitment for
+   epoch `e` must land a stability window before epoch `e - 1` starts, SPEC rule 7.1).
+6. **Hybrid-era headers**: each header carries classical (Ed25519) and post-quantum
+   credentials, and both must verify. See the migration plan below.
+7. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9).
+8. **Post-quantum vote aggregation** for Peras/Leios-style certificates (the main open research item; see `docs/signature-choice.md`).
+9. **Light-client verification** on phones and in WASM.
+10. Track CIP-1341 and align formats once it settles.

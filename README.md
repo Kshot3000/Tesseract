@@ -66,7 +66,7 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
 ## Roadmap
 
 1. ~~Shrink headers under 5 KB~~ (done: operational certificates on chain, then hash-based KES).
-2. ~~Exact-arithmetic leader threshold~~ (done: big-integer fixed point, `src/leader.rs`).
+2. ~~Deterministic leader threshold~~ (done: big-integer fixed point, no floats, `src/leader.rs`).
 3. **Forks and chain selection** in the simulator, with adversarial pools (withholding, grinding, equivocation).
 4. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9).
 5. **Hybrid mode** (Ed25519 + ML-DSA side by side) for a migration that matches Cardano's "verify old, sign new" plan.

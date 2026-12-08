@@ -102,7 +102,7 @@ impl Ledger {
         )
     }
 
-    /// Exact leader check for `pool` with leader output `output`.
+    /// Deterministic fixed-point leader check for `pool` with leader output `output`.
     pub fn is_leader(&self, pool: &Hash, output: &Hash) -> bool {
         let (stake, total) = self.stake(pool);
         is_leader_exact(output, &self.neg_ln_1mf, stake, total)

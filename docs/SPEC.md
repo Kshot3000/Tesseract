@@ -110,13 +110,13 @@ To evaluate at slot index `i` under epoch nonce `η_e`:
 
 **Leader check.** Pool `P` with relative stake `σ` leads slot `i` iff
 `p = int(y_leader) / 2^256 < φ_f(σ) = 1 - (1 - f)^σ`, with `f` a rational
-(1/20) and `σ = stake / total` exact.
+(1/20) and `σ = stake / total` a rational.
 
 The check is evaluated without floating point (`src/leader.rs`), as in
 Cardano's `checkLeaderValue`: it is rewritten as `1 / (1 - p) < exp(σ · c)`
 with `c = -ln(1 - f)`, and computed with big integers at 10^34 fixed-point
 scale. `c` is summed from its power series once at genesis. `exp` is summed
-term by term with an error bound, stopping as soon as the bound decides the
+term by term with an error allowance, stopping as soon as the allowance decides the
 comparison. If 1,000 terms can't decide (an output within ~10^-33 of the
 boundary), the answer is "not leader". Every node gets the same result.
 

@@ -109,7 +109,16 @@ To evaluate at slot index `i` under epoch nonce `η_e`:
 - proof `π = (v_i, path_i)`, which is 32 + 32·⌈log2 N⌉ bytes (640 bytes at N = 432,000).
 
 **Leader check.** Pool `P` with relative stake `σ` leads slot `i` iff
-`int(y_leader[0..8]) / 2^64 < φ_f(σ) = 1 - (1 - f)^σ`.
+`p = int(y_leader) / 2^256 < φ_f(σ) = 1 - (1 - f)^σ`, with `f` a rational
+(1/20) and `σ = stake / total` a rational.
+
+The check is evaluated without floating point (`src/leader.rs`), as in
+Cardano's `checkLeaderValue`: it is rewritten as `1 / (1 - p) < exp(σ · c)`
+with `c = -ln(1 - f)`, and computed with big integers at 10^34 fixed-point
+scale. `c` is summed from its power series once at genesis. `exp` is summed
+term by term with an error allowance, stopping as soon as the allowance decides the
+comparison. If 1,000 terms can't decide (an output within ~10^-33 of the
+boundary), the answer is "not leader". Every node gets the same result.
 
 **Why it is safe.**
 
@@ -128,27 +137,47 @@ paths from the seed. Verifying takes about 20 hashes.
 ## 6. Header format (`src/block.rs`)
 
 ```
-HeaderBody = block_no u64 | slot u64 | prev 32 | body_hash 32 | pool_id 32
-           | iVRF proof (v 32 | depth u8 | path 32·depth)
-           | opcert_counter u64
-Header     = HeaderBody | scheme tag u8 | KES signature over encode(HeaderBody)
+HeaderBody   = scheme_id u8 | block_no u64 | slot u64 | prev 32 | body_hash 32 | pool_id 32
+             | iVRF proof (v 32 | depth u8 | path 32·depth)
+             | opcert_counter u64
+SignedBytes  = "tesseract-header-v1" | HeaderBody
+Header       = HeaderBody
+             | KES signature over SignedBytes (tag u8 + signature), or 0xff if none
+             | Ed25519 signature over SignedBytes (flag u8 + 64 bytes), or 0x00 if none
 ```
 
-At mainnet parameters: 120 + 640 + 1 + 1,516 = **2,277 bytes** with hash KES,
-or 4,690 bytes with ML-DSA-44 KES.
+At mainnet parameters with hash KES: **2,280 bytes** in the PQ-only era and
+2,344 in the hybrid era. With ML-DSA-44 KES: 4,693 and 4,757 bytes.
+
+`scheme_id` is looked up in the registry of §11. It's the first byte, and every
+signature covers it, together with the domain string.
 
 ## 7. Validity rules (`src/ledger.rs`)
 
 A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is valid iff:
 
-1. **Commitment timing (rule 7.1).** `C_{P,e}` was registered while the chain
-   was in an epoch `≤ e - 2`, or at genesis for `e ∈ {0, 1}`. The first
+0. **Stake snapshot (rule 7.0).** `σ_P` for epoch `e` is computed from the
+   stake distribution in force at the first slot of epoch `e - 1`, before any
+   block that feeds `η_e` exists (genesis distribution for `e ∈ {0, 1}`). A
+   stake change after that point counts from a later epoch, so pools can't be
+   created or emptied to grind against partial randomness.
+1. **Commitment timing (rule 7.1).** `C_{P,e}` was registered at a slot `s` with
+   `s + stability_window ≤ first slot of epoch e - 1`, or at genesis for
+   `e ∈ {0, 1}`. So it is settled (deeper than any rollback the protocol allows)
+   before `η_e` starts forming, and a short fork can't swap it. The first
    registration for an epoch is final.
 2. `s` is greater than the tip's slot, `prev` is the tip hash, and `block_no` is the tip's plus one.
 3. `P` is registered. `π` verifies against `C_{P,e}` at index `i` under `η_e`, with path length `⌈log2 N⌉`.
 4. `y_leader < φ_f(σ_P)`.
-5. `P` has a registered OC, and the header's `opcert_counter` equals its counter.
-6. `start_period ≤ t < start_period + T` for that OC, and the KES signature (of the chain's scheme) verifies under its `kes_pk` for relative period `t - start_period` and, for hash KES, slot offset `s mod slots_per_kes_period`.
+5. **Scheme (§11).** `scheme_id` equals the id the era schedule gives for slot
+   `s`, and is in the registry. The header carries exactly the credentials that
+   id requires: an Ed25519 signature iff classical, and a KES signature of the
+   named construction iff post-quantum. All of this is checked before any
+   signature is verified.
+6. `P` has a registered OC **for this `scheme_id`**, and the header's `opcert_counter` equals its counter.
+7. If the scheme is classical or hybrid, the Ed25519 signature verifies (strict) over `SignedBytes` under the OC's `classical_vk`.
+8. If the scheme is hybrid or PQ-only, `start_period ≤ t < start_period + T` for that OC, and the KES signature verifies under its `kes_pk` over `SignedBytes`, for relative period `t - start_period` and, for hash KES, slot offset `s mod slots_per_kes_period`.
+9. If the node is configured with a cutover checkpoint `(n, c)` and `block_no = n`, then `H("checkpoint", hash(B), hash(era schedule)) = c`.
 
 ## 7a. Operational certificates on chain
 
@@ -179,6 +208,33 @@ every valid block in the first `nonce_cutoff` slots updates
 As in Praos, the last honest contributor before the cutoff limits how much an
 adversary can bias the nonce. Rule 7.1 makes sure commitments predate the nonce.
 
+## 8a. Chain selection (`src/chain.rs`)
+
+A node stores every valid block it receives together with the ledger state
+after it, so a block on any branch is validated against its own parent's
+state (§7). It follows the longest valid chain, and never switches to a chain
+that would roll back more than `k` blocks from its current tip (Praos's
+security parameter; Cardano mainnet: 2,160). On a tie it keeps its current chain.
+
+Not yet modelled: Praos's tie-break by leader output, Ouroboros Genesis's
+density rule for nodes syncing from scratch, and pruning of states older than
+`k`.
+
+**Network simulation** (`src/bin/netsim.rs`, 10 pools, 3,600 slots, f = 1/20,
+blocks arrive 3 slots after they're forged, k = 20):
+
+| Scenario | Honest rollbacks (deepest) | Common prefix (all but last k blocks) | Adversary share of honest chain |
+|---|---|---|---|
+| All honest | 14 (1 block) | identical on every node | n/a |
+| 30% adversary withholding blocks | 41 (1 block) | identical on every node | 28% (stake 30%) |
+
+The adversary keeps its blocks private and releases them only when its chain is
+longer than every honest node's. With under half the stake it never gets more
+than one block ahead, and its share of the final chain stays at or below its
+stake, as Praos's chain-quality property predicts. This is a smoke test of the
+implementation, not a security proof. Selfish-mining-style and grinding
+strategies are future work.
+
 ## 9. Midnight
 
 Midnight is a Substrate-based partner chain. It uses AURA (round-robin block
@@ -196,13 +252,98 @@ writing only permissioned validators produce blocks.
   the iVRF, hash-based aggregation through a STARK proof of many signature
   checks, or lattice-based aggregate signatures (still research).
 
-## 10. Open problems and known gaps
+## 11. Migration: classical, hybrid, then checkpointed PQ-only
 
+### The route, and why
+
+Kyle asked for the most effective route to quantum resistance and left the
+technical calls to us. Here is the route this prototype implements, with the
+reasoning.
+
+1. **Hash-based cryptography wherever it fits.** Leader election (iVRF), block
+   signing (WOTS+ KES) and pool cold keys (SLH-DSA) rely on nothing but hash
+   functions. Hash functions are the best-understood post-quantum assumption:
+   Grover only halves their security, and nothing better is known after decades
+   of study. In consensus, keys are used a bounded number of times on a known
+   schedule (once per slot, a few times a year), which is exactly what stateful
+   hash-based signatures need.
+2. **ML-DSA (FIPS 204) where hash-based schemes don't fit.** Wallets and
+   transactions sign unpredictably often and from many devices, so stateful
+   one-time keys are a liability there, and SLH-DSA signatures (7.8 KB+) are too
+   large for every transaction. ML-DSA-44 is the NIST standard Cardano's own
+   drafts use. It is outside this repo (ledger layer), but the consensus layer
+   must not block it.
+3. **A hybrid era: classical AND post-quantum credentials, both verified.** This
+   protects against two independent failures. If a quantum computer arrives,
+   the PQ signature still has to verify. If a flaw is found in a young PQ scheme
+   or in our own hash-KES code, the classical signature still has to verify.
+   Requiring both (AND, not OR) is what gives that protection. An OR would be
+   only as strong as the weaker scheme. It costs 64 bytes per header.
+4. **A checkpointed PQ-only cutover.** Once classical signatures are considered
+   breakable, anything signed only classically can be forged. Headers from the
+   hybrid era stay safe because their PQ signatures still bind them. Headers
+   from the classical era (all of today's history) don't. So the hard fork that
+   ends the hybrid era names a checkpoint: a block at or after the last
+   classical-only block, bound to the era schedule. Every node rejects any chain
+   that doesn't contain exactly that block at that height. A quantum attacker
+   can then forge old classical signatures but can't use them to replace history.
+5. **Open research item: post-quantum vote aggregation.** Per-block signatures
+   are solved above. Committee votes (Peras, Leios, Mithril, Midnight's GRANDPA)
+   are not: no PQ scheme yet aggregates to BLS-like sizes. See
+   `docs/signature-choice.md`.
+
+### Scheme ids and the era schedule (`src/scheme.rs`)
+
+This follows the crypto-agility rule from Kyle's UMBRA project
+(Kshot3000/UMBRA, docs/ARCHITECTURE_CRITIQUE.md §6): every signed object carries
+its parameter-set id, ids are immutable, and verifiers never negotiate.
+
+| id | Era | Ed25519 | KES |
+|---|---|---|---|
+| 0x01 | Classical | required | none |
+| 0x02 | Hybrid | required | hash WOTS+ |
+| 0x03 | PQ-only | forbidden | hash WOTS+ |
+| 0x04 | Hybrid | required | ML-DSA-44 |
+| 0x05 | PQ-only | forbidden | ML-DSA-44 |
+
+- The registry is append-only. A new combination gets a new id, and an
+  unknown id is rejected.
+- `Params::era_schedule` maps slots to **scheme ids** (so to eras and the KES
+  construction together). The id a header must carry is a pure lookup in it
+  (rule 5): there is no separate node-local KES setting. Relabelling a hybrid
+  header as PQ-only to drop its classical signature fails, and so does the reverse.
+- The schedule is validated when built: it starts at slot 0, slots strictly
+  increase, every id is registered, eras never go backwards, and all entries
+  use one KES construction. An invalid schedule is an error, not a panic.
+- Every registry entry also names its cold-key scheme (SLH-DSA-SHA2-128s for
+  all of 0x01 to 0x05), so ids keep fixed meanings if a second cold scheme is
+  ever added.
+- Operational certificates are bound to one scheme id (and carry the classical
+  key for eras that need one). A certificate issued for the hybrid era can't be
+  used after cutover, so pools register a PQ-only certificate before it.
+- The checkpoint value commits to the era schedule's hash, which covers every
+  `(slot, scheme id)` pair. Nodes that disagree about any part of the schedule,
+  the KES construction included, can't agree on the checkpoint.
+
+### Prototype simplifications
+
+- Cardano's classical hot key is a Sum6 KES over Ed25519, which is forward
+  secure. The prototype uses a plain Ed25519 key per operational certificate.
+  The classical era here exists to test migration, not to model today's
+  security exactly.
+- Leader election uses the hash-based iVRF in every era. On Cardano, the
+  classical era's ECVRF would be swapped for the iVRF at the start of the hybrid
+  era, which needs its own commitment-registration lead time (rule 7.1).
+
+## 12. Open problems and known gaps
+
+- **Registrations aren't carried in blocks yet.** Rules 7.0 and 7.1 work from
+  the slot a registration lands in. A full ledger would carry registrations as
+  transactions, so they follow the chain through rollbacks.
 - **Header size.** 2.3 KB with hash KES. Further savings: share the top WOTS+ signature across a period (send it once per period, not per header), or FN-DSA (Falcon) leaves.
 - **Hash KES is unreviewed code.** WOTS+ and the tree are hand-written. Before production, replace them with a vetted XMSS/LMS library or get them audited, and add persistent `last_signed` state.
 - **OC activation delay.** OCs take effect immediately in the prototype. They need a fixed activation delay (§7a).
-- **Floating-point threshold.** Must become exact rational arithmetic.
-- **Forks.** The simulator is single-chain. Chain selection and rollback are not implemented.
+- **Forks.** Chain selection exists (§8a), but registrations (commitments, operational certificates) are applied to every branch at once in the simulator, not carried in blocks. That is the gap the commitment-depth safeguard above addresses.
 - **Proof of the iVRF in the Praos model.** The ePrint paper proves its
   security for Algorand-style election. A careful argument (or a formal proof)
   for Praos's dynamic-stake, semi-synchronous setting is still needed.

@@ -80,7 +80,7 @@ fn main() {
 
     let cold = ColdKey::from_seed(&[4; 32]);
     let oc = time("OpCert: SLH-DSA-128s cold sign (a few/year)", 3, || {
-        cold.issue_opcert(kes_key.public_key(), 0, 0)
+        cold.issue_opcert(0x03, None, kes_key.public_key(), 0, 0)
     });
     time("OpCert: verify cold signature", 100, || {
         assert!(oc.verify(&cold.vk))
@@ -91,13 +91,16 @@ fn main() {
     sig.encode(&mut kes_bytes);
     let mut oc_bytes = Vec::new();
     oc.encode(&mut oc_bytes);
-    let fixed = 8 + 8 + 32 + 32 + 32 + 8 + 1; // + 1 scheme tag
+    // scheme id + block no + slot + prev + body hash + pool id + counter,
+    // then the KES tag byte and the classical-signature flag byte.
+    let fixed = 1 + 8 + 8 + 32 + 32 + 32 + 8 + 1 + 1;
+    let ivrf_bytes = ivrf_bytes + 1; // depth byte
     let total_ml = fixed + ivrf_bytes + kes_bytes.len();
     let total_h = fixed + ivrf_bytes + hkes_bytes.len();
     println!("\nHeader size breakdown at these parameters:     ML-DSA KES   hash KES");
-    println!("  slot/block no/prev/body/pool id/counter/tag {fixed:>8} B {fixed:>8} B");
+    println!("  fixed fields, scheme id, flags              {fixed:>8} B {fixed:>8} B");
     println!(
-        "  iVRF proof (value + {:>2}-hash path)          {ivrf_bytes:>8} B {ivrf_bytes:>8} B",
+        "  iVRF proof (value + depth + {:>2}-hash path)  {ivrf_bytes:>8} B {ivrf_bytes:>8} B",
         proof.path.len()
     );
     println!(
@@ -105,10 +108,16 @@ fn main() {
         kes_bytes.len(),
         hkes_bytes.len()
     );
-    println!("  total                                       {total_ml:>8} B {total_h:>8} B");
+    println!("  total, PQ-only era                          {total_ml:>8} B {total_h:>8} B");
+    println!(
+        "  total, hybrid era (+ Ed25519 signature)     {:>8} B {:>8} B",
+        total_ml + 64,
+        total_h + 64
+    );
     println!(
         "  (operational certificate, {} B, is registered on chain once instead)",
         oc_bytes.len()
     );
-    println!("  (today's Praos header is ~1 KB; Cardano's header cap is 5,000 B)");
+    println!("  (today's Praos header is ~1 KB; mainnet maxBlockHeaderSize is 1,100 B,");
+    println!("   and the constitution's guardrail MBHS-01 caps it at 5,000 B)");
 }

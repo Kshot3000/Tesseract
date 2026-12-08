@@ -15,4 +15,5 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --release
       - run: cargo run --release --bin sim
+      - run: cargo run --release --bin netsim -- delay=2 adv=0.3
       - run: python3 scripts/check_evidence.py

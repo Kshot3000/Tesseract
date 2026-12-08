@@ -64,8 +64,8 @@ fn main() {
     let slots = epochs * params.slots_per_epoch;
     let total_stake: u64 = (1..=n_pools as u64).sum();
     println!(
-        "Tesseract simulation: {n_pools} pools, {epochs} epochs, {slots} slots, f = {}",
-        params.active_slot_coeff
+        "Tesseract simulation: {n_pools} pools, {epochs} epochs, {slots} slots, f = {}/{}",
+        params.active_slot_coeff.0, params.active_slot_coeff.1
     );
     println!(
         "blocks: {total} ({:.3} per slot), slot battles: {battles}",

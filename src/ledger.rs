@@ -238,6 +238,21 @@ impl Ledger {
         self.nonces[&epoch]
     }
 
+    /// Preview of the next epoch's nonce: what `nonce_for` will finalise for
+    /// epoch `self.epoch + 1` if the current epoch's accumulation stopped
+    /// now, optionally folding one more block's nonce output into the
+    /// accumulator first. Returns that epoch and the nonce. Changes nothing.
+    /// A grinding adversary prices a block with this: publish it and the
+    /// nonce moves one way, withhold it and the nonce moves the other.
+    pub fn preview_next_nonce(&self, extra: Option<&Hash>) -> (u64, Hash) {
+        let acc = match extra {
+            Some(n) => h("tesseract/nonce/acc", &[&self.acc, n]),
+            None => self.acc,
+        };
+        let next = h("tesseract/nonce/epoch", &[&self.nonces[&self.epoch], &acc]);
+        (self.epoch + 1, next)
+    }
+
     /// Validate `header` against the current tip and apply it.
     pub fn apply(&mut self, header: &Header) -> Result<(), Error> {
         let b = &header.body;

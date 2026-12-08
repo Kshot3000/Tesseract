@@ -216,3 +216,43 @@ fn commitment_must_settle_before_the_nonce_forms() {
     ));
     pools[0].commit(&mut ledger, 3, Some(deadline - w)).unwrap();
 }
+
+#[test]
+fn nonce_preview_matches_the_nonce_that_finalises() {
+    let (mut ledger, mut pools) = setup(3);
+    let spe = ledger.params.slots_per_epoch;
+    for p in pools.iter_mut() {
+        p.commit(&mut ledger, 2, Some(0)).unwrap();
+        p.commit(&mut ledger, 3, Some(0)).unwrap();
+    }
+    // Forge every led slot of epoch 1, in order, on one chain.
+    for slot in spe..2 * spe {
+        for i in 0..pools.len() {
+            if pools[i].check_leader(&mut ledger, slot).is_some() {
+                let hd = pools[i].forge(&mut ledger, slot, b"txs").unwrap();
+                ledger.apply(&hd).unwrap();
+                break;
+            }
+        }
+    }
+    // The preview on the end-of-epoch-1 tip state is the nonce epoch 2
+    // actually finalises with; folding one more output in changes it.
+    let (target, preview) = ledger.preview_next_nonce(None);
+    assert_eq!(target, 2);
+    assert_eq!(ledger.nonce_for(2), preview);
+    let (_, other) = ledger.preview_next_nonce(Some(&[7u8; 32]));
+    assert_ne!(other, preview);
+}
+
+#[test]
+fn leader_slot_count_matches_the_leader_check() {
+    let (mut ledger, mut pools) = setup(3);
+    let spe = ledger.params.slots_per_epoch;
+    let nonce = ledger.nonce_for(1);
+    let counted = pools[0].count_leader_slots(&ledger, 1, &nonce).unwrap();
+    let actual = (spe..2 * spe)
+        .filter(|&s| pools[0].check_leader(&mut ledger, s).is_some())
+        .count() as u64;
+    assert_eq!(counted, actual);
+    assert!(counted > 0);
+}

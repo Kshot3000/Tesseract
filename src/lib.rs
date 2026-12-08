@@ -12,6 +12,7 @@ pub mod ivrf;
 pub mod kes;
 pub mod leader;
 pub mod ledger;
+pub mod mempool;
 pub mod merkle;
 pub mod params;
 pub mod scheme;

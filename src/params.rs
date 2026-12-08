@@ -9,7 +9,7 @@ pub struct Params {
     /// Slots per epoch. Cardano mainnet: 432_000 (5 days of 1 s slots).
     pub slots_per_epoch: u64,
     /// Active slot coefficient `f = num / den`: expected fraction of slots
-    /// with a leader. Cardano: 1/20. Exact, because the leader check is.
+    /// with a leader. Cardano: 1/20. A rational, so the leader check needs no floats.
     pub active_slot_coeff: (u64, u64),
     /// Slots per KES period. Cardano: 129_600 (36 hours).
     pub slots_per_kes_period: u64,

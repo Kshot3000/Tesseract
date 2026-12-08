@@ -1,4 +1,4 @@
-//! Exact, deterministic leader check.
+//! Deterministic fixed-point leader check.
 //!
 //! A pool with relative stake `σ` leads a slot iff its leader output `y`
 //! (read as `p = y / 2^256`) satisfies `p < 1 - (1 - f)^σ`. Every node must
@@ -12,9 +12,14 @@
 //! ```
 //!
 //! and evaluate it in fixed point with 10^34 scale using big integers. The
-//! Taylor series for `exp` is summed term by term with a rigorous error bound,
-//! and we stop as soon as the bound decides the comparison. The result depends
+//! Taylor series for `exp` is summed term by term with an error allowance, and
+//! we stop as soon as the allowance decides the comparison. The result depends
 //! only on integer arithmetic, so it is identical on every machine.
+//!
+//! This is not the real-number predicate to the last digit: `c` and `σ·c` are
+//! truncated to 34 digits first, and each term is truncated twice. The
+//! deviation is around 10^-32 relative. What matters for consensus is that the
+//! procedure is fully specified and deterministic, so it *is* the rule.
 
 use num_bigint::BigInt;
 use num_traits::{One, Signed, Zero};
@@ -64,8 +69,10 @@ fn lt_exp(q: &BigInt, x: &BigInt, s: &BigInt) -> Option<bool> {
         term = mul(&term, x, s) / BigInt::from(n);
         sum += &term;
         // For 0 ≤ x < 1 the remaining tail is at most term·x/(n+1)·1/(1-x/(n+2))
-        // ≤ 2·term·x/(n+1). Add n + 1 ulps for the truncations so far.
-        let err = BigInt::from(2u8) * mul(&term, x, s) / BigInt::from(n + 1) + BigInt::from(n + 1);
+        // ≤ 2·term·x/(n+1). Each term so far was truncated twice (in `mul`
+        // and in the division by n), so allow 2(n + 1) ulps for that.
+        let err =
+            BigInt::from(2u8) * mul(&term, x, s) / BigInt::from(n + 1) + BigInt::from(2 * (n + 1));
         if q < &(&sum - &err) {
             return Some(true);
         }
@@ -79,7 +86,7 @@ fn lt_exp(q: &BigInt, x: &BigInt, s: &BigInt) -> Option<bool> {
     None
 }
 
-/// Exact leader check.
+/// Deterministic fixed-point leader check.
 ///
 /// * `output`: the 32-byte iVRF leader output, read as a big-endian integer.
 /// * `c`: `neg_ln_one_minus(f)`, computed once per epoch.
@@ -142,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn exact_at_a_hair_from_the_boundary() {
+    fn decides_a_hair_from_the_boundary() {
         // Threshold for σ = 1, f = 1/20 is exactly 1/20. Outputs 1e45 (about
         // 1e-32 relative) either side of 2^256/20 must split cleanly. f64,
         // with 53 bits of precision, can't tell them apart.

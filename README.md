@@ -84,7 +84,7 @@ SPEC §11 with the reasoning:
 ## Roadmap
 
 1. ~~Shrink headers under 5 KB~~ (done: operational certificates on chain, then hash-based KES).
-2. ~~Exact-arithmetic leader threshold~~ (done: big-integer fixed point, `src/leader.rs`).
+2. ~~Deterministic leader threshold~~ (done: big-integer fixed point, no floats, `src/leader.rs`).
 3. ~~Forks and chain selection~~ (done: `chain.rs` and `netsim`; withholding adversary included. Grinding and equivocation adversaries are still to do).
 4. ~~Fix each epoch's stake distribution before its randomness exists~~ (done: stake
    for epoch `e` is the snapshot at the start of epoch `e - 1`, SPEC rule 7.0).

@@ -22,7 +22,8 @@
 //!   the chain seed `s_t`, and `s_{t+1} = H(s_t)`. Evolving erases `s_t`, so
 //!   forward security holds at period granularity, the same as Cardano's KES.
 //! * The bottom tree is built when a period starts (2^17 WOTS+ key pairs at
-//!   mainnet parameters, a few seconds of hashing once every 36 hours).
+//!   mainnet parameters: ~15 s on one 2.3 GHz server core, ~65 s on a
+//!   small shared VM; once every 36 hours, and parallelisable).
 //!
 //! Parameters: n = 16 bytes, Winternitz w = 16, so 35 hash chains per WOTS+
 //! signature. This is the NIST category 1 setting SLH-DSA-128 uses.

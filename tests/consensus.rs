@@ -280,9 +280,9 @@ fn nonce_preview_matches_the_nonce_that_finalises() {
     }
     // Forge every led slot of epoch 1, in order, on one chain.
     for slot in spe..2 * spe {
-        for i in 0..pools.len() {
-            if pools[i].check_leader(&mut ledger, slot).is_some() {
-                let hd = pools[i].forge(&mut ledger, slot, b"txs").unwrap();
+        for p in pools.iter_mut() {
+            if p.check_leader(&mut ledger, slot).is_some() {
+                let hd = p.forge(&mut ledger, slot, b"txs").unwrap();
                 ledger.apply(&hd).unwrap();
                 break;
             }
@@ -299,7 +299,7 @@ fn nonce_preview_matches_the_nonce_that_finalises() {
 
 #[test]
 fn leader_slot_count_matches_the_leader_check() {
-    let (mut ledger, mut pools) = setup(3);
+    let (mut ledger, pools) = setup(3);
     let spe = ledger.params.slots_per_epoch;
     let nonce = ledger.nonce_for(1);
     let counted = pools[0].count_leader_slots(&ledger, 1, &nonce).unwrap();

@@ -140,7 +140,10 @@ fn rollback_does_not_resubmit_what_landed_on_the_surviving_chain() {
 
     // A rolls back, but B — carrying the same registration — is on the
     // surviving chain: nothing to re-submit.
-    assert_eq!(mp.rolled_back(&a.header.hash(), std::slice::from_ref(&reg)), 0);
+    assert_eq!(
+        mp.rolled_back(&a.header.hash(), std::slice::from_ref(&reg)),
+        0
+    );
     assert!(mp.is_empty());
 
     // If B later rolls back too with no replacement, the registration

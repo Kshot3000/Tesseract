@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::block::{pool_id, Header, OpCert};
+use crate::block::{pool_id, Block, Header, OpCert, Registration};
 use crate::hash::{h, Hash};
 use crate::ivrf;
 use crate::kes::{self, KesScheme, KesSig};
@@ -29,6 +29,8 @@ pub enum Error {
     NotLeader,
     NoOpCert,
     BadOpCert,
+    /// The header's body hash does not match the block's registrations.
+    WrongBodyHash,
     OpCertCounterNotIncreased,
     StaleOpCert,
     /// Header tag differs from what the era schedule requires for its slot.
@@ -251,6 +253,34 @@ impl Ledger {
         };
         let next = h("tesseract/nonce/epoch", &[&self.nonces[&self.epoch], &acc]);
         (self.epoch + 1, next)
+    }
+
+    /// Validate a full block and apply it: the header first, then the
+    /// registrations its body carries, in order, timed from the block's
+    /// slot. A registration that fails validation (a late commitment, a
+    /// bad operational certificate) invalidates the whole block, so a
+    /// registration is never half-applied. Registrations take effect only
+    /// from the next block on this branch: the carrying block itself is
+    /// validated against the state without them.
+    pub fn apply_block(&mut self, block: &Block) -> Result<(), Error> {
+        if block.header.body.body_hash != block.body_hash() {
+            return Err(Error::WrongBodyHash);
+        }
+        self.apply(&block.header)?;
+        let slot = block.header.body.slot;
+        for r in &block.registrations {
+            match r {
+                Registration::Commitment {
+                    pool,
+                    epoch,
+                    commitment,
+                } => self.register_commitment(pool, *epoch, *commitment, Some(slot))?,
+                Registration::OpCert { pool, opcert } => {
+                    self.register_opcert(pool, opcert.clone())?
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Validate `header` against the current tip and apply it.

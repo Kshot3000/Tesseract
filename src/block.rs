@@ -205,3 +205,68 @@ impl Header {
 pub fn body_hash(body: &[u8]) -> Hash {
     h("tesseract/body", &[body])
 }
+
+/// A registration carried in a block body: an iVRF commitment or an
+/// operational certificate, published as a transaction rather than applied
+/// to the ledger directly. Because it lands in a block, it exists only on
+/// that block's branch: a rollback that abandons the block abandons the
+/// registration with it, and a competing branch never sees it. Rules 7.0
+/// and 7.1 are timed from the slot of the block it lands in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Registration {
+    Commitment {
+        pool: Hash,
+        epoch: u64,
+        commitment: Hash,
+    },
+    OpCert {
+        pool: Hash,
+        opcert: OpCert,
+    },
+}
+
+impl Registration {
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Registration::Commitment {
+                pool,
+                epoch,
+                commitment,
+            } => {
+                out.push(0);
+                out.extend_from_slice(pool);
+                out.extend_from_slice(&epoch.to_le_bytes());
+                out.extend_from_slice(commitment);
+            }
+            Registration::OpCert { pool, opcert } => {
+                out.push(1);
+                out.extend_from_slice(pool);
+                opcert.encode(out);
+            }
+        }
+    }
+}
+
+/// A full block: a header plus the registrations its body carries. The
+/// header's `body_hash` commits to `body_bytes()`, so the registrations
+/// can't be swapped without invalidating the header signatures.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub header: Header,
+    pub registrations: Vec<Registration>,
+}
+
+impl Block {
+    /// The body bytes the header's `body_hash` is taken over.
+    pub fn body_bytes(&self) -> Vec<u8> {
+        let mut b = Vec::new();
+        for r in &self.registrations {
+            r.encode(&mut b);
+        }
+        b
+    }
+
+    pub fn body_hash(&self) -> Hash {
+        body_hash(&self.body_bytes())
+    }
+}

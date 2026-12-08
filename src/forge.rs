@@ -67,19 +67,26 @@ impl Forger {
     pub fn register(&self, ledger: &mut Ledger, stake: u64) -> Result<Hash, Error> {
         let id = ledger.register_pool(self.cold.vk.clone(), stake);
         for oc in self.opcerts.values() {
-            ledger.register_opcert(&id, oc.clone())?;
+            // Genesis registration: current at once, no activation delay.
+            ledger.register_opcert(&id, oc.clone(), None)?;
         }
         Ok(id)
     }
 
     /// Replace the KES key (for example after a hot-key compromise, or when it
     /// runs out of periods) and publish a new certificate with a higher
-    /// counter. The old KES key stops being accepted at once.
+    /// counter, registered at slot `now`. The new key only takes over after
+    /// the activation delay (SPEC §7a): until then this forger's new headers
+    /// are stale and the old key remains the one that validates — callers
+    /// rotating for real must keep signing with the old key until the delay
+    /// elapses. (This prototype switches its key at once, so tests rotate
+    /// with `now` far enough in the past, or at genesis with `None`.)
     pub fn rotate_kes(
         &mut self,
         ledger: &mut Ledger,
         seed: &Hash,
         start_period: u32,
+        now: Option<u64>,
     ) -> Result<(), Error> {
         let kes = KesKey::generate(
             self.scheme,
@@ -97,7 +104,7 @@ impl Forger {
             start_period,
         );
         for oc in opcerts.values() {
-            ledger.register_opcert(&self.pool_id(), oc.clone())?;
+            ledger.register_opcert(&self.pool_id(), oc.clone(), now)?;
         }
         self.kes = kes;
         self.opcerts = opcerts;

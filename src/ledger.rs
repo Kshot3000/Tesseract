@@ -66,6 +66,12 @@ pub struct Pool {
     /// The pool's current operational certificate for each header scheme id,
     /// registered on chain.
     pub opcerts: BTreeMap<u8, OpCert>,
+    /// A registered operational certificate that has not taken effect yet,
+    /// per scheme id: the certificate and the first slot at which it is
+    /// current (SPEC §7a activation delay). At most one can be pending per
+    /// scheme; registering a newer one replaces a pending one that never
+    /// activated.
+    pub pending_opcerts: BTreeMap<u8, (OpCert, u64)>,
 }
 
 /// Chain state as of one block. Cloned per block by `chain::ChainStore`, so
@@ -119,6 +125,7 @@ impl Ledger {
                 stake,
                 commitments: BTreeMap::new(),
                 opcerts: BTreeMap::new(),
+                pending_opcerts: BTreeMap::new(),
             },
         );
         id
@@ -198,13 +205,29 @@ impl Ledger {
         Ok(())
     }
 
-    /// Register a new operational certificate for `pool`, replacing the old
-    /// one. Its counter must be higher than the current one, so registering a
-    /// new certificate immediately revokes the previous KES key.
+    /// Register a new operational certificate for `pool`. Its counter must
+    /// be higher than both the current certificate's and any pending one's,
+    /// so counters never go backwards along a branch.
+    ///
+    /// `now` is the slot the registration lands in, or `None` at genesis.
+    /// A genesis certificate is current at once (the pool must be able to
+    /// forge from slot 0). Any later certificate only becomes current at
+    /// slot `now + opcert_activation_delay` (SPEC §7a): until then the
+    /// previous certificate stays current and the new KES key's headers are
+    /// stale. The fixed delay is what lets every node agree on which
+    /// certificate was current at every slot, even across rollbacks — and
+    /// it is also the honest cost: revoking a compromised hot key takes
+    /// the delay, it is not instant.
     ///
     /// Keeping the certificate on chain, rather than in every header, saves
     /// ~2.4 KB per header (the ML-DSA cold signature is checked once, here).
-    pub fn register_opcert(&mut self, pool: &Hash, oc: OpCert) -> Result<(), Error> {
+    pub fn register_opcert(
+        &mut self,
+        pool: &Hash,
+        oc: OpCert,
+        now: Option<u64>,
+    ) -> Result<(), Error> {
+        let delay = self.params.opcert_activation_delay;
         let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
         let def = scheme::lookup(oc.scheme_id).ok_or(Error::UnknownScheme(oc.scheme_id))?;
         if def.classical != oc.classical_vk.is_some() {
@@ -213,13 +236,48 @@ impl Ledger {
         if !oc.verify(&p.cold_vk) {
             return Err(Error::BadOpCert);
         }
-        if let Some(cur) = p.opcerts.get(&oc.scheme_id) {
-            if oc.counter <= cur.counter {
+        let highest = [
+            p.opcerts.get(&oc.scheme_id).map(|c| c.counter),
+            p.pending_opcerts.get(&oc.scheme_id).map(|(c, _)| c.counter),
+        ]
+        .into_iter()
+        .flatten()
+        .max();
+        if let Some(cur) = highest {
+            if oc.counter <= cur {
                 return Err(Error::OpCertCounterNotIncreased);
             }
         }
-        p.opcerts.insert(oc.scheme_id, oc);
+        match now {
+            None => {
+                p.pending_opcerts.remove(&oc.scheme_id);
+                p.opcerts.insert(oc.scheme_id, oc);
+            }
+            Some(slot) => {
+                p.pending_opcerts
+                    .insert(oc.scheme_id, (oc, slot + delay));
+            }
+        }
         Ok(())
+    }
+
+    /// Make `pool`'s pending certificate for `scheme_id` current if its
+    /// activation slot has been reached by `slot`. Branch-local, like
+    /// everything in this state: a branch that never carried the
+    /// registration never activates it, and a rollback past the carrying
+    /// block abandons it.
+    fn promote_opcert(&mut self, pool: &Hash, scheme_id: u8, slot: u64) {
+        let Some(p) = self.pools.get_mut(pool) else {
+            return;
+        };
+        let due = matches!(
+            p.pending_opcerts.get(&scheme_id),
+            Some((_, activation)) if slot >= *activation
+        );
+        if due {
+            let (oc, _) = p.pending_opcerts.remove(&scheme_id).unwrap();
+            p.opcerts.insert(scheme_id, oc);
+        }
     }
 
     pub fn tip(&self) -> Option<(Hash, u64, u64)> {
@@ -276,7 +334,7 @@ impl Ledger {
                     commitment,
                 } => self.register_commitment(pool, *epoch, *commitment, Some(slot))?,
                 Registration::OpCert { pool, opcert } => {
-                    self.register_opcert(pool, opcert.clone())?
+                    self.register_opcert(pool, opcert.clone(), Some(slot))?
                 }
             }
         }
@@ -307,6 +365,9 @@ impl Ledger {
             return Err(Error::WrongBlockNo);
         }
 
+        // A pending operational certificate whose activation slot this
+        // header has reached is the current one for this header (§7a).
+        self.promote_opcert(&b.pool_id, b.scheme_id, b.slot);
         let pool = self.pools.get(&b.pool_id).ok_or(Error::UnknownPool)?;
         let commitment = *pool
             .commitments

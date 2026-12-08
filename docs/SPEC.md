@@ -199,7 +199,7 @@ A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is
    id requires: an Ed25519 signature iff classical, and a KES signature of the
    named construction iff post-quantum. All of this is checked before any
    signature is verified.
-6. `P` has a registered OC **for this `scheme_id`**, and the header's `opcert_counter` equals its counter.
+6. `P` has a registered OC **for this `scheme_id`** that is *current at this header's slot* (§7a: a registered OC becomes current only `opcert_activation_delay` slots after the slot it landed in; until then the previous OC is current), and the header's `opcert_counter` equals the current OC's counter.
 7. If the scheme is classical or hybrid, the Ed25519 signature verifies (strict) over `SignedBytes` under the OC's `classical_vk`.
 8. If the scheme is hybrid or PQ-only, `start_period ≤ t < start_period + T` for that OC, and the KES signature verifies under its `kes_pk` over `SignedBytes`, for relative period `t - start_period` and, for hash KES, slot offset `s mod slots_per_kes_period`.
 9. If the node is configured with a cutover checkpoint `(n, c)` and `block_no = n`, then `H("checkpoint", hash(B), hash(era schedule)) = c`.
@@ -211,17 +211,29 @@ costs 2,464 bytes per header and an extra signature check per block. Tesseract
 registers the OC on chain instead:
 
 - `register_opcert(P, OC)` is accepted iff `σ_cold` verifies under `cvk_P` and
-  `OC.counter` is strictly greater than the counter of `P`'s current OC.
-- The new OC **replaces** the old one. Headers signed under the old KES key are
-  rejected from then on. This gives pools an immediate way to revoke a
-  compromised hot key, which is stronger than Praos's rule (where an old
-  certificate stays valid until a header with a higher counter is seen).
+  `OC.counter` is strictly greater than the counter of `P`'s current OC **and**
+  of any OC already pending for `P` (counters never go backwards on a branch).
+  Registering a newer OC replaces a pending one that never took effect.
+- The new OC becomes current only after a fixed **activation delay**:
+  `opcert_activation_delay` slots after the slot its registration landed in
+  (genesis registrations are current at once). Until then the previous OC
+  stays current — headers under the new KES key are stale, headers under the
+  old one still validate. From the activation slot on, the new OC replaces
+  the old one and headers signed under the old KES key are rejected.
+  The delay equals the stability window in the parameter sets here, so by
+  the time an OC activates, the block that carried it is settled: no allowed
+  rollback can un-activate it, and every node agrees on which OC was current
+  at every slot, even across rollbacks. Activation is branch-local, like
+  the registration itself (§12).
 
-Trade-off: rotating the KES key now needs an on-chain transaction, and the
-chain must settle that transaction before the pool's new headers validate.
-In production the registration should take effect after a fixed delay (for
-example the stability window), so that every node agrees on which OC was
-current at every slot, even across rollbacks.
+Trade-off: rotating the KES key needs an on-chain transaction *and* the
+activation delay before the pool's new headers validate — and revoking a
+compromised hot key takes the same delay, it is not instant. That is weaker
+than the immediate revocation an earlier draft of this section claimed, and
+it is the price of making "which OC was current at slot s" a function of the
+chain alone rather than of when a node happened to see the registration.
+(Praos's rule is weaker still in the other direction: an old certificate
+stays valid until a header with a higher counter is seen.)
 
 ## 8. Epoch randomness
 
@@ -394,15 +406,23 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   its registrations, in order, timed from the block's slot — so rules 7.0
   and 7.1 work from the slot a registration lands in, a registration exists
   only on the branch of the block that carries it, and a rollback that
-  abandons the block abandons the registration with it. Registrations take
-  effect from the next block: the carrying block itself is validated
-  against the state without them, and a registration that fails validation
+  abandons the block abandons the registration with it. Registrations never
+  affect the carrying block itself: it is validated against the state
+  without them (commitments then bind from the next block, and an OC only
+  becomes current after its activation delay, §7a), and a registration that fails validation
   (a late commitment, a bad operational certificate) invalidates the whole
   block rather than being half-applied. The network simulator now moves
   registrations this way too; the old apply-to-every-branch path is gone.
 - **Header size.** 2.3 KB with hash KES. Further savings: share the top WOTS+ signature across a period (send it once per period, not per header), or FN-DSA (Falcon) leaves.
 - **Hash KES is unreviewed code.** WOTS+ and the tree are hand-written. Before production, replace them with a vetted XMSS/LMS library or get them audited, and add persistent `last_signed` state.
-- **OC activation delay.** OCs take effect immediately in the prototype. They need a fixed activation delay (§7a).
+- **OC activation delay (implemented).** A registered OC becomes current
+  `opcert_activation_delay` slots after the slot it landed in (§7a); until
+  then the previous OC stays current. Genesis OCs are current at once.
+  Counters must increase past both the current and any pending OC, and a
+  newer registration replaces a pending one. Tests pin all three edges:
+  pre-activation new-key headers are stale and old-key headers validate,
+  post-activation the reverse, and the same delay applies on the branch
+  that carried the registration only.
 - **Forks.** Chain selection exists (§8a), and registrations are
   branch-local now (see the first item above): a branch that never included
   a commitment's carrying block cannot use that commitment. What is still

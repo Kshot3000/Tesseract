@@ -99,14 +99,46 @@ fn replayed_header_is_rejected() {
 }
 
 #[test]
-fn rotating_kes_key_revokes_the_old_one() {
+fn rotating_kes_key_revokes_the_old_one_after_the_activation_delay() {
     let (mut ledger, mut pools) = setup(2);
+    let delay = ledger.params.opcert_activation_delay;
     let old = forge_at(&mut ledger, &mut pools, 0, 0);
-    // The pool rotates its hot key before publishing; the old header is now stale.
-    pools[0].rotate_kes(&mut ledger, &[99; 32], 0).unwrap();
-    assert_eq!(ledger.apply(&old), Err(Error::StaleOpCert));
-    let new = pools[0].forge(&mut ledger, old.body.slot, b"txs").unwrap();
+    let activation = old.body.slot + delay;
+    // The pool registers a rotated hot key, timed from the old header's slot.
+    pools[0]
+        .rotate_kes(&mut ledger, &[99; 32], 0, Some(old.body.slot))
+        .unwrap();
+    // Until the delay elapses the OLD certificate is still current: the old
+    // header validates, and a header from the new key is stale.
+    ledger.apply(&old).unwrap();
+    let early = forge_at(&mut ledger, &mut pools, 0, old.body.slot + 1);
+    assert!(early.body.slot < activation, "test needs a pre-activation lead");
+    assert_eq!(ledger.apply(&early), Err(Error::StaleOpCert));
+    // From the activation slot on, the new certificate is current.
+    let slot = next_lead(&mut ledger, &pools, 0, activation);
+    let new = pools[0].forge(&mut ledger, slot, b"txs").unwrap();
     ledger.apply(&new).unwrap();
+}
+
+#[test]
+fn pending_opcert_counter_must_also_increase() {
+    let (mut ledger, pools) = setup(2);
+    let id = pools[0].pool_id();
+    // Queue counter 2 at slot 0 (pending until the activation delay elapses).
+    let queued = pools[0].cold.issue_opcert(0x03, None, [2; 32], 2, 0);
+    ledger.register_opcert(&id, queued, Some(0)).unwrap();
+    // Counter 1 is below the pending counter, and counter 2 replays it:
+    // both are rejected even though the active counter is still 0.
+    for counter in [1u64, 2] {
+        let oc = pools[0].cold.issue_opcert(0x03, None, [3; 32], counter, 0);
+        assert_eq!(
+            ledger.register_opcert(&id, oc, Some(0)),
+            Err(Error::OpCertCounterNotIncreased)
+        );
+    }
+    // A higher counter replaces the pending certificate that never activated.
+    let newer = pools[0].cold.issue_opcert(0x03, None, [4; 32], 3, 0);
+    ledger.register_opcert(&id, newer, Some(0)).unwrap();
 }
 
 #[test]
@@ -116,13 +148,13 @@ fn opcert_must_be_signed_by_pool_and_counter_must_increase() {
     // Signed by the wrong cold key.
     let forged = other.cold.issue_opcert(0x03, None, [1; 32], 5, 0);
     assert_eq!(
-        ledger.register_opcert(&pools[0].pool_id(), forged),
+        ledger.register_opcert(&pools[0].pool_id(), forged, None),
         Err(Error::BadOpCert)
     );
     // Replaying counter 0 is not an upgrade.
     let replay = pools[0].cold.issue_opcert(0x03, None, [1; 32], 0, 0);
     assert_eq!(
-        ledger.register_opcert(&pools[0].pool_id(), replay),
+        ledger.register_opcert(&pools[0].pool_id(), replay, None),
         Err(Error::OpCertCounterNotIncreased)
     );
 }

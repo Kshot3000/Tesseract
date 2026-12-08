@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tesseract — Post-Quantum Ouroboros Consensus</title>
+<meta name="description" content="Tesseract replaces the elliptic-curve cryptography in Ouroboros Praos — VRF, KES and cold keys — with hash-based post-quantum primitives. Research prototype, not audited.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="nav"><div class="wrap nav-in">
+  <a class="logo" href="./">
+    <svg class="cube" viewBox="0 0 100 100" fill="none" aria-hidden="true"><rect x="28" y="28" width="44" height="44" stroke="#22d3ee" stroke-width="5"/><rect x="14" y="14" width="44" height="44" stroke="#a78bfa" stroke-width="5" opacity=".65"/><rect x="42" y="42" width="44" height="44" stroke="#f5c451" stroke-width="5" opacity=".65"/><path d="M14 14 28 28M58 14 72 28M14 58 28 72M58 58 72 72" stroke="#22d3ee" stroke-width="4" opacity=".5"/></svg>
+    TESSERACT
+  </a>
+  <nav class="nav-links">
+    <a href="whitepaper.html">White Paper</a>
+    <a href="#claims">Claim Register</a>
+    <a href="https://github.com/Kshot3000/Tesseract">GitHub</a>
+  </nav>
+</div></header>
+
+<div class="wrap">
+  <div class="hero">
+    <div class="eyebrow">Post-Quantum Consensus · Research Prototype</div>
+    <h1>Ouroboros Praos,<br><span class="grad">rebuilt for the quantum era.</span></h1>
+    <p class="sub">Shor's algorithm breaks all three elliptic-curve components of Praos — the VRF that elects leaders, the KES that signs blocks, and the cold key that authorises pools. Tesseract keeps the structure of Praos and replaces each one with a post-quantum primitive whose security rests on hash functions alone.</p>
+    <div><span class="honest">Honest status: not yet proven, not audited. The main claim is a labelled conjecture — see the claim register.</span></div>
+    <div class="cta">
+      <a class="btn primary" href="whitepaper.html">Read the White Paper</a>
+      <a class="btn" href="tesseract-whitepaper-draft-0.1.pdf">Download PDF</a>
+      <a class="btn" href="https://github.com/Kshot3000/Tesseract">View the Code</a>
+    </div>
+  </div>
+
+  <section>
+    <h2>What Shor breaks — and what replaces it</h2>
+    <div class="grid">
+      <div class="card">
+        <div class="tag broken">Broken · Leader election</div>
+        <h3>ECVRF over Ed25519</h3>
+        <p>A quantum attacker learns every pool's private schedule and forges proofs for victims' slots.</p>
+        <p><span class="tag fixed">Replacement</span><br>Merkle-committed indexed VRF (iVRF, Esgin et al., ePrint 2022/993) — hash only, with commitment-timing rules that make leader outputs fresh coins.</p>
+      </div>
+      <div class="card">
+        <div class="tag broken">Broken · Block signing</div>
+        <h3>Sum6 KES over Ed25519</h3>
+        <p>Past leaf keys are recoverable from public keys, so forward security fails and long-range forks return.</p>
+        <p><span class="tag fixed">Replacement</span><br>WOTS+/XMSS<sup>MT</sup>-style hash KES — 1,516-byte signatures, forward security from a hash seed chain with erasure.</p>
+      </div>
+      <div class="card">
+        <div class="tag broken">Broken · Cold keys</div>
+        <h3>Ed25519 pool keys</h3>
+        <p>Anyone with a quantum computer can impersonate any pool.</p>
+        <p><span class="tag fixed">Replacement</span><br>SLH-DSA (FIPS 205) cold keys, with operational certificates registered on chain instead of carried in every header.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Measured, not promised</h2>
+    <p class="lead">Header sizes are deterministic byte counts at mainnet parameters, produced by the code in the repository and checked by an evidence script so the published numbers cannot drift from the measurements.</p>
+    <table>
+      <tr><th>Configuration</th><th>Header size</th><th>Status</th></tr>
+      <tr><td>PQ-only, hash KES</td><td>~2.3 KB</td><td><span class="label l-measured">Measured</span></td></tr>
+      <tr><td>Hybrid era, hash KES + Ed25519</td><td>~2.3 KB</td><td><span class="label l-measured">Measured</span></td></tr>
+      <tr><td>PQ-only, ML-DSA-44 KES</td><td>~4.7 KB</td><td><span class="label l-measured">Measured</span></td></tr>
+      <tr><td>Praos today (not post-quantum)</td><td>~0.9 KB</td><td><span class="label l-cited">Cited</span></td></tr>
+    </table>
+    <p class="lead" style="margin-top:12px">Cardano mainnet's maxBlockHeaderSize is 1,100 bytes; 5,000 bytes is the constitution's guardrail ceiling. A ~2.3 KB header needs a parameter change, not a guardrail change.</p>
+  </section>
+
+  <section id="claims">
+    <h2>Claim register</h2>
+    <p class="lead">Every claim in the white paper carries one of these labels. This is the short answer to "is Tesseract provably secure?" — the building blocks are proven or cited; the composition is not yet.</p>
+    <table>
+      <tr><th>Claim</th><th>Label</th></tr>
+      <tr><td>Shor breaks every elliptic-curve component of Praos</td><td><span class="label l-cited">Cited</span></td></tr>
+      <tr><td>iVRF openings are unique, even for adversarial keys</td><td><span class="label l-proven">Proven</span></td></tr>
+      <tr><td>Adversarial leader events are fresh coins, given commitment + stake fixed before the nonce</td><td><span class="label l-proven">Proven</span> <small>(classical ROM)</small></td></tr>
+      <tr><td>Hash KES is forward secure</td><td><span class="label l-conj">Conjectured</span></td></tr>
+      <tr><td>Hybrid AND-combiner is unforgeable if either scheme is</td><td><span class="label l-proven">Proven</span></td></tr>
+      <tr><td>No cross-era signature reuse or downgrade</td><td><span class="label l-proven">Proven</span></td></tr>
+      <tr><td><strong>Tesseract inherits Praos's persistence and liveness</strong></td><td><span class="label l-conj">Conjectured</span> <small>(the open proof)</small></td></tr>
+      <tr><td>Same, against quantum adversaries</td><td><span class="label l-conj">Conjectured</span></td></tr>
+      <tr><td>Header sizes and timings</td><td><span class="label l-measured">Measured</span></td></tr>
+      <tr><td>ALBA vote certificates of ~110–230 KB</td><td><span class="label l-gap">Estimate</span></td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>Migration path</h2>
+    <div class="grid">
+      <div class="card"><h3>1 · Classical era</h3><p>Scheme id 0x01: Ed25519 only — today's Cardano.</p></div>
+      <div class="card"><h3>2 · Hybrid era</h3><p>Both classical and post-quantum signatures must verify. Secure if <em>either</em> scheme holds — proven AND-combiner.</p></div>
+      <div class="card"><h3>3 · PQ-only cutover</h3><p>Ed25519 forbidden, and a checkpoint pins pre-cutover history so a quantum adversary cannot rewrite it.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>AI attackers are inside the model</h2>
+    <p class="lead">A machine-learning system searching for attack strategies is a particular polynomial-time algorithm — if the security conjecture holds, it holds against that algorithm too. Tesseract makes no claim of "AI resistance" beyond that. Where AI genuinely matters is the gap between model and deployment: automated bug-finding, side channels, and learned strategies that push parameters to the edge of their assumptions. The white paper's section 9 covers each, honestly.</p>
+  </section>
+</div>
+
+<footer><div class="wrap">
+  Tesseract — white paper draft 0.1, 8 December 2026. Research prototype, not audited, not for production use.<br>
+  Code and paper: <a href="https://github.com/Kshot3000/Tesseract">github.com/Kshot3000/Tesseract</a> · Built by Kyle Cox and team.
+</div></footer>
+</body>
+</html>

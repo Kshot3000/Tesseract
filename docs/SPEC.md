@@ -198,6 +198,14 @@ writing only permissioned validators produce blocks.
 
 ## 10. Open problems and known gaps
 
+- **Stake snapshot timing (not enforced).** The prototype uses live stake. Leader
+  election for epoch `e` must use a stake distribution fixed before any input to
+  `η_e` exists, as Praos does with its snapshot two epochs back. Otherwise an
+  adversary can grind by creating or emptying pools after seeing partial randomness.
+- **Commitment settlement depth (not enforced).** Rule 7.1 checks only the epoch in
+  which a commitment lands. It must also be at least `k` blocks deep (past the
+  stability window) before `η_e` starts forming, or a short fork could swap in a
+  different commitment for the same pool.
 - **Header size.** 2.3 KB with hash KES. Further savings: share the top WOTS+ signature across a period (send it once per period, not per header), or FN-DSA (Falcon) leaves.
 - **Hash KES is unreviewed code.** WOTS+ and the tree are hand-written. Before production, replace them with a vetted XMSS/LMS library or get them audited, and add persistent `last_signed` state.
 - **OC activation delay.** OCs take effect immediately in the prototype. They need a fixed activation delay (§7a).

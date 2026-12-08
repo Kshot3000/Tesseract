@@ -68,7 +68,15 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
 1. ~~Shrink headers under 5 KB~~ (done: operational certificates on chain, then hash-based KES).
 2. **Exact-arithmetic leader threshold**, as Cardano does, so every node agrees bit for bit.
 3. **Forks and chain selection** in the simulator, with adversarial pools (withholding, grinding, equivocation).
-4. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9).
-5. **Hybrid mode** (Ed25519 + ML-DSA side by side) for a migration that matches Cardano's "verify old, sign new" plan.
-6. **Light-client verification** on phones and in WASM.
-7. Track CIP-1341 and align formats once it settles.
+4. **Fix each epoch's stake distribution before its randomness exists.** Leader
+   election for epoch `e` must use a stake snapshot taken before any input to
+   `η_e`, as Praos does. Otherwise an adversary can grind by creating or emptying
+   pools after seeing partial randomness. (From the independent review, issue #6.)
+5. **Settle iVRF commitments deeply before they count.** A pool's commitment for
+   epoch `e` must be buried at least `k` blocks (past the stability window) before
+   `η_e` starts forming, so a short fork can't swap in a different commitment.
+   (From the independent review, issue #6.)
+6. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9).
+7. **Hybrid mode** (Ed25519 + ML-DSA side by side) for a migration that matches Cardano's "verify old, sign new" plan.
+8. **Light-client verification** on phones and in WASM.
+9. Track CIP-1341 and align formats once it settles.

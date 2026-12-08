@@ -26,3 +26,13 @@ fn majority_private_chain_breaks_common_prefix() {
     let out = run(&["epochs=2", "adv=0.6", "settle=6", "k=40"]);
     assert!(out.contains("common prefix at depth 6: VIOLATED"), "{out}");
 }
+
+#[test]
+fn equivocating_adversary_actually_equivocates() {
+    // The rival block carries its own payload, so equivocation fires in
+    // every slot the adversary leads — not only while a registration is
+    // in flight (the pre-payload behaviour, which produced 0).
+    let out = run(&["epochs=2", "adv=0.3", "mode=equivocate"]);
+    assert!(!out.contains("equivocations: 0;"), "{out}");
+    assert!(out.contains("common prefix"), "{out}");
+}

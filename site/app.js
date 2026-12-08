@@ -52,6 +52,15 @@
       const P = project();
       const sorted = edges.map(e => ({ e, d: (P[e[0]].d + P[e[1]].d) / 2 })).sort((a, b) => a.d - b.d);
       ctx.lineCap = 'round';
+      // Flat shadow on the floor of the plate.
+      const R = Math.min(W, H) * 0.19, floor = H * 0.5 + R * 2.05;
+      ctx.strokeStyle = col.ink; ctx.lineWidth = 1; ctx.globalAlpha = 0.13;
+      ctx.beginPath();
+      for (const [i, j] of edges) {
+        ctx.moveTo(P[i].x, floor + P[i].d * R * 0.09);
+        ctx.lineTo(P[j].x, floor + P[j].d * R * 0.09);
+      }
+      ctx.stroke();
       for (const { e, d } of sorted) {
         const a = P[e[0]], b = P[e[1]];
         const t = Math.max(0, Math.min(1, (d + 3.2) / 6.4));
@@ -97,6 +106,16 @@
     });
     vis.observe(box);
     resize();
+  }
+
+  /* ---------- Bars grow in when the chart first comes into view ---------- */
+  const bars = document.getElementById('bars');
+  if (bars && !reduce && 'IntersectionObserver' in window) {
+    bars.classList.add('anim');
+    const barIO = new IntersectionObserver(es => {
+      if (es[0].isIntersecting) { bars.classList.add('go'); barIO.disconnect(); }
+    }, { threshold: 0.3 });
+    barIO.observe(bars);
   }
 
   /* ---------- Claim register filter ---------- */

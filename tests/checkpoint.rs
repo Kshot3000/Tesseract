@@ -1,0 +1,183 @@
+//! Integration tests for the durable hash-KES checkpoint store (SPEC §12):
+//! a restarted forger must never re-sign a slot it already signed, and a
+//! signature is never released without a persisted checkpoint behind it.
+
+use std::fs;
+
+use tesseract::checkpoint::CheckpointStore;
+use tesseract::forge::Forger;
+use tesseract::hashkes::{HashKesSecret, HashKesState};
+use tesseract::ledger::Ledger;
+use tesseract::params::{KesScheme, Params};
+
+/// A store over a fresh temporary directory, cleaned before use.
+fn temp_store(name: &str, params: &Params) -> CheckpointStore {
+    let dir = std::env::temp_dir().join(format!("tesseract-ckpt-it-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    CheckpointStore::new(
+        dir.join("kes.ckpt"),
+        params.max_kes_periods,
+        params.slots_per_kes_period,
+    )
+}
+
+/// A registered, committed pool on a fresh ledger, optionally checkpointed.
+fn setup(
+    params: &Params,
+    seed: &[u8; 32],
+    store: Option<CheckpointStore>,
+) -> (Ledger, Forger) {
+    let mut ledger = Ledger::new(params.clone(), [42; 32]);
+    let mut pool = match store {
+        Some(s) => Forger::restored(seed, params, s).unwrap(),
+        None => Forger::new(seed, params),
+    };
+    pool.register(&mut ledger, 100).unwrap();
+    pool.commit(&mut ledger, 0, None).unwrap();
+    pool.commit(&mut ledger, 1, None).unwrap();
+    (ledger, pool)
+}
+
+/// First slot >= `from` (bounded) where the pool leads.
+fn next_lead(ledger: &mut Ledger, pool: &Forger, from: u64) -> u64 {
+    (from..from + 10_000)
+        .find(|&s| pool.check_leader(ledger, s).is_some())
+        .expect("a committed epoch has leads")
+}
+
+#[test]
+fn restart_does_not_resign_a_released_slot() {
+    let params = Params::small().with_kes(KesScheme::HashWots);
+    let seed = [7; 32];
+    let store = temp_store("restart", &params);
+
+    // First run: forge one block; the checkpoint lands on disk.
+    let (mut ledger, mut pool) = setup(&params, &seed, Some(store.clone()));
+    let slot = next_lead(&mut ledger, &pool, 0);
+    assert!(pool.forge(&mut ledger, slot, b"txs").is_some());
+    assert_eq!(
+        store.load().unwrap(),
+        Some(HashKesState {
+            period: params.kes_period_of(slot),
+            last_signed: Some(params.slot_in_kes_period(slot)),
+        })
+    );
+
+    // Restart on a fresh ledger: the restored forger cannot produce a header
+    // for the slot it already signed — the one-time key is spent.
+    let (mut ledger2, mut pool2) = setup(&params, &seed, Some(store.clone()));
+    assert!(pool2.forge(&mut ledger2, slot, b"txs").is_none());
+
+    // A fresh key from the same seed WOULD re-sign it: that is the WOTS+
+    // reuse the store exists to prevent.
+    let (mut ledger3, mut pool3) = setup(&params, &seed, None);
+    assert!(pool3.forge(&mut ledger3, slot, b"txs").is_some());
+
+    // The restored forger can still sign a later slot, and the checkpoint
+    // moves with it.
+    let later = next_lead(&mut ledger2, &pool2, slot + 1);
+    assert!(pool2.forge(&mut ledger2, later, b"txs").is_some());
+    assert_eq!(
+        store.load().unwrap(),
+        Some(HashKesState {
+            period: params.kes_period_of(later),
+            last_signed: Some(params.slot_in_kes_period(later)),
+        })
+    );
+}
+
+#[test]
+fn crash_before_persist_reopens_unsigned_slots_only() {
+    let params = Params::small();
+    let store = temp_store("crash", &params);
+    let mut k = HashKesSecret::generate(
+        &[11; 32],
+        params.max_kes_periods,
+        params.slots_per_kes_period,
+    );
+    for j in 0..3u64 {
+        assert!(k.sign(j, b"h").is_some());
+    }
+    store.save(&k.checkpoint()).unwrap(); // persisted through offset 2
+    for j in 3..5u64 {
+        assert!(k.sign(j, b"h").is_some()); // signed, then crash before persist
+    }
+    assert_eq!(store.load().unwrap().unwrap().last_signed, Some(2));
+    let mut r = HashKesSecret::restore(
+        &[11; 32],
+        params.max_kes_periods,
+        params.slots_per_kes_period,
+        &store.load().unwrap().unwrap(),
+    )
+    .unwrap();
+    // Released slots stay refused...
+    assert!(r.sign(2, b"h").is_none());
+    assert!(r.sign(0, b"h").is_none());
+    // ...while the slots lost in the crash re-open (documented write-ahead
+    // loss: re-signing them is safe, the signatures were never released).
+    assert!(r.sign(3, b"h").is_some());
+}
+
+#[test]
+fn ml_dsa_scheme_writes_no_checkpoint() {
+    let params = Params::small().with_kes(KesScheme::MlDsa44);
+    let seed = [21; 32];
+    let store = temp_store("mldsa", &params);
+    let (mut ledger, mut pool) = setup(&params, &seed, Some(store.clone()));
+    let slot = next_lead(&mut ledger, &pool, 0);
+    assert!(pool.forge(&mut ledger, slot, b"txs").is_some());
+    // Per-period ML-DSA keys are not one-time keys: nothing to guard.
+    assert!(!store.path().exists());
+    // A restored forger forges on regardless.
+    let (mut ledger2, mut pool2) = setup(&params, &seed, Some(store.clone()));
+    let slot2 = next_lead(&mut ledger2, &pool2, slot + 1);
+    assert!(pool2.forge(&mut ledger2, slot2, b"txs").is_some());
+}
+
+#[test]
+fn rotation_resets_the_checkpoint_to_the_new_key() {
+    let params = Params::small().with_kes(KesScheme::HashWots);
+    let seed = [31; 32];
+    let store = temp_store("rotate", &params);
+    let (mut ledger, mut pool) = setup(&params, &seed, Some(store.clone()));
+    let slot = next_lead(&mut ledger, &pool, 0);
+    assert!(pool.forge(&mut ledger, slot, b"txs").is_some());
+    assert!(store.load().unwrap().unwrap().last_signed.is_some());
+    // The rotated key is independent of the checkpointed one: the store must
+    // describe the new key's fresh state, not block its first slots.
+    pool.rotate_kes(&mut ledger, &[99; 32], 0, None).unwrap();
+    assert_eq!(
+        store.load().unwrap(),
+        Some(HashKesState {
+            period: 0,
+            last_signed: None,
+        })
+    );
+}
+
+#[test]
+fn restored_fails_loudly_on_a_checkpoint_it_cannot_honour() {
+    let params = Params::small().with_kes(KesScheme::HashWots);
+    let seed = [41; 32];
+    let store = temp_store("corrupt-it", &params);
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    // Truncated file.
+    fs::write(store.path(), [0xAA; 5]).unwrap();
+    assert!(Forger::restored(&seed, &params, store.clone()).is_err());
+    // Well-formed encoding, but a period this key does not have.
+    fs::write(
+        store.path(),
+        HashKesState {
+            period: params.max_kes_periods,
+            last_signed: None,
+        }
+        .encode(),
+    )
+    .unwrap();
+    assert!(Forger::restored(&seed, &params, store.clone()).is_err());
+    // No file at all: starts fresh, exactly like Forger::new.
+    fs::remove_file(store.path()).unwrap();
+    let (mut ledger, mut pool) = setup(&params, &seed, Some(store.clone()));
+    let slot = next_lead(&mut ledger, &pool, 0);
+    assert!(pool.forge(&mut ledger, slot, b"txs").is_some());
+}

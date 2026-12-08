@@ -7,6 +7,7 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use crate::block::{
     body_hash, encode_body, Block, ColdKey, Header, HeaderBody, OpCert, Registration,
 };
+use crate::checkpoint::CheckpointStore;
 use crate::hash::{h, Hash};
 use crate::ivrf::{IvrfKey, IvrfOutput};
 use crate::kes::{KesKey, KesScheme};
@@ -30,6 +31,11 @@ pub struct Forger {
     max_kes_periods: u32,
     slots_per_kes_period: u64,
     scheme: KesScheme,
+    /// Durable checkpoint store for the hash KES signing progress (SPEC §12).
+    /// `None` (the default from [`Forger::new`]) keeps the no-reuse guard in
+    /// memory only; a forger built with [`Forger::restored`] persists the
+    /// checkpoint before releasing every signature.
+    store: Option<CheckpointStore>,
 }
 
 impl Forger {
@@ -44,7 +50,7 @@ impl Forger {
         );
         let kes = KesKey::generate(
             scheme,
-            &h("tesseract/forger/kes", &[seed]),
+            &Self::kes_seed(seed),
             max_kes_periods,
             slots_per_kes_period,
         );
@@ -62,7 +68,54 @@ impl Forger {
             max_kes_periods,
             slots_per_kes_period,
             scheme,
+            store: None,
         }
+    }
+
+    /// The KES signing seed, derived once so [`Forger::new`] and
+    /// [`Forger::restored`] always agree on which key a checkpoint describes.
+    fn kes_seed(seed: &Hash) -> Hash {
+        h("tesseract/forger/kes", &[seed])
+    }
+
+    /// Build a pool's keys from one secret seed and restore the hash KES
+    /// signing progress from `store` (SPEC §12), so a restarted pool cannot
+    /// re-sign a slot it already signed. From then on every signature this
+    /// forger releases is persisted to `store` *before* the block carrying it
+    /// is returned (`forge`), write-ahead: no signature is ever released
+    /// without a durable checkpoint behind it.
+    ///
+    /// Fails only if a checkpoint exists but cannot describe this pool's key
+    /// (corrupt or out of range); no checkpoint file yet starts the key fresh,
+    /// exactly like [`Forger::new`]. Under the ML-DSA KES scheme there is
+    /// nothing to checkpoint (per-period keys are not one-time keys), the
+    /// store is never written, and any stored file is ignored.
+    pub fn restored(
+        seed: &Hash,
+        params: &Params,
+        store: CheckpointStore,
+    ) -> Result<Self, std::io::Error> {
+        let mut f = Forger::new(seed, params);
+        f.store = Some(store.clone());
+        if params.kes_scheme() == KesScheme::HashWots {
+            if let Some(state) = store.load()? {
+                match KesKey::restore_hash(
+                    &Self::kes_seed(seed),
+                    params.max_kes_periods,
+                    params.slots_per_kes_period,
+                    &state,
+                ) {
+                    Some(kes) => f.kes = kes,
+                    None => {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "stored checkpoint does not describe this pool's KES key",
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(f)
     }
 
     /// Register this pool at genesis with `stake` and publish its
@@ -113,6 +166,14 @@ impl Forger {
         self.opcerts = opcerts;
         self.counter += 1;
         self.start_period = start_period;
+        // The rotated key is independent of any checkpointed one: reset the
+        // store to the new key's fresh state, or a restart would restore a
+        // too-early state for it (SPEC §12).
+        if let (Some(store), Some(state)) = (&self.store, self.kes.hash_checkpoint()) {
+            store
+                .save(&state)
+                .map_err(|e| Error::CheckpointIo(e.to_string()))?;
+        }
         Ok(())
     }
 
@@ -244,7 +305,22 @@ impl Forger {
         };
         let signed = body.signed_bytes();
         let kes_sig = match def.kes {
-            Some(_) => Some(self.kes.sign(p.slot_in_kes_period(slot), &signed)?),
+            Some(_) => {
+                let sig = self.kes.sign(p.slot_in_kes_period(slot), &signed)?;
+                // Write-ahead (SPEC §12): persist the signing progress
+                // BEFORE releasing the signature. If the checkpoint cannot
+                // be stored, the header is not returned: releasing a
+                // signature whose checkpoint was lost would let a restart
+                // re-sign the slot, reusing a WOTS+ one-time key.
+                if let Some(store) = &self.store {
+                    if let Some(state) = self.kes.hash_checkpoint() {
+                        if store.save(&state).is_err() {
+                            return None;
+                        }
+                    }
+                }
+                Some(sig)
+            }
             None => None,
         };
         let classical_sig = def

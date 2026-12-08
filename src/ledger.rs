@@ -47,6 +47,8 @@ pub enum Error {
     CheckpointMismatch,
     KesPeriodOutOfRange,
     BadKesSignature,
+    /// The hash KES checkpoint could not be persisted (SPEC §12).
+    CheckpointIo(String),
 }
 
 impl fmt::Display for Error {

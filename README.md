@@ -60,6 +60,7 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
 | [`docs/HARDWARE.md`](docs/HARDWARE.md) | Phones, CPUs and GPUs, and what "AI attack" resistance can and can't mean |
 | `src/ivrf.rs` | Hash-based leader election |
 | `src/hashkes.rs` | Hash-based KES (WOTS+ / two-layer XMSS^MT profile) |
+| `src/checkpoint.rs` | Durable hash-KES checkpoint storage: atomic write-ahead save/load (SPEC §12) |
 | `src/kes.rs` | ML-DSA-44 KES, and the scheme switch |
 | `src/block.rs` | Headers, operational certificates, cold keys |
 | `src/ledger.rs` | The consensus rules: header validation and epoch randomness |

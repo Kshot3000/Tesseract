@@ -1,0 +1,359 @@
+# Tesseract threat model: quantum and AI-driven attacks on Ouroboros-style consensus
+
+Status: draft v0.1 (2026-12-08). Scope: block production, leader election, chain selection,
+randomness, finality/certificates and the node's network layer for Cardano (Ouroboros Praos and
+its planned extensions) and Midnight (a Cardano partner chain). Wallet UX, exchange custody and
+smart-contract application bugs are out of scope except where they feed consensus.
+
+The goal of this document is to say plainly **what breaks, when, and what replaces it**, so that
+the Tesseract spec and prototype can be judged against concrete threats rather than slogans.
+
+---
+
+## 1. Summary
+
+| # | Threat | Breaks | Severity once CRQC exists | Tesseract mitigation (short form) |
+|---|--------|--------|---------------------------|-----------------------------------|
+| Q1 | Shor vs. Ed25519 (pool cold keys, op-certs, tx witnesses) | Pool identity, delegation, ledger authorization | Critical | ML-DSA (hybrid with Ed25519 during transition) |
+| Q2 | Shor vs. KES leaves (Sum-composed Ed25519) | Forward security; enables posterior-corruption / long-range forks | Critical | Hash-based forward-secure signatures (XMSS/LMS-style) as KES |
+| Q3 | Shor vs. ECVRF (leader election) | Private leader schedule, slot theft, targeted DoS | Critical | Post-quantum VRF (open research; see §4.3) |
+| Q4 | Shor vs. BLS12-381 (Mithril, Plutus builtins, pairing-based SNARKs) | Stake certificates, light clients, ZK soundness | Critical | Hash-based aggregation via STARKs; FRI-based proof systems |
+| Q5 | Quantum vs. class-group VDF (Phalanx anti-grinding) | Grinding cost guarantee | High | PQ-sound sequential function (iterated hash + STARK proof) |
+| Q6 | Shor vs. sr25519 / ECDSA / Ed25519 on Midnight (AURA, GRANDPA, partner-chain msgs) | Midnight block authorship and finality | Critical | Same as Q1 + PQ finality votes |
+| Q7 | Harvest-now-decrypt-later on encrypted data (Midnight shielded data, any TLS/Noise links) | Confidentiality of past data | High (already live) | Hybrid ML-KEM key exchange now |
+| Q8 | Grover vs. hashes (Blake2b-224/256) | Minor margin loss only | Low | Keep ≥256-bit outputs where collision resistance matters |
+| A1 | AI-assisted vulnerability discovery in node/ledger/crypto code | Anything, via implementation bugs | High (live today) | Formal spec, differential + fuzz testing, defenders use the same tools |
+| A2 | Learned adversarial strategies (selfish forging, timing, withholding) | Chain quality/growth margins when assumptions are near limits | Medium | Proofs hold for any PPT strategy; keep margins, simulate adversaries |
+| A3 | Optimized grinding of epoch randomness | Leader-schedule bias | Medium–High | Phalanx-style cost + PQ-sound VDF (Q5) |
+| A4 | ML traffic analysis / deanonymization of block producers | Targeted DoS of leaders | Medium | Private leader election (needs Q3), relay topology hygiene |
+| A5 | ML-assisted side-channel attacks on PQ implementations, especially on phones | Key extraction | High for mobile signers | Constant-time, masked implementations; fixed-point FN-DSA only |
+| A6 | AI-scaled social engineering of key holders and governance | Keys, upgrades | High | Key ceremonies, HSM/TEE, multi-party upgrade authorization |
+| H1 | "More GPUs = more security" | n/a, misconception | n/a | Hardware gives speed, not hardness (§6) |
+
+CRQC = cryptographically relevant quantum computer.
+
+---
+
+## 2. System model and assumptions
+
+**Protocol family.** Ouroboros Praos: time is divided into slots and epochs; a party with relative
+stake α wins a slot with probability φ(α) = 1 − (1 − f)^α, checked privately with a VRF evaluated on
+the epoch nonce and slot. Blocks are signed with key-evolving signatures (KES) so that keys from
+past periods can be erased. The chain-selection rule is longest-chain with a bounded rollback (k)
+plus Genesis-style density rules for bootstrapping. Security holds under an honest-stake majority
+and Δ-bounded network delay ("semi-synchronous").
+
+**Cardano primitive inventory (what a quantum attacker targets).**
+
+| Role | Primitive today | Public key exposed on-chain? |
+|------|-----------------|------------------------------|
+| Pool cold key, operational certificate | Ed25519 | Yes (pool registration, every block header's op-cert) |
+| Block signing (KES) | Sum6KES built from Ed25519 | Leaf VK revealed in every block signature |
+| Leader election | ECVRF-ED25519-SHA512 | Yes (pool registration) |
+| Tx witnesses | Ed25519 | Only after first spend (addresses hash the key) |
+| Mithril stake certificates | BLS12-381 multi-signatures | Yes |
+| Plutus builtins | BLS12-381, secp256k1 ECDSA/Schnorr | Per-contract |
+| Hashes | Blake2b-256 / Blake2b-224 | n/a |
+| Anti-grinding (Phalanx, CIP-0161) | Wesolowski VDF over class groups | n/a |
+
+**Midnight.** Midnight is a Substrate (Polkadot SDK) partner chain: AURA round-robin block
+production with sr25519, GRANDPA finality with Ed25519, partner-chain messages with ECDSA, and
+Blake2-256 hashing. The committee mixes permissioned validators and registered Cardano SPOs (the
+`D` parameter currently gives SPOs no seats). Its ledger uses zero-knowledge proofs for shielded
+state; public material indicates a Plonk/Halo2-family system over pairing-friendly elliptic
+curves, which is not post-quantum sound. Sources: Midnight docs, consensus and cryptography pages.
+
+**Adversary.** We model three adversaries and require security against all of them at once:
+
+1. **Classical PPT adversary** with large compute (GPUs/ASICs) and network position, controlling
+   less than half the stake. This is the adversary the Praos proofs already cover.
+2. **Quantum adversary** with a CRQC that can run Shor on 256-bit elliptic curves in minutes and
+   Grover-style search at limited parallelism. Assume it can also record all traffic today.
+3. **Automated ("AI") adversary**: any of the above, plus ML systems that search code for bugs,
+   optimize attack strategies, analyze traffic and run social engineering at scale. Formally this
+   is still a PPT (or QPT) adversary. It does not get new mathematical powers; it gets cheaper and
+   faster at finding the places where implementations or assumptions are weaker than the proofs.
+
+---
+
+## 3. How close is the quantum threat?
+
+- Babbush, Zalcman, Gidney et al. (Google Quantum AI with Boneh and Drake, arXiv:2603.28846, March
+  2026) estimate Shor's algorithm for 256-bit ECDLP at fewer than ~1,200 logical qubits and under
+  ~90M Toffoli gates, which on superconducting hardware with 10⁻³ physical error rates is under
+  ~500,000 physical qubits running for **minutes**. This is a large drop from earlier estimates and
+  explicitly calls out proof-of-stake consensus as a systemic risk.
+- "Minutes" matters for consensus specifically: an attacker who can recover a key from a public key
+  within one KES period (36 hours on Cardano) or even within the forging window can impersonate a
+  pool live, not just steal dormant funds.
+- Cardano's own direction (Dec 2026 roadmap, CIP-1341 draft for ML-DSA-44 block headers, CIP-1300
+  for ML-DSA/SLH-DSA in Plutus) is "verify old, sign new": historical blocks stay valid under
+  the rules of their time, new authorizations need PQ signatures after a cutoff. Headers grow to
+  about 6 KB, above today's limit, so a hard fork is required.
+
+**Planning assumption for Tesseract:** treat a CRQC as possible within the lifetime of keys and
+data created today, and treat harvest-now-decrypt-later as already happening.
+
+---
+
+## 4. Quantum threats in detail
+
+### 4.1 Q1: Shor vs. Ed25519 identity and authorization keys
+
+**Attack.** Every pool's cold verification key is public. With Shor, the attacker derives the cold
+secret key, issues a fresh operational certificate with a higher counter for its own KES key, and
+forges blocks as that pool. Retiring or re-registering the pool, changing reward addresses and
+voting in governance with its stake all follow. For tx witnesses, any address whose key has been
+revealed by a spend can be drained.
+
+**Mitigation.**
+- Replace Ed25519 with **ML-DSA** (FIPS 204). ML-DSA-44: 1,312-byte public key, 2,420-byte
+  signature, fast verification on phone-class CPUs. ML-DSA-65 for long-lived cold keys.
+- **Hybrid during transition:** sign with Ed25519 and ML-DSA, accept a block only if both verify,
+  until a hard-fork cutoff after which only PQ signatures authorize new actions.
+- Optional compact alternative: **FN-DSA** (Falcon, FIPS 206, still being finalized). NIST's
+  September 2026 plan mandates fixed-point arithmetic for signing; we must use only that variant,
+  because floating-point Falcon signing has a history of side-channel leaks (see A5).
+- **SLH-DSA** (FIPS 205, hash-based) for the highest-value, rarely used keys (cold keys, genesis
+  delegates, upgrade authorization): large signatures (~7.8 KB for 128s) but security rests only on
+  hash functions.
+- **Key-rotation path that does not rely on the old key alone:** a quantum attacker holding the old
+  Ed25519 secret can also "rotate". Pre-commit to a PQ key now (hash of a PQ public key registered
+  under today's key), so that after the cutoff only the pre-committed PQ key can authorize changes.
+
+### 4.2 Q2: Shor vs. KES (forward security collapses)
+
+**Attack.** Sum-composition KES reveals the leaf Ed25519 verification key inside each block
+signature. Erasing old leaf secret keys protects against later key theft classically, but a
+quantum attacker does not need the erased key: it recomputes the leaf secret key from the public
+leaf key. That gives it valid signatures for **past** periods, which is exactly the posterior
+corruption / long-range attack that KES was designed to stop. Combined with Q1 and Q3 it can build
+an alternative history that passes signature checks, leaving only chain-density and checkpoint
+rules to reject it.
+
+**Mitigation.**
+- Use a **hash-based forward-secure signature** as KES. Stateful hash-based schemes (XMSS, LMS, and
+  forward-secure variants) map naturally to KES: each period uses fresh one-time keys whose
+  secret seeds are derived and then erased, and security reduces to hash preimage/second-preimage
+  resistance, which Grover only weakens quadratically.
+- Alternative (used by the PR #1 prototype): a Merkle tree of ML-DSA-44 period keys. Simpler to
+  build, larger signatures, and forward security still depends on erasure plus lattice hardness.
+- Keep Genesis-style density checks and Mithril/checkpoint anchors (once PQ, see Q4) as a second
+  line of defense against long-range forks.
+
+### 4.3 Q3: Shor vs. ECVRF (leader election)
+
+**Attack.** The VRF public key is registered on-chain. Recovering the VRF secret key lets an
+attacker (a) compute every victim's private leader schedule in advance, removing Praos's
+protection against targeted DoS, and (b) produce valid VRF proofs for the victim's slots.
+Together with Q1/Q2 this is full impersonation; with Q3 alone it already enables precise
+leader-targeted network attacks (A4).
+
+**Mitigation (this is the main open research item for Tesseract).** There is no standardized PQ VRF.
+Candidates:
+
+| Option | Idea | Pros | Cons |
+|--------|------|------|------|
+| Hash-based iVRF (Esgin et al., ePrint 2022/993) | Merkle tree over pre-generated hash-chain outputs; reveal the leaf for each slot | Only hash assumptions; small, fast to verify; fits phones | Keys are bounded in number of evaluations and must be renewed; outputs pre-committed |
+| Lattice VRF (e.g. LB-VRF, Esgin et al. 2021) | VRF from Module-SIS/LWE | Small-ish proofs (~5 KB) | Few-time keys, needs key refresh; less studied |
+| Hash-based VRF via STARK | pk = H(sk); output y = PRF(sk, nonce‖slot); proof = STARK that y was computed with the committed sk | Only hash assumptions; well understood | Proofs tens of KB; proving cost (a fit for GPUs, see §6) |
+| Unique-signature VRF | VRF from a PQ unique signature | Simple | No efficient PQ unique signature exists today |
+| Commit-reveal or threshold beacon instead of VRF | Leaders derived from shared randomness | Avoids the primitive | Loses private leader election, which A4 then exploits |
+
+Recommendation: the Tesseract prototype (PR #1) uses the hash-based iVRF, which matches this
+model's preference for hash-only assumptions. Its renewal schedule must be tied to KES/op-cert
+rotation, and the pre-committed outputs must be bound to the epoch nonce so that they cannot be
+used to grind (A3). Keep a VRF abstraction so the STARK-based or lattice VRF can replace it if
+iVRF key sizes or renewal costs prove too high.
+
+### 4.4 Q4: Shor vs. BLS12-381 and pairing-based SNARKs
+
+**Attack.** Mithril aggregates BLS signatures from stake pools to certify stake distributions and
+chain state for light clients; forged BLS signatures let an attacker certify an arbitrary chain to
+every light client and bootstrapping node. For Midnight, breaking the discrete log behind the
+proof system's commitments (e.g. KZG) breaks **soundness**: the attacker can prove false
+statements about shielded state (for example, minting value). Zero-knowledge (privacy) of past
+proofs is usually statistical and survives, but encrypted notes do not (Q7).
+
+**Mitigation.**
+- Replace BLS aggregation with **hash-based signatures aggregated inside a STARK** (the approach
+  Ethereum's post-quantum consensus research is pursuing), or with plain ML-DSA certificates and a
+  STARK that proves "≥ threshold stake signed".
+- Move proof systems to **FRI/STARK-style hash-based** systems (plausibly post-quantum, no trusted
+  setup). Larger proofs, but GPUs make proving fast enough.
+- Version every proof and certificate with its scheme so old ones can be re-proved under new
+  systems.
+
+### 4.5 Q5: Quantum vs. the anti-grinding VDF
+
+Phalanx (CIP-0161) adds a sequential computation to epoch randomness using **Wesolowski's VDF over
+class groups of imaginary quadratic fields**. The sequentiality of that VDF depends on the group
+order being unknown. Quantum algorithms (hidden-subgroup methods, Hallgren-style class-group
+computation) can find the class group structure, after which the "slow" computation can be
+shortcut. So after a CRQC, Phalanx's grinding cost guarantee disappears even though the protocol
+still looks correct.
+
+**Mitigation.** Use a PQ-sound sequential function: iterated hashing (sequential under standard
+hash assumptions) with a STARK proof of correct evaluation, or isogeny-based VDFs if they mature.
+Measure verification cost on phone-class hardware.
+
+### 4.6 Q6: Midnight's consensus keys
+
+AURA (sr25519), GRANDPA (Ed25519) and partner-chain messages (ECDSA) are all broken by Shor. The
+committee is small and its keys are public, so a quantum attacker can impersonate enough
+validators to finalize conflicting blocks. Mitigation is the same as Q1 (ML-DSA, hybrid
+transition), plus aggregation of finality votes (Q4) so PQ signature size doesn't dominate.
+
+### 4.7 Q7: Harvest now, decrypt later
+
+Anything encrypted with ECDH today (Midnight shielded outputs encrypted to recipients, wallet
+backups, any TLS or Noise transport between nodes or relays) can be recorded now and decrypted
+later. Consensus does not depend on confidentiality, but Midnight's value proposition does.
+**Mitigation:** hybrid X25519 + **ML-KEM-768** (FIPS 203) for all key agreement now, before a CRQC
+exists. This is the one quantum mitigation whose deadline is already past.
+
+### 4.8 Q8: Grover vs. hashes
+
+Grover gives a quadratic speedup for preimage search: Blake2b-256 keeps ~128-bit quantum preimage
+security, Blake2b-224 (address hashes) ~112 bits. Grover parallelizes poorly (splitting over M
+machines only gives a √M gain) and quantum collision algorithms (BHT) need impractical quantum
+memory, so collision security stays effectively at the classical 2^112–2^128. **Mitigation:**
+none needed beyond using ≥256-bit outputs wherever collision resistance protects consensus
+(block hashes, nonces, Merkle roots). Note this is also why hash-based primitives are the
+conservative choice throughout this document.
+
+---
+
+## 5. "AI attacks": what is realistic
+
+An AI system does not break SHA-3 or lattice problems; no known learning method gives a speedup
+against well-designed cryptographic primitives, and Tesseract should not claim "AI resistance" in
+that sense. What AI realistically does is make attackers **cheaper, faster and more numerous** at
+finding gaps between the proof and the deployed system. Those gaps are what we defend.
+
+### A1. Automated vulnerability discovery
+
+LLM-assisted code audit, guided fuzzing and symbolic execution now find real bugs in large
+codebases quickly. Targets: node networking (mini-protocol state machines, resource limits),
+ledger rule edge cases, serialization (CBOR), the PQ crypto implementations themselves (new
+code, large keys and signatures, many new parsing paths), and ZK circuits (under-constrained
+circuits are a common and severe bug class).
+
+Mitigations: executable formal specification of consensus and ledger rules (Cardano already uses
+Agda specs; Tesseract should keep its spec machine-checkable); conformance and differential
+testing across implementations; continuous fuzzing of every parser and state machine; use of
+verified or widely reviewed PQ libraries rather than custom code; circuit-constraint checking;
+running the same AI-assisted audit tools ourselves before release; and a bug bounty.
+
+### A2. Learned adversarial strategies
+
+Reinforcement learning and search can find good selfish-forging, private-chain, withholding and
+timing strategies. The Praos proofs bound the advantage of **any** PPT strategy, so a learned
+strategy cannot beat the bound, but it can find the best attack where deployed parameters sit near
+the edge of the assumptions: real network delay approaching Δ, honest stake near the threshold,
+low participation, or the choice of k and f.
+
+Mitigations: keep safety margins on Δ and stake thresholds; publish an adversarial simulator in the
+Tesseract repo and run learned agents against it in CI; monitor chain density, fork rates and
+orphan rates in production as early warning.
+
+### A3. Grinding
+
+Grinding means trying many candidate blocks or withholding decisions to bias the epoch nonce
+toward a favorable leader schedule. This is a pure computation contest, so GPUs and optimized
+search help the **attacker**. Mitigations: Phalanx-style cost per bit of bias (keep), made
+quantum-safe per Q5; nonce snapshot earlier in the epoch; fall-back rules when too many intervals
+are empty.
+
+### A4. Network-level ML: traffic analysis and targeted DoS
+
+ML on timing and propagation data can link block producers to IP addresses behind relays. In
+Praos the leader schedule is private, so an attacker cannot know whom to DoS until the block
+appears. That defense depends entirely on the VRF (Q3): once the VRF key falls, leaders are known
+in advance and traffic analysis tells the attacker where to aim. Mitigations: PQ VRF; relay
+topology and peer-selection hygiene; rate limits; diverse hosting; eclipse-resistant peer
+selection (Genesis/Peras-style rules).
+
+### A5. ML-assisted side-channel attacks
+
+Deep-learning side-channel analysis is very effective against power, EM and timing leaks, and
+lattice schemes have more leakage surface than Ed25519 (rejection sampling, Gaussian sampling,
+NTTs). Phones are the most exposed platform. Mitigations: constant-time implementations; masking
+for signing on devices an attacker can get near; hedged/randomized ML-DSA signing; only the
+fixed-point FN-DSA signer; keep pool signing keys off general-purpose phones unless they live in
+a secure element or TEE; key-usage rate limits.
+
+### A6. Social engineering and governance manipulation at scale
+
+AI-generated phishing, voice and video impersonation of SPOs and developers, and floods of
+plausible governance proposals target people rather than protocols. Mitigations: key ceremonies
+and hardware-isolated cold keys; multi-party authorization (threshold PQ signatures where
+available, otherwise k-of-n ML-DSA) for protocol upgrades; independent review windows for
+governance actions; signed, reproducible node builds.
+
+---
+
+## 6. Hardware: phones, CPUs and GPUs
+
+**Hardware does not add cryptographic security.** The security of a signature, VRF or hash comes
+from the hardness of the underlying problem and the key size. Running ML-DSA on a GPU makes it
+faster, not harder to break, and a quantum computer is equally happy attacking keys generated on
+any device. Hardware choice matters for three other reasons:
+
+1. **Who can participate.** Verification must be cheap enough for phones and modest CPUs, or the
+   network centralizes. This argues for ML-DSA-44 or FN-DSA-512 verification on the hot path,
+   batch verification, and keeping STARK verification (not proving) on light clients.
+2. **Who does heavy work.** GPUs are the right place for STARK proving (PQ VRF, PQ aggregation,
+   Midnight proofs), hash-based signature key generation, and Mithril-style certificate building.
+   That is a performance role.
+3. **Key protection.** Secure elements, TEEs (ARM TrustZone, Apple Secure Enclave) and HSMs protect
+   keys from theft and side channels (A5). They do not help against Shor once a public key is
+   known.
+
+**A warning on "GPU-based security".** If consensus security were made to depend on GPU work, the
+system would become proof-of-work-like: security proportional to the honest share of compute,
+dominated by whoever buys the most GPUs or builds ASICs, and exposed to the same grinding
+economics as A3. That is a different security model from Ouroboros proof-of-stake and would not
+add quantum resistance. Tesseract should keep stake-based security and use hardware for speed.
+
+---
+
+## 7. Migration plan implied by this model
+
+Ordered by deadline, not difficulty.
+
+1. **Now:** hybrid ML-KEM for all key agreement (Q7). Pre-commit PQ keys for pools and governance
+   bodies under today's keys (Q1). Start AI-assisted audit and fuzzing of all new code (A1).
+2. **Next hard fork:** hybrid Ed25519 + ML-DSA headers and op-certs; hash-based KES (Q1, Q2);
+   header size limits raised (CIP-1341 direction).
+3. **Research track, prototype in Tesseract:** PQ VRF (Q3), PQ-sound anti-grinding sequential
+   function (Q5), STARK-based stake aggregation to replace BLS in Mithril (Q4).
+4. **Cutoff:** after a published date, only PQ signatures authorize new blocks, certificates and
+   spends; history stays verifiable under old rules ("verify old, sign new").
+5. **Midnight:** same signature path for AURA/GRANDPA/partner-chain keys (Q6); migrate the ledger
+   proof system to a hash-based one (Q4).
+
+## 8. Open questions
+
+- Which PQ VRF meets a ~10 KB header budget and phone-class verification time?
+- Can a hash-based KES fit KES period counts (62 periods × 36 h today) with acceptable signature
+  size, or should periods be lengthened?
+- What is the bandwidth and storage cost of PQ headers at Cardano's block rate, and does Peras or
+  Leios change the budget?
+- How do we handle funds and pools whose owners never migrate before the cutoff?
+
+## 9. References
+
+- Babbush, Zalcman, Gidney, et al., *Securing Elliptic Curve Cryptocurrencies against Quantum
+  Vulnerabilities: Resource Estimates and Mitigations*, arXiv:2603.28846 (2026).
+- NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA); FIPS 206 (FN-DSA) in progress,
+  NIST pqc-forum "New plan for FN-DSA" (Sept 2026).
+- CIP-0161, Ouroboros Phalanx: anti-grinding via class-group VDFs.
+- Cardano post-quantum roadmap (Dec 2026); CIP-1341 (ML-DSA-44 block headers, draft);
+  CIP-1300 (PQ signatures in Plutus, draft).
+- David, Gaži, Kiayias, Russell, *Ouroboros Praos* (2018); Badertscher et al., *Ouroboros Genesis*
+  (2018).
+- Esgin et al., *Practical Post-Quantum Few-Time Verifiable Random Function with Applications to
+  Algorand* (LB-VRF), FC 2021.
+- Midnight documentation: network architecture, consensus and cryptography pages
+  (docs.midnight.network).

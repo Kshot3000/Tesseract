@@ -1,6 +1,8 @@
 //! Protocol parameters and the Praos leader threshold.
 
+use crate::hash::Hash;
 pub use crate::kes::KesScheme;
+pub use crate::scheme::{Era, EraSchedule};
 
 #[derive(Clone, Debug)]
 pub struct Params {
@@ -21,6 +23,11 @@ pub struct Params {
     pub stability_window: u64,
     /// Block-signing construction (see `kes.rs` and `hashkes.rs`).
     pub kes_scheme: KesScheme,
+    /// Which era (classical, hybrid, PQ-only) each slot is in.
+    pub era_schedule: EraSchedule,
+    /// Cutover checkpoint: `(block_no, H(block hash, schedule hash))`. Every
+    /// chain must contain exactly this block at this height. See SPEC §11.
+    pub checkpoint: Option<(u64, Hash)>,
 }
 
 impl Params {
@@ -33,6 +40,8 @@ impl Params {
             nonce_cutoff: 288_000,
             stability_window: 129_600,
             kes_scheme: KesScheme::HashWots,
+            era_schedule: EraSchedule::always(Era::PqOnly),
+            checkpoint: None,
         }
     }
 
@@ -46,6 +55,8 @@ impl Params {
             nonce_cutoff: 400,
             stability_window: 100,
             kes_scheme: KesScheme::HashWots,
+            era_schedule: EraSchedule::always(Era::PqOnly),
+            checkpoint: None,
         }
     }
 
@@ -63,6 +74,16 @@ impl Params {
 
     pub fn slot_in_kes_period(&self, slot: u64) -> u64 {
         slot % self.slots_per_kes_period
+    }
+
+    /// Header scheme id the schedule requires at `slot`.
+    pub fn scheme_id_at(&self, slot: u64) -> u8 {
+        crate::scheme::id_for(self.era_schedule.era_at(slot), self.kes_scheme)
+    }
+
+    pub fn with_eras(mut self, schedule: EraSchedule) -> Self {
+        self.era_schedule = schedule;
+        self
     }
 
     pub fn with_kes(mut self, scheme: KesScheme) -> Self {

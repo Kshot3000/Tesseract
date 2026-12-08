@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::block::Header;
-use crate::hash::Hash;
+use crate::hash::{h, Hash};
 use crate::ledger::{Error, Ledger};
 
 const GENESIS: Hash = [0; 32];
@@ -107,6 +107,11 @@ impl ChainStore {
         let mut state = self.state(&parent).clone();
         state.apply(header)?;
         let block_no = header.body.block_no;
+        if let Some((cp_no, cp)) = state.params.checkpoint {
+            if block_no == cp_no && checkpoint_value(&hash, &state.params.era_schedule) != cp {
+                return Err(Error::CheckpointMismatch);
+            }
+        }
         self.blocks.insert(
             hash,
             Entry {
@@ -155,4 +160,10 @@ impl ChainStore {
         let common = ours.iter().zip(&theirs).take_while(|(a, b)| a == b).count();
         (ours.len() - common) as u64
     }
+}
+
+/// Value of the cutover checkpoint for a block: binds the block hash to the
+/// era schedule, so nodes that disagree about either can't agree on it.
+pub fn checkpoint_value(block_hash: &Hash, schedule: &crate::scheme::EraSchedule) -> Hash {
+    h("tesseract/checkpoint", &[block_hash, &schedule.hash()])
 }

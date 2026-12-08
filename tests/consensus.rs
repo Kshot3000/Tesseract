@@ -114,13 +114,13 @@ fn opcert_must_be_signed_by_pool_and_counter_must_increase() {
     let (mut ledger, pools) = setup(2);
     let other = Forger::new(&[200; 32], &Params::small());
     // Signed by the wrong cold key.
-    let forged = other.cold.issue_opcert([1; 32], 5, 0);
+    let forged = other.cold.issue_opcert(0x03, None, [1; 32], 5, 0);
     assert_eq!(
         ledger.register_opcert(&pools[0].pool_id(), forged),
         Err(Error::BadOpCert)
     );
     // Replaying counter 0 is not an upgrade.
-    let replay = pools[0].cold.issue_opcert([1; 32], 0, 0);
+    let replay = pools[0].cold.issue_opcert(0x03, None, [1; 32], 0, 0);
     assert_eq!(
         ledger.register_opcert(&pools[0].pool_id(), replay),
         Err(Error::OpCertCounterNotIncreased)
@@ -158,7 +158,8 @@ fn signature_from_the_other_scheme_is_rejected() {
     let ml = forge_at(&mut ml_ledger, &mut ml_pools, 0, 0);
     let mut hd = forge_at(&mut h_ledger, &mut h_pools, 0, 0);
     hd.kes_sig = ml.kes_sig;
-    assert_eq!(h_ledger.apply(&hd), Err(Error::BadKesSignature));
+    // Caught by the tag/variant check, before any cryptography runs.
+    assert_eq!(h_ledger.apply(&hd), Err(Error::CredentialMismatch));
 }
 
 #[test]

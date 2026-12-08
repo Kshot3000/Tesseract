@@ -6,9 +6,11 @@ use std::fmt;
 use crate::block::{pool_id, Header, OpCert};
 use crate::hash::{h, Hash};
 use crate::ivrf;
-use crate::kes;
+use crate::kes::{self, KesScheme, KesSig};
 use crate::leader::{is_leader_exact, neg_ln_one_minus};
 use crate::params::Params;
+use crate::scheme;
+use ed25519_dalek::{Signature, VerifyingKey};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -16,14 +18,31 @@ pub enum Error {
     NotAfterTip,
     WrongPrev,
     WrongBlockNo,
-    NoCommitment { epoch: u64 },
-    LateCommitment { target: u64, slot: Option<u64> },
+    NoCommitment {
+        epoch: u64,
+    },
+    LateCommitment {
+        target: u64,
+        slot: Option<u64>,
+    },
     BadLeaderProof,
     NotLeader,
     NoOpCert,
     BadOpCert,
     OpCertCounterNotIncreased,
     StaleOpCert,
+    /// Header tag differs from what the era schedule requires for its slot.
+    WrongScheme {
+        expected: u8,
+        got: u8,
+    },
+    /// Tag not in the registry.
+    UnknownScheme(u8),
+    /// A signature the scheme requires is missing, or one it forbids is present.
+    CredentialMismatch,
+    BadClassicalSignature,
+    /// The chain does not contain the cutover checkpoint block.
+    CheckpointMismatch,
     KesPeriodOutOfRange,
     BadKesSignature,
 }
@@ -42,8 +61,9 @@ pub struct Pool {
     pub stake: u64,
     /// iVRF commitment per epoch.
     pub commitments: BTreeMap<u64, Hash>,
-    /// The pool's current operational certificate, registered on chain.
-    pub opcert: Option<OpCert>,
+    /// The pool's current operational certificate for each header scheme id,
+    /// registered on chain.
+    pub opcerts: BTreeMap<u8, OpCert>,
 }
 
 /// Chain state as of one block. Cloned per block by `chain::ChainStore`, so
@@ -96,7 +116,7 @@ impl Ledger {
                 cold_vk,
                 stake,
                 commitments: BTreeMap::new(),
-                opcert: None,
+                opcerts: BTreeMap::new(),
             },
         );
         id
@@ -183,15 +203,19 @@ impl Ledger {
     /// ~2.4 KB per header (the ML-DSA cold signature is checked once, here).
     pub fn register_opcert(&mut self, pool: &Hash, oc: OpCert) -> Result<(), Error> {
         let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        let def = scheme::lookup(oc.scheme_id).ok_or(Error::UnknownScheme(oc.scheme_id))?;
+        if def.classical != oc.classical_vk.is_some() {
+            return Err(Error::CredentialMismatch);
+        }
         if !oc.verify(&p.cold_vk) {
             return Err(Error::BadOpCert);
         }
-        if let Some(cur) = &p.opcert {
+        if let Some(cur) = p.opcerts.get(&oc.scheme_id) {
             if oc.counter <= cur.counter {
                 return Err(Error::OpCertCounterNotIncreased);
             }
         }
-        p.opcert = Some(oc);
+        p.opcerts.insert(oc.scheme_id, oc);
         Ok(())
     }
 
@@ -242,7 +266,31 @@ impl Ledger {
             .commitments
             .get(&epoch)
             .ok_or(Error::NoCommitment { epoch })?;
-        let oc = pool.opcert.clone().ok_or(Error::NoOpCert)?;
+        // Scheme tag: exactly what the era schedule says, never negotiated.
+        let expected = self.params.scheme_id_at(b.slot);
+        if b.scheme_id != expected {
+            return Err(Error::WrongScheme {
+                expected,
+                got: b.scheme_id,
+            });
+        }
+        let def = scheme::lookup(b.scheme_id).ok_or(Error::UnknownScheme(b.scheme_id))?;
+        // The credentials present must be exactly those the scheme requires,
+        // checked before any cryptography.
+        let kes_ok = matches!(
+            (def.kes, &header.kes_sig),
+            (None, None)
+                | (Some(KesScheme::MlDsa44), Some(KesSig::MlDsa(_)))
+                | (Some(KesScheme::HashWots), Some(KesSig::Hash(_)))
+        );
+        if !kes_ok || def.classical != header.classical_sig.is_some() {
+            return Err(Error::CredentialMismatch);
+        }
+        let oc = pool
+            .opcerts
+            .get(&b.scheme_id)
+            .cloned()
+            .ok_or(Error::NoOpCert)?;
         let depth = ivrf::depth_for(self.params.slots_per_epoch);
         let kes_period = self.params.kes_period_of(b.slot);
         let max_kes = self.params.max_kes_periods;
@@ -262,20 +310,36 @@ impl Ledger {
             return Err(Error::StaleOpCert);
         }
 
-        // Block signature.
-        let start = oc.start_period;
-        if kes_period < start || kes_period - start >= max_kes {
-            return Err(Error::KesPeriodOutOfRange);
+        // Block signatures: every one the scheme requires, over the same
+        // bytes (which start with the domain string and the scheme id).
+        let signed = b.signed_bytes();
+        if let Some(sig) = &header.classical_sig {
+            let vk = oc.classical_vk.ok_or(Error::CredentialMismatch)?;
+            let ok = VerifyingKey::from_bytes(&vk)
+                .map(|vk| {
+                    vk.verify_strict(&signed, &Signature::from_bytes(sig))
+                        .is_ok()
+                })
+                .unwrap_or(false);
+            if !ok {
+                return Err(Error::BadClassicalSignature);
+            }
         }
-        if !kes::verify_any(
-            &self.params,
-            &oc.kes_pk,
-            kes_period - start,
-            self.params.slot_in_kes_period(b.slot),
-            &b.encode(),
-            &header.kes_sig,
-        ) {
-            return Err(Error::BadKesSignature);
+        if let Some(sig) = &header.kes_sig {
+            let start = oc.start_period;
+            if kes_period < start || kes_period - start >= max_kes {
+                return Err(Error::KesPeriodOutOfRange);
+            }
+            if !kes::verify_any(
+                &self.params,
+                &oc.kes_pk,
+                kes_period - start,
+                self.params.slot_in_kes_period(b.slot),
+                &signed,
+                sig,
+            ) {
+                return Err(Error::BadKesSignature);
+            }
         }
 
         // All checks passed: update state.

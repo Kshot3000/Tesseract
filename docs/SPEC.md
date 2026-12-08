@@ -474,7 +474,7 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   block rather than being half-applied. The network simulator now moves
   registrations this way too; the old apply-to-every-branch path is gone.
 - **Header size.** 2.3 KB with hash KES. Further savings: share the top WOTS+ signature across a period (send it once per period, not per header), or FN-DSA (Falcon) leaves.
-- **Hash KES is unreviewed code.** WOTS+ and the tree are hand-written. Before production, replace them with a vetted XMSS/LMS library or get them audited, and add persistent `last_signed` state.
+- **Hash KES is unreviewed code.** WOTS+ and the tree are hand-written. Before production, replace them with a vetted XMSS/LMS library or get them audited. Persistent `last_signed` state now exists (`HashKesState` in `src/hashkes.rs`): a caller checkpoints the key's period and highest signed offset, persists the checkpoint *before* releasing each signature (write-ahead — a checkpoint lost in a crash re-opens the slots signed since it), and restores from it on startup, so a restarted forger cannot re-sign a slot and reuse a WOTS+ one-time key. Corrupt or out-of-range checkpoints are rejected rather than silently restoring an earlier state. What remains the caller's job: actually writing the checkpoint to durable storage on every signature — the prototype has no storage layer.
 - **OC activation delay (implemented).** A registered OC becomes current
   `opcert_activation_delay` slots after the slot it landed in (§7a); until
   then the previous OC stays current. Genesis OCs are current at once.

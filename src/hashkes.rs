@@ -268,6 +268,70 @@ impl HashKesSignature {
     }
 }
 
+/// Persistent record of how far a [`HashKesSecret`] has signed: its current
+/// period and the highest slot offset signed in that period.
+///
+/// The no-reuse guard (`last_signed`) otherwise lives only in memory, so a
+/// forger that restarts and regenerates its key from the seed would happily
+/// re-sign a slot it already signed — reusing a WOTS+ one-time key, which is
+/// exactly what the guard exists to prevent. A caller that checkpoints after
+/// every signature, persists the checkpoint *before* releasing the signature,
+/// and restores from it on startup keeps the guard intact across restarts.
+///
+/// Write-ahead matters: a checkpoint taken after signing but lost in a crash
+/// before it was persisted restores to the older state and re-opens the slots
+/// signed since. Persist first, then publish the block.
+///
+/// The checkpoint covers the hash KES only. The ML-DSA KES in `kes.rs` uses
+/// an independent key per period, so re-signing within a period is not a
+/// one-time-key reuse there (its period still advances via `evolve_to`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HashKesState {
+    pub period: u32,
+    /// Highest slot offset signed in `period`; `None` if none yet.
+    pub last_signed: Option<u64>,
+}
+
+impl HashKesState {
+    /// period (4) || tag (1: 0 = none, 1 = some) || offset (8, zero if none).
+    pub const ENCODED_LEN: usize = 13;
+
+    pub fn encode(&self) -> [u8; Self::ENCODED_LEN] {
+        let mut out = [0u8; Self::ENCODED_LEN];
+        out[..4].copy_from_slice(&self.period.to_le_bytes());
+        if let Some(offset) = self.last_signed {
+            out[4] = 1;
+            out[5..].copy_from_slice(&offset.to_le_bytes());
+        }
+        out
+    }
+
+    /// Decode a checkpoint, rejecting anything that cannot describe a key
+    /// with these parameters: wrong length, an unknown tag, a period the key
+    /// does not have, an offset outside the period, or a `some` payload that
+    /// disagrees with its tag. A corrupt checkpoint must fail loudly here
+    /// rather than silently restore a too-early state.
+    pub fn decode(bytes: &[u8], max_periods: u32, slots_per_period: u64) -> Option<Self> {
+        if bytes.len() != Self::ENCODED_LEN {
+            return None;
+        }
+        let period = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+        if period >= max_periods {
+            return None;
+        }
+        let offset = u64::from_le_bytes(bytes[5..].try_into().unwrap());
+        let last_signed = match bytes[4] {
+            0 if offset == 0 => None,
+            1 if offset < slots_per_period => Some(offset),
+            _ => return None,
+        };
+        Some(HashKesState {
+            period,
+            last_signed,
+        })
+    }
+}
+
 impl HashKesSecret {
     pub fn generate(seed: &Hash, max_periods: u32, slots_per_period: u64) -> Self {
         assert!(max_periods > 0 && slots_per_period > 0);
@@ -299,6 +363,42 @@ impl HashKesSecret {
 
     pub fn period(&self) -> u32 {
         self.period
+    }
+
+    /// Snapshot the signing progress for persistence; see [`HashKesState`].
+    pub fn checkpoint(&self) -> HashKesState {
+        HashKesState {
+            period: self.period,
+            last_signed: self
+                .bottom
+                .as_ref()
+                .filter(|b| b.period == self.period)
+                .and_then(|b| b.last_signed),
+        }
+    }
+
+    /// Regenerate a key from `seed` and fast-forward it to a previously
+    /// checkpointed state, so a restarted forger cannot re-sign a slot.
+    /// Returns None if the state cannot belong to a key with these
+    /// parameters (period or offset out of range).
+    pub fn restore(
+        seed: &Hash,
+        max_periods: u32,
+        slots_per_period: u64,
+        state: &HashKesState,
+    ) -> Option<Self> {
+        if state.period >= max_periods || state.last_signed.is_some_and(|o| o >= slots_per_period) {
+            return None;
+        }
+        let mut key = Self::generate(seed, max_periods, slots_per_period);
+        if !key.evolve_to(state.period) {
+            return None;
+        }
+        if let Some(offset) = state.last_signed {
+            key.ensure_bottom();
+            key.bottom.as_mut().unwrap().last_signed = Some(offset);
+        }
+        Some(key)
     }
 
     pub fn evolve(&mut self) -> bool {
@@ -446,6 +546,89 @@ mod tests {
         forged.period = 1;
         assert!(!verify(&pk, 4, 8, 1, 1, b"h", &forged));
         assert!(!k.evolve_to(1));
+    }
+
+    #[test]
+    fn restored_key_refuses_slots_signed_before_the_restart() {
+        let seed = [7; 32];
+        let mut k = HashKesSecret::generate(&seed, 4, 10);
+        let pk = k.public_key();
+        assert!(k.sign(0, b"a").is_some());
+        assert!(k.sign(3, b"b").is_some());
+        let state = k.checkpoint();
+        assert_eq!(
+            state,
+            HashKesState {
+                period: 0,
+                last_signed: Some(3)
+            }
+        );
+        // Simulate a restart: a fresh key from the seed alone would re-sign
+        // slot 3; the restored one must not.
+        let mut r = HashKesSecret::restore(&seed, 4, 10, &state).unwrap();
+        assert_eq!(r.public_key(), pk);
+        assert!(r.sign(3, b"b").is_none());
+        assert!(r.sign(2, b"b").is_none());
+        let s = r.sign(4, b"c").unwrap();
+        assert!(verify(&pk, 4, 10, 0, 4, b"c", &s));
+    }
+
+    #[test]
+    fn checkpoint_survives_evolution_and_encoding() {
+        let seed = [9; 32];
+        let mut k = HashKesSecret::generate(&seed, 4, 10);
+        assert!(k.sign(5, b"a").is_some());
+        assert!(k.evolve_to(2));
+        // Nothing signed in period 2 yet: the checkpoint must not carry
+        // period 0's last_signed forward.
+        let fresh = k.checkpoint();
+        assert_eq!(
+            fresh,
+            HashKesState {
+                period: 2,
+                last_signed: None
+            }
+        );
+        assert!(k.sign(1, b"b").is_some());
+        let state = k.checkpoint();
+        let bytes = state.encode();
+        let decoded = HashKesState::decode(&bytes, 4, 10).unwrap();
+        assert_eq!(decoded, state);
+        let mut r = HashKesSecret::restore(&seed, 4, 10, &decoded).unwrap();
+        assert_eq!(r.period(), 2);
+        assert!(r.sign(1, b"b").is_none());
+        assert!(r.sign(2, b"c").is_some());
+    }
+
+    #[test]
+    fn corrupt_or_out_of_range_checkpoints_are_rejected() {
+        let seed = [3; 32];
+        let good = HashKesState {
+            period: 1,
+            last_signed: Some(4),
+        };
+        let bytes = good.encode();
+        assert!(HashKesState::decode(&bytes[..12], 4, 10).is_none());
+        let mut bad_tag = bytes;
+        bad_tag[4] = 2;
+        assert!(HashKesState::decode(&bad_tag, 4, 10).is_none());
+        // Tag says none but the offset field is nonzero.
+        let mut bad_none = bytes;
+        bad_none[4] = 0;
+        assert!(HashKesState::decode(&bad_none, 4, 10).is_none());
+        // Period / offset outside the key's parameters, via decode and restore.
+        let bad_period = HashKesState {
+            period: 4,
+            last_signed: None,
+        };
+        assert!(HashKesState::decode(&bad_period.encode(), 4, 10).is_none());
+        assert!(HashKesSecret::restore(&seed, 4, 10, &bad_period).is_none());
+        let bad_offset = HashKesState {
+            period: 0,
+            last_signed: Some(10),
+        };
+        assert!(HashKesState::decode(&bad_offset.encode(), 4, 10).is_none());
+        assert!(HashKesSecret::restore(&seed, 4, 10, &bad_offset).is_none());
     }
 
     #[test]

@@ -185,7 +185,7 @@ mod tests {
 
 // ------------------------------------------------------------ scheme choice
 
-use crate::hashkes::{self, HashKesSecret, HashKesSignature};
+use crate::hashkes::{self, HashKesSecret, HashKesSignature, HashKesState};
 
 /// Which KES construction the chain uses. A protocol parameter: every pool
 /// on a chain uses the same one.
@@ -250,6 +250,27 @@ impl KesKey {
             KesKey::MlDsa(k) => k.evolve_to(period),
             KesKey::Hash(k) => k.evolve_to(period),
         }
+    }
+
+    /// Signing-progress checkpoint for the hash KES (see
+    /// `hashkes::HashKesState`); None for the ML-DSA KES, whose per-period
+    /// keys are not one-time keys.
+    pub fn hash_checkpoint(&self) -> Option<HashKesState> {
+        match self {
+            KesKey::Hash(k) => Some(k.checkpoint()),
+            KesKey::MlDsa(_) => None,
+        }
+    }
+
+    /// Regenerate a hash-KES key from `seed` restored to a checkpoint, so a
+    /// restarted forger cannot re-sign a slot (see `HashKesSecret::restore`).
+    pub fn restore_hash(
+        seed: &Hash,
+        max_periods: u32,
+        slots_per_period: u64,
+        state: &HashKesState,
+    ) -> Option<Self> {
+        HashKesSecret::restore(seed, max_periods, slots_per_period, state).map(KesKey::Hash)
     }
 
     /// Sign for slot `offset` within the current period.

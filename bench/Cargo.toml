@@ -1,0 +1,21 @@
+[package]
+name = "tesseract-sigbench"
+version = "0.1.0"
+edition = "2021"
+description = "Benchmarks post-quantum signature and VRF candidates for Tesseract consensus"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+oqs = { version = "0.11", default-features = false, features = ["std", "sigs", "vendored"] }
+ed25519-dalek = { version = "2", features = ["rand_core", "batch"] }
+rand = "0.8"
+rayon = "1"
+sha3 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

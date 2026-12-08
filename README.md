@@ -66,6 +66,7 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
 | `src/forge.rs` | What a stake pool runs to produce blocks |
 | `src/scheme.rs` | Header scheme-id registry and era schedule (classical, hybrid, PQ-only) |
 | `src/chain.rs` | Chain selection: competing branches, longest chain, rollback limit `k` |
+| `src/mempool.rs` | Registration mempool: submission, inclusion, re-broadcast after a rollback |
 | `src/bin/sim.rs` | Multi-pool simulator (single chain) |
 | `src/bin/netsim.rs` | Network simulator: each pool runs its own node, with delays and forks |
 | `examples/bench.rs` | Costs at Cardano mainnet parameters |

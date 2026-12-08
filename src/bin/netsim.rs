@@ -26,13 +26,18 @@
 //! `delay=0` means the next slot.
 //!
 //! Registrations travel in block bodies, not out of band: at each epoch
-//! boundary every pool's iVRF commitment for two epochs ahead becomes a
-//! pending registration, and every block forged while it can still settle
-//! (rule 7.1: a stability window before the next epoch starts) carries the
-//! whole pending set. A registration therefore lands only on branches that
-//! include a carrying block, and a pool whose commitment never lands in
-//! time does not lead in that epoch. Re-carrying is safe: the first
-//! commitment on a branch wins and later copies are no-ops. The
+//! boundary every pool's iVRF commitment for two epochs ahead is submitted
+//! to a shared mempool, and a block forged while a pending registration can
+//! still settle (rule 7.1: a stability window before the target's previous
+//! epoch starts) carries the whole pending set. Inclusion drains the
+//! mempool: a registration therefore lands only on branches that include a
+//! carrying block, and if that block is rolled back the mempool
+//! re-broadcasts the registration (see `tesseract::mempool`) — unless it
+//! also landed on the chain that replaced the block. A registration
+//! re-submitted after its settlement window has closed is lost, and the
+//! pool does not lead in that epoch. The mempool is one shared gossip
+//! layer for all nodes — any node's rollback re-broadcasts for everyone —
+//! which idealises each pool re-submitting its own registrations. The
 //! equivocating adversary's rival block carries the same registrations in
 //! reverse order — a different body, the same registrations; in slots
 //! where no registration is in flight there is no body traffic to vary,
@@ -45,6 +50,7 @@ use tesseract::chain::ChainStore;
 use tesseract::forge::Forger;
 use tesseract::hash::Hash;
 use tesseract::ledger::Ledger;
+use tesseract::mempool::Mempool;
 use tesseract::params::Params;
 
 struct Msg {
@@ -156,20 +162,23 @@ fn main() {
     let mut inbox: Vec<Msg> = Vec::new();
     let mut private: Vec<Block> = Vec::new(); // withholder's unreleased blocks
     let (mut produced, mut battles, mut releases) = (0u64, 0u64, 0u64);
+    let mut invalid = 0u64;
     let (mut equivocations, mut ground) = (0u64, 0u64);
-    // Registrations waiting to land in a block, all for one target epoch.
-    let mut pending: Vec<Registration> = Vec::new();
-    let mut pending_target = 0u64;
+    // Registrations waiting to land in a block, and the bookkeeping the
+    // mempool's re-submission path needs: every forged block by hash, and
+    // each node's chain as of the last rollback scan.
+    let mut mempool = Mempool::new();
+    let mut all_blocks: HashMap<Hash, Block> = HashMap::new();
+    let mut prev_chains: Vec<Vec<Hash>> = nodes.iter().map(|nd| nd.chain()).collect();
+    let mut resubmitted = 0u64;
 
     for slot in 0..epochs * params.slots_per_epoch {
-        // Commitments for two epochs ahead become pending registrations.
+        // Commitments for two epochs ahead enter the mempool.
         if params.slot_in_epoch(slot) == 0 {
             let e = params.epoch_of(slot) + 2;
-            pending.clear();
-            pending_target = e;
             for p in pools.iter_mut() {
                 let c = p.prepare_commitment(e, params.slots_per_epoch);
-                pending.push(Registration::Commitment {
+                mempool.submit(Registration::Commitment {
                     pool: p.pool_id(),
                     epoch: e,
                     commitment: c,
@@ -179,20 +188,6 @@ fn main() {
                 t.prepare_commitment(e, params.slots_per_epoch);
             }
         }
-        // The pending set rides in a block only while it can still settle:
-        // rule 7.1 needs the landing slot a stability window before the
-        // target's previous epoch starts. After that the pools have missed
-        // this epoch's registration window; carrying it would invalidate
-        // the block.
-        let carrying: Vec<Registration> =
-            if !pending.is_empty()
-                && slot + params.stability_window
-                    <= pending_target.saturating_sub(1) * params.slots_per_epoch
-            {
-                pending.clone()
-            } else {
-                Vec::new()
-            };
 
         // Deliver due blocks. A block whose parent hasn't arrived waits.
         loop {
@@ -211,6 +206,54 @@ fn main() {
                 break;
             }
         }
+
+        // Rollback scan: a registration whose carrying block just left a
+        // node's chain returns to the mempool, unless it also landed on
+        // the chain that replaced the block. The first node to report a
+        // block's rollback consumes its record; other nodes reporting the
+        // same block find the registration already re-queued.
+        for i in 0..n {
+            let now = nodes[i].chain();
+            if now == prev_chains[i] {
+                continue;
+            }
+            let common = prev_chains[i]
+                .iter()
+                .zip(&now)
+                .take_while(|(a, b)| a == b)
+                .count();
+            let surviving: Vec<Registration> = now[common..]
+                .iter()
+                .flat_map(|h| {
+                    all_blocks
+                        .get(h)
+                        .map(|b| b.registrations.clone())
+                        .unwrap_or_default()
+                })
+                .collect();
+            for h in &prev_chains[i][common..] {
+                resubmitted += mempool.rolled_back(h, &surviving) as u64;
+            }
+            prev_chains[i] = now;
+        }
+
+        // The pending set rides in a block only while it can still settle:
+        // rule 7.1 needs the landing slot a stability window before the
+        // target's previous epoch starts. After that the pool has missed
+        // this epoch's registration window; carrying it would invalidate
+        // the block.
+        let carrying: Vec<Registration> = mempool
+            .pending()
+            .iter()
+            .filter(|r| match r {
+                Registration::Commitment { epoch, .. } => {
+                    slot + params.stability_window
+                        <= epoch.saturating_sub(1) * params.slots_per_epoch
+                }
+                Registration::OpCert { .. } => true,
+            })
+            .cloned()
+            .collect();
 
         // Leaders forge on their own view of the best chain.
         let mut leaders = 0;
@@ -232,8 +275,18 @@ fn main() {
             let Some(block) = pools[i].forge_block(&mut view, slot, carrying.clone()) else {
                 continue;
             };
+            // A pool leads with its local iVRF key whether or not its
+            // commitment for the epoch landed on this branch; if it did
+            // not, the block is invalid against its parent's state, every
+            // node would reject it, and it is never published. Its
+            // registrations stay in the mempool — no block carries them.
+            if nodes[i].add_block(&block).is_err() {
+                invalid += 1;
+                continue;
+            }
             produced += 1;
-            nodes[i].add_block(&block).unwrap();
+            mempool.include_block(&block);
+            all_blocks.insert(block.header.hash(), block.clone());
             if Some(i) != adv {
                 for to in (0..n).filter(|&t| t != i) {
                     deliver(&mut inbox, slot + 1 + delay, to, &block);
@@ -270,6 +323,8 @@ fn main() {
                         Some(rival) => {
                             produced += 1;
                             equivocations += 1;
+                            mempool.include_block(&rival);
+                            all_blocks.insert(rival.header.hash(), rival.clone());
                             // Each half sees one version first; gossip shows
                             // it the other a few slots later.
                             for to in (0..n).filter(|&t| t != i) {
@@ -354,6 +409,10 @@ fn main() {
         None => println!("  no adversary"),
     }
     println!("blocks forged: {produced}; slots with more than one leader: {battles}");
+    println!("registrations re-submitted after rollbacks: {resubmitted}");
+    if invalid > 0 {
+        println!("blocks forged on a branch missing the pool's epoch commitment (invalid, never published): {invalid}");
+    }
     println!(
         "honest chain length: {} blocks ({:.3} per slot)",
         final_chain.len(),

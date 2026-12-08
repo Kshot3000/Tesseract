@@ -1,13 +1,29 @@
 //! Network simulator: every pool runs its own node and chain selection,
 //! blocks arrive after a network delay, and one pool may be an adversary.
 //!
-//!     cargo run --release --bin netsim -- pools=10 epochs=6 delay=2 adv=0.3 k=20 mode=withhold
+//!     cargo run --release --bin netsim -- pools=10 epochs=3 delay=2 adv=0.3 mode=withhold
 //!
-//! `adv` is the adversary's stake fraction (0 disables it). `mode` picks its
-//! strategy:
+//! `adv` is the adversary's stake fraction (0 disables it). `k` is every
+//! node's rollback limit (default: the protocol's `security_param`, 20).
+//! `settle` is the depth at which the simulator checks common prefix
+//! (default `k`), on every slot of the run:
 //!
-//! * `withhold` (default): keep blocks private and release them only when
-//!   the private chain is longer than every honest node's, to force a reorg.
+//! * no honest node ever rolls back more than `settle` blocks, and
+//! * for every pair of honest nodes, one's chain minus its last `settle`
+//!   blocks is a prefix of the other's.
+//!
+//! `seed` varies the genesis nonce, so the leader schedule, for repeat runs.
+//! `mode` picks the adversary's strategy:
+//!
+//! * `withhold` (default): the private-chain attack. Fork from the best tip
+//!   it knows, extend a private chain while ignoring honest blocks, and
+//!   release it all once it is longer than every honest node's chain and
+//!   the honest chain has grown at least `target` blocks past the fork
+//!   (default `min(settle + 1, k)`), so honest nodes must roll back that
+//!   far to follow it. Released blocks arrive in one slot, faster than
+//!   honest blocks. It restarts from the honest tip when it falls
+//!   `give_up` blocks behind (default 3), or when the honest chain is more
+//!   than `k` blocks past the fork, since nodes would refuse that reorg.
 //! * `equivocate`: forge two different blocks for every slot it leads and
 //!   show each half of the network a different one. Gossip catches up a few
 //!   slots later and shows everyone both, so chain selection has to resolve
@@ -48,7 +64,7 @@ use std::collections::HashMap;
 use tesseract::block::{Block, Registration};
 use tesseract::chain::ChainStore;
 use tesseract::forge::Forger;
-use tesseract::hash::Hash;
+use tesseract::hash::{h, Hash};
 use tesseract::ledger::Ledger;
 use tesseract::mempool::Mempool;
 use tesseract::params::Params;
@@ -115,11 +131,16 @@ fn main() {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
         })
         .collect();
+    let params = Params::small();
     let n = arg(&args, "pools", 10.0) as usize;
-    let epochs = arg(&args, "epochs", 6.0) as u64;
+    let epochs = arg(&args, "epochs", 3.0) as u64;
     let delay = arg(&args, "delay", 2.0) as u64;
     let alpha = arg(&args, "adv", 0.0);
-    let k = arg(&args, "k", 20.0) as u64;
+    let k = arg(&args, "k", params.security_param as f64) as u64;
+    let settle = arg(&args, "settle", k as f64) as u64;
+    let target = arg(&args, "target", (settle + 1).min(k) as f64) as u64;
+    let give_up = arg(&args, "give_up", 3.0) as u64;
+    let seed = arg(&args, "seed", 0.0) as u64;
     let adv = (alpha > 0.0).then_some(0usize);
     let mode = match args.get("mode").map(String::as_str) {
         None | Some("withhold") => Mode::Withhold,
@@ -131,8 +152,12 @@ fn main() {
         }
     };
 
-    let params = Params::small();
-    let mut genesis = Ledger::new(params.clone(), [9; 32]);
+    let nonce = if seed == 0 {
+        [9; 32]
+    } else {
+        h("netsim/seed", &[&seed.to_le_bytes()])
+    };
+    let mut genesis = Ledger::new(params.clone(), nonce);
     let mut pools: Vec<Forger> = (0..n)
         .map(|i| Forger::new(&[(i + 101) as u8; 32], &params))
         .collect();
@@ -160,7 +185,12 @@ fn main() {
         .map(|_| ChainStore::new(genesis.clone(), k))
         .collect();
     let mut inbox: Vec<Msg> = Vec::new();
-    let mut private: Vec<Block> = Vec::new(); // withholder's unreleased blocks
+    let honest: Vec<usize> = (0..n).filter(|&i| Some(i) != adv).collect();
+    // Withholder: fork point, private tip, unreleased blocks.
+    let mut fork = nodes[0].tip_hash();
+    let mut priv_tip = fork;
+    let mut private: Vec<Block> = Vec::new();
+    let (mut abandoned, mut prefix_broken_slots) = (0u64, 0u64);
     let (mut produced, mut battles, mut releases) = (0u64, 0u64, 0u64);
     let mut invalid = 0u64;
     let (mut equivocations, mut ground) = (0u64, 0u64);
@@ -257,10 +287,16 @@ fn main() {
             .cloned()
             .collect();
 
-        // Leaders forge on their own view of the best chain.
+        // Leaders forge on their own view of the best chain; the withholder
+        // on its private tip.
         let mut leaders = 0;
         for i in 0..n {
-            let mut view = nodes[i].tip_state().clone();
+            let base = if Some(i) == adv && mode == Mode::Withhold {
+                priv_tip
+            } else {
+                nodes[i].tip_hash()
+            };
+            let mut view = nodes[i].state_at(&base).unwrap().clone();
             if pools[i].check_leader(&mut view, slot).is_none() {
                 continue;
             }
@@ -296,7 +332,10 @@ fn main() {
                 continue;
             }
             match mode {
-                Mode::Withhold => private.push(block),
+                Mode::Withhold => {
+                    priv_tip = block.header.hash();
+                    private.push(block);
+                }
                 Mode::Grind => {
                     for to in (0..n).filter(|&t| t != i) {
                         deliver(&mut inbox, slot + 1 + delay, to, &block);
@@ -352,35 +391,45 @@ fn main() {
             battles += 1;
         }
 
-        // Withholding adversary: release the private chain once it is longer
-        // than every honest node's chain (the best moment to try a reorg).
+        // Withholder: release, give up, or keep building.
         if let (Some(a), Mode::Withhold) = (adv, mode) {
-            let honest_best = (0..n)
-                .filter(|&i| i != a)
-                .map(|i| nodes[i].height())
-                .max()
-                .unwrap();
-            if !private.is_empty() && nodes[a].height() > honest_best {
+            let honest_best = honest.iter().map(|&i| nodes[i].height()).max().unwrap();
+            let priv_h = nodes[a].height_of(&priv_tip).unwrap();
+            let fork_h = nodes[a].height_of(&fork).unwrap();
+            let past_fork = honest_best.saturating_sub(fork_h);
+            if !private.is_empty() && priv_h > honest_best && past_fork >= target {
                 releases += 1;
                 for b in private.drain(..) {
                     for to in (0..n).filter(|&t| t != a) {
                         deliver(&mut inbox, slot + 1, to, &b);
                     }
                 }
+                fork = priv_tip;
+            } else if private.is_empty() || honest_best >= priv_h + give_up || past_fork > k {
+                if !private.is_empty() {
+                    abandoned += 1;
+                    private.clear();
+                }
+                fork = nodes[a].tip_hash();
+                priv_tip = fork;
             }
-            // Blocks no longer on the adversary's best chain are worthless.
-            let chain = nodes[a].chain();
-            private.retain(|b| chain.contains(&b.header.hash()));
+        }
+
+        // Common prefix at depth `settle`, checked every slot.
+        let chains: Vec<Vec<Hash>> = honest.iter().map(|&i| nodes[i].chain()).collect();
+        let pruned = |c: &[Hash]| c.len().saturating_sub(settle as usize);
+        if chains
+            .iter()
+            .any(|x| chains.iter().any(|y| !y.starts_with(&x[..pruned(x)])))
+        {
+            prefix_broken_slots += 1;
         }
     }
 
     // Report from honest nodes' point of view.
-    let honest: Vec<usize> = (0..n).filter(|&i| Some(i) != adv).collect();
-    let chains: Vec<Vec<Hash>> = honest.iter().map(|&i| nodes[i].chain()).collect();
-    let shortest = chains.iter().map(|c| c.len()).min().unwrap();
-    let settled = shortest.saturating_sub(k as usize);
-    let agree = chains.iter().all(|c| c[..settled] == chains[0][..settled]);
-    let final_chain = &chains[0];
+    let final_chain = &nodes[honest[0]].chain();
+    let deepest = honest.iter().map(|&i| nodes[i].max_rollback).max().unwrap();
+    let prefix_held = prefix_broken_slots == 0 && deepest <= settle;
     let adv_blocks = adv.map_or(0, |a| {
         let id = pools[a].pool_id();
         final_chain
@@ -393,13 +442,13 @@ fn main() {
 
     println!("Tesseract network simulation");
     println!(
-        "  {n} pools, {epochs} epochs ({slots} slots), f = {}/{}, delay = {delay} slots, k = {k}",
+        "  {n} pools, {epochs} epochs ({slots} slots), f = {}/{}, delay = {delay} slots, k = {k}, seed = {seed}",
         f.0, f.1
     );
     match adv {
         Some(_) => {
             let strategy = match mode {
-                Mode::Withhold => "withholding blocks",
+                Mode::Withhold => "private-chain attack",
                 Mode::Equivocate => "equivocating (two blocks per led slot)",
                 Mode::Grind => "grinding the epoch nonce by selective publication",
             };
@@ -421,18 +470,17 @@ fn main() {
         final_chain.len() as f64 / slots as f64
     );
     println!(
-        "honest rollbacks: {} total, deepest {} blocks",
+        "honest rollbacks: {} total, deepest {deepest} blocks (during the run)",
         honest.iter().map(|&i| nodes[i].rollbacks).sum::<u64>(),
-        honest.iter().map(|&i| nodes[i].max_rollback).max().unwrap()
     );
     println!(
-        "common prefix: all honest nodes agree on the first {settled} blocks: {}",
-        if agree { "yes" } else { "NO" }
+        "common prefix at depth {settle}: {} (slots with honest chains disagreeing: {prefix_broken_slots})",
+        if prefix_held { "held" } else { "VIOLATED" }
     );
     if adv.is_some() {
         match mode {
             Mode::Withhold => println!(
-                "adversary releases: {releases}; adversary blocks in the honest chain: {adv_blocks} of {} ({:.1}%, stake {:.0}%)",
+                "adversary releases: {releases} (target reorg {target} blocks), abandoned: {abandoned}; adversary blocks in the honest chain: {adv_blocks} of {} ({:.1}%, stake {:.0}%)",
                 final_chain.len(),
                 100.0 * adv_blocks as f64 / final_chain.len().max(1) as f64,
                 alpha * 100.0

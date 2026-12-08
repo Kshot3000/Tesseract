@@ -21,7 +21,7 @@ Needs Rust 1.85 or newer.
 ```sh
 cargo test --release                 # unit and consensus-rule tests
 cargo run --release --bin sim        # 8 pools, 6 small epochs of block production
-cargo run --release --bin netsim -- delay=2 adv=0.3   # per-node chains, network delay, adversary (mode=withhold|equivocate|grind)
+cargo run --release --bin netsim -- adv=0.3 seed=1   # per-node chains, network delay, adversary (mode=withhold|equivocate|grind), common-prefix check
 cargo run --release --example bench  # costs and header size at Cardano mainnet parameters
 ```
 
@@ -89,7 +89,7 @@ SPEC §11 with the reasoning:
 
 1. ~~Shrink headers under 5 KB~~ (done: operational certificates on chain, then hash-based KES).
 2. ~~Deterministic leader threshold~~ (done: big-integer fixed point, no floats, `src/leader.rs`).
-3. ~~Forks and chain selection~~ (done: `chain.rs` and `netsim`; withholding, equivocation and nonce-grinding adversaries included, `mode=` in `netsim`).
+3. ~~Forks and chain selection~~ (done: `chain.rs` and `netsim`, with private-chain, equivocation and nonce-grinding adversaries, `mode=` in `netsim`, and a per-slot common-prefix check that a majority attacker is shown to break. Partial-release selfish mining and adaptive corruption are still to do).
 4. ~~Fix each epoch's stake distribution before its randomness exists~~ (done: stake
    for epoch `e` is the snapshot at the start of epoch `e - 1`, SPEC rule 7.0).
 5. ~~Settle iVRF commitments deeply before they count~~ (done: a commitment for

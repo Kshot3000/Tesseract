@@ -7,7 +7,7 @@ use tesseract::forge::Forger;
 use tesseract::ledger::{Error, Ledger};
 use tesseract::params::{Era, EraSchedule, KesScheme, Params};
 
-const S: u64 = 600; // slots per epoch in Params::small()
+const S: u64 = 2_400; // slots per epoch in Params::small()
 
 fn schedule() -> EraSchedule {
     EraSchedule::from_eras(

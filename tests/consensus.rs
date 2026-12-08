@@ -221,6 +221,24 @@ fn stake_changes_only_count_from_a_later_snapshot() {
 }
 
 #[test]
+fn late_registration_waits_for_the_snapshot() {
+    let (mut ledger, pools) = setup(2);
+    let id = pools[0].pool_id();
+    let s = ledger.params.slots_per_epoch;
+    let late = Forger::new(&[77; 32], &ledger.params.clone());
+    // Registered mid-epoch 1, while epoch 2's randomness is forming.
+    let now = s + 50;
+    let new_id = ledger.register_pool(late.cold.vk.clone(), 10_000, Some(now));
+    // Epochs 1 and 2 are untouched: neither the new pool nor the total moves.
+    assert_eq!(ledger.stake_for(&id, 1), (100, 200));
+    assert_eq!(ledger.stake_for(&id, 2), (100, 200));
+    assert_eq!(ledger.stake_for(&new_id, 2), (0, 200));
+    // Epoch 3's snapshot is taken at the start of epoch 2, after it.
+    assert_eq!(ledger.stake_for(&id, 3), (100, 10_200));
+    assert_eq!(ledger.stake_for(&new_id, 3), (10_000, 10_200));
+}
+
+#[test]
 fn emptied_pool_stops_leading_after_the_snapshot() {
     let (mut ledger, mut pools) = setup(2);
     let slots = ledger.params.slots_per_epoch;

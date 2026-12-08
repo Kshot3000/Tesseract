@@ -18,8 +18,13 @@ pub struct Params {
     /// Blocks in the first `nonce_cutoff` slots of an epoch feed the next epoch's
     /// randomness. Praos uses the first 2/3 of the epoch (the stability window).
     pub nonce_cutoff: u64,
+    /// Security parameter `k`: the deepest rollback a node accepts, in
+    /// blocks. Cardano mainnet: 2,160.
+    pub security_param: u64,
     /// Slots after which a registration is settled (deeper than any rollback
-    /// the protocol allows). Praos: 3k/f = 129,600 slots on mainnet.
+    /// the protocol allows). Praos: 3k/f, which holds at least `k` blocks
+    /// with overwhelming probability; 129,600 slots on mainnet. Both presets
+    /// set it to exactly 3k/f (see `praos_stability_window`).
     pub stability_window: u64,
     /// Slots between an operational certificate landing on chain and it
     /// taking effect (SPEC §7a). Until the delay elapses the previous
@@ -44,6 +49,7 @@ impl Params {
             slots_per_kes_period: 129_600,
             max_kes_periods: 64,
             nonce_cutoff: 288_000,
+            security_param: 2_160,
             stability_window: 129_600,
             opcert_activation_delay: 129_600,
             era_schedule: EraSchedule::always(Era::PqOnly, KesScheme::HashWots),
@@ -51,19 +57,30 @@ impl Params {
         }
     }
 
-    /// Small epochs so the simulator and tests run in seconds.
+    /// Small epochs so the simulator and tests run in seconds, with the
+    /// same internal consistency as mainnet: `k = 20` blocks (the
+    /// simulator's rollback limit), stability window `3k/f = 1,200` slots
+    /// (about 60 blocks, so a settled registration is far deeper than any
+    /// allowed rollback), randomness from the first 2/3 of the epoch.
     pub fn small() -> Self {
         Params {
-            slots_per_epoch: 600,
+            slots_per_epoch: 2_400,
             active_slot_coeff: (1, 20),
             slots_per_kes_period: 300,
             max_kes_periods: 64,
-            nonce_cutoff: 400,
-            stability_window: 100,
-            opcert_activation_delay: 100,
+            nonce_cutoff: 1_600,
+            security_param: 20,
+            stability_window: 1_200,
+            opcert_activation_delay: 1_200,
             era_schedule: EraSchedule::always(Era::PqOnly, KesScheme::HashWots),
             checkpoint: None,
         }
+    }
+
+    /// Praos's stability window `3k/f` in slots.
+    pub fn praos_stability_window(&self) -> u64 {
+        let (num, den) = self.active_slot_coeff;
+        (3 * self.security_param * den).div_ceil(num)
     }
 
     pub fn epoch_of(&self, slot: u64) -> u64 {
@@ -107,4 +124,21 @@ impl Params {
 /// Consensus uses `leader::is_leader_exact`.
 pub fn leader_threshold(f: f64, relative_stake: f64) -> f64 {
     1.0 - (1.0 - f).powf(relative_stake)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_settle_deeper_than_any_rollback() {
+        for p in [Params::cardano_mainnet_like(), Params::small()] {
+            assert_eq!(p.stability_window, p.praos_stability_window());
+            assert!(p.opcert_activation_delay >= p.stability_window);
+            // Registrations for epoch e + 2 made at the start of epoch e
+            // must still be able to settle before epoch e + 1 starts.
+            assert!(p.stability_window < p.slots_per_epoch);
+            assert!(p.nonce_cutoff < p.slots_per_epoch);
+        }
+    }
 }

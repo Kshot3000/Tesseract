@@ -184,8 +184,9 @@ A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is
 0. **Stake snapshot (rule 7.0).** `σ_P` for epoch `e` is computed from the
    stake distribution in force at the first slot of epoch `e - 1`, before any
    block that feeds `η_e` exists (genesis distribution for `e ∈ {0, 1}`). A
-   stake change after that point counts from a later epoch, so pools can't be
-   created or emptied to grind against partial randomness.
+   stake change after that point, including a new pool's registration,
+   counts from a later epoch, so pools can't be created or emptied to grind
+   against partial randomness.
 1. **Commitment timing (rule 7.1).** `C_{P,e}` was registered at a slot `s` with
    `s + stability_window ≤ first slot of epoch e - 1`, or at genesis for
    `e ∈ {0, 1}`. So it is settled (deeper than any rollback the protocol allows)
@@ -257,69 +258,100 @@ Not yet modelled: Praos's tie-break by leader output, Ouroboros Genesis's
 density rule for nodes syncing from scratch, and pruning of states older than
 `k`.
 
-**Network simulation** (`src/bin/netsim.rs`, 10 pools, 3,600 slots, f = 1/20,
-blocks arrive 3 slots after they're forged, k = 20):
+**Network simulation** (`src/bin/netsim.rs`, `Params::small()`: 10 pools,
+3 epochs of 2,400 slots, f = 1/20, k = 20, stability window 3k/f = 1,200
+slots; blocks arrive 2 slots after they're forged). Common prefix is checked
+on **every slot**, at depth `settle` (default `k`): no honest node may roll
+back more than `settle` blocks, and every honest chain minus its last
+`settle` blocks must be a prefix of every other honest chain.
 
-| Scenario | Honest rollbacks (deepest) | Common prefix (all but last k blocks) | Adversary share of honest chain |
+Default run (`seed=0`, depth 20, nodes refuse rollbacks deeper than 20):
+
+| Scenario | Honest rollbacks (deepest) | Common prefix at 20 | Adversary share of honest chain |
 |---|---|---|---|
-| All honest | 14 (1 block) | identical on every node | n/a |
-| 30% adversary withholding blocks | 41 (1 block) | identical on every node | 28% (stake 30%) |
-| 30% adversary equivocating | 26 (2 blocks) | identical on every node | 16% (stake 30%) |
-| 30% adversary grinding the nonce | 29 (2 blocks) | identical on every node | 26% (stake 30%) |
+| All honest | 59 (1 block) | held | n/a |
+| 30% private-chain attack | 18 (1 block) | held | 0% (stake 30%) |
+| 30% equivocating | 50 (1 block) | held | 36.4% (stake 30%; 0 equivocations, see below) |
+| 30% grinding the nonce | 33 (1 block) | held | 29.6% (stake 30%) |
 
-The withholding adversary keeps its blocks private and releases them only when
-its chain is longer than every honest node's. With under half the stake it
-never gets more than one block ahead, and its share of the final chain stays
-at or below its stake, as Praos's chain-quality property predicts.
+**The private-chain attack** (`mode=withhold`, the default mode) forks from
+its best tip, extends a private chain while ignoring honest blocks, and
+releases it once it is longer than every honest chain *and* honest nodes
+would have to roll back at least `target` blocks to follow it. It restarts
+when it falls 3 blocks behind. Released blocks arrive in one slot, so it
+also has a network advantage. Blocks it never releases are lost, so a
+failed attack costs it its whole share, as in the 30% row.
+
+To show the harness can detect a broken run, the sweep below lets nodes
+roll back up to 40 blocks (`k=40`), so a violation of the `settle` depth is
+observed rather than refused. Four seeds each (`seed=1..4`); a range is
+min to max:
+
+| Adversary stake | Depth 6: runs where common prefix held | Depth 20: runs where it held | Adversary share of honest chain (depth 20) |
+|---|---|---|---|
+| 0% | 4 of 4 | 4 of 4 | n/a |
+| 20% | 2 of 4 | 4 of 4 | 0% |
+| 30% | 0 of 4 | 3 of 4 | 0% to 9.9% |
+| 45% | 0 of 4 | 0 of 4 | 34.6% to 59.0% |
+| 60% | 0 of 4 | 0 of 4 | 79.4% to 99.1% |
+
+What this shows, and what it doesn't:
+
+- The simulator now detects violations. A majority attacker breaks common
+  prefix at any depth tried, and `tests/netsim.rs` checks that a 60% attacker
+  breaks it at depth 6 while an honest network keeps it.
+- Settlement depth has to grow with the adversary's stake and the network
+  delay, as the Praos analysis says. With a 2-slot delay, depth 6 does not
+  survive a 20% attacker, and depth 20 failed once in four runs against 30%
+  (a 21-block reorg). That is why mainnet uses k = 2,160, not tens of blocks.
+  Nothing here says Praos's bounds hold for Tesseract with these parameters;
+  that needs the security argument of §10, not a simulator.
+- Near half the stake, the attacker's share of the chain exceeds its stake
+  (up to 59% at 45%), so chain quality fails too.
+- Rule 7.1 under real forks: registrations ride in blocks and land only on
+  branches that carry them. The stability window is 1,200 slots (about 60
+  blocks) against a rollback limit of 20, so a registration that counts has
+  settled deeper than any reorg nodes accept.
 
 The equivocating adversary (`mode=equivocate`) forges two different blocks
-for every slot it leads — which requires a cloned KES key state, since the
-hash KES refuses to sign one slot twice — and shows each half of the network
-a different one, with gossip showing everyone both a few slots later. Since
-registrations moved into block bodies, the rival block differs from the
-original only in its body (the same registrations in reverse order), so
-the adversary can only equivocate in slots where a registration is in
-flight. Since the mempool (below) drains on inclusion, a registration is
-in flight only until the first block carries it, so those slots are now
-rare: 4 equivocations in this run, against 39 when every block in the
-settlement window carried the set. That scarcity is an artifact of how the
-simulator builds a rival body, not a bound on equivocation in general.
-Common prefix still held and the deepest rollback was 2 blocks, but chain
-growth fell further (110 blocks in 3,600 slots, against 174 all-honest)
-and the adversary's share rose to 16% (17 of 110): with so few
-equivocations, the density cost now comes from a different effect — 20
-blocks were forged on a branch where the epoch's commitments had landed
-only on the rival branch. A pool leads with its local iVRF key whether or
-not its commitment is on the branch it builds on, so those blocks were
-invalid against their parent's state and no node accepted them.
+for every slot it leads, which requires a cloned KES key state, since the
+hash KES refuses to sign one slot twice. It shows each half of the network a
+different one, and gossip shows everyone both a few slots later. The rival
+block differs from the original only in its body (the same registrations in
+reverse order), so the adversary can only equivocate in slots where a
+registration is in flight. Since the mempool (below) drains on inclusion,
+that is only until the first block carries it, so with 2,400-slot epochs
+equivocations almost never happen: 0 in the default run and 1 each with
+`seed=1` and `seed=2`. **This mode is currently close to inert**, and its
+row above measures a pool that publishes normally (its 36.4% share is one
+sample: 34.4% and 26.5% with seeds 1 and 2). That scarcity is an artifact
+of how the simulator builds a rival body, not a bound on equivocation; a
+rival with its own transaction payload is future work.
 
-**Mempool and re-submission** (`src/mempool.rs`): registrations now reach
-block bodies through a mempool. A pool submits a registration once; the
-first block to carry it drains it; if that block is rolled back, the
-registration is re-broadcast — unless the same registration also landed on
-the chain that replaced the block (the equivocating twin case). A
-re-submitted commitment that misses rule 7.1's settlement window is still
-lost. In the standard configuration above, no scenario needed a
-re-submission: the carrying block, or its twin, always survived on the
-winning chain. At `delay=6` the equivocating run does exercise the path:
-10 re-submissions (one epoch's full commitment set, re-broadcast after a
-rollback in which neither twin survived), with common prefix still
-holding (117 blocks, 60 rollbacks, deepest 3, adversary 16%). The
-simulator's mempool is a single shared gossip layer — any node's rollback
-re-broadcasts for everyone — which idealises each pool re-submitting its
-own registrations.
+**Mempool and re-submission** (`src/mempool.rs`): registrations reach block
+bodies through a mempool. A pool submits a registration once; the first
+block to carry it drains it; if that block is rolled back, the registration
+is re-broadcast, unless the same registration also landed on the chain that
+replaced the block (the equivocating twin case). A re-submitted commitment
+that misses rule 7.1's settlement window is still lost. With the current
+parameters no run above needed a re-submission, including `mode=equivocate
+delay=6` (171 rollbacks, deepest 3); with the earlier 600-slot epochs a
+`delay=6` equivocating run re-submitted one epoch's full commitment set and
+common prefix still held. The simulator's mempool is a single shared gossip
+layer (any node's rollback re-broadcasts for everyone), which idealises each
+pool re-submitting its own registrations.
 
 The grinding adversary (`mode=grind`) prices each block it leads before the
 nonce cutoff: its next-epoch iVRF key is already committed (rule 7.1) and
 its stake already snapshotted (rule 7.0), so it can only choose whether its
-nonce contribution counts. It dropped 11 blocks whose contribution would
-have cost it leader slots next epoch — and still finished below both its
-stake share and the withholding adversary's share. In this configuration
-the greedy one-block-at-a-time grinder does not pay; that is one adversary
-strategy at one stake level, not a bound on grinding in general.
+nonce contribution counts. It dropped 34 blocks and finished just under its
+stake share. In this configuration the greedy one-block-at-a-time grinder
+does not pay; that is one strategy at one stake level, not a bound on
+grinding in general.
 
-These are smoke tests of the implementation, not security proofs.
-Selfish-mining-style strategies are future work.
+These are tests of the implementation, not security proofs. Selfish-mining
+variants that release part of a private chain, and adaptive corruption, are
+future work.
 
 ## 9. Midnight
 

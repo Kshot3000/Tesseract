@@ -1,0 +1,28 @@
+//! The network simulator must be able to tell a secure run from an insecure
+//! one: common prefix holds with no adversary, and a majority private-chain
+//! adversary breaks it.
+
+use std::process::Command;
+
+fn run(args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_netsim"))
+        .args(args)
+        .output()
+        .expect("run netsim");
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn honest_network_keeps_common_prefix() {
+    let out = run(&["epochs=2", "settle=6"]);
+    assert!(out.contains("common prefix at depth 6: held"), "{out}");
+}
+
+#[test]
+fn majority_private_chain_breaks_common_prefix() {
+    // Nodes accept rollbacks up to 40 blocks, so a violation of the
+    // 6-block settlement assumption shows up instead of being refused.
+    let out = run(&["epochs=2", "adv=0.6", "settle=6", "k=40"]);
+    assert!(out.contains("common prefix at depth 6: VIOLATED"), "{out}");
+}

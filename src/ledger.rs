@@ -114,10 +114,15 @@ impl Ledger {
         }
     }
 
-    pub fn register_pool(&mut self, cold_vk: Vec<u8>, stake: u64) -> Hash {
+    /// Register a pool with `stake`. `now` is the registration slot, or
+    /// `None` at genesis. Like any stake change (rule 7.0), a pool registered
+    /// at slot `now` counts only in snapshots taken after it, so from epoch
+    /// `epoch_of(now) + 2` on, never in an epoch whose randomness may
+    /// already be forming.
+    pub fn register_pool(&mut self, cold_vk: Vec<u8>, stake: u64, now: Option<u64>) -> Hash {
         let id = pool_id(&cold_vk);
         self.total_stake += stake;
-        self.stake_log.push((None, id, stake));
+        self.stake_log.push((now, id, stake));
         self.pools.insert(
             id,
             Pool {
@@ -254,8 +259,7 @@ impl Ledger {
                 p.opcerts.insert(oc.scheme_id, oc);
             }
             Some(slot) => {
-                p.pending_opcerts
-                    .insert(oc.scheme_id, (oc, slot + delay));
+                p.pending_opcerts.insert(oc.scheme_id, (oc, slot + delay));
             }
         }
         Ok(())

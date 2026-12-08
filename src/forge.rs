@@ -63,9 +63,10 @@ impl Forger {
         }
     }
 
-    /// Register this pool with `stake` and publish its operational certificate.
+    /// Register this pool at genesis with `stake` and publish its
+    /// operational certificate.
     pub fn register(&self, ledger: &mut Ledger, stake: u64) -> Result<Hash, Error> {
-        let id = ledger.register_pool(self.cold.vk.clone(), stake);
+        let id = ledger.register_pool(self.cold.vk.clone(), stake, None);
         for oc in self.opcerts.values() {
             // Genesis registration: current at once, no activation delay.
             ledger.register_opcert(&id, oc.clone(), None)?;

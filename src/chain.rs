@@ -68,6 +68,19 @@ impl ChainStore {
         self.blocks.get(&self.tip).map_or(0, |e| e.block_no + 1)
     }
 
+    /// Ledger state after block `h` (genesis for the all-zero hash).
+    pub fn state_at(&self, h: &Hash) -> Option<&Ledger> {
+        self.contains(h).then(|| self.state(h))
+    }
+
+    /// Chain length up to and including block `h`.
+    pub fn height_of(&self, h: &Hash) -> Option<u64> {
+        if h == &GENESIS {
+            return Some(0);
+        }
+        self.blocks.get(h).map(|e| e.block_no + 1)
+    }
+
     fn state(&self, h: &Hash) -> &Ledger {
         if h == &GENESIS {
             &self.genesis

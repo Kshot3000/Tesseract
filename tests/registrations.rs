@@ -182,7 +182,9 @@ fn opcert_carried_in_a_block_counts_only_on_that_branch() {
     // Pool 0 rotates to the new key (registered into a scratch ledger;
     // the rotation itself is not the thing under test).
     let mut scratch = genesis.clone();
-    pools[0].rotate_kes(&mut scratch, &[7; 32], 0, None).unwrap();
+    pools[0]
+        .rotate_kes(&mut scratch, &[7; 32], 0, None)
+        .unwrap();
 
     // On branch A, before activation the new certificate is not current
     // yet: the rotated key's header is stale, exactly as on a branch that

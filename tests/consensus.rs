@@ -112,7 +112,10 @@ fn rotating_kes_key_revokes_the_old_one_after_the_activation_delay() {
     // header validates, and a header from the new key is stale.
     ledger.apply(&old).unwrap();
     let early = forge_at(&mut ledger, &mut pools, 0, old.body.slot + 1);
-    assert!(early.body.slot < activation, "test needs a pre-activation lead");
+    assert!(
+        early.body.slot < activation,
+        "test needs a pre-activation lead"
+    );
     assert_eq!(ledger.apply(&early), Err(Error::StaleOpCert));
     // From the activation slot on, the new certificate is current.
     let slot = next_lead(&mut ledger, &pools, 0, activation);
@@ -215,6 +218,24 @@ fn stake_changes_only_count_from_a_later_snapshot() {
     assert_eq!(ledger.stake_for(&id, 1), (100, 200));
     assert_eq!(ledger.stake_for(&id, 2), (100, 200));
     assert_eq!(ledger.stake_for(&id, 3), (0, 100));
+}
+
+#[test]
+fn late_registration_waits_for_the_snapshot() {
+    let (mut ledger, pools) = setup(2);
+    let id = pools[0].pool_id();
+    let s = ledger.params.slots_per_epoch;
+    let late = Forger::new(&[77; 32], &ledger.params.clone());
+    // Registered mid-epoch 1, while epoch 2's randomness is forming.
+    let now = s + 50;
+    let new_id = ledger.register_pool(late.cold.vk.clone(), 10_000, Some(now));
+    // Epochs 1 and 2 are untouched: neither the new pool nor the total moves.
+    assert_eq!(ledger.stake_for(&id, 1), (100, 200));
+    assert_eq!(ledger.stake_for(&id, 2), (100, 200));
+    assert_eq!(ledger.stake_for(&new_id, 2), (0, 200));
+    // Epoch 3's snapshot is taken at the start of epoch 2, after it.
+    assert_eq!(ledger.stake_for(&id, 3), (100, 10_200));
+    assert_eq!(ledger.stake_for(&new_id, 3), (10_000, 10_200));
 }
 
 #[test]

@@ -42,7 +42,7 @@ claim below carries one of these labels:
 
 "The prototype" means the Rust code at github.com/Kshot3000/Tesseract. Where a result depends on
 code in an open pull request rather than on `main`, the PR number is given. As of this draft,
-PRs #10, #11, #13, #14, #15 and #16 are open.
+PRs #10, #11, #13, #14, #15 and #16 were open; all have since merged to `main`.
 
 **Short answer to "is Tesseract provably secure?"** Not yet. Its building blocks are, under
 standard hash assumptions (with one exception, the hand-written hash KES, whose proof is

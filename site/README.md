@@ -3,14 +3,16 @@
 Static site for https://kshot3000.github.io/Tesseract/ — landing page plus the
 white paper (draft 0.2) as a readable page and a PDF download.
 
-The landing page design is Gemini's redesign (2026-12-08, via Kyle):
-`index.html` + `styles.css` + `app.js` (4D hypercube canvas, SHA-256 hash lab,
-guardrail meter, filterable claim register, migration visualizer). The white
-paper page keeps its own `style.css`. Two functional fixes were applied to
-Gemini's files as shipped: the Download PDF button now points at the PDF
-(it pointed at the repo), and the claim-filter text is escaped before it
-reaches innerHTML. Gemini's asset links carry `?v=` cache-bust keys — bump
-them when styles.css or app.js changes.
+The landing page (`index.html` + `styles.css` + `app.js`) was redesigned on
+2026-12-08 as a journal-style front page: Spectral and Inter, white ground with
+ultramarine and a night variant via `prefers-color-scheme`. It replaces the
+earlier Gemini design. Fig. 1 is a canvas tesseract (drag to rotate, static under
+reduced motion); the hash demo runs real Blake2b-256 (RFC 7693) in the browser,
+checked against Python's hashlib. Every number on the page comes from
+`docs/whitepaper.md` (draft 0.2): update both together. Asset links carry `?v=`
+cache-bust keys; bump them when styles.css or app.js changes. `style.css` styles
+the white paper page in the same look and loads its own fonts, so regenerating
+`whitepaper.html` keeps it.
 
 Hosting: GitHub Pages serves the `gh-pages` branch (legacy branch deploy).
 The Actions deploy workflow was removed on 2026-12-08 after deploy-pages

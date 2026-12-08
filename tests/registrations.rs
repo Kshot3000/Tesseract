@@ -173,14 +173,35 @@ fn opcert_carried_in_a_block_counts_only_on_that_branch() {
     assert_eq!(store.add(&b1), Ok(Added::SideBranch));
     let b_state = after(&genesis, &b1);
 
+    // The certificate carried by a2 only takes effect after the activation
+    // delay (§7a), timed from a2's slot. Forge an old-key header at a slot
+    // past activation now, while the forger still holds the old key.
+    let activation = a2.header.body.slot + genesis.params.opcert_activation_delay;
+    let old_late = forge_on(&a2_state, &mut pools, 0, activation);
+
     // Pool 0 rotates to the new key (registered into a scratch ledger;
     // the rotation itself is not the thing under test).
     let mut scratch = genesis.clone();
-    pools[0].rotate_kes(&mut scratch, &[7; 32], 0).unwrap();
+    pools[0].rotate_kes(&mut scratch, &[7; 32], 0, None).unwrap();
 
-    // On branch A the new certificate is on chain: the rotated key leads.
-    let hd_a = forge_on(&a2_state, &mut pools, 0, a2.header.body.slot + 1);
+    // On branch A, before activation the new certificate is not current
+    // yet: the rotated key's header is stale, exactly as on a branch that
+    // never carried it.
+    let early = forge_on(&a2_state, &mut pools, 0, a2.header.body.slot + 1);
+    assert!(
+        early.body.slot < activation,
+        "test needs a pre-activation lead"
+    );
+    let mut s = a2_state.clone();
+    assert_eq!(s.apply(&early), Err(Error::StaleOpCert));
+
+    // From the activation slot on, branch A's new certificate is current:
+    // the rotated key leads, and the old key's header is the stale one.
+    let hd_a = forge_on(&a2_state, &mut pools, 0, activation);
     after(&a2_state, &hd_a);
+    let mut s = a2_state.clone();
+    assert_eq!(s.apply(&old_late), Err(Error::StaleOpCert));
+
     // On branch B the ledger still holds counter 0: the same forger's
     // header is stale there. (Forged after hd_a's slot: a KES key cannot
     // evolve backwards to an earlier period.)

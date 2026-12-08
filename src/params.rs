@@ -21,6 +21,13 @@ pub struct Params {
     /// Slots after which a registration is settled (deeper than any rollback
     /// the protocol allows). Praos: 3k/f = 129,600 slots on mainnet.
     pub stability_window: u64,
+    /// Slots between an operational certificate landing on chain and it
+    /// taking effect (SPEC §7a). Until the delay elapses the previous
+    /// certificate stays current, so every node agrees which certificate
+    /// was current at every slot, even across rollbacks. Set equal to the
+    /// stability window here: by activation time the carrying block is
+    /// settled, so no allowed rollback can un-activate it.
+    pub opcert_activation_delay: u64,
     /// Header scheme id for every slot: era (classical, hybrid, PQ-only) and
     /// block-signing construction. The chain's single source for both.
     pub era_schedule: EraSchedule,
@@ -38,6 +45,7 @@ impl Params {
             max_kes_periods: 64,
             nonce_cutoff: 288_000,
             stability_window: 129_600,
+            opcert_activation_delay: 129_600,
             era_schedule: EraSchedule::always(Era::PqOnly, KesScheme::HashWots),
             checkpoint: None,
         }
@@ -52,6 +60,7 @@ impl Params {
             max_kes_periods: 64,
             nonce_cutoff: 400,
             stability_window: 100,
+            opcert_activation_delay: 100,
             era_schedule: EraSchedule::always(Era::PqOnly, KesScheme::HashWots),
             checkpoint: None,
         }

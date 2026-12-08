@@ -157,7 +157,7 @@ fn unknown_scheme_certificate_is_rejected() {
     let (mut ledger, pool) = setup();
     let oc = pool.cold.issue_opcert(0x77, None, [1; 32], 9, 0);
     assert_eq!(
-        ledger.register_opcert(&pool.pool_id(), oc),
+        ledger.register_opcert(&pool.pool_id(), oc, None),
         Err(Error::UnknownScheme(0x77))
     );
 }

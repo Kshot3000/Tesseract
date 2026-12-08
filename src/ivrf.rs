@@ -1,0 +1,168 @@
+//! Indexed VRF (iVRF): hash-based, post-quantum leader election.
+//!
+//! Ouroboros Praos elects slot leaders with an elliptic-curve VRF (ECVRF over
+//! Ed25519), which Shor's algorithm breaks. Following Esgin et al., "A New Look
+//! at Blockchain Leader Election: Simple, Efficient, Sustainable and
+//! Post-Quantum" (ePrint 2022/993), we replace it with an *indexed* VRF built
+//! only from a hash function:
+//!
+//! * For epoch `e`, a pool derives one secret value per slot,
+//!   `v_i = H(seed, e, i)`, and publishes the Merkle root over `H(v_i)`.
+//!   That root is the pool's **commitment** for the epoch.
+//! * To claim slot `i` it reveals `v_i` and its Merkle path. The outputs are
+//!   `H(v_i, nonce)`, so they are **unique** (the commitment pins `v_i`) and
+//!   **unpredictable** to anyone who has not seen `v_i`.
+//!
+//! The one rule that makes this safe: the commitment for epoch `e` must be
+//! fixed on chain *before* epoch `e`'s randomness nonce can be influenced.
+//! Otherwise a pool could grind its secret values against a known nonce.
+//! `ledger.rs` enforces that rule.
+
+use crate::hash::{h, Hash};
+use crate::merkle::{self, MerkleTree};
+
+/// Secret iVRF key for one pool and one epoch.
+pub struct IvrfKey {
+    seed: Hash,
+    epoch: u64,
+    tree: MerkleTree,
+}
+
+/// What a block reveals to prove it won its slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IvrfProof {
+    pub value: Hash,
+    pub path: Vec<Hash>,
+}
+
+/// The two independent outputs, as in Praos: one for the leader check, one
+/// that feeds the next epoch's randomness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IvrfOutput {
+    pub leader: Hash,
+    pub nonce: Hash,
+}
+
+fn value(seed: &Hash, epoch: u64, index: u64) -> Hash {
+    h(
+        "tesseract/ivrf/value",
+        &[seed, &epoch.to_le_bytes(), &index.to_le_bytes()],
+    )
+}
+
+fn leaf(v: &Hash) -> Hash {
+    h("tesseract/ivrf/leaf", &[v])
+}
+
+fn outputs(commitment: &Hash, v: &Hash, nonce: &Hash, index: u64) -> IvrfOutput {
+    let i = index.to_le_bytes();
+    IvrfOutput {
+        leader: h("tesseract/ivrf/leader", &[commitment, v, nonce, &i]),
+        nonce: h("tesseract/ivrf/nonce", &[commitment, v, nonce, &i]),
+    }
+}
+
+impl IvrfKey {
+    /// Build the key for `epoch` with `slots` slots. `master_seed` must be a
+    /// uniformly random 32-byte secret kept by the pool.
+    pub fn generate(master_seed: &Hash, epoch: u64, slots: u64) -> Self {
+        let seed = h(
+            "tesseract/ivrf/epoch-seed",
+            &[master_seed, &epoch.to_le_bytes()],
+        );
+        let leaves = (0..slots).map(|i| leaf(&value(&seed, epoch, i))).collect();
+        IvrfKey {
+            seed,
+            epoch,
+            tree: MerkleTree::new(leaves),
+        }
+    }
+
+    pub fn commitment(&self) -> Hash {
+        self.tree.root()
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Evaluate at slot `index` (0-based within the epoch) under `nonce`.
+    pub fn eval(&self, index: u64, nonce: &Hash) -> (IvrfOutput, IvrfProof) {
+        let v = value(&self.seed, self.epoch, index);
+        let out = outputs(&self.commitment(), &v, nonce, index);
+        let proof = IvrfProof {
+            value: v,
+            path: self.tree.prove(index as usize),
+        };
+        (out, proof)
+    }
+}
+
+/// Verify a proof against a pool's commitment. `depth` is the Merkle depth the
+/// protocol expects for an epoch, so a proof cannot pick its own tree shape.
+pub fn verify(
+    commitment: &Hash,
+    depth: usize,
+    index: u64,
+    nonce: &Hash,
+    proof: &IvrfProof,
+) -> Option<IvrfOutput> {
+    if proof.path.len() != depth {
+        return None;
+    }
+    if !merkle::verify(commitment, &leaf(&proof.value), index as usize, &proof.path) {
+        return None;
+    }
+    Some(outputs(commitment, &proof.value, nonce, index))
+}
+
+/// Merkle depth for an epoch of `slots` slots.
+pub fn depth_for(slots: u64) -> usize {
+    slots.next_power_of_two().trailing_zeros() as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eval_verifies_and_is_unique() {
+        let k = IvrfKey::generate(&[7; 32], 3, 100);
+        let nonce = [1u8; 32];
+        let d = depth_for(100);
+        for i in [0u64, 1, 42, 99] {
+            let (out, proof) = k.eval(i, &nonce);
+            assert_eq!(verify(&k.commitment(), d, i, &nonce, &proof), Some(out));
+            // The same proof cannot be reused at another slot.
+            assert_eq!(
+                verify(&k.commitment(), d, (i + 1) % 100, &nonce, &proof),
+                None
+            );
+            // A different secret value is rejected: one output per slot.
+            let mut forged = proof.clone();
+            forged.value[0] ^= 1;
+            assert_eq!(verify(&k.commitment(), d, i, &nonce, &forged), None);
+        }
+    }
+
+    #[test]
+    fn output_depends_on_nonce_and_epoch() {
+        let k = IvrfKey::generate(&[7; 32], 3, 16);
+        let (a, _) = k.eval(5, &[1; 32]);
+        let (b, _) = k.eval(5, &[2; 32]);
+        assert_ne!(a.leader, b.leader);
+        let k4 = IvrfKey::generate(&[7; 32], 4, 16);
+        assert_ne!(k.commitment(), k4.commitment());
+    }
+
+    #[test]
+    fn wrong_depth_rejected() {
+        let k = IvrfKey::generate(&[7; 32], 0, 16);
+        let (_, mut p) = k.eval(3, &[0; 32]);
+        p.path.pop();
+        assert_eq!(
+            verify(&k.commitment(), depth_for(16), 3, &[0; 32], &p),
+            None
+        );
+    }
+}

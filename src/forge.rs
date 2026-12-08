@@ -1,0 +1,97 @@
+//! Block production: what a stake pool runs.
+
+use std::collections::BTreeMap;
+
+use crate::block::{body_hash, ColdKey, Header, HeaderBody, OpCert};
+use crate::hash::{h, Hash};
+use crate::ivrf::IvrfKey;
+use crate::kes::KesSecret;
+use crate::ledger::{Error, Ledger};
+use crate::params::is_leader;
+
+pub struct Forger {
+    pub cold: ColdKey,
+    ivrf_master: Hash,
+    ivrf_keys: BTreeMap<u64, IvrfKey>,
+    kes: KesSecret,
+    opcert: OpCert,
+}
+
+impl Forger {
+    /// Build a pool's keys from one secret seed (a real pool would draw each
+    /// from the OS RNG and keep the cold key offline).
+    pub fn new(seed: &Hash, max_kes_periods: u32) -> Self {
+        let cold = ColdKey::from_seed(&h("tesseract/forger/cold", &[seed]));
+        let kes = KesSecret::generate(&h("tesseract/forger/kes", &[seed]), max_kes_periods);
+        let opcert = cold.issue_opcert(kes.public_key(), 0, 0);
+        Forger {
+            cold,
+            ivrf_master: h("tesseract/forger/ivrf", &[seed]),
+            ivrf_keys: BTreeMap::new(),
+            kes,
+            opcert,
+        }
+    }
+
+    pub fn pool_id(&self) -> Hash {
+        self.cold.pool_id()
+    }
+
+    /// Generate this pool's iVRF key for `epoch` and register its commitment.
+    pub fn commit(
+        &mut self,
+        ledger: &mut Ledger,
+        epoch: u64,
+        now: Option<u64>,
+    ) -> Result<(), Error> {
+        let key = IvrfKey::generate(&self.ivrf_master, epoch, ledger.params.slots_per_epoch);
+        ledger.register_commitment(&self.pool_id(), epoch, key.commitment(), now)?;
+        self.ivrf_keys.insert(epoch, key);
+        // Old epochs' keys are no longer needed.
+        self.ivrf_keys.retain(|&e, _| e + 3 >= epoch);
+        Ok(())
+    }
+
+    /// Private leader check: only this pool can run it before it reveals.
+    /// Returns the leader output so a simulator can break slot ties.
+    pub fn check_leader(&self, ledger: &mut Ledger, slot: u64) -> Option<Hash> {
+        let p = ledger.params.clone();
+        let key = self.ivrf_keys.get(&p.epoch_of(slot))?;
+        let nonce = ledger.nonce_for(p.epoch_of(slot));
+        let (out, _) = key.eval(p.slot_in_epoch(slot), &nonce);
+        is_leader(
+            &out.leader,
+            p.active_slot_coeff,
+            ledger.relative_stake(&self.pool_id()),
+        )
+        .then_some(out.leader)
+    }
+
+    /// Forge a header for `slot` on top of the ledger's tip.
+    pub fn forge(&mut self, ledger: &mut Ledger, slot: u64, body: &[u8]) -> Option<Header> {
+        let p = ledger.params.clone();
+        let epoch = p.epoch_of(slot);
+        let nonce = ledger.nonce_for(epoch);
+        let key = self.ivrf_keys.get(&epoch)?;
+        let (_, proof) = key.eval(p.slot_in_epoch(slot), &nonce);
+        let period = p.kes_period_of(slot) - self.opcert.start_period;
+        if !self.kes.evolve_to(period) {
+            return None;
+        }
+        let (prev, block_no) = match ledger.tip() {
+            Some((hash, no, _)) => (hash, no + 1),
+            None => ([0; 32], 0),
+        };
+        let body = HeaderBody {
+            block_no,
+            slot,
+            prev,
+            body_hash: body_hash(body),
+            pool_id: self.pool_id(),
+            leader_proof: proof,
+            opcert: self.opcert.clone(),
+        };
+        let kes_sig = self.kes.sign(&body.encode());
+        Some(Header { body, kes_sig })
+    }
+}

@@ -1,0 +1,222 @@
+//! Chain state and header validation (the consensus rules).
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use crate::block::{pool_id, Header};
+use crate::hash::{h, Hash};
+use crate::ivrf;
+use crate::kes;
+use crate::params::{is_leader, Params};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    UnknownPool,
+    NotAfterTip,
+    WrongPrev,
+    WrongBlockNo,
+    NoCommitment { epoch: u64 },
+    LateCommitment { target: u64, current: u64 },
+    BadLeaderProof,
+    NotLeader,
+    BadOpCert,
+    OpCertCounterRegressed,
+    KesPeriodOutOfRange,
+    BadKesSignature,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self, f)
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub struct Pool {
+    pub cold_vk: Vec<u8>,
+    pub stake: u64,
+    /// iVRF commitment per epoch.
+    pub commitments: BTreeMap<u64, Hash>,
+}
+
+pub struct Ledger {
+    pub params: Params,
+    pools: BTreeMap<Hash, Pool>,
+    total_stake: u64,
+    /// Finalised nonce per epoch.
+    nonces: BTreeMap<u64, Hash>,
+    /// Epoch whose blocks we are currently accumulating into `acc`.
+    epoch: u64,
+    acc: Hash,
+    tip: Option<(Hash, u64, u64)>, // (hash, block_no, slot)
+    opcert_counters: BTreeMap<Hash, u64>,
+}
+
+impl Ledger {
+    pub fn new(params: Params, genesis_nonce: Hash) -> Self {
+        let mut nonces = BTreeMap::new();
+        nonces.insert(0, genesis_nonce);
+        // Epoch 1's nonce is fixed at genesis too, so commitments for 0 and 1
+        // can be made at genesis.
+        nonces.insert(1, h("tesseract/nonce/genesis-1", &[&genesis_nonce]));
+        Ledger {
+            params,
+            pools: BTreeMap::new(),
+            total_stake: 0,
+            nonces,
+            epoch: 1,
+            acc: [0; 32],
+            tip: None,
+            opcert_counters: BTreeMap::new(),
+        }
+    }
+
+    pub fn register_pool(&mut self, cold_vk: Vec<u8>, stake: u64) -> Hash {
+        let id = pool_id(&cold_vk);
+        self.total_stake += stake;
+        self.pools.insert(
+            id,
+            Pool {
+                cold_vk,
+                stake,
+                commitments: BTreeMap::new(),
+            },
+        );
+        id
+    }
+
+    pub fn relative_stake(&self, pool: &Hash) -> f64 {
+        self.pools
+            .get(pool)
+            .map_or(0.0, |p| p.stake as f64 / self.total_stake as f64)
+    }
+
+    /// Record a pool's iVRF commitment for `target` epoch. `now` is the current
+    /// slot, or `None` at genesis.
+    ///
+    /// The nonce for epoch E is built from blocks in epoch E-1, so the
+    /// commitment for E must be on chain before E-1 starts. Later than that, a
+    /// pool could choose its secret values with partial knowledge of the nonce.
+    pub fn register_commitment(
+        &mut self,
+        pool: &Hash,
+        target: u64,
+        commitment: Hash,
+        now: Option<u64>,
+    ) -> Result<(), Error> {
+        let current = now.map(|s| self.params.epoch_of(s));
+        let on_time = match current {
+            None => target <= 1,
+            Some(c) => c + 2 <= target,
+        };
+        if !on_time {
+            return Err(Error::LateCommitment {
+                target,
+                current: current.unwrap_or(0),
+            });
+        }
+        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        // First commitment wins: a pool cannot swap it once made.
+        p.commitments.entry(target).or_insert(commitment);
+        Ok(())
+    }
+
+    pub fn tip(&self) -> Option<(Hash, u64, u64)> {
+        self.tip
+    }
+
+    /// Advance the nonce state to `epoch`, finalising every epoch in between.
+    /// Returns that epoch's nonce.
+    pub fn nonce_for(&mut self, epoch: u64) -> Hash {
+        while self.epoch < epoch {
+            // Nonce for epoch+1 = H(nonce of epoch, outputs accumulated in epoch).
+            let prev = self.nonces[&self.epoch];
+            let next = h("tesseract/nonce/epoch", &[&prev, &self.acc]);
+            self.epoch += 1;
+            self.nonces.entry(self.epoch).or_insert(next);
+            self.acc = [0; 32];
+        }
+        self.nonces[&epoch]
+    }
+
+    /// Validate `header` against the current tip and apply it.
+    pub fn apply(&mut self, header: &Header) -> Result<(), Error> {
+        let b = &header.body;
+        let p = &self.params;
+        let epoch = p.epoch_of(b.slot);
+        let index = p.slot_in_epoch(b.slot);
+
+        // Chain linkage.
+        let (prev, next_no) = match self.tip {
+            Some((hash, no, slot)) => {
+                if b.slot <= slot {
+                    return Err(Error::NotAfterTip);
+                }
+                (hash, no + 1)
+            }
+            None => ([0u8; 32], 0),
+        };
+        if b.prev != prev {
+            return Err(Error::WrongPrev);
+        }
+        if b.block_no != next_no {
+            return Err(Error::WrongBlockNo);
+        }
+
+        let pool = self.pools.get(&b.pool_id).ok_or(Error::UnknownPool)?;
+        let commitment = *pool
+            .commitments
+            .get(&epoch)
+            .ok_or(Error::NoCommitment { epoch })?;
+        let cold_vk = pool.cold_vk.clone();
+        let sigma = self.relative_stake(&b.pool_id);
+        let f = self.params.active_slot_coeff;
+        let depth = ivrf::depth_for(self.params.slots_per_epoch);
+        let kes_period = self.params.kes_period_of(b.slot);
+        let max_kes = self.params.max_kes_periods;
+        let cutoff = self.params.nonce_cutoff;
+
+        // Leader election.
+        let nonce = self.nonce_for(epoch);
+        let out = ivrf::verify(&commitment, depth, index, &nonce, &b.leader_proof)
+            .ok_or(Error::BadLeaderProof)?;
+        if !is_leader(&out.leader, f, sigma) {
+            return Err(Error::NotLeader);
+        }
+
+        // Delegation from cold key to KES key.
+        if !b.opcert.verify(&cold_vk) {
+            return Err(Error::BadOpCert);
+        }
+        if let Some(&last) = self.opcert_counters.get(&b.pool_id) {
+            if b.opcert.counter < last {
+                return Err(Error::OpCertCounterRegressed);
+            }
+        }
+
+        // Block signature.
+        let start = b.opcert.start_period;
+        if kes_period < start || kes_period - start >= max_kes {
+            return Err(Error::KesPeriodOutOfRange);
+        }
+        let kes_depth = (max_kes as u64).next_power_of_two().trailing_zeros() as usize;
+        if !kes::verify(
+            &b.opcert.kes_pk,
+            kes_depth,
+            kes_period - start,
+            &b.encode(),
+            &header.kes_sig,
+        ) {
+            return Err(Error::BadKesSignature);
+        }
+
+        // All checks passed: update state.
+        if index < cutoff {
+            self.acc = h("tesseract/nonce/acc", &[&self.acc, &out.nonce]);
+        }
+        self.opcert_counters.insert(b.pool_id, b.opcert.counter);
+        self.tip = Some((header.hash(), b.block_no, b.slot));
+        Ok(())
+    }
+}

@@ -1,0 +1,87 @@
+//! Simulate several epochs of honest block production and validation.
+//!
+//!     cargo run --release --bin sim -- [pools] [epochs]
+
+use std::time::Instant;
+
+use tesseract::forge::Forger;
+use tesseract::ledger::Ledger;
+use tesseract::params::Params;
+
+fn main() {
+    let args: Vec<u64> = std::env::args()
+        .skip(1)
+        .filter_map(|a| a.parse().ok())
+        .collect();
+    let n_pools = *args.first().unwrap_or(&8) as usize;
+    let epochs = *args.get(1).unwrap_or(&6);
+
+    let params = Params::small();
+    let mut ledger = Ledger::new(params.clone(), [7; 32]);
+    let mut pools: Vec<Forger> = (0..n_pools)
+        .map(|i| Forger::new(&[(i + 1) as u8; 32], params.max_kes_periods))
+        .collect();
+    // Uneven stake: pool i holds (i + 1) units.
+    for (i, p) in pools.iter_mut().enumerate() {
+        ledger.register_pool(p.cold.vk.clone(), (i + 1) as u64);
+        p.commit(&mut ledger, 0, None).unwrap();
+        p.commit(&mut ledger, 1, None).unwrap();
+    }
+
+    let mut produced = vec![0u64; n_pools];
+    let (mut battles, mut max_size, mut verify_time) = (0u64, 0usize, 0f64);
+    let start = Instant::now();
+    for slot in 0..epochs * params.slots_per_epoch {
+        // At the start of each epoch, every pool commits for two epochs ahead.
+        if params.slot_in_epoch(slot) == 0 {
+            let e = params.epoch_of(slot);
+            for p in pools.iter_mut() {
+                p.commit(&mut ledger, e + 2, Some(slot)).unwrap();
+            }
+        }
+        let leaders: Vec<(usize, [u8; 32])> = pools
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.check_leader(&mut ledger, slot).map(|o| (i, o)))
+            .collect();
+        if leaders.len() > 1 {
+            battles += 1;
+        }
+        // Slot battle: lowest leader output wins (all nodes agree on this rule).
+        if let Some(&(winner, _)) = leaders.iter().min_by_key(|(_, o)| *o) {
+            let hd = pools[winner]
+                .forge(&mut ledger, slot, &slot.to_le_bytes())
+                .unwrap();
+            max_size = max_size.max(hd.size());
+            let t = Instant::now();
+            ledger.apply(&hd).expect("honest block rejected");
+            verify_time += t.elapsed().as_secs_f64();
+            produced[winner] += 1;
+        }
+    }
+
+    let total: u64 = produced.iter().sum();
+    let slots = epochs * params.slots_per_epoch;
+    let total_stake: u64 = (1..=n_pools as u64).sum();
+    println!(
+        "Tesseract simulation: {n_pools} pools, {epochs} epochs, {slots} slots, f = {}",
+        params.active_slot_coeff
+    );
+    println!(
+        "blocks: {total} ({:.3} per slot), slot battles: {battles}",
+        total as f64 / slots as f64
+    );
+    println!(
+        "largest header: {max_size} bytes; mean header validation: {:.3} ms",
+        1e3 * verify_time / total as f64
+    );
+    println!("wall time: {:.2} s\n", start.elapsed().as_secs_f64());
+    println!("pool  stake share  block share");
+    for (i, b) in produced.iter().enumerate() {
+        println!(
+            "{i:>4}  {:>10.1}%  {:>10.1}%",
+            100.0 * (i + 1) as f64 / total_stake as f64,
+            100.0 * *b as f64 / total.max(1) as f64
+        );
+    }
+}

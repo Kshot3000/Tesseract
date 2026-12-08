@@ -1,0 +1,13 @@
+//! Tesseract: a research prototype of post-quantum, Ouroboros-Praos-style
+//! proof-of-stake consensus. See `docs/SPEC.md`.
+//!
+//! NOT FOR PRODUCTION. Not audited; parts of the design are open research.
+
+pub mod block;
+pub mod forge;
+pub mod hash;
+pub mod ivrf;
+pub mod kes;
+pub mod ledger;
+pub mod merkle;
+pub mod params;

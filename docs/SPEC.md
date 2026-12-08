@@ -150,8 +150,15 @@ or 4,690 bytes with ML-DSA-44 KES.
 
 A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is valid iff:
 
-1. **Commitment timing (rule 7.1).** `C_{P,e}` was registered while the chain
-   was in an epoch `≤ e - 2`, or at genesis for `e ∈ {0, 1}`. The first
+0. **Stake snapshot (rule 7.0).** `σ_P` for epoch `e` is computed from the
+   stake distribution in force at the first slot of epoch `e - 1`, before any
+   block that feeds `η_e` exists (genesis distribution for `e ∈ {0, 1}`). A
+   stake change after that point counts from a later epoch, so pools can't be
+   created or emptied to grind against partial randomness.
+1. **Commitment timing (rule 7.1).** `C_{P,e}` was registered at a slot `s` with
+   `s + stability_window ≤ first slot of epoch e - 1`, or at genesis for
+   `e ∈ {0, 1}`. So it is settled (deeper than any rollback the protocol allows)
+   before `η_e` starts forming, and a short fork can't swap it. The first
    registration for an epoch is final.
 2. `s` is greater than the tip's slot, `prev` is the tip hash, and `block_no` is the tip's plus one.
 3. `P` is registered. `π` verifies against `C_{P,e}` at index `i` under `η_e`, with path length `⌈log2 N⌉`.
@@ -234,6 +241,9 @@ writing only permissioned validators produce blocks.
 
 ## 10. Open problems and known gaps
 
+- **Registrations aren't carried in blocks yet.** Rules 7.0 and 7.1 work from
+  the slot a registration lands in. A full ledger would carry registrations as
+  transactions, so they follow the chain through rollbacks.
 - **Header size.** 2.3 KB with hash KES. Further savings: share the top WOTS+ signature across a period (send it once per period, not per header), or FN-DSA (Falcon) leaves.
 - **Hash KES is unreviewed code.** WOTS+ and the tree are hand-written. Before production, replace them with a vetted XMSS/LMS library or get them audited, and add persistent `last_signed` state.
 - **OC activation delay.** OCs take effect immediately in the prototype. They need a fixed activation delay (§7a).

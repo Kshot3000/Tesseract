@@ -17,7 +17,7 @@ pub enum Error {
     WrongPrev,
     WrongBlockNo,
     NoCommitment { epoch: u64 },
-    LateCommitment { target: u64, current: u64 },
+    LateCommitment { target: u64, slot: Option<u64> },
     BadLeaderProof,
     NotLeader,
     NoOpCert,
@@ -61,6 +61,8 @@ pub struct Ledger {
     epoch: u64,
     acc: Hash,
     tip: Option<(Hash, u64, u64)>, // (hash, block_no, slot)
+    /// Every stake change, in order: (slot, or None at genesis; pool; new stake).
+    stake_log: Vec<(Option<u64>, Hash, u64)>,
 }
 
 impl Ledger {
@@ -80,12 +82,14 @@ impl Ledger {
             epoch: 1,
             acc: [0; 32],
             tip: None,
+            stake_log: Vec::new(),
         }
     }
 
     pub fn register_pool(&mut self, cold_vk: Vec<u8>, stake: u64) -> Hash {
         let id = pool_id(&cold_vk);
         self.total_stake += stake;
+        self.stake_log.push((None, id, stake));
         self.pools.insert(
             id,
             Pool {
@@ -98,17 +102,39 @@ impl Ledger {
         id
     }
 
-    /// `(pool stake, total stake)`.
-    pub fn stake(&self, pool: &Hash) -> (u64, u64) {
-        (
-            self.pools.get(pool).map_or(0, |p| p.stake),
-            self.total_stake,
-        )
+    /// Change a registered pool's live stake at slot `now` (for example after
+    /// delegation changes). It affects leader election only from the epoch
+    /// whose snapshot is taken after `now` (rule 7.0).
+    pub fn set_stake(&mut self, pool: &Hash, stake: u64, now: u64) -> Result<(), Error> {
+        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        self.total_stake = self.total_stake - p.stake + stake;
+        p.stake = stake;
+        self.stake_log.push((Some(now), *pool, stake));
+        Ok(())
     }
 
-    /// Deterministic fixed-point leader check for `pool` with leader output `output`.
-    pub fn is_leader(&self, pool: &Hash, output: &Hash) -> bool {
-        let (stake, total) = self.stake(pool);
+    /// `(pool stake, total stake)` used for leader election in `epoch`.
+    ///
+    /// Rule 7.0: the stake distribution for epoch `e` is the one in force at
+    /// the first slot of epoch `e - 1`, before any block that feeds `η_e`
+    /// exists. A pool that changes its stake after seeing part of the
+    /// randomness changes nothing until a later epoch, so stake can't be used
+    /// to grind. Epochs 0 and 1 use the genesis distribution.
+    pub fn stake_for(&self, pool: &Hash, epoch: u64) -> (u64, u64) {
+        let cutoff = epoch.saturating_sub(1) * self.params.slots_per_epoch;
+        let mut dist: BTreeMap<Hash, u64> = BTreeMap::new();
+        for (slot, p, s) in &self.stake_log {
+            if slot.is_none_or(|t| t < cutoff) {
+                dist.insert(*p, *s);
+            }
+        }
+        (dist.get(pool).copied().unwrap_or(0), dist.values().sum())
+    }
+
+    /// Deterministic fixed-point leader check for `pool` in `epoch` with
+    /// leader output `output`.
+    pub fn is_leader(&self, pool: &Hash, epoch: u64, output: &Hash) -> bool {
+        let (stake, total) = self.stake_for(pool, epoch);
         is_leader_exact(output, &self.neg_ln_1mf, stake, total)
     }
 
@@ -121,9 +147,12 @@ impl Ledger {
     /// Record a pool's iVRF commitment for `target` epoch. `now` is the current
     /// slot, or `None` at genesis.
     ///
-    /// The nonce for epoch E is built from blocks in epoch E-1, so the
-    /// commitment for E must be on chain before E-1 starts. Later than that, a
-    /// pool could choose its secret values with partial knowledge of the nonce.
+    /// Rule 7.1. The nonce for epoch E is built from blocks in epoch E-1, so
+    /// the commitment for E must be on chain before E-1 starts; later, a pool
+    /// could choose its secret values with partial knowledge of the nonce.
+    /// It must also be *settled* by then: registered at least a stability
+    /// window before epoch E-1 starts, so no allowed rollback can remove or
+    /// replace it once the nonce starts forming.
     pub fn register_commitment(
         &mut self,
         pool: &Hash,
@@ -131,16 +160,15 @@ impl Ledger {
         commitment: Hash,
         now: Option<u64>,
     ) -> Result<(), Error> {
-        let current = now.map(|s| self.params.epoch_of(s));
-        let on_time = match current {
+        let on_time = match now {
             None => target <= 1,
-            Some(c) => c + 2 <= target,
+            Some(s) => {
+                let deadline = target.saturating_sub(1) * self.params.slots_per_epoch;
+                target >= 2 && s + self.params.stability_window <= deadline
+            }
         };
         if !on_time {
-            return Err(Error::LateCommitment {
-                target,
-                current: current.unwrap_or(0),
-            });
+            return Err(Error::LateCommitment { target, slot: now });
         }
         let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
         // First commitment wins: a pool cannot swap it once made.
@@ -225,7 +253,7 @@ impl Ledger {
         let nonce = self.nonce_for(epoch);
         let out = ivrf::verify(&commitment, depth, index, &nonce, &b.leader_proof)
             .ok_or(Error::BadLeaderProof)?;
-        if !self.is_leader(&b.pool_id, &out.leader) {
+        if !self.is_leader(&b.pool_id, epoch, &out.leader) {
             return Err(Error::NotLeader);
         }
 

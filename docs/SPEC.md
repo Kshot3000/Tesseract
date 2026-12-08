@@ -109,7 +109,16 @@ To evaluate at slot index `i` under epoch nonce `η_e`:
 - proof `π = (v_i, path_i)`, which is 32 + 32·⌈log2 N⌉ bytes (640 bytes at N = 432,000).
 
 **Leader check.** Pool `P` with relative stake `σ` leads slot `i` iff
-`int(y_leader[0..8]) / 2^64 < φ_f(σ) = 1 - (1 - f)^σ`.
+`p = int(y_leader) / 2^256 < φ_f(σ) = 1 - (1 - f)^σ`, with `f` a rational
+(1/20) and `σ = stake / total` exact.
+
+The check is evaluated without floating point (`src/leader.rs`), as in
+Cardano's `checkLeaderValue`: it is rewritten as `1 / (1 - p) < exp(σ · c)`
+with `c = -ln(1 - f)`, and computed with big integers at 10^34 fixed-point
+scale. `c` is summed from its power series once at genesis. `exp` is summed
+term by term with an error bound, stopping as soon as the bound decides the
+comparison. If 1,000 terms can't decide (an output within ~10^-33 of the
+boundary), the answer is "not leader". Every node gets the same result.
 
 **Why it is safe.**
 
@@ -201,7 +210,6 @@ writing only permissioned validators produce blocks.
 - **Header size.** 2.3 KB with hash KES. Further savings: share the top WOTS+ signature across a period (send it once per period, not per header), or FN-DSA (Falcon) leaves.
 - **Hash KES is unreviewed code.** WOTS+ and the tree are hand-written. Before production, replace them with a vetted XMSS/LMS library or get them audited, and add persistent `last_signed` state.
 - **OC activation delay.** OCs take effect immediately in the prototype. They need a fixed activation delay (§7a).
-- **Floating-point threshold.** Must become exact rational arithmetic.
 - **Forks.** The simulator is single-chain. Chain selection and rollback are not implemented.
 - **Proof of the iVRF in the Praos model.** The ePrint paper proves its
   security for Algorand-style election. A careful argument (or a formal proof)

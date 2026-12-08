@@ -1,0 +1,168 @@
+//! Exact, deterministic leader check.
+//!
+//! A pool with relative stake `σ` leads a slot iff its leader output `y`
+//! (read as `p = y / 2^256`) satisfies `p < 1 - (1 - f)^σ`. Every node must
+//! reach the same answer for every block, so this cannot use floating point:
+//! two platforms rounding differently near the boundary would fork the chain.
+//!
+//! Following Cardano's `checkLeaderValue`, we rewrite the condition as
+//!
+//! ```text
+//!     q = 1 / (1 - p)  <  exp(σ · c),   where c = -ln(1 - f)
+//! ```
+//!
+//! and evaluate it in fixed point with 10^34 scale using big integers. The
+//! Taylor series for `exp` is summed term by term with a rigorous error bound,
+//! and we stop as soon as the bound decides the comparison. The result depends
+//! only on integer arithmetic, so it is identical on every machine.
+
+use num_bigint::BigInt;
+use num_traits::{One, Signed, Zero};
+
+/// Fixed-point scale: 34 decimal digits, as in Cardano's ledger.
+fn scale() -> BigInt {
+    BigInt::from(10u8).pow(34)
+}
+
+fn mul(a: &BigInt, b: &BigInt, s: &BigInt) -> BigInt {
+    a * b / s
+}
+
+/// `-ln(1 - f)` in fixed point, for `f = num / den` with `0 < f ≤ 1/2`.
+///
+/// Uses `-ln(1 - f) = Σ_{k≥1} f^k / k`. Each term is truncated toward zero,
+/// and for `f ≤ 1/2` the tail after term `k` is below `2 f^k`, so summing
+/// until the term is zero leaves an error of a few units in the last place.
+/// That error is part of the protocol definition, like Cardano's own rounding,
+/// so all nodes agree on it.
+pub fn neg_ln_one_minus(num: u64, den: u64) -> BigInt {
+    assert!(
+        num > 0 && 2 * num <= den,
+        "active slot coefficient must be in (0, 1/2]"
+    );
+    let s = scale();
+    let f = BigInt::from(num) * &s / BigInt::from(den);
+    let mut pow = f.clone();
+    let mut sum = BigInt::zero();
+    let mut k = 1u32;
+    while !pow.is_zero() {
+        sum += &pow / BigInt::from(k);
+        pow = mul(&pow, &f, &s);
+        k += 1;
+    }
+    sum
+}
+
+/// Compare `q` with `exp(x)` (both in fixed point, `0 ≤ x < 1`).
+/// Returns `Some(true)` if `q < exp(x)`, `Some(false)` if `q > exp(x)`, and
+/// `None` if 1,000 terms could not separate them (treated as "not leader").
+fn lt_exp(q: &BigInt, x: &BigInt, s: &BigInt) -> Option<bool> {
+    debug_assert!(!x.is_negative() && x < s);
+    let mut sum = s.clone(); // term 0 = 1
+    let mut term = s.clone();
+    for n in 1..1000u32 {
+        term = mul(&term, x, s) / BigInt::from(n);
+        sum += &term;
+        // For 0 ≤ x < 1 the remaining tail is at most term·x/(n+1)·1/(1-x/(n+2))
+        // ≤ 2·term·x/(n+1). Add n + 1 ulps for the truncations so far.
+        let err = BigInt::from(2u8) * mul(&term, x, s) / BigInt::from(n + 1) + BigInt::from(n + 1);
+        if q < &(&sum - &err) {
+            return Some(true);
+        }
+        if q > &(&sum + &err) {
+            return Some(false);
+        }
+        if term.is_zero() {
+            break;
+        }
+    }
+    None
+}
+
+/// Exact leader check.
+///
+/// * `output`: the 32-byte iVRF leader output, read as a big-endian integer.
+/// * `c`: `neg_ln_one_minus(f)`, computed once per epoch.
+/// * `stake / total`: the pool's relative stake.
+pub fn is_leader_exact(output: &[u8; 32], c: &BigInt, stake: u64, total: u64) -> bool {
+    if stake == 0 || total == 0 {
+        return false;
+    }
+    let s = scale();
+    let two256 = BigInt::one() << 256;
+    let y = BigInt::from_bytes_be(num_bigint::Sign::Plus, output);
+    // q = 1 / (1 - y/2^256) = 2^256 / (2^256 - y), in fixed point.
+    let q = &two256 * &s / (&two256 - &y);
+    // x = σ · c
+    let x = c * BigInt::from(stake) / BigInt::from(total);
+    lt_exp(&q, &x, &s).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn float_threshold(f: f64, sigma: f64) -> f64 {
+        1.0 - (1.0 - f).powf(sigma)
+    }
+
+    /// Output whose value is `p · 2^256`, for p in [0, 1).
+    fn output_at(p: f64) -> [u8; 32] {
+        let hi = (p * 2f64.powi(64)) as u64;
+        let mut o = [0u8; 32];
+        o[..8].copy_from_slice(&hi.to_be_bytes());
+        o
+    }
+
+    #[test]
+    fn ln_matches_float() {
+        let c = neg_ln_one_minus(1, 20);
+        let approx = c.to_string().parse::<f64>().unwrap() / 1e34;
+        assert!((approx - -(0.95f64).ln()).abs() < 1e-15);
+    }
+
+    #[test]
+    fn agrees_with_float_away_from_boundary() {
+        let c = neg_ln_one_minus(1, 20);
+        for &(stake, total) in &[(1u64, 1000u64), (1, 10), (1, 2), (1, 1), (37, 1234)] {
+            let t = float_threshold(0.05, stake as f64 / total as f64);
+            for k in [0.0, 0.5, 0.9, 0.99, 1.01, 1.1, 2.0, 10.0] {
+                let p = t * k;
+                if p >= 1.0 {
+                    continue;
+                }
+                let expected = k < 1.0;
+                assert_eq!(
+                    is_leader_exact(&output_at(p), &c, stake, total),
+                    expected,
+                    "stake {stake}/{total}, p = {k} x threshold"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn exact_at_a_hair_from_the_boundary() {
+        // Threshold for σ = 1, f = 1/20 is exactly 1/20. Outputs 1e45 (about
+        // 1e-32 relative) either side of 2^256/20 must split cleanly. f64,
+        // with 53 bits of precision, can't tell them apart.
+        let c = neg_ln_one_minus(1, 20);
+        let boundary = (BigInt::one() << 256) / BigInt::from(20u8);
+        let to_bytes = |v: &BigInt| -> [u8; 32] {
+            let (_, b) = v.to_bytes_be();
+            let mut o = [0u8; 32];
+            o[32 - b.len()..].copy_from_slice(&b);
+            o
+        };
+        let below = &boundary - BigInt::from(10u8).pow(45);
+        let above = &boundary + BigInt::from(10u8).pow(45);
+        assert!(is_leader_exact(&to_bytes(&below), &c, 7, 7));
+        assert!(!is_leader_exact(&to_bytes(&above), &c, 7, 7));
+    }
+
+    #[test]
+    fn zero_stake_never_leads() {
+        let c = neg_ln_one_minus(1, 20);
+        assert!(!is_leader_exact(&[0; 32], &c, 0, 100));
+    }
+}

@@ -9,6 +9,7 @@ pub mod hash;
 pub mod hashkes;
 pub mod ivrf;
 pub mod kes;
+pub mod leader;
 pub mod ledger;
 pub mod merkle;
 pub mod params;

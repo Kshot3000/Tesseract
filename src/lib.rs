@@ -4,6 +4,7 @@
 //! NOT FOR PRODUCTION. Not audited; parts of the design are open research.
 
 pub mod block;
+pub mod chain;
 pub mod forge;
 pub mod hash;
 pub mod hashkes;

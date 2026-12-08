@@ -1,0 +1,158 @@
+//! Chain selection: keep competing branches and follow the best one.
+//!
+//! Every accepted block stores the ledger state *after* it, so a header on any
+//! branch is validated against its own parent's state. The selection rule is
+//! Praos's: prefer the longer chain, but never roll back more than `k` blocks
+//! from the current tip. Ties keep the current chain.
+
+use std::collections::HashMap;
+
+use crate::block::Header;
+use crate::hash::Hash;
+use crate::ledger::{Error, Ledger};
+
+const GENESIS: Hash = [0; 32];
+
+struct Entry {
+    header: Header,
+    state: Ledger,
+    parent: Hash,
+    block_no: u64,
+}
+
+pub struct ChainStore {
+    genesis: Ledger,
+    blocks: HashMap<Hash, Entry>,
+    tip: Hash,
+    /// Maximum rollback (Praos security parameter; Cardano mainnet: 2160).
+    pub k: u64,
+    /// Deepest rollback this store has performed.
+    pub max_rollback: u64,
+    pub rollbacks: u64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Added {
+    /// Valid, and now the tip. `rolled_back` blocks were abandoned.
+    NewTip { rolled_back: u64 },
+    /// Valid, kept on a side branch.
+    SideBranch,
+    /// Valid and longer, but switching would roll back more than `k`.
+    TooDeep,
+    /// Already stored.
+    Duplicate,
+}
+
+impl ChainStore {
+    pub fn new(genesis: Ledger, k: u64) -> Self {
+        ChainStore {
+            genesis,
+            blocks: HashMap::new(),
+            tip: GENESIS,
+            k,
+            max_rollback: 0,
+            rollbacks: 0,
+        }
+    }
+
+    /// Ledger state at the current tip.
+    pub fn tip_state(&self) -> &Ledger {
+        self.state(&self.tip)
+    }
+
+    pub fn tip_hash(&self) -> Hash {
+        self.tip
+    }
+
+    pub fn height(&self) -> u64 {
+        self.blocks.get(&self.tip).map_or(0, |e| e.block_no + 1)
+    }
+
+    fn state(&self, h: &Hash) -> &Ledger {
+        if h == &GENESIS {
+            &self.genesis
+        } else {
+            &self.blocks[h].state
+        }
+    }
+
+    pub fn header(&self, h: &Hash) -> Option<&Header> {
+        self.blocks.get(h).map(|e| &e.header)
+    }
+
+    pub fn contains(&self, h: &Hash) -> bool {
+        h == &GENESIS || self.blocks.contains_key(h)
+    }
+
+    /// Apply a change to every stored state, e.g. a registration that is
+    /// already settled on every branch.
+    pub fn for_each_state(&mut self, mut f: impl FnMut(&mut Ledger)) {
+        f(&mut self.genesis);
+        for e in self.blocks.values_mut() {
+            f(&mut e.state);
+        }
+    }
+
+    /// Validate `header` against its parent and store it. The parent must be
+    /// stored already.
+    pub fn add(&mut self, header: &Header) -> Result<Added, Error> {
+        let hash = header.hash();
+        if self.blocks.contains_key(&hash) {
+            return Ok(Added::Duplicate);
+        }
+        let parent = header.body.prev;
+        if !self.contains(&parent) {
+            return Err(Error::WrongPrev);
+        }
+        let mut state = self.state(&parent).clone();
+        state.apply(header)?;
+        let block_no = header.body.block_no;
+        self.blocks.insert(
+            hash,
+            Entry {
+                header: header.clone(),
+                state,
+                parent,
+                block_no,
+            },
+        );
+
+        if block_no < self.height() {
+            return Ok(Added::SideBranch);
+        }
+        let rolled_back = self.rollback_depth(&hash);
+        if rolled_back > self.k {
+            return Ok(Added::TooDeep);
+        }
+        if rolled_back > 0 {
+            self.rollbacks += 1;
+            self.max_rollback = self.max_rollback.max(rolled_back);
+        }
+        self.tip = hash;
+        Ok(Added::NewTip { rolled_back })
+    }
+
+    /// Hashes from genesis to the tip.
+    pub fn chain(&self) -> Vec<Hash> {
+        self.ancestry(&self.tip)
+    }
+
+    fn ancestry(&self, from: &Hash) -> Vec<Hash> {
+        let mut out = Vec::new();
+        let mut h = *from;
+        while h != GENESIS {
+            out.push(h);
+            h = self.blocks[&h].parent;
+        }
+        out.reverse();
+        out
+    }
+
+    /// How many blocks of the current chain switching to `candidate` abandons.
+    fn rollback_depth(&self, candidate: &Hash) -> u64 {
+        let ours = self.chain();
+        let theirs = self.ancestry(candidate);
+        let common = ours.iter().zip(&theirs).take_while(|(a, b)| a == b).count();
+        (ours.len() - common) as u64
+    }
+}

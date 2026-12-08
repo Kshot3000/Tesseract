@@ -84,6 +84,17 @@ impl Forger {
         self.cold.pool_id()
     }
 
+    /// Generate (and keep) this pool's iVRF key for `epoch`, returning the
+    /// commitment to publish. Use this when the commitment is registered in
+    /// several ledger states at once, as in the network simulator.
+    pub fn prepare_commitment(&mut self, epoch: u64, slots_per_epoch: u64) -> Hash {
+        let key = IvrfKey::generate(&self.ivrf_master, epoch, slots_per_epoch);
+        let c = key.commitment();
+        self.ivrf_keys.insert(epoch, key);
+        self.ivrf_keys.retain(|&e, _| e + 3 >= epoch);
+        c
+    }
+
     /// Generate this pool's iVRF key for `epoch` and register its commitment.
     pub fn commit(
         &mut self,

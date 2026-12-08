@@ -188,6 +188,33 @@ every valid block in the first `nonce_cutoff` slots updates
 As in Praos, the last honest contributor before the cutoff limits how much an
 adversary can bias the nonce. Rule 7.1 makes sure commitments predate the nonce.
 
+## 8a. Chain selection (`src/chain.rs`)
+
+A node stores every valid block it receives together with the ledger state
+after it, so a block on any branch is validated against its own parent's
+state (§7). It follows the longest valid chain, and never switches to a chain
+that would roll back more than `k` blocks from its current tip (Praos's
+security parameter; Cardano mainnet: 2,160). On a tie it keeps its current chain.
+
+Not yet modelled: Praos's tie-break by leader output, Ouroboros Genesis's
+density rule for nodes syncing from scratch, and pruning of states older than
+`k`.
+
+**Network simulation** (`src/bin/netsim.rs`, 10 pools, 3,600 slots, f = 1/20,
+blocks arrive 3 slots after they're forged, k = 20):
+
+| Scenario | Honest rollbacks (deepest) | Common prefix (all but last k blocks) | Adversary share of honest chain |
+|---|---|---|---|
+| All honest | 14 (1 block) | identical on every node | n/a |
+| 30% adversary withholding blocks | 41 (1 block) | identical on every node | 28% (stake 30%) |
+
+The adversary keeps its blocks private and releases them only when its chain is
+longer than every honest node's. With under half the stake it never gets more
+than one block ahead, and its share of the final chain stays at or below its
+stake, as Praos's chain-quality property predicts. This is a smoke test of the
+implementation, not a security proof. Selfish-mining-style and grinding
+strategies are future work.
+
 ## 9. Midnight
 
 Midnight is a Substrate-based partner chain. It uses AURA (round-robin block
@@ -210,7 +237,7 @@ writing only permissioned validators produce blocks.
 - **Header size.** 2.3 KB with hash KES. Further savings: share the top WOTS+ signature across a period (send it once per period, not per header), or FN-DSA (Falcon) leaves.
 - **Hash KES is unreviewed code.** WOTS+ and the tree are hand-written. Before production, replace them with a vetted XMSS/LMS library or get them audited, and add persistent `last_signed` state.
 - **OC activation delay.** OCs take effect immediately in the prototype. They need a fixed activation delay (§7a).
-- **Forks.** The simulator is single-chain. Chain selection and rollback are not implemented.
+- **Forks.** Chain selection exists (§8a), but registrations (commitments, operational certificates) are applied to every branch at once in the simulator, not carried in blocks. That is the gap the commitment-depth safeguard above addresses.
 - **Proof of the iVRF in the Praos model.** The ePrint paper proves its
   security for Algorand-style election. A careful argument (or a formal proof)
   for Praos's dynamic-stake, semi-synchronous setting is still needed.

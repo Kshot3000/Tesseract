@@ -1,111 +1,438 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tesseract — Post-Quantum Ouroboros Consensus</title>
-<meta name="description" content="Tesseract replaces the elliptic-curve cryptography in Ouroboros Praos — VRF, KES and cold keys — with hash-based post-quantum primitives. Research prototype, not audited.">
-<link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tesseract — Post-Quantum Ouroboros Consensus</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=1" />
 </head>
 <body>
-<header class="nav"><div class="wrap nav-in">
-  <a class="logo" href="./">
-    <svg class="cube" viewBox="0 0 100 100" fill="none" aria-hidden="true"><rect x="28" y="28" width="44" height="44" stroke="#22d3ee" stroke-width="5"/><rect x="14" y="14" width="44" height="44" stroke="#a78bfa" stroke-width="5" opacity=".65"/><rect x="42" y="42" width="44" height="44" stroke="#f5c451" stroke-width="5" opacity=".65"/><path d="M14 14 28 28M58 14 72 28M14 58 28 72M58 58 72 72" stroke="#22d3ee" stroke-width="4" opacity=".5"/></svg>
-    TESSERACT
-  </a>
-  <nav class="nav-links">
-    <a href="whitepaper.html">White Paper</a>
-    <a href="#claims">Claim Register</a>
-    <a href="https://github.com/Kshot3000/Tesseract">GitHub</a>
-  </nav>
-</div></header>
+  <canvas id="bg-lattice" aria-hidden="true"></canvas>
 
-<div class="wrap">
-  <div class="hero">
-    <div class="eyebrow">Post-Quantum Consensus · Research Prototype</div>
-    <h1>Ouroboros Praos,<br><span class="grad">rebuilt for the quantum era.</span></h1>
-    <p class="sub">Shor's algorithm breaks all three elliptic-curve components of Praos — the VRF that elects leaders, the KES that signs blocks, and the cold key that authorises pools. Tesseract keeps the structure of Praos and replaces each one with a post-quantum primitive whose security rests on hash functions alone.</p>
-    <div><span class="honest">Honest status: not yet proven, not audited. The main claim is a labelled conjecture — see the claim register.</span></div>
-    <div class="cta">
-      <a class="btn primary" href="whitepaper.html">Read the White Paper</a>
-      <a class="btn" href="tesseract-whitepaper-draft-0.1.pdf">Download PDF</a>
-      <a class="btn" href="https://github.com/Kshot3000/Tesseract">View the Code</a>
-    </div>
+  <div class="site-wrapper">
+    <!-- Navigation -->
+    <header class="navbar">
+      <div class="container nav-inner">
+        <a href="#top" class="brand" aria-label="Tesseract Home">
+          <svg class="brand-mark" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <rect class="outer-cube" x="4" y="4" width="28" height="28" rx="4" stroke-width="1.8" />
+            <rect class="inner-cube" x="11" y="11" width="14" height="14" rx="2.5" stroke-width="1.8" />
+            <line x1="5" y1="5" x2="11.5" y2="11.5" stroke="#34d399" stroke-width="1.3" stroke-opacity="0.85" />
+            <line x1="31" y1="5" x2="24.5" y2="11.5" stroke="#34d399" stroke-width="1.3" stroke-opacity="0.85" />
+            <line x1="5" y1="31" x2="11.5" y2="24.5" stroke="#34d399" stroke-width="1.3" stroke-opacity="0.85" />
+            <line x1="31" y1="31" x2="24.5" y2="24.5" stroke="#34d399" stroke-width="1.3" stroke-opacity="0.85" />
+          </svg>
+          <span>TESSERACT</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a class="nav-link" href="#primitives">Primitives</a>
+          <a class="nav-link" href="#benchmarks">Measured</a>
+          <a class="nav-link" href="#hash-lab">Hash Lab</a>
+          <a class="nav-link" href="#claim-register">Claim Register</a>
+          <a class="nav-link" href="#migration">Migration</a>
+        </nav>
+
+        <div class="nav-actions">
+          <a class="nav-ext" href="https://kshot3000.github.io/Tesseract/whitepaper.html" target="_blank" rel="noopener noreferrer">White Paper ↗</a>
+          <a class="nav-ext" href="https://github.com/Kshot3000/Tesseract" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+        </div>
+
+        <button id="mobile-menu-btn" class="mobile-menu-btn" type="button" aria-label="Toggle Menu" aria-expanded="false">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="4" y1="7" x2="20" y2="7" />
+            <line x1="4" y1="12" x2="20" y2="12" />
+            <line x1="4" y1="17" x2="20" y2="17" />
+          </svg>
+        </button>
+      </div>
+
+      <div id="mobile-drawer" class="mobile-drawer">
+        <a class="nav-link" href="#primitives">Primitives</a>
+        <a class="nav-link" href="#benchmarks">Measured Sizes</a>
+        <a class="nav-link" href="#hash-lab">Hash Primitive Lab</a>
+        <a class="nav-link" href="#claim-register">Claim Register</a>
+        <a class="nav-link" href="#migration">Migration Path</a>
+        <a class="nav-link" href="#ai-model">AI Model</a>
+        <a class="nav-link" href="https://kshot3000.github.io/Tesseract/whitepaper.html" target="_blank" rel="noopener noreferrer">White Paper ↗</a>
+        <a class="nav-link" href="https://github.com/Kshot3000/Tesseract" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- Hero Section -->
+      <section class="hero">
+        <div class="container hero-grid">
+          <div>
+            <div class="eyebrow">
+              <span class="pulse-dot" aria-hidden="true"></span>
+              <span>POST-QUANTUM CONSENSUS · RESEARCH PROTOTYPE</span>
+            </div>
+
+            <h1 class="hero-title">
+              Ouroboros Praos, <span class="gradient-text">rebuilt for the quantum era.</span>
+            </h1>
+
+            <p class="hero-lead">
+              Shor's algorithm breaks all three elliptic-curve components of Praos — the VRF that elects leaders, the KES that signs blocks, and the cold key that authorises pools. Tesseract keeps the structure of Praos and replaces each one with a post-quantum primitive whose security rests on hash functions alone.
+            </p>
+
+            <div class="status-banner" role="note">
+              <span aria-hidden="true">◆</span>
+              <div>
+                <strong>Honest status:</strong> not yet proven, not audited. The main claim is a labelled conjecture — <a href="#claim-register">see the claim register</a>.
+              </div>
+            </div>
+
+            <div class="cta-row">
+              <a class="btn btn-primary" href="https://kshot3000.github.io/Tesseract/whitepaper.html" target="_blank" rel="noopener noreferrer">Read the White Paper</a>
+              <a class="btn btn-secondary" href="tesseract-whitepaper-draft-0.1.pdf">Download PDF</a>
+              <a class="btn btn-secondary" href="https://github.com/Kshot3000/Tesseract" target="_blank" rel="noopener noreferrer">View the Code</a>
+            </div>
+          </div>
+
+          <!-- Interactive 4D Tesseract Viewport -->
+          <div class="tesseract-stage" aria-label="Interactive 4D Tesseract Cryptographic Visualization">
+            <div class="stage-header">
+              <span class="stage-title">
+                <span>◈ 4D HYPERCUBE</span>
+                <span style="color:var(--text-muted)">16V · 32E</span>
+              </span>
+              <div class="stage-mode-group" role="group" aria-label="Simulation mode">
+                <button type="button" class="mode-btn active" data-mode="defense">Hash-Only</button>
+                <button type="button" class="mode-btn" data-mode="shor">Shor Attack</button>
+              </div>
+            </div>
+
+            <div class="canvas-wrap">
+              <canvas id="tesseract-canvas"></canvas>
+              <span class="stage-overlay-hint">Drag to rotate 4D planes (XW / XZ)</span>
+            </div>
+
+            <div class="stage-footer">
+              <div class="stage-controls">
+                <label class="speed-control">
+                  <span>4D Vel</span>
+                  <input id="speed-slider" type="range" min="0.2" max="2.5" step="0.1" value="1.0" />
+                  <span id="speed-val">1.0x</span>
+                </label>
+                <button id="pause-btn" type="button" class="icon-pill-btn">Pause 4D</button>
+              </div>
+              <div class="live-hash-strip">
+                <span class="live-hash-label">SHA-256</span>
+                <span id="live-tesseract-hash" class="live-hash-value">e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 01: What Shor breaks — and what replaces it -->
+      <section id="primitives" class="section">
+        <div class="container">
+          <div class="section-index">01 // CRYPTOGRAPHIC ARCHITECTURE</div>
+          <h2 class="section-title">What Shor breaks — and what replaces it</h2>
+          <p class="section-subtitle">
+            Every elliptic-curve assumption in Ouroboros Praos is swapped one-for-one with a hash-based construction, preserving protocol structure while eliminating discrete-log vulnerability.
+          </p>
+
+          <div class="primitives-grid">
+            <!-- Card 1: Leader Election -->
+            <article class="glass-card primitive-card">
+              <div class="primitive-svg-box" aria-hidden="true">
+                <svg viewBox="0 0 220 64" width="220" height="64" fill="none">
+                  <rect x="92" y="4" width="36" height="16" rx="4" stroke="#34d399" stroke-width="1.5" fill="rgba(52,211,153,0.12)" />
+                  <rect x="44" y="28" width="28" height="12" rx="3" stroke="#38bdf8" stroke-width="1.3" />
+                  <rect x="148" y="28" width="28" height="12" rx="3" stroke="#38bdf8" stroke-width="1.3" />
+                  <rect x="20" y="48" width="20" height="10" rx="2" stroke="#a78bfa" stroke-width="1.2" />
+                  <rect x="64" y="48" width="20" height="10" rx="2" stroke="#a78bfa" stroke-width="1.2" />
+                  <rect x="136" y="48" width="20" height="10" rx="2" stroke="#a78bfa" stroke-width="1.2" />
+                  <rect x="180" y="48" width="20" height="10" rx="2" stroke="#a78bfa" stroke-width="1.2" />
+                  <path d="M110 20 L58 28 M110 20 L162 28 M58 40 L30 48 M58 40 L74 48 M162 40 L146 48 M162 40 L190 48" stroke="#64748b" stroke-width="1.2" />
+                </svg>
+              </div>
+              <span class="tag tag-broken">BROKEN · LEADER ELECTION</span>
+              <h3 class="primitive-broken-title">ECVRF over Ed25519</h3>
+              <p class="primitive-desc">
+                A quantum attacker learns every pool's private schedule and forges proofs for victims' slots.
+              </p>
+              <div class="primitive-divider">HASH-ONLY REPLACEMENT</div>
+              <span class="tag tag-replacement">REPLACEMENT</span>
+              <p class="primitive-replacement-text">
+                Merkle-committed indexed VRF (iVRF, Esgin et al., ePrint 2022/993) — hash only, with commitment-timing rules that make leader outputs fresh coins.
+              </p>
+            </article>
+
+            <!-- Card 2: Block Signing -->
+            <article class="glass-card primitive-card">
+              <div class="primitive-svg-box" aria-hidden="true">
+                <svg viewBox="0 0 220 64" width="220" height="64" fill="none">
+                  <rect x="14" y="22" width="32" height="20" rx="4" stroke="#fb7185" stroke-dasharray="3 3" stroke-width="1.3" opacity="0.55" />
+                  <rect x="66" y="22" width="32" height="20" rx="4" stroke="#fb7185" stroke-dasharray="3 3" stroke-width="1.3" opacity="0.7" />
+                  <rect x="118" y="22" width="34" height="20" rx="4" stroke="#34d399" stroke-width="1.6" fill="rgba(52,211,153,0.14)" />
+                  <rect x="172" y="22" width="34" height="20" rx="4" stroke="#38bdf8" stroke-width="1.5" />
+                  <path d="M46 32 H66 M98 32 H118 M152 32 H172" stroke="#94a3b8" stroke-width="1.3" />
+                  <text x="126" y="35" fill="#34d399" font-family="JetBrains Mono, monospace" font-size="8" font-weight="700">H(s)</text>
+                  <text x="20" y="35" fill="#fb7185" font-family="JetBrains Mono, monospace" font-size="7">ERASE</text>
+                </svg>
+              </div>
+              <span class="tag tag-broken">BROKEN · BLOCK SIGNING</span>
+              <h3 class="primitive-broken-title">Sum6 KES over Ed25519</h3>
+              <p class="primitive-desc">
+                Past leaf keys are recoverable from public keys, so forward security fails and long-range forks return.
+              </p>
+              <div class="primitive-divider">HASH-ONLY REPLACEMENT</div>
+              <span class="tag tag-replacement">REPLACEMENT</span>
+              <p class="primitive-replacement-text">
+                WOTS+/XMSS^MT-style hash KES — 1,516-byte signatures, forward security from a hash seed chain with erasure.
+              </p>
+            </article>
+
+            <!-- Card 3: Cold Keys -->
+            <article class="glass-card primitive-card">
+              <div class="primitive-svg-box" aria-hidden="true">
+                <svg viewBox="0 0 220 64" width="220" height="64" fill="none">
+                  <rect x="24" y="14" width="52" height="36" rx="6" stroke="#a78bfa" stroke-width="1.5" fill="rgba(167,139,250,0.1)" />
+                  <rect x="142" y="14" width="54" height="36" rx="6" stroke="#34d399" stroke-width="1.5" fill="rgba(52,211,153,0.1)" />
+                  <path d="M76 32 H142" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="4 3" />
+                  <circle cx="109" cy="32" r="9" fill="#04060b" stroke="#38bdf8" stroke-width="1.5" />
+                  <text x="33" y="35" fill="#c4b5fd" font-family="JetBrains Mono, monospace" font-size="8" font-weight="700">SLH-DSA</text>
+                  <text x="150" y="35" fill="#34d399" font-family="JetBrains Mono, monospace" font-size="8" font-weight="700">ON-CHAIN</text>
+                </svg>
+              </div>
+              <span class="tag tag-broken">BROKEN · COLD KEYS</span>
+              <h3 class="primitive-broken-title">Ed25519 pool keys</h3>
+              <p class="primitive-desc">
+                Anyone with a quantum computer can impersonate any pool.
+              </p>
+              <div class="primitive-divider">HASH-ONLY REPLACEMENT</div>
+              <span class="tag tag-replacement">REPLACEMENT</span>
+              <p class="primitive-replacement-text">
+                SLH-DSA (FIPS 205) cold keys, with operational certificates registered on chain instead of carried in every header.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 02: Measured, not promised -->
+      <section id="benchmarks" class="section">
+        <div class="container">
+          <div class="section-index">02 // DETERMINISTIC TELEMETRY</div>
+          <h2 class="section-title">Measured, not promised</h2>
+          <p class="section-subtitle">
+            Header sizes are deterministic byte counts at mainnet parameters, produced by the code in the repository and checked by an evidence script so the published numbers cannot drift from the measurements.
+          </p>
+
+          <div class="telemetry-layout">
+            <div class="glass-card table-card">
+              <table class="data-table" aria-label="Measured header sizes by configuration">
+                <thead>
+                  <tr>
+                    <th>Configuration</th>
+                    <th>Header Size</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="telemetry-tbody"></tbody>
+              </table>
+            </div>
+
+            <div class="glass-card guardrail-card">
+              <div class="guardrail-header">
+                <span class="guardrail-title">Cardano Header Guardrail Budget (0 – 5,000 B)</span>
+              </div>
+
+              <div id="guardrail-bars" class="guardrail-bars"></div>
+
+              <p id="guardrail-detail" class="guardrail-footnote"></p>
+
+              <p class="guardrail-footnote" style="border-color: rgba(56, 189, 248, 0.22);">
+                Cardano mainnet's <code>maxBlockHeaderSize</code> is 1,100 bytes; 5,000 bytes is the constitution's guardrail ceiling. A ~2.3 KB header needs a parameter change, not a guardrail change.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 03: Live Hash Primitive Lab -->
+      <section id="hash-lab" class="section">
+        <div class="container">
+          <div class="section-index">03 // HASH-ONLY SECURITY SANDBOX</div>
+          <h2 class="section-title">Inspect the hash primitive</h2>
+          <p class="section-subtitle">
+            Tesseract's security rests solely on collision-resistant, one-way hash functions. Edit any payload below or flip a single bit to observe the 256-bit SHA-256 avalanche and its 16×16 bit-matrix fingerprint.
+          </p>
+
+          <div class="glass-card hash-lab">
+            <div>
+              <div class="preset-row" role="group" aria-label="Sample payloads">
+                <button type="button" class="preset-chip active" data-payload="slot:142857|ivrf:merkle-commit|nonce:0x9f3a">iVRF Commit</button>
+                <button type="button" class="preset-chip" data-payload="kes:epoch-04|wots-plus:1516B|erase:prev-seed">Hash KES Seed</button>
+                <button type="button" class="preset-chip" data-payload="slh-dsa:fips-205|opcert:on-chain-reg">SLH-DSA OpCert</button>
+              </div>
+
+              <div class="hash-input-wrap">
+                <input
+                  id="hash-lab-input"
+                  class="hash-input"
+                  type="text"
+                  value="slot:142857|ivrf:merkle-commit|nonce:0x9f3a"
+                  aria-label="Payload to hash with SHA-256"
+                />
+                <button id="flip-bit-btn" type="button" class="btn btn-secondary">Flip 1 Bit</button>
+              </div>
+
+              <div class="hash-output-box">
+                <div class="hash-output-top">
+                  <span>SHA-256 DIGEST (HEX)</span>
+                  <button id="copy-hash-btn" type="button" class="icon-pill-btn">Copy Digest</button>
+                </div>
+                <div id="hash-lab-digest" class="hash-digest"></div>
+              </div>
+
+              <div class="avalanche-stats">
+                <span id="avalanche-readout"></span>
+              </div>
+            </div>
+
+            <div class="hash-art-panel">
+              <canvas id="hash-matrix-canvas" aria-label="16 by 16 binary hash visualization"></canvas>
+              <div class="hash-art-caption">16×16 Bit Matrix · 256-bit Entropy Map</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 04: Claim register -->
+      <section id="claim-register" class="section">
+        <div class="container">
+          <div class="section-index">04 // EPISTEMIC TRANSPARENCY</div>
+          <h2 class="section-title">Claim register</h2>
+          <p class="section-subtitle">
+            Every claim in the white paper carries one of these labels. This is the short answer to "is Tesseract provably secure?" — the building blocks are proven or cited; the composition is not yet.
+          </p>
+
+          <div class="register-toolbar">
+            <div class="filter-pills" role="group" aria-label="Filter claims by label">
+              <button type="button" class="filter-pill active" data-filter="All">All (10)</button>
+              <button type="button" class="filter-pill" data-filter="Proven">Proven (4)</button>
+              <button type="button" class="filter-pill" data-filter="Conjectured">Conjectured (3)</button>
+              <button type="button" class="filter-pill" data-filter="Cited">Cited (1)</button>
+              <button type="button" class="filter-pill" data-filter="Measured">Measured (1)</button>
+              <button type="button" class="filter-pill" data-filter="Estimate">Estimate (1)</button>
+            </div>
+            <input
+              id="register-search"
+              class="register-search"
+              type="search"
+              placeholder="Filter claims…"
+              aria-label="Search claims"
+            />
+          </div>
+
+          <div class="epistemic-bar" aria-label="Claim distribution: 4 Proven, 3 Conjectured, 1 Cited, 1 Measured, 1 Estimate">
+            <div class="ep-seg-proven" style="flex: 4;" title="4 Proven"></div>
+            <div class="ep-seg-conjectured" style="flex: 3;" title="3 Conjectured"></div>
+            <div class="ep-seg-cited" style="flex: 1;" title="1 Cited"></div>
+            <div class="ep-seg-measured" style="flex: 1;" title="1 Measured"></div>
+            <div class="ep-seg-estimate" style="flex: 1;" title="1 Estimate"></div>
+          </div>
+
+          <div id="claims-list" class="claims-list"></div>
+        </div>
+      </section>
+
+      <!-- Section 05: Migration path -->
+      <section id="migration" class="section">
+        <div class="container">
+          <div class="section-index">05 // PROTOCOL TRANSITION</div>
+          <h2 class="section-title">Migration path</h2>
+          <p class="section-subtitle">
+            Select an era below to inspect its signature verification gate across the transition from Ed25519 to post-quantum hash consensus.
+          </p>
+
+          <div class="migration-grid">
+            <button type="button" class="glass-card era-card" data-era="classical" aria-pressed="false">
+              <div class="era-step">ERA 01 · SCHEME 0X01</div>
+              <h3 class="era-title">1 · Classical era</h3>
+              <p class="era-desc">
+                Scheme id 0x01: Ed25519 only — today's Cardano.
+              </p>
+            </button>
+
+            <button type="button" class="glass-card era-card active" data-era="hybrid" aria-pressed="true">
+              <div class="era-step">ERA 02 · AND-COMBINER</div>
+              <h3 class="era-title">2 · Hybrid era</h3>
+              <p class="era-desc">
+                Both classical and post-quantum signatures must verify. Secure if <em>either</em> scheme holds — proven AND-combiner.
+              </p>
+            </button>
+
+            <button type="button" class="glass-card era-card" data-era="pq" aria-pressed="false">
+              <div class="era-step">ERA 03 · CHECKPOINT PIN</div>
+              <h3 class="era-title">3 · PQ-only cutover</h3>
+              <p class="era-desc">
+                Ed25519 forbidden, and a checkpoint pins pre-cutover history so a quantum adversary cannot rewrite it.
+              </p>
+            </button>
+          </div>
+
+          <div class="glass-card gate-visualizer" aria-live="polite">
+            <div id="gate-nodes" class="gate-nodes"></div>
+            <div id="gate-status" class="gate-status"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 06: AI attackers are inside the model -->
+      <section id="ai-model" class="section">
+        <div class="container">
+          <div class="section-index">06 // ADVERSARIAL MODEL</div>
+          <h2 class="section-title">AI attackers are inside the model</h2>
+
+          <div class="glass-card ai-panel">
+            <p class="ai-body">
+              A machine-learning system searching for attack strategies is a particular polynomial-time algorithm — if the security conjecture holds, it holds against that algorithm too. Tesseract makes no claim of "AI resistance" beyond that. Where AI genuinely matters is the gap between model and deployment: automated bug-finding, side channels, and learned strategies that push parameters to the edge of their assumptions. The white paper's section 9 covers each, honestly.
+            </p>
+
+            <div class="ai-gaps">
+              <div class="ai-gap-item">
+                <span class="ai-gap-dot" aria-hidden="true"></span>
+                <span>Automated bug-finding</span>
+              </div>
+              <div class="ai-gap-item">
+                <span class="ai-gap-dot" aria-hidden="true"></span>
+                <span>Side-channel exploitation</span>
+              </div>
+              <div class="ai-gap-item">
+                <span class="ai-gap-dot" aria-hidden="true"></span>
+                <span>Edge-of-assumption strategies (Section 9)</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <div class="container footer-inner">
+        <div>
+          Tesseract — white paper draft 0.1, 8 December 2026. Research prototype, not audited, not for production use.
+        </div>
+        <div>
+          Code and paper: <a href="https://github.com/Kshot3000/Tesseract" target="_blank" rel="noopener noreferrer">github.com/Kshot3000/Tesseract</a> · Built by Kyle Cox and team.
+        </div>
+      </div>
+    </footer>
   </div>
 
-  <section>
-    <h2>What Shor breaks — and what replaces it</h2>
-    <div class="grid">
-      <div class="card">
-        <div class="tag broken">Broken · Leader election</div>
-        <h3>ECVRF over Ed25519</h3>
-        <p>A quantum attacker learns every pool's private schedule and forges proofs for victims' slots.</p>
-        <p><span class="tag fixed">Replacement</span><br>Merkle-committed indexed VRF (iVRF, Esgin et al., ePrint 2022/993) — hash only, with commitment-timing rules that make leader outputs fresh coins.</p>
-      </div>
-      <div class="card">
-        <div class="tag broken">Broken · Block signing</div>
-        <h3>Sum6 KES over Ed25519</h3>
-        <p>Past leaf keys are recoverable from public keys, so forward security fails and long-range forks return.</p>
-        <p><span class="tag fixed">Replacement</span><br>WOTS+/XMSS<sup>MT</sup>-style hash KES — 1,516-byte signatures, forward security from a hash seed chain with erasure.</p>
-      </div>
-      <div class="card">
-        <div class="tag broken">Broken · Cold keys</div>
-        <h3>Ed25519 pool keys</h3>
-        <p>Anyone with a quantum computer can impersonate any pool.</p>
-        <p><span class="tag fixed">Replacement</span><br>SLH-DSA (FIPS 205) cold keys, with operational certificates registered on chain instead of carried in every header.</p>
-      </div>
-    </div>
-  </section>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <section>
-    <h2>Measured, not promised</h2>
-    <p class="lead">Header sizes are deterministic byte counts at mainnet parameters, produced by the code in the repository and checked by an evidence script so the published numbers cannot drift from the measurements.</p>
-    <table>
-      <tr><th>Configuration</th><th>Header size</th><th>Status</th></tr>
-      <tr><td>PQ-only, hash KES</td><td>~2.3 KB</td><td><span class="label l-measured">Measured</span></td></tr>
-      <tr><td>Hybrid era, hash KES + Ed25519</td><td>~2.3 KB</td><td><span class="label l-measured">Measured</span></td></tr>
-      <tr><td>PQ-only, ML-DSA-44 KES</td><td>~4.7 KB</td><td><span class="label l-measured">Measured</span></td></tr>
-      <tr><td>Praos today (not post-quantum)</td><td>~0.9 KB</td><td><span class="label l-cited">Cited</span></td></tr>
-    </table>
-    <p class="lead" style="margin-top:12px">Cardano mainnet's maxBlockHeaderSize is 1,100 bytes; 5,000 bytes is the constitution's guardrail ceiling. A ~2.3 KB header needs a parameter change, not a guardrail change.</p>
-  </section>
-
-  <section id="claims">
-    <h2>Claim register</h2>
-    <p class="lead">Every claim in the white paper carries one of these labels. This is the short answer to "is Tesseract provably secure?" — the building blocks are proven or cited; the composition is not yet.</p>
-    <table>
-      <tr><th>Claim</th><th>Label</th></tr>
-      <tr><td>Shor breaks every elliptic-curve component of Praos</td><td><span class="label l-cited">Cited</span></td></tr>
-      <tr><td>iVRF openings are unique, even for adversarial keys</td><td><span class="label l-proven">Proven</span></td></tr>
-      <tr><td>Adversarial leader events are fresh coins, given commitment + stake fixed before the nonce</td><td><span class="label l-proven">Proven</span> <small>(classical ROM)</small></td></tr>
-      <tr><td>Hash KES is forward secure</td><td><span class="label l-conj">Conjectured</span></td></tr>
-      <tr><td>Hybrid AND-combiner is unforgeable if either scheme is</td><td><span class="label l-proven">Proven</span></td></tr>
-      <tr><td>No cross-era signature reuse or downgrade</td><td><span class="label l-proven">Proven</span></td></tr>
-      <tr><td><strong>Tesseract inherits Praos's persistence and liveness</strong></td><td><span class="label l-conj">Conjectured</span> <small>(the open proof)</small></td></tr>
-      <tr><td>Same, against quantum adversaries</td><td><span class="label l-conj">Conjectured</span></td></tr>
-      <tr><td>Header sizes and timings</td><td><span class="label l-measured">Measured</span></td></tr>
-      <tr><td>ALBA vote certificates of ~110–230 KB</td><td><span class="label l-gap">Estimate</span></td></tr>
-    </table>
-  </section>
-
-  <section>
-    <h2>Migration path</h2>
-    <div class="grid">
-      <div class="card"><h3>1 · Classical era</h3><p>Scheme id 0x01: Ed25519 only — today's Cardano.</p></div>
-      <div class="card"><h3>2 · Hybrid era</h3><p>Both classical and post-quantum signatures must verify. Secure if <em>either</em> scheme holds — proven AND-combiner.</p></div>
-      <div class="card"><h3>3 · PQ-only cutover</h3><p>Ed25519 forbidden, and a checkpoint pins pre-cutover history so a quantum adversary cannot rewrite it.</p></div>
-    </div>
-  </section>
-
-  <section>
-    <h2>AI attackers are inside the model</h2>
-    <p class="lead">A machine-learning system searching for attack strategies is a particular polynomial-time algorithm — if the security conjecture holds, it holds against that algorithm too. Tesseract makes no claim of "AI resistance" beyond that. Where AI genuinely matters is the gap between model and deployment: automated bug-finding, side channels, and learned strategies that push parameters to the edge of their assumptions. The white paper's section 9 covers each, honestly.</p>
-  </section>
-</div>
-
-<footer><div class="wrap">
-  Tesseract — white paper draft 0.1, 8 December 2026. Research prototype, not audited, not for production use.<br>
-  Code and paper: <a href="https://github.com/Kshot3000/Tesseract">github.com/Kshot3000/Tesseract</a> · Built by Kyle Cox and team.
-</div></footer>
+  <script src="app.js?v=1"></script>
 </body>
 </html>

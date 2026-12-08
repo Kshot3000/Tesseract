@@ -18,7 +18,7 @@ Proposed replacements, in order of how settled they are:
 |---|---|---|---|
 | Pool cold key (signs opcerts) | Ed25519 | ML-DSA-65, or SLH-DSA-128s with opcert moved out of the header | High |
 | Hot key with forward security | Sum6KES over Ed25519 | Hash-based KES: XMSS^MT-style tree of WOTS+ one-time keys indexed by slot | Medium-high |
-| Leader election and nonce | ECVRF-ED25519 (draft-03) | Short term: lattice VRF (LaV). Longer term: slot-indexed one-time-signature VRF **(proposal)** | Low-medium |
+| Leader election and nonce | ECVRF-ED25519 (draft-03) | Hash-based indexed VRF (iVRF, ePrint 2022/993), as in the Tesseract prototype. Fallbacks: LaV, or a slot-indexed one-time-signature VRF **(proposal)** | Medium |
 | Votes and certificates (Peras, Leios, Mithril) | BLS12-381 aggregate signatures | Hash-based signatures plus ALBA or STARK aggregation | Low |
 | Midnight AURA / GRANDPA / partner-chain | sr25519 / Ed25519 / ECDSA | ML-DSA-44 or FN-DSA-512; aggregated GRANDPA justifications | Medium |
 
@@ -105,6 +105,11 @@ of scope here, but it has to be on the same roadmap.
 - **Cardano draft CIPs (open, not adopted).** CIP-1300 proposes ML-DSA and SLH-DSA verification
   builtins in Plutus. CIP-1341 proposes ML-DSA-44 for block-production signatures and estimates
   headers of about 6 KB, which needs a hard fork and a header-size change.
+- **iVRF (Esgin et al., ePrint 2022/993).** A hash-based *indexed* VRF: the public key is a
+  Merkle root over precomputed per-index values, and evaluation reveals one value with its
+  authentication path. It reports about 0.02 ms evaluation and verification and only 32 bytes of
+  overhead when paired with a PQ forward-secure signature. It has weaker uniqueness and
+  pseudorandomness notions than a full VRF. The Tesseract prototype (PR #1) already uses it.
 - **Lattice VRFs (Esgin et al., Monash).** LB-VRF (FC'19): pk about 3.3 KB, proof about 5 KB,
   eval 3.1 ms, verify 1.3 ms, but *few-time*, so unusable for a per-slot VRF. LaV (Crypto'23):
   pk about 6.4 KB, proof about 12 KB, effectively unlimited evaluations. Lattice ring-VRFs built
@@ -168,11 +173,19 @@ Constraints: evaluated privately every slot by every pool (432,000 per epoch), p
 leaders, must be **unique** (one valid output per input, or pools can grind), and the output must
 be unpredictable before the nonce is fixed.
 
-**Short term: LaV.** About 12 KB proof plus a 6.4 KB key that can be referenced by hash. Unlimited
+**Primary: iVRF.** Matches the prototype. It is hash-only (fast on phones), its proof is a
+Merkle path that can share structure with the KES signature, and it is the smallest known
+option. What needs checking for Praos specifically: iVRF's weakened uniqueness and
+pseudorandomness must be enough for Praos's leader-election and nonce arguments, and the way
+the epoch nonce enters an evaluation (iVRF works over a small, fixed message space per index)
+must not let a pool bias the nonce.
+
+**Fallback 1: LaV.** About 12 KB proof plus a 6.4 KB key that can be referenced by hash. Unlimited
 evaluations and a published security proof. Cost: 12 KB per header, and lattice verification on
 every header.
 
-**Longer term: slot-indexed one-time-signature VRF (OTS-VRF) (proposal).**
+**Fallback 2: slot-indexed one-time-signature VRF (OTS-VRF) (proposal).** A close relative of
+iVRF that takes the full epoch nonce as input, at the cost of a larger proof.
 
 - The pool commits a Merkle root over one WOTS+ key per slot of the key's lifetime, like the KES
   tree but with an *independent* seed.
@@ -223,13 +236,15 @@ too much per vote. This is the least settled area.
 |---|---|---|---|
 | Opcert | ~140 B | ~140 B + 32 B hash | 32 B hash |
 | KES signature | 448 B | 448 B + ~1.5 KB | ~1.5 KB |
-| VRF proof + output | 144 B | 144 B + ~12 KB (LaV) or ~1.5 KB (OTS-VRF) | ~12 KB or ~1.5 KB |
+| VRF proof + output | 144 B | 144 B + ~0.5-1 KB (iVRF path) | ~0.5-1 KB (LaV: ~12 KB) |
 | Keys in header | 64 B | replaced by hashes | hashes only |
-| **Total (approx.)** | **~0.9 KB** | **~14 KB (LaV) / ~3.5 KB (OTS-VRF)** | **~13.5 KB / ~3 KB** |
+| **Total (approx.)** | **~0.9 KB** | **~3-3.5 KB (iVRF) / ~14 KB (LaV)** | **~2.5-3 KB / ~13.5 KB** |
 
 The 1,100-byte header limit has to rise in any case. Diffusion delay grows with header size and
 Praos's security margin (the `Delta` network bound) depends on it, so header size must be
-re-measured against the stake-pool network (see open problem 4).
+re-measured against the stake-pool network (see open problem 4). The prototype's current
+header (ML-DSA-44 KES and opcerts inline, about 7.1 KB) shows the cost of keeping lattice
+signatures in every header; hash-based KES plus opcert-by-hash is how this budget gets to ~3 KB.
 
 ## 6. Hybrid migration path
 
@@ -267,8 +282,9 @@ prepared in advance and ready to activate on short notice.
 
 ## 7. Open problems
 
-1. **A PQ VRF with a small proof and a security proof.** LaV is proven but 12 KB. OTS-VRF is
-   compact but unproven (see 4.3). This is the critical path, and it is also IOR's D1.2.
+1. **A PQ VRF proven secure inside Praos.** iVRF is small and fast but has weaker properties
+   than the VRF Praos was proven with; LaV is a full VRF but 12 KB. Proving Praos with iVRF is
+   the critical path, and it overlaps with IOR's D1.2.
 2. **Praos proof with rotating VRF keys.** Praos's analysis assumes long-lived VRF keys. Show
    that rotation with a commitment lag does not enable grinding.
 3. **PQ aggregate certificates** for Peras, Leios and Mithril that are small enough to gossip.
@@ -290,6 +306,7 @@ prepared in advance and ready to activate on short notice.
 - Midnight docs, cryptography: https://docs.midnight.network/concepts/network-architecture/cryptography
 - IOG, Cardano Vision 2026 research program: https://www.iog.io/news/cardano-vision-2026-the-research-program-securing-cardano
 - Cardano PQ roadmap coverage (CIP-1300, CIP-1341): https://crypto.news/cardano-post-quantum-migration-roadmap/
+- Esgin et al., iVRF (ePrint 2022/993): https://eprint.iacr.org/2022/993
 - Esgin, LB-VRF and LaV slides: https://lattices-meet-hashes23.epfl.ch/slides/Esgin.pdf
 - Esgin et al., LB-VRF (ePrint 2020/1222): https://eprint.iacr.org/2020/1222
 - Xu, Esgin, Steinfeld, Lattice-based Ring VRFs (ePrint 2026/772): https://eprint.iacr.org/2026/772

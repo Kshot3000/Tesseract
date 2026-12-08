@@ -41,8 +41,15 @@ use crate::hash::Hash;
 /// the first one on a branch wins.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Identity {
-    Commitment { pool: Hash, epoch: u64 },
-    OpCert { pool: Hash, scheme_id: u8, counter: u64 },
+    Commitment {
+        pool: Hash,
+        epoch: u64,
+    },
+    OpCert {
+        pool: Hash,
+        scheme_id: u8,
+        counter: u64,
+    },
 }
 
 fn identity(reg: &Registration) -> Identity {

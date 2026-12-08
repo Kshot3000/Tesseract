@@ -254,8 +254,7 @@ impl Ledger {
                 p.opcerts.insert(oc.scheme_id, oc);
             }
             Some(slot) => {
-                p.pending_opcerts
-                    .insert(oc.scheme_id, (oc, slot + delay));
+                p.pending_opcerts.insert(oc.scheme_id, (oc, slot + delay));
             }
         }
         Ok(())

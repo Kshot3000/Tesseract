@@ -195,7 +195,9 @@ fn main() {
             let mut keep = Vec::new();
             for m in inbox.drain(..) {
                 if m.at <= slot && nodes[m.to].contains(&m.block.header.body.prev) {
-                    nodes[m.to].add_block(&m.block).expect("valid block rejected");
+                    nodes[m.to]
+                        .add_block(&m.block)
+                        .expect("valid block rejected");
                     progressed = true;
                 } else {
                     keep.push(m);

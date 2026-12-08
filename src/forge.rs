@@ -118,7 +118,7 @@ impl Forger {
         let nonce = ledger.nonce_for(p.epoch_of(slot));
         let (out, _) = key.eval(p.slot_in_epoch(slot), &nonce);
         ledger
-            .is_leader(&self.pool_id(), &out.leader)
+            .is_leader(&self.pool_id(), p.epoch_of(slot), &out.leader)
             .then_some(out.leader)
     }
 

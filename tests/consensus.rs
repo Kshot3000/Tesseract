@@ -169,3 +169,49 @@ fn hash_kes_header_is_much_smaller() {
     let b = forge_at(&mut l2, &mut p2, 0, 0).size();
     assert!(b + 2_000 < a, "hash {b} B vs ML-DSA {a} B");
 }
+
+#[test]
+fn stake_changes_only_count_from_a_later_snapshot() {
+    let (mut ledger, pools) = setup(2);
+    let id = pools[0].pool_id();
+    let slots = ledger.params.slots_per_epoch;
+    assert_eq!(ledger.stake_for(&id, 2), (100, 200));
+    // A change during epoch 1, while epoch 2's randomness is forming, must not
+    // affect epoch 2: that would let a pool grind with its stake.
+    ledger.set_stake(&id, 0, slots + 50).unwrap();
+    assert_eq!(ledger.stake_for(&id, 1), (100, 200));
+    assert_eq!(ledger.stake_for(&id, 2), (100, 200));
+    assert_eq!(ledger.stake_for(&id, 3), (0, 100));
+}
+
+#[test]
+fn emptied_pool_stops_leading_after_the_snapshot() {
+    let (mut ledger, mut pools) = setup(2);
+    let slots = ledger.params.slots_per_epoch;
+    let id = pools[0].pool_id();
+    for e in 2..4 {
+        pools[0].commit(&mut ledger, e, Some(0)).unwrap();
+    }
+    ledger.set_stake(&id, 0, 10).unwrap(); // in epoch 0: counts from epoch 2
+    let leads = |l: &mut Ledger, p: &Forger, from: u64, to: u64| {
+        (from..to)
+            .filter(|&s| p.check_leader(l, s).is_some())
+            .count()
+    };
+    assert!(leads(&mut ledger, &pools[0], slots, 2 * slots) > 0); // epoch 1: still old stake
+    assert_eq!(leads(&mut ledger, &pools[0], 2 * slots, 3 * slots), 0); // epoch 2: zero
+}
+
+#[test]
+fn commitment_must_settle_before_the_nonce_forms() {
+    let (mut ledger, mut pools) = setup(1);
+    let s = ledger.params.slots_per_epoch;
+    let w = ledger.params.stability_window;
+    // Epoch 3's nonce starts forming at the first slot of epoch 2.
+    let deadline = 2 * s;
+    assert!(matches!(
+        pools[0].commit(&mut ledger, 3, Some(deadline - w + 1)),
+        Err(Error::LateCommitment { .. })
+    ));
+    pools[0].commit(&mut ledger, 3, Some(deadline - w)).unwrap();
+}

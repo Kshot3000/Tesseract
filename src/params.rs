@@ -16,6 +16,9 @@ pub struct Params {
     /// Blocks in the first `nonce_cutoff` slots of an epoch feed the next epoch's
     /// randomness. Praos uses the first 2/3 of the epoch (the stability window).
     pub nonce_cutoff: u64,
+    /// Slots after which a registration is settled (deeper than any rollback
+    /// the protocol allows). Praos: 3k/f = 129,600 slots on mainnet.
+    pub stability_window: u64,
     /// Block-signing construction (see `kes.rs` and `hashkes.rs`).
     pub kes_scheme: KesScheme,
 }
@@ -28,6 +31,7 @@ impl Params {
             slots_per_kes_period: 129_600,
             max_kes_periods: 64,
             nonce_cutoff: 288_000,
+            stability_window: 129_600,
             kes_scheme: KesScheme::HashWots,
         }
     }
@@ -40,6 +44,7 @@ impl Params {
             slots_per_kes_period: 300,
             max_kes_periods: 64,
             nonce_cutoff: 400,
+            stability_window: 100,
             kes_scheme: KesScheme::HashWots,
         }
     }

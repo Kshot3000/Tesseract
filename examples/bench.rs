@@ -5,6 +5,7 @@
 use std::time::Instant;
 
 use tesseract::block::ColdKey;
+use tesseract::hashkes::{self, HashKesSecret};
 use tesseract::ivrf::{self, IvrfKey};
 use tesseract::kes::{self, KesSecret};
 use tesseract::params::Params;
@@ -52,6 +53,31 @@ fn main() {
         ))
     });
 
+    let mut hk = time("Hash KES: keygen, 64 top WOTS+ keys", 1, || {
+        HashKesSecret::generate(&[6; 32], p.max_kes_periods, p.slots_per_kes_period)
+    });
+    let hsig = time("Hash KES: build period tree (2^17 WOTS+)", 1, || {
+        hk.sign(0, &msg).unwrap()
+    });
+    let mut off = 1;
+    let _ = time("Hash KES: sign header", 100, || {
+        off += 1;
+        hk.sign(off, &msg).unwrap()
+    });
+    time("Hash KES: verify header", 1000, || {
+        assert!(hashkes::verify(
+            &hk.public_key(),
+            p.max_kes_periods,
+            p.slots_per_kes_period,
+            0,
+            0,
+            &msg,
+            &hsig
+        ))
+    });
+    let mut hkes_bytes = Vec::new();
+    hsig.encode(&mut hkes_bytes);
+
     let cold = ColdKey::from_seed(&[4; 32]);
     let oc = time("OpCert: SLH-DSA-128s cold sign (a few/year)", 3, || {
         cold.issue_opcert(kes_key.public_key(), 0, 0)
@@ -65,21 +91,21 @@ fn main() {
     sig.encode(&mut kes_bytes);
     let mut oc_bytes = Vec::new();
     oc.encode(&mut oc_bytes);
-    let fixed = 8 + 8 + 32 + 32 + 32 + 8;
-    println!("\nHeader size breakdown at these parameters:");
-    println!("  slot/block no/prev/body/pool id/counter {fixed:>6} B");
+    let fixed = 8 + 8 + 32 + 32 + 32 + 8 + 1; // + 1 scheme tag
+    let total_ml = fixed + ivrf_bytes + kes_bytes.len();
+    let total_h = fixed + ivrf_bytes + hkes_bytes.len();
+    println!("\nHeader size breakdown at these parameters:     ML-DSA KES   hash KES");
+    println!("  slot/block no/prev/body/pool id/counter/tag {fixed:>8} B {fixed:>8} B");
     println!(
-        "  iVRF proof (value + {:>2}-hash path)      {ivrf_bytes:>6} B",
+        "  iVRF proof (value + {:>2}-hash path)          {ivrf_bytes:>8} B {ivrf_bytes:>8} B",
         proof.path.len()
     );
     println!(
-        "  KES signature                           {:>6} B",
-        kes_bytes.len()
+        "  KES signature                               {:>8} B {:>8} B",
+        kes_bytes.len(),
+        hkes_bytes.len()
     );
-    println!(
-        "  total                                   {:>6} B",
-        fixed + ivrf_bytes + kes_bytes.len()
-    );
+    println!("  total                                       {total_ml:>8} B {total_h:>8} B");
     println!(
         "  (operational certificate, {} B, is registered on chain once instead)",
         oc_bytes.len()

@@ -182,3 +182,103 @@ mod tests {
         assert!(!k.evolve_to(2));
     }
 }
+
+// ------------------------------------------------------------ scheme choice
+
+use crate::hashkes::{self, HashKesSecret, HashKesSignature};
+
+/// Which KES construction the chain uses. A protocol parameter: every pool
+/// on a chain uses the same one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KesScheme {
+    /// Merkle tree of ML-DSA-44 keys, one per period (~3.9 KB signatures).
+    MlDsa44,
+    /// WOTS+ one-time key per slot under a two-layer hash tree (~1.5 KB signatures).
+    HashWots,
+}
+
+pub enum KesKey {
+    MlDsa(KesSecret),
+    Hash(HashKesSecret),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KesSig {
+    MlDsa(KesSignature),
+    Hash(HashKesSignature),
+}
+
+impl KesSig {
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            KesSig::MlDsa(s) => {
+                out.push(0);
+                s.encode(out)
+            }
+            KesSig::Hash(s) => {
+                out.push(1);
+                s.encode(out)
+            }
+        }
+    }
+}
+
+impl KesKey {
+    pub fn generate(
+        scheme: KesScheme,
+        seed: &Hash,
+        max_periods: u32,
+        slots_per_period: u64,
+    ) -> Self {
+        match scheme {
+            KesScheme::MlDsa44 => KesKey::MlDsa(KesSecret::generate(seed, max_periods)),
+            KesScheme::HashWots => {
+                KesKey::Hash(HashKesSecret::generate(seed, max_periods, slots_per_period))
+            }
+        }
+    }
+
+    pub fn public_key(&self) -> Hash {
+        match self {
+            KesKey::MlDsa(k) => k.public_key(),
+            KesKey::Hash(k) => k.public_key(),
+        }
+    }
+
+    pub fn evolve_to(&mut self, period: u32) -> bool {
+        match self {
+            KesKey::MlDsa(k) => k.evolve_to(period),
+            KesKey::Hash(k) => k.evolve_to(period),
+        }
+    }
+
+    /// Sign for slot `offset` within the current period.
+    pub fn sign(&mut self, offset: u64, msg: &[u8]) -> Option<KesSig> {
+        match self {
+            KesKey::MlDsa(k) => Some(KesSig::MlDsa(k.sign(msg))),
+            KesKey::Hash(k) => k.sign(offset, msg).map(KesSig::Hash),
+        }
+    }
+}
+
+/// Verify a header signature under the chain's scheme.
+pub fn verify_any(
+    params: &crate::params::Params,
+    pk: &Hash,
+    period: u32,
+    offset: u64,
+    msg: &[u8],
+    sig: &KesSig,
+) -> bool {
+    let (max_periods, slots_per_period) = (params.max_kes_periods, params.slots_per_kes_period);
+    match (params.kes_scheme, sig) {
+        (KesScheme::MlDsa44, KesSig::MlDsa(s)) => {
+            let d = (max_periods as u64).next_power_of_two().trailing_zeros() as usize;
+            verify(pk, d, period, msg, s)
+        }
+        (KesScheme::HashWots, KesSig::Hash(s)) => {
+            hashkes::verify(pk, max_periods, slots_per_period, period, offset, msg, s)
+        }
+        _ => false,
+    }
+}

@@ -1,5 +1,7 @@
 //! Protocol parameters and the Praos leader threshold.
 
+pub use crate::kes::KesScheme;
+
 #[derive(Clone, Debug)]
 pub struct Params {
     /// Slots per epoch. Cardano mainnet: 432_000 (5 days of 1 s slots).
@@ -13,6 +15,8 @@ pub struct Params {
     /// Blocks in the first `nonce_cutoff` slots of an epoch feed the next epoch's
     /// randomness. Praos uses the first 2/3 of the epoch (the stability window).
     pub nonce_cutoff: u64,
+    /// Block-signing construction (see `kes.rs` and `hashkes.rs`).
+    pub kes_scheme: KesScheme,
 }
 
 impl Params {
@@ -23,6 +27,7 @@ impl Params {
             slots_per_kes_period: 129_600,
             max_kes_periods: 64,
             nonce_cutoff: 288_000,
+            kes_scheme: KesScheme::HashWots,
         }
     }
 
@@ -34,6 +39,7 @@ impl Params {
             slots_per_kes_period: 300,
             max_kes_periods: 64,
             nonce_cutoff: 400,
+            kes_scheme: KesScheme::HashWots,
         }
     }
 
@@ -47,6 +53,15 @@ impl Params {
 
     pub fn kes_period_of(&self, slot: u64) -> u32 {
         (slot / self.slots_per_kes_period) as u32
+    }
+
+    pub fn slot_in_kes_period(&self, slot: u64) -> u64 {
+        slot % self.slots_per_kes_period
+    }
+
+    pub fn with_kes(mut self, scheme: KesScheme) -> Self {
+        self.kes_scheme = scheme;
+        self
     }
 }
 

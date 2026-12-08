@@ -19,7 +19,7 @@ fn main() {
     let params = Params::small();
     let mut ledger = Ledger::new(params.clone(), [7; 32]);
     let mut pools: Vec<Forger> = (0..n_pools)
-        .map(|i| Forger::new(&[(i + 1) as u8; 32], params.max_kes_periods))
+        .map(|i| Forger::new(&[(i + 1) as u8; 32], &params))
         .collect();
     // Uneven stake: pool i holds (i + 1) units.
     for (i, p) in pools.iter_mut().enumerate() {

@@ -219,11 +219,11 @@ impl Ledger {
         if kes_period < start || kes_period - start >= max_kes {
             return Err(Error::KesPeriodOutOfRange);
         }
-        let kes_depth = (max_kes as u64).next_power_of_two().trailing_zeros() as usize;
-        if !kes::verify(
+        if !kes::verify_any(
+            &self.params,
             &oc.kes_pk,
-            kes_depth,
             kes_period - start,
+            self.params.slot_in_kes_period(b.slot),
             &b.encode(),
             &header.kes_sig,
         ) {

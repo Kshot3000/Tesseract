@@ -247,23 +247,40 @@ impl Registration {
     }
 }
 
-/// A full block: a header plus the registrations its body carries. The
-/// header's `body_hash` commits to `body_bytes()`, so the registrations
-/// can't be swapped without invalidating the header signatures.
+/// The body bytes a header's `body_hash` is taken over: the payload,
+/// length-prefixed so no split between payload and registrations is
+/// ambiguous, then each registration in order.
+pub fn encode_body(registrations: &[Registration], payload: &[u8]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    b.extend_from_slice(payload);
+    for r in registrations {
+        r.encode(&mut b);
+    }
+    b
+}
+
+/// A full block: a header plus its body — the registrations it carries and
+/// an opaque payload. The header's `body_hash` commits to `body_bytes()`,
+/// so neither the registrations nor the payload can be swapped without
+/// invalidating the header signatures.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
     pub header: Header,
     pub registrations: Vec<Registration>,
+    /// Opaque body payload, standing in for the transaction data a real
+    /// chain's blocks carry. The prototype does not interpret it; it
+    /// exists so one body can differ from another body carrying the same
+    /// registrations — which is what makes equivocation possible in
+    /// slots with no registration in flight (see the network simulator's
+    /// `mode=equivocate`).
+    pub payload: Vec<u8>,
 }
 
 impl Block {
     /// The body bytes the header's `body_hash` is taken over.
     pub fn body_bytes(&self) -> Vec<u8> {
-        let mut b = Vec::new();
-        for r in &self.registrations {
-            r.encode(&mut b);
-        }
-        b
+        encode_body(&self.registrations, &self.payload)
     }
 
     pub fn body_hash(&self) -> Hash {

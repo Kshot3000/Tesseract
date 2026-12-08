@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use ed25519_dalek::{Signer as _, SigningKey};
 
-use crate::block::{body_hash, Block, ColdKey, Header, HeaderBody, OpCert, Registration};
+use crate::block::{
+    body_hash, encode_body, Block, ColdKey, Header, HeaderBody, OpCert, Registration,
+};
 use crate::hash::{h, Hash};
 use crate::ivrf::{IvrfKey, IvrfOutput};
 use crate::kes::{KesKey, KesScheme};
@@ -190,14 +192,26 @@ impl Forger {
         slot: u64,
         registrations: Vec<Registration>,
     ) -> Option<Block> {
-        let mut body = Vec::new();
-        for r in &registrations {
-            r.encode(&mut body);
-        }
+        self.forge_block_with_payload(ledger, slot, registrations, &[])
+    }
+
+    /// Forge a full block for `slot` carrying `registrations` and an
+    /// opaque `payload` in its body. The header's body hash commits to
+    /// both, so two blocks for the same slot on the same parent can
+    /// differ by payload alone — the equivocation case.
+    pub fn forge_block_with_payload(
+        &mut self,
+        ledger: &mut Ledger,
+        slot: u64,
+        registrations: Vec<Registration>,
+        payload: &[u8],
+    ) -> Option<Block> {
+        let body = encode_body(&registrations, payload);
         let header = self.forge(ledger, slot, &body)?;
         Some(Block {
             header,
             registrations,
+            payload: payload.to_vec(),
         })
     }
 

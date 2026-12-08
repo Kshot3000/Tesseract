@@ -211,3 +211,65 @@ fn opcert_carried_in_a_block_counts_only_on_that_branch() {
     let mut s = b_state.clone();
     assert_eq!(s.apply(&hd_b), Err(Error::StaleOpCert));
 }
+
+#[test]
+fn payload_is_bound_by_the_body_hash() {
+    let (genesis, mut pools) = setup(2);
+    let mut store = ChainStore::new(genesis.clone(), 10);
+    let mut view = genesis.clone();
+    let s = (0..)
+        .find(|&s| pools[1].check_leader(&mut view, s).is_some())
+        .unwrap();
+    let block = pools[1]
+        .forge_block_with_payload(&mut view, s, vec![], b"txs")
+        .unwrap();
+    assert_eq!(
+        store.add_block(&block),
+        Ok(Added::NewTip { rolled_back: 0 })
+    );
+
+    // Changing the payload after the header was signed over its hash is
+    // the same offence as swapping the registrations.
+    let mut tampered = block.clone();
+    tampered.payload = b"other txs".to_vec();
+    let mut store2 = ChainStore::new(genesis.clone(), 10);
+    assert_eq!(store2.add_block(&tampered), Err(Error::WrongBodyHash));
+}
+
+#[test]
+fn rival_block_differing_only_by_payload_is_a_valid_second_block() {
+    let (genesis, mut pools) = setup(2);
+    let spe = genesis.params.slots_per_epoch;
+    // A cloned key state for pool 1 (same seed, [51; 32] in `setup`): the
+    // hash KES refuses to sign one slot twice, so equivocation needs the
+    // twin — the forward-security failure KES exists to punish.
+    let mut twin = Forger::new(&[51u8; 32], &genesis.params);
+    twin.prepare_commitment(0, spe);
+    twin.prepare_commitment(1, spe);
+
+    let mut view = genesis.clone();
+    let s = (0..)
+        .find(|&s| pools[1].check_leader(&mut view, s).is_some())
+        .unwrap();
+    let original = pools[1]
+        .forge_block_with_payload(&mut genesis.clone(), s, vec![], &[])
+        .unwrap();
+    let rival = twin
+        .forge_block_with_payload(&mut genesis.clone(), s, vec![], b"rival")
+        .unwrap();
+
+    // Same slot, same parent, same pool — two different valid blocks.
+    assert_eq!(original.header.body.slot, rival.header.body.slot);
+    assert_eq!(original.header.body.prev, rival.header.body.prev);
+    assert_ne!(original.header.hash(), rival.header.hash());
+    let mut store_a = ChainStore::new(genesis.clone(), 10);
+    assert_eq!(
+        store_a.add_block(&original),
+        Ok(Added::NewTip { rolled_back: 0 })
+    );
+    let mut store_b = ChainStore::new(genesis.clone(), 10);
+    assert_eq!(
+        store_b.add_block(&rival),
+        Ok(Added::NewTip { rolled_back: 0 })
+    );
+}

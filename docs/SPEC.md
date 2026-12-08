@@ -271,7 +271,7 @@ Default run (`seed=0`, depth 20, nodes refuse rollbacks deeper than 20):
 |---|---|---|---|
 | All honest | 59 (1 block) | held | n/a |
 | 30% private-chain attack | 18 (1 block) | held | 0% (stake 30%) |
-| 30% equivocating | 50 (1 block) | held | 36.4% (stake 30%; 0 equivocations, see below) |
+| 30% equivocating | 50 (1 block) | held | 3.2% (stake 30%; 128 equivocations, see below) |
 | 30% grinding the nonce | 33 (1 block) | held | 29.6% (stake 30%) |
 
 **The private-chain attack** (`mode=withhold`, the default mode) forks from
@@ -317,27 +317,31 @@ The equivocating adversary (`mode=equivocate`) forges two different blocks
 for every slot it leads, which requires a cloned KES key state, since the
 hash KES refuses to sign one slot twice. It shows each half of the network a
 different one, and gossip shows everyone both a few slots later. The rival
-block differs from the original only in its body (the same registrations in
-reverse order), so the adversary can only equivocate in slots where a
-registration is in flight. Since the mempool (below) drains on inclusion,
-that is only until the first block carries it, so with 2,400-slot epochs
-equivocations almost never happen: 0 in the default run and 1 each with
-`seed=1` and `seed=2`. **This mode is currently close to inert**, and its
-row above measures a pool that publishes normally (its 36.4% share is one
-sample: 34.4% and 26.5% with seeds 1 and 2). That scarcity is an artifact
-of how the simulator builds a rival body, not a bound on equivocation; a
-rival with its own transaction payload is future work.
+block carries the same registrations in reverse order plus a payload the
+original does not have — blocks have an opaque payload field standing in
+for transaction data, committed by the body hash like the registrations —
+so the two bodies differ in every slot the adversary leads, not only while
+a registration is in flight. (An earlier version of this mode could only
+vary the registration order, and since the mempool drains on inclusion it
+almost never fired: 0 equivocations in the default run.) Now it fires on
+every led slot: 128 equivocations in the default run, 118 and 126 with
+`seed=1` and `seed=2`. Common prefix held in all three, and the
+equivocator's share of the honest chain collapsed to 3.2% (0.4% with both
+other seeds) against its 30% stake: under longest-chain selection its
+blocks split across two forks and mostly land on the losing one. That is
+one adversary shape at one stake level, not a bound on equivocation — a
+smarter equivocator that coordinates which twin each part of the network
+builds on is not modelled.
 
 **Mempool and re-submission** (`src/mempool.rs`): registrations reach block
 bodies through a mempool. A pool submits a registration once; the first
 block to carry it drains it; if that block is rolled back, the registration
 is re-broadcast, unless the same registration also landed on the chain that
 replaced the block (the equivocating twin case). A re-submitted commitment
-that misses rule 7.1's settlement window is still lost. With the current
-parameters no run above needed a re-submission, including `mode=equivocate
-delay=6` (171 rollbacks, deepest 3); with the earlier 600-slot epochs a
-`delay=6` equivocating run re-submitted one epoch's full commitment set and
-common prefix still held. The simulator's mempool is a single shared gossip
+that misses rule 7.1's settlement window is still lost. No default run
+above needed a re-submission; a `mode=equivocate delay=6` run did —
+10 re-submissions, one epoch's full commitment set, across 94 rollbacks
+(deepest 2) — and common prefix still held. The simulator's mempool is a single shared gossip
 layer (any node's rollback re-broadcasts for everyone), which idealises each
 pool re-submitting its own registrations.
 
@@ -456,8 +460,9 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
 ## 12. Open problems and known gaps
 
 - **Registrations are carried in blocks.** A block body is a list of
-  registrations (an iVRF commitment or an operational certificate), and the
-  header's body hash commits to exactly that list. Applying a block applies
+  registrations (an iVRF commitment or an operational certificate) plus an
+  opaque payload standing in for transaction data, and the header's body
+  hash commits to both. Applying a block applies
   its registrations, in order, timed from the block's slot — so rules 7.0
   and 7.1 work from the slot a registration lands in, a registration exists
   only on the branch of the block that carries it, and a rollback that

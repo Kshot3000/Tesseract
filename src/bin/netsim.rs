@@ -55,9 +55,9 @@
 //! layer for all nodes — any node's rollback re-broadcasts for everyone —
 //! which idealises each pool re-submitting its own registrations. The
 //! equivocating adversary's rival block carries the same registrations in
-//! reverse order — a different body, the same registrations; in slots
-//! where no registration is in flight there is no body traffic to vary,
-//! so it publishes a single block like everyone else.
+//! reverse order plus a payload the original does not have, so the two
+//! bodies differ in every slot it leads — with no registration in flight
+//! the payload alone makes the rival a second, different block.
 
 use std::collections::HashMap;
 
@@ -343,23 +343,23 @@ fn main() {
                 }
                 Mode::Equivocate => {
                     // Forge the twin's rival block for the same slot on the
-                    // same parent: `forge_block` reads the tip from `view`
-                    // without applying `block` to it, so the twin sees the
-                    // same parent. The rival carries the same registrations
-                    // in reverse order: a different body, the same
-                    // registrations. With no registration in flight there
-                    // is no body to vary (and the hash KES is deterministic,
-                    // so a byte-identical rival would not even be a second
-                    // block), and if the twin cannot sign, fall back to
-                    // publishing the one block to everyone.
-                    let rival = if carrying.is_empty() {
-                        None
-                    } else {
-                        let mut reversed = carrying.clone();
-                        reversed.reverse();
-                        twin.as_mut()
-                            .and_then(|t| t.forge_block(&mut view, slot, reversed))
-                    };
+                    // same parent: `forge_block_with_payload` reads the tip
+                    // from `view` without applying `block` to it, so the
+                    // twin sees the same parent. The rival carries the
+                    // same registrations in reverse order plus a payload
+                    // the original does not have, so the bodies differ in
+                    // every led slot — with no registration in flight the
+                    // payload alone differs (and the hash KES is
+                    // deterministic, so a byte-identical rival would not
+                    // even be a second block). If the twin cannot sign,
+                    // fall back to publishing the one block to everyone.
+                    let mut reversed = carrying.clone();
+                    reversed.reverse();
+                    let mut payload = b"tesseract/netsim/rival".to_vec();
+                    payload.extend_from_slice(&slot.to_le_bytes());
+                    let rival = twin.as_mut().and_then(|t| {
+                        t.forge_block_with_payload(&mut view, slot, reversed, &payload)
+                    });
                     match rival {
                         Some(rival) => {
                             produced += 1;

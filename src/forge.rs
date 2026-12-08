@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use ed25519_dalek::{Signer as _, SigningKey};
 
-use crate::block::{body_hash, ColdKey, Header, HeaderBody, OpCert};
+use crate::block::{body_hash, Block, ColdKey, Header, HeaderBody, OpCert, Registration};
 use crate::hash::{h, Hash};
 use crate::ivrf::{IvrfKey, IvrfOutput};
 use crate::kes::{KesKey, KesScheme};
@@ -172,6 +172,25 @@ impl Forger {
             }
         }
         Some(n)
+    }
+
+    /// Forge a full block for `slot` carrying `registrations` in its body.
+    /// The header's body hash commits to exactly these registrations.
+    pub fn forge_block(
+        &mut self,
+        ledger: &mut Ledger,
+        slot: u64,
+        registrations: Vec<Registration>,
+    ) -> Option<Block> {
+        let mut body = Vec::new();
+        for r in &registrations {
+            r.encode(&mut body);
+        }
+        let header = self.forge(ledger, slot, &body)?;
+        Some(Block {
+            header,
+            registrations,
+        })
     }
 
     /// Forge a header for `slot` on top of the ledger's tip.

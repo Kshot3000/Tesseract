@@ -24,10 +24,23 @@
 //!
 //! A block reaches other nodes at the start of slot `s + 1 + delay`, so
 //! `delay=0` means the next slot.
+//!
+//! Registrations travel in block bodies, not out of band: at each epoch
+//! boundary every pool's iVRF commitment for two epochs ahead becomes a
+//! pending registration, and every block forged while it can still settle
+//! (rule 7.1: a stability window before the next epoch starts) carries the
+//! whole pending set. A registration therefore lands only on branches that
+//! include a carrying block, and a pool whose commitment never lands in
+//! time does not lead in that epoch. Re-carrying is safe: the first
+//! commitment on a branch wins and later copies are no-ops. The
+//! equivocating adversary's rival block carries the same registrations in
+//! reverse order — a different body, the same registrations; in slots
+//! where no registration is in flight there is no body traffic to vary,
+//! so it publishes a single block like everyone else.
 
 use std::collections::HashMap;
 
-use tesseract::block::Header;
+use tesseract::block::{Block, Registration};
 use tesseract::chain::ChainStore;
 use tesseract::forge::Forger;
 use tesseract::hash::Hash;
@@ -37,7 +50,7 @@ use tesseract::params::Params;
 struct Msg {
     at: u64,
     to: usize,
-    header: Header,
+    block: Block,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,11 +66,11 @@ fn arg(args: &HashMap<String, String>, key: &str, default: f64) -> f64 {
         .unwrap_or(default)
 }
 
-fn deliver(inbox: &mut Vec<Msg>, at: u64, to: usize, header: &Header) {
+fn deliver(inbox: &mut Vec<Msg>, at: u64, to: usize, block: &Block) {
     inbox.push(Msg {
         at,
         to,
-        header: header.clone(),
+        block: block.clone(),
     });
 }
 
@@ -141,33 +154,53 @@ fn main() {
         .map(|_| ChainStore::new(genesis.clone(), k))
         .collect();
     let mut inbox: Vec<Msg> = Vec::new();
-    let mut private: Vec<Header> = Vec::new(); // withholder's unreleased blocks
+    let mut private: Vec<Block> = Vec::new(); // withholder's unreleased blocks
     let (mut produced, mut battles, mut releases) = (0u64, 0u64, 0u64);
     let (mut equivocations, mut ground) = (0u64, 0u64);
+    // Registrations waiting to land in a block, all for one target epoch.
+    let mut pending: Vec<Registration> = Vec::new();
+    let mut pending_target = 0u64;
 
     for slot in 0..epochs * params.slots_per_epoch {
-        // Commitments for two epochs ahead, settled on every branch.
+        // Commitments for two epochs ahead become pending registrations.
         if params.slot_in_epoch(slot) == 0 {
             let e = params.epoch_of(slot) + 2;
+            pending.clear();
+            pending_target = e;
             for p in pools.iter_mut() {
                 let c = p.prepare_commitment(e, params.slots_per_epoch);
-                let id = p.pool_id();
-                for node in nodes.iter_mut() {
-                    node.for_each_state(|l| l.register_commitment(&id, e, c, Some(slot)).unwrap());
-                }
+                pending.push(Registration::Commitment {
+                    pool: p.pool_id(),
+                    epoch: e,
+                    commitment: c,
+                });
             }
             if let Some(t) = twin.as_mut() {
                 t.prepare_commitment(e, params.slots_per_epoch);
             }
         }
+        // The pending set rides in a block only while it can still settle:
+        // rule 7.1 needs the landing slot a stability window before the
+        // target's previous epoch starts. After that the pools have missed
+        // this epoch's registration window; carrying it would invalidate
+        // the block.
+        let carrying: Vec<Registration> =
+            if !pending.is_empty()
+                && slot + params.stability_window
+                    <= pending_target.saturating_sub(1) * params.slots_per_epoch
+            {
+                pending.clone()
+            } else {
+                Vec::new()
+            };
 
         // Deliver due blocks. A block whose parent hasn't arrived waits.
         loop {
             let mut progressed = false;
             let mut keep = Vec::new();
             for m in inbox.drain(..) {
-                if m.at <= slot && nodes[m.to].contains(&m.header.body.prev) {
-                    nodes[m.to].add(&m.header).expect("valid block rejected");
+                if m.at <= slot && nodes[m.to].contains(&m.block.header.body.prev) {
+                    nodes[m.to].add_block(&m.block).expect("valid block rejected");
                     progressed = true;
                 } else {
                     keep.push(m);
@@ -196,34 +229,43 @@ fn main() {
                 ground += 1;
                 continue;
             }
-            let Some(hd) = pools[i].forge(&mut view, slot, &slot.to_le_bytes()) else {
+            let Some(block) = pools[i].forge_block(&mut view, slot, carrying.clone()) else {
                 continue;
             };
             produced += 1;
-            nodes[i].add(&hd).unwrap();
+            nodes[i].add_block(&block).unwrap();
             if Some(i) != adv {
                 for to in (0..n).filter(|&t| t != i) {
-                    deliver(&mut inbox, slot + 1 + delay, to, &hd);
+                    deliver(&mut inbox, slot + 1 + delay, to, &block);
                 }
                 continue;
             }
             match mode {
-                Mode::Withhold => private.push(hd),
+                Mode::Withhold => private.push(block),
                 Mode::Grind => {
                     for to in (0..n).filter(|&t| t != i) {
-                        deliver(&mut inbox, slot + 1 + delay, to, &hd);
+                        deliver(&mut inbox, slot + 1 + delay, to, &block);
                     }
                 }
                 Mode::Equivocate => {
                     // Forge the twin's rival block for the same slot on the
-                    // same parent: `forge` reads the tip from `view` without
-                    // applying `hd` to it, so the twin sees the same parent.
-                    // If the twin cannot sign (it should not happen: its key
-                    // state is fresh for this slot), fall back to publishing
-                    // the one block to everyone.
-                    let rival = twin
-                        .as_mut()
-                        .and_then(|t| t.forge(&mut view, slot, b"equivocated body"));
+                    // same parent: `forge_block` reads the tip from `view`
+                    // without applying `block` to it, so the twin sees the
+                    // same parent. The rival carries the same registrations
+                    // in reverse order: a different body, the same
+                    // registrations. With no registration in flight there
+                    // is no body to vary (and the hash KES is deterministic,
+                    // so a byte-identical rival would not even be a second
+                    // block), and if the twin cannot sign, fall back to
+                    // publishing the one block to everyone.
+                    let rival = if carrying.is_empty() {
+                        None
+                    } else {
+                        let mut reversed = carrying.clone();
+                        reversed.reverse();
+                        twin.as_mut()
+                            .and_then(|t| t.forge_block(&mut view, slot, reversed))
+                    };
                     match rival {
                         Some(rival) => {
                             produced += 1;
@@ -231,15 +273,18 @@ fn main() {
                             // Each half sees one version first; gossip shows
                             // it the other a few slots later.
                             for to in (0..n).filter(|&t| t != i) {
-                                let (first, second) =
-                                    if to % 2 == 0 { (&hd, &rival) } else { (&rival, &hd) };
+                                let (first, second) = if to % 2 == 0 {
+                                    (&block, &rival)
+                                } else {
+                                    (&rival, &block)
+                                };
                                 deliver(&mut inbox, slot + 1 + delay, to, first);
                                 deliver(&mut inbox, slot + 1 + 2 * delay + 2, to, second);
                             }
                         }
                         None => {
                             for to in (0..n).filter(|&t| t != i) {
-                                deliver(&mut inbox, slot + 1 + delay, to, &hd);
+                                deliver(&mut inbox, slot + 1 + delay, to, &block);
                             }
                         }
                     }
@@ -260,15 +305,15 @@ fn main() {
                 .unwrap();
             if !private.is_empty() && nodes[a].height() > honest_best {
                 releases += 1;
-                for hd in private.drain(..) {
+                for b in private.drain(..) {
                     for to in (0..n).filter(|&t| t != a) {
-                        deliver(&mut inbox, slot + 1, to, &hd);
+                        deliver(&mut inbox, slot + 1, to, &b);
                     }
                 }
             }
             // Blocks no longer on the adversary's best chain are worthless.
             let chain = nodes[a].chain();
-            private.retain(|hd| chain.contains(&hd.hash()));
+            private.retain(|b| chain.contains(&b.header.hash()));
         }
     }
 

@@ -99,3 +99,6 @@ SPEC §11 with the reasoning:
 8. **Post-quantum vote aggregation** for Peras/Leios-style certificates (the main open research item; see `docs/signature-choice.md`).
 9. **Light-client verification** on phones and in WASM.
 10. Track the ML-DSA KES draft CIP (CIPs PR #1341, no CIP number yet) and align formats once it settles.
+11. ~~Carry registrations in blocks~~ (done: iVRF commitments and operational
+    certificates are block-body transactions, timed from the landing slot and
+    local to the carrying block's branch; SPEC §12).

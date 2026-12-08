@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use crate::block::Header;
+use crate::block::{Block, Header};
 use crate::hash::{h, Hash};
 use crate::ledger::{Error, Ledger};
 
@@ -84,18 +84,25 @@ impl ChainStore {
         h == &GENESIS || self.blocks.contains_key(h)
     }
 
-    /// Apply a change to every stored state, e.g. a registration that is
-    /// already settled on every branch.
-    pub fn for_each_state(&mut self, mut f: impl FnMut(&mut Ledger)) {
-        f(&mut self.genesis);
-        for e in self.blocks.values_mut() {
-            f(&mut e.state);
-        }
-    }
-
     /// Validate `header` against its parent and store it. The parent must be
     /// stored already.
     pub fn add(&mut self, header: &Header) -> Result<Added, Error> {
+        self.add_validated(header, |state| state.apply(header))
+    }
+
+    /// Validate a full block (header plus the registrations its body
+    /// carries) against its parent and store it. The registrations land
+    /// only in the stored state after this block, so they exist only on
+    /// this block's branch.
+    pub fn add_block(&mut self, block: &Block) -> Result<Added, Error> {
+        self.add_validated(&block.header, |state| state.apply_block(block))
+    }
+
+    fn add_validated(
+        &mut self,
+        header: &Header,
+        apply: impl FnOnce(&mut Ledger) -> Result<(), Error>,
+    ) -> Result<Added, Error> {
         let hash = header.hash();
         if self.blocks.contains_key(&hash) {
             return Ok(Added::Duplicate);
@@ -105,7 +112,7 @@ impl ChainStore {
             return Err(Error::WrongPrev);
         }
         let mut state = self.state(&parent).clone();
-        state.apply(header)?;
+        apply(&mut state)?;
         let block_no = header.body.block_no;
         if let Some((cp_no, cp)) = state.params.checkpoint {
             if block_no == cp_no && checkpoint_value(&hash, &state.params.era_schedule) != cp {

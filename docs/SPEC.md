@@ -267,7 +267,12 @@ a different one, with gossip showing everyone both a few slots later. Common
 prefix still held and the deepest rollback was 2 blocks, but chain growth
 fell (127 blocks in 3,600 slots, against 174 all-honest): equivocation costs
 the whole network density, and the adversary's own share collapsed to 7%,
-because its next block builds on only one of its two versions.
+because its next block builds on only one of its two versions. Since
+registrations moved into block bodies, the rival block differs from the
+original only in its body (the same registrations in reverse order), and
+the adversary can only equivocate in slots where a registration is in
+flight — 39 equivocations in this run, against 47 before the change; the
+chain outcomes in the table above are unchanged.
 
 The grinding adversary (`mode=grind`) prices each block it leads before the
 nonce cutoff: its next-epoch iVRF key is already committed (rule 7.1) and
@@ -383,13 +388,28 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
 
 ## 12. Open problems and known gaps
 
-- **Registrations aren't carried in blocks yet.** Rules 7.0 and 7.1 work from
-  the slot a registration lands in. A full ledger would carry registrations as
-  transactions, so they follow the chain through rollbacks.
+- **Registrations are carried in blocks.** A block body is a list of
+  registrations (an iVRF commitment or an operational certificate), and the
+  header's body hash commits to exactly that list. Applying a block applies
+  its registrations, in order, timed from the block's slot — so rules 7.0
+  and 7.1 work from the slot a registration lands in, a registration exists
+  only on the branch of the block that carries it, and a rollback that
+  abandons the block abandons the registration with it. Registrations take
+  effect from the next block: the carrying block itself is validated
+  against the state without them, and a registration that fails validation
+  (a late commitment, a bad operational certificate) invalidates the whole
+  block rather than being half-applied. The network simulator now moves
+  registrations this way too; the old apply-to-every-branch path is gone.
 - **Header size.** 2.3 KB with hash KES. Further savings: share the top WOTS+ signature across a period (send it once per period, not per header), or FN-DSA (Falcon) leaves.
 - **Hash KES is unreviewed code.** WOTS+ and the tree are hand-written. Before production, replace them with a vetted XMSS/LMS library or get them audited, and add persistent `last_signed` state.
 - **OC activation delay.** OCs take effect immediately in the prototype. They need a fixed activation delay (§7a).
-- **Forks.** Chain selection exists (§8a), but registrations (commitments, operational certificates) are applied to every branch at once in the simulator, not carried in blocks. That is the gap the commitment-depth safeguard above addresses.
+- **Forks.** Chain selection exists (§8a), and registrations are
+  branch-local now (see the first item above): a branch that never included
+  a commitment's carrying block cannot use that commitment. What is still
+  not modelled is a pool re-submitting a registration whose carrying block
+  was rolled back — the simulator's pools re-register every epoch, so a
+  lost registration costs at most one epoch, but a real mempool would
+  re-broadcast it.
 - **Proof of the iVRF in the Praos model.** The ePrint paper proves its
   security for Algorand-style election. A careful argument (or a formal proof)
   for Praos's dynamic-stake, semi-synchronous setting is still needed.

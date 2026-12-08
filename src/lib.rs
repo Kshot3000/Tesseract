@@ -14,3 +14,4 @@ pub mod leader;
 pub mod ledger;
 pub mod merkle;
 pub mod params;
+pub mod scheme;

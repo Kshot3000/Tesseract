@@ -61,10 +61,25 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
 | `src/block.rs` | Headers, operational certificates, cold keys |
 | `src/ledger.rs` | The consensus rules: header validation and epoch randomness |
 | `src/forge.rs` | What a stake pool runs to produce blocks |
+| `src/scheme.rs` | Header scheme-id registry and era schedule (classical, hybrid, PQ-only) |
 | `src/chain.rs` | Chain selection: competing branches, longest chain, rollback limit `k` |
 | `src/bin/sim.rs` | Multi-pool simulator (single chain) |
 | `src/bin/netsim.rs` | Network simulator: each pool runs its own node, with delays and forks |
 | `examples/bench.rs` | Costs at Cardano mainnet parameters |
+
+## Migration plan
+
+How a chain gets from today's classical cryptography to post-quantum, in
+SPEC §11 with the reasoning:
+
+1. **Classical era** (today): Ed25519 credentials.
+2. **Hybrid era**: every header carries an Ed25519 signature **and** a
+   post-quantum (hash-based) signature, and both must verify. This guards
+   against quantum attacks and against flaws in young PQ code at the same time.
+3. **PQ-only era**: after a hard fork that names a **checkpoint** block, so
+   classical-era history can't be rewritten with forged classical signatures.
+4. Throughout: hash-based crypto in consensus wherever it fits (leader election,
+   block signing, cold keys), and ML-DSA for wallets and transactions.
 
 ## Roadmap
 
@@ -75,8 +90,8 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
    for epoch `e` is the snapshot at the start of epoch `e - 1`, SPEC rule 7.0).
 5. ~~Settle iVRF commitments deeply before they count~~ (done: a commitment for
    epoch `e` must land a stability window before epoch `e - 1` starts, SPEC rule 7.1).
-6. **Hybrid-era headers**: each header carries classical (Ed25519) and post-quantum
-   credentials, and both must verify. See the migration plan below.
+6. ~~Hybrid-era headers~~ (done: scheme-id registry, era schedule, Ed25519 AND
+   post-quantum signatures, checkpointed cutover; SPEC §11).
 7. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9).
 8. **Post-quantum vote aggregation** for Peras/Leios-style certificates (the main open research item; see `docs/signature-choice.md`).
 9. **Light-client verification** on phones and in WASM.

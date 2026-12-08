@@ -136,8 +136,8 @@ rules to reject it.
   forward-secure variants) map naturally to KES: each period uses fresh one-time keys whose
   secret seeds are derived and then erased, and security reduces to hash preimage/second-preimage
   resistance, which Grover only weakens quadratically.
-- Alternative: Sum-composition over ML-DSA leaves. Simpler to build, larger signatures, and
-  forward security still depends on erasure plus lattice hardness.
+- Alternative (used by the PR #1 prototype): a Merkle tree of ML-DSA-44 period keys. Simpler to
+  build, larger signatures, and forward security still depends on erasure plus lattice hardness.
 - Keep Genesis-style density checks and Mithril/checkpoint anchors (once PQ, see Q4) as a second
   line of defense against long-range forks.
 
@@ -154,14 +154,17 @@ Candidates:
 
 | Option | Idea | Pros | Cons |
 |--------|------|------|------|
+| Hash-based iVRF (Esgin et al., ePrint 2022/993) | Merkle tree over pre-generated hash-chain outputs; reveal the leaf for each slot | Only hash assumptions; small, fast to verify; fits phones | Keys are bounded in number of evaluations and must be renewed; outputs pre-committed |
 | Lattice VRF (e.g. LB-VRF, Esgin et al. 2021) | VRF from Module-SIS/LWE | Small-ish proofs (~5 KB) | Few-time keys, needs key refresh; less studied |
 | Hash-based VRF via STARK | pk = H(sk); output y = PRF(sk, nonce‖slot); proof = STARK that y was computed with the committed sk | Only hash assumptions; well understood | Proofs tens of KB; proving cost (a fit for GPUs, see §6) |
 | Unique-signature VRF | VRF from a PQ unique signature | Simple | No efficient PQ unique signature exists today |
 | Commit-reveal or threshold beacon instead of VRF | Leaders derived from shared randomness | Avoids the primitive | Loses private leader election, which A4 then exploits |
 
-Recommendation: prototype the STARK-based hash VRF first (conservative assumptions, and its
-proofs can be verified cheaply), benchmark the lattice VRF in parallel, and keep a VRF
-abstraction in the prototype so the choice can change.
+Recommendation: the Tesseract prototype (PR #1) uses the hash-based iVRF, which matches this
+model's preference for hash-only assumptions. Its renewal schedule must be tied to KES/op-cert
+rotation, and the pre-committed outputs must be bound to the epoch nonce so that they cannot be
+used to grind (A3). Keep a VRF abstraction so the STARK-based or lattice VRF can replace it if
+iVRF key sizes or renewal costs prove too high.
 
 ### 4.4 Q4: Shor vs. BLS12-381 and pairing-based SNARKs
 

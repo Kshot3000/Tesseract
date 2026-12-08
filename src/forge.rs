@@ -2,19 +2,29 @@
 
 use std::collections::BTreeMap;
 
+use ed25519_dalek::{Signer as _, SigningKey};
+
 use crate::block::{body_hash, ColdKey, Header, HeaderBody, OpCert};
 use crate::hash::{h, Hash};
 use crate::ivrf::IvrfKey;
 use crate::kes::{KesKey, KesScheme};
 use crate::ledger::{Error, Ledger};
-use crate::params::{is_leader, Params};
+use crate::params::Params;
+use crate::scheme;
 
 pub struct Forger {
     pub cold: ColdKey,
     ivrf_master: Hash,
     ivrf_keys: BTreeMap<u64, IvrfKey>,
     kes: KesKey,
-    opcert: OpCert,
+    /// Classical Ed25519 hot key, used in the classical and hybrid eras.
+    /// (Cardano's classical hot key is a Sum6 KES over Ed25519; plain Ed25519
+    /// stands in for it here.)
+    classical: SigningKey,
+    /// One operational certificate per header scheme id in the era schedule.
+    opcerts: BTreeMap<u8, OpCert>,
+    counter: u64,
+    start_period: u32,
     max_kes_periods: u32,
     slots_per_kes_period: u64,
     scheme: KesScheme,
@@ -26,7 +36,7 @@ impl Forger {
     pub fn new(seed: &Hash, params: &Params) -> Self {
         let cold = ColdKey::from_seed(&h("tesseract/forger/cold", &[seed]));
         let (scheme, max_kes_periods, slots_per_kes_period) = (
-            params.kes_scheme,
+            params.kes_scheme(),
             params.max_kes_periods,
             params.slots_per_kes_period,
         );
@@ -36,13 +46,17 @@ impl Forger {
             max_kes_periods,
             slots_per_kes_period,
         );
-        let opcert = cold.issue_opcert(kes.public_key(), 0, 0);
+        let classical = SigningKey::from_bytes(&h("tesseract/forger/ed25519", &[seed]));
+        let opcerts = issue_all(&cold, params, &classical, &kes, 0, 0);
         Forger {
             cold,
             ivrf_master: h("tesseract/forger/ivrf", &[seed]),
             ivrf_keys: BTreeMap::new(),
             kes,
-            opcert,
+            classical,
+            opcerts,
+            counter: 0,
+            start_period: 0,
             max_kes_periods,
             slots_per_kes_period,
             scheme,
@@ -52,7 +66,9 @@ impl Forger {
     /// Register this pool with `stake` and publish its operational certificate.
     pub fn register(&self, ledger: &mut Ledger, stake: u64) -> Result<Hash, Error> {
         let id = ledger.register_pool(self.cold.vk.clone(), stake);
-        ledger.register_opcert(&id, self.opcert.clone())?;
+        for oc in self.opcerts.values() {
+            ledger.register_opcert(&id, oc.clone())?;
+        }
         Ok(id)
     }
 
@@ -71,17 +87,38 @@ impl Forger {
             self.max_kes_periods,
             self.slots_per_kes_period,
         );
-        let oc = self
-            .cold
-            .issue_opcert(kes.public_key(), self.opcert.counter + 1, start_period);
-        ledger.register_opcert(&self.pool_id(), oc.clone())?;
+        let params = ledger.params.clone();
+        let opcerts = issue_all(
+            &self.cold,
+            &params,
+            &self.classical,
+            &kes,
+            self.counter + 1,
+            start_period,
+        );
+        for oc in opcerts.values() {
+            ledger.register_opcert(&self.pool_id(), oc.clone())?;
+        }
         self.kes = kes;
-        self.opcert = oc;
+        self.opcerts = opcerts;
+        self.counter += 1;
+        self.start_period = start_period;
         Ok(())
     }
 
     pub fn pool_id(&self) -> Hash {
         self.cold.pool_id()
+    }
+
+    /// Generate (and keep) this pool's iVRF key for `epoch`, returning the
+    /// commitment to publish. Use this when the commitment is registered in
+    /// several ledger states at once, as in the network simulator.
+    pub fn prepare_commitment(&mut self, epoch: u64, slots_per_epoch: u64) -> Hash {
+        let key = IvrfKey::generate(&self.ivrf_master, epoch, slots_per_epoch);
+        let c = key.commitment();
+        self.ivrf_keys.insert(epoch, key);
+        self.ivrf_keys.retain(|&e, _| e + 3 >= epoch);
+        c
     }
 
     /// Generate this pool's iVRF key for `epoch` and register its commitment.
@@ -106,12 +143,9 @@ impl Forger {
         let key = self.ivrf_keys.get(&p.epoch_of(slot))?;
         let nonce = ledger.nonce_for(p.epoch_of(slot));
         let (out, _) = key.eval(p.slot_in_epoch(slot), &nonce);
-        is_leader(
-            &out.leader,
-            p.active_slot_coeff,
-            ledger.relative_stake(&self.pool_id()),
-        )
-        .then_some(out.leader)
+        ledger
+            .is_leader(&self.pool_id(), p.epoch_of(slot), &out.leader)
+            .then_some(out.leader)
     }
 
     /// Forge a header for `slot` on top of the ledger's tip.
@@ -121,9 +155,7 @@ impl Forger {
         let nonce = ledger.nonce_for(epoch);
         let key = self.ivrf_keys.get(&epoch)?;
         let (_, proof) = key.eval(p.slot_in_epoch(slot), &nonce);
-        let period = p
-            .kes_period_of(slot)
-            .checked_sub(self.opcert.start_period)?;
+        let period = p.kes_period_of(slot).checked_sub(self.start_period)?;
         if !self.kes.evolve_to(period) {
             return None;
         }
@@ -131,16 +163,50 @@ impl Forger {
             Some((hash, no, _)) => (hash, no + 1),
             None => ([0; 32], 0),
         };
+        let scheme_id = p.scheme_id_at(slot);
+        let def = scheme::lookup(scheme_id)?;
         let body = HeaderBody {
+            scheme_id,
             block_no,
             slot,
             prev,
             body_hash: body_hash(body),
             pool_id: self.pool_id(),
             leader_proof: proof,
-            opcert_counter: self.opcert.counter,
+            opcert_counter: self.counter,
         };
-        let kes_sig = self.kes.sign(p.slot_in_kes_period(slot), &body.encode())?;
-        Some(Header { body, kes_sig })
+        let signed = body.signed_bytes();
+        let kes_sig = match def.kes {
+            Some(_) => Some(self.kes.sign(p.slot_in_kes_period(slot), &signed)?),
+            None => None,
+        };
+        let classical_sig = def
+            .classical
+            .then(|| self.classical.sign(&signed).to_bytes());
+        Some(Header {
+            body,
+            kes_sig,
+            classical_sig,
+        })
     }
+}
+
+/// Issue one operational certificate for every header scheme id the era
+/// schedule uses.
+fn issue_all(
+    cold: &ColdKey,
+    params: &Params,
+    classical: &SigningKey,
+    kes: &KesKey,
+    counter: u64,
+    start_period: u32,
+) -> BTreeMap<u8, OpCert> {
+    let mut out = BTreeMap::new();
+    for id in params.era_schedule.ids() {
+        let def = scheme::lookup(id).expect("registered");
+        let cvk = def.classical.then(|| classical.verifying_key().to_bytes());
+        out.entry(id)
+            .or_insert_with(|| cold.issue_opcert(id, cvk, kes.public_key(), counter, start_period));
+    }
+    out
 }

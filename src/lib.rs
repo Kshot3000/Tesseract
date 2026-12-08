@@ -4,11 +4,14 @@
 //! NOT FOR PRODUCTION. Not audited; parts of the design are open research.
 
 pub mod block;
+pub mod chain;
 pub mod forge;
 pub mod hash;
 pub mod hashkes;
 pub mod ivrf;
 pub mod kes;
+pub mod leader;
 pub mod ledger;
 pub mod merkle;
 pub mod params;
+pub mod scheme;

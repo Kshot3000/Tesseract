@@ -6,8 +6,11 @@ use std::fmt;
 use crate::block::{pool_id, Header, OpCert};
 use crate::hash::{h, Hash};
 use crate::ivrf;
-use crate::kes;
-use crate::params::{is_leader, Params};
+use crate::kes::{self, KesScheme, KesSig};
+use crate::leader::{is_leader_exact, neg_ln_one_minus};
+use crate::params::Params;
+use crate::scheme;
+use ed25519_dalek::{Signature, VerifyingKey};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -15,14 +18,31 @@ pub enum Error {
     NotAfterTip,
     WrongPrev,
     WrongBlockNo,
-    NoCommitment { epoch: u64 },
-    LateCommitment { target: u64, current: u64 },
+    NoCommitment {
+        epoch: u64,
+    },
+    LateCommitment {
+        target: u64,
+        slot: Option<u64>,
+    },
     BadLeaderProof,
     NotLeader,
     NoOpCert,
     BadOpCert,
     OpCertCounterNotIncreased,
     StaleOpCert,
+    /// Header tag differs from what the era schedule requires for its slot.
+    WrongScheme {
+        expected: u8,
+        got: u8,
+    },
+    /// Tag not in the registry.
+    UnknownScheme(u8),
+    /// A signature the scheme requires is missing, or one it forbids is present.
+    CredentialMismatch,
+    BadClassicalSignature,
+    /// The chain does not contain the cutover checkpoint block.
+    CheckpointMismatch,
     KesPeriodOutOfRange,
     BadKesSignature,
 }
@@ -35,17 +55,24 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+#[derive(Clone)]
 pub struct Pool {
     pub cold_vk: Vec<u8>,
     pub stake: u64,
     /// iVRF commitment per epoch.
     pub commitments: BTreeMap<u64, Hash>,
-    /// The pool's current operational certificate, registered on chain.
-    pub opcert: Option<OpCert>,
+    /// The pool's current operational certificate for each header scheme id,
+    /// registered on chain.
+    pub opcerts: BTreeMap<u8, OpCert>,
 }
 
+/// Chain state as of one block. Cloned per block by `chain::ChainStore`, so
+/// that competing branches can each be validated against their own parent.
+#[derive(Clone)]
 pub struct Ledger {
     pub params: Params,
+    /// `-ln(1 - f)` in fixed point, fixed at genesis.
+    neg_ln_1mf: num_bigint::BigInt,
     pools: BTreeMap<Hash, Pool>,
     total_stake: u64,
     /// Finalised nonce per epoch.
@@ -54,6 +81,8 @@ pub struct Ledger {
     epoch: u64,
     acc: Hash,
     tip: Option<(Hash, u64, u64)>, // (hash, block_no, slot)
+    /// Every stake change, in order: (slot, or None at genesis; pool; new stake).
+    stake_log: Vec<(Option<u64>, Hash, u64)>,
 }
 
 impl Ledger {
@@ -63,7 +92,9 @@ impl Ledger {
         // Epoch 1's nonce is fixed at genesis too, so commitments for 0 and 1
         // can be made at genesis.
         nonces.insert(1, h("tesseract/nonce/genesis-1", &[&genesis_nonce]));
+        let (num, den) = params.active_slot_coeff;
         Ledger {
+            neg_ln_1mf: neg_ln_one_minus(num, den),
             params,
             pools: BTreeMap::new(),
             total_stake: 0,
@@ -71,22 +102,60 @@ impl Ledger {
             epoch: 1,
             acc: [0; 32],
             tip: None,
+            stake_log: Vec::new(),
         }
     }
 
     pub fn register_pool(&mut self, cold_vk: Vec<u8>, stake: u64) -> Hash {
         let id = pool_id(&cold_vk);
         self.total_stake += stake;
+        self.stake_log.push((None, id, stake));
         self.pools.insert(
             id,
             Pool {
                 cold_vk,
                 stake,
                 commitments: BTreeMap::new(),
-                opcert: None,
+                opcerts: BTreeMap::new(),
             },
         );
         id
+    }
+
+    /// Change a registered pool's live stake at slot `now` (for example after
+    /// delegation changes). It affects leader election only from the epoch
+    /// whose snapshot is taken after `now` (rule 7.0).
+    pub fn set_stake(&mut self, pool: &Hash, stake: u64, now: u64) -> Result<(), Error> {
+        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        self.total_stake = self.total_stake - p.stake + stake;
+        p.stake = stake;
+        self.stake_log.push((Some(now), *pool, stake));
+        Ok(())
+    }
+
+    /// `(pool stake, total stake)` used for leader election in `epoch`.
+    ///
+    /// Rule 7.0: the stake distribution for epoch `e` is the one in force at
+    /// the first slot of epoch `e - 1`, before any block that feeds `η_e`
+    /// exists. A pool that changes its stake after seeing part of the
+    /// randomness changes nothing until a later epoch, so stake can't be used
+    /// to grind. Epochs 0 and 1 use the genesis distribution.
+    pub fn stake_for(&self, pool: &Hash, epoch: u64) -> (u64, u64) {
+        let cutoff = epoch.saturating_sub(1) * self.params.slots_per_epoch;
+        let mut dist: BTreeMap<Hash, u64> = BTreeMap::new();
+        for (slot, p, s) in &self.stake_log {
+            if slot.is_none_or(|t| t < cutoff) {
+                dist.insert(*p, *s);
+            }
+        }
+        (dist.get(pool).copied().unwrap_or(0), dist.values().sum())
+    }
+
+    /// Deterministic fixed-point leader check for `pool` in `epoch` with
+    /// leader output `output`.
+    pub fn is_leader(&self, pool: &Hash, epoch: u64, output: &Hash) -> bool {
+        let (stake, total) = self.stake_for(pool, epoch);
+        is_leader_exact(output, &self.neg_ln_1mf, stake, total)
     }
 
     pub fn relative_stake(&self, pool: &Hash) -> f64 {
@@ -98,9 +167,12 @@ impl Ledger {
     /// Record a pool's iVRF commitment for `target` epoch. `now` is the current
     /// slot, or `None` at genesis.
     ///
-    /// The nonce for epoch E is built from blocks in epoch E-1, so the
-    /// commitment for E must be on chain before E-1 starts. Later than that, a
-    /// pool could choose its secret values with partial knowledge of the nonce.
+    /// Rule 7.1. The nonce for epoch E is built from blocks in epoch E-1, so
+    /// the commitment for E must be on chain before E-1 starts; later, a pool
+    /// could choose its secret values with partial knowledge of the nonce.
+    /// It must also be *settled* by then: registered at least a stability
+    /// window before epoch E-1 starts, so no allowed rollback can remove or
+    /// replace it once the nonce starts forming.
     pub fn register_commitment(
         &mut self,
         pool: &Hash,
@@ -108,16 +180,15 @@ impl Ledger {
         commitment: Hash,
         now: Option<u64>,
     ) -> Result<(), Error> {
-        let current = now.map(|s| self.params.epoch_of(s));
-        let on_time = match current {
+        let on_time = match now {
             None => target <= 1,
-            Some(c) => c + 2 <= target,
+            Some(s) => {
+                let deadline = target.saturating_sub(1) * self.params.slots_per_epoch;
+                target >= 2 && s + self.params.stability_window <= deadline
+            }
         };
         if !on_time {
-            return Err(Error::LateCommitment {
-                target,
-                current: current.unwrap_or(0),
-            });
+            return Err(Error::LateCommitment { target, slot: now });
         }
         let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
         // First commitment wins: a pool cannot swap it once made.
@@ -133,15 +204,19 @@ impl Ledger {
     /// ~2.4 KB per header (the ML-DSA cold signature is checked once, here).
     pub fn register_opcert(&mut self, pool: &Hash, oc: OpCert) -> Result<(), Error> {
         let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        let def = scheme::lookup(oc.scheme_id).ok_or(Error::UnknownScheme(oc.scheme_id))?;
+        if def.classical != oc.classical_vk.is_some() {
+            return Err(Error::CredentialMismatch);
+        }
         if !oc.verify(&p.cold_vk) {
             return Err(Error::BadOpCert);
         }
-        if let Some(cur) = &p.opcert {
+        if let Some(cur) = p.opcerts.get(&oc.scheme_id) {
             if oc.counter <= cur.counter {
                 return Err(Error::OpCertCounterNotIncreased);
             }
         }
-        p.opcert = Some(oc);
+        p.opcerts.insert(oc.scheme_id, oc);
         Ok(())
     }
 
@@ -192,9 +267,31 @@ impl Ledger {
             .commitments
             .get(&epoch)
             .ok_or(Error::NoCommitment { epoch })?;
-        let oc = pool.opcert.clone().ok_or(Error::NoOpCert)?;
-        let sigma = self.relative_stake(&b.pool_id);
-        let f = self.params.active_slot_coeff;
+        // Scheme tag: exactly what the era schedule says, never negotiated.
+        let expected = self.params.scheme_id_at(b.slot);
+        if b.scheme_id != expected {
+            return Err(Error::WrongScheme {
+                expected,
+                got: b.scheme_id,
+            });
+        }
+        let def = scheme::lookup(b.scheme_id).ok_or(Error::UnknownScheme(b.scheme_id))?;
+        // The credentials present must be exactly those the scheme requires,
+        // checked before any cryptography.
+        let kes_ok = matches!(
+            (def.kes, &header.kes_sig),
+            (None, None)
+                | (Some(KesScheme::MlDsa44), Some(KesSig::MlDsa(_)))
+                | (Some(KesScheme::HashWots), Some(KesSig::Hash(_)))
+        );
+        if !kes_ok || def.classical != header.classical_sig.is_some() {
+            return Err(Error::CredentialMismatch);
+        }
+        let oc = pool
+            .opcerts
+            .get(&b.scheme_id)
+            .cloned()
+            .ok_or(Error::NoOpCert)?;
         let depth = ivrf::depth_for(self.params.slots_per_epoch);
         let kes_period = self.params.kes_period_of(b.slot);
         let max_kes = self.params.max_kes_periods;
@@ -204,7 +301,7 @@ impl Ledger {
         let nonce = self.nonce_for(epoch);
         let out = ivrf::verify(&commitment, depth, index, &nonce, &b.leader_proof)
             .ok_or(Error::BadLeaderProof)?;
-        if !is_leader(&out.leader, f, sigma) {
+        if !self.is_leader(&b.pool_id, epoch, &out.leader) {
             return Err(Error::NotLeader);
         }
 
@@ -214,20 +311,36 @@ impl Ledger {
             return Err(Error::StaleOpCert);
         }
 
-        // Block signature.
-        let start = oc.start_period;
-        if kes_period < start || kes_period - start >= max_kes {
-            return Err(Error::KesPeriodOutOfRange);
+        // Block signatures: every one the scheme requires, over the same
+        // bytes (which start with the domain string and the scheme id).
+        let signed = b.signed_bytes();
+        if let Some(sig) = &header.classical_sig {
+            let vk = oc.classical_vk.ok_or(Error::CredentialMismatch)?;
+            let ok = VerifyingKey::from_bytes(&vk)
+                .map(|vk| {
+                    vk.verify_strict(&signed, &Signature::from_bytes(sig))
+                        .is_ok()
+                })
+                .unwrap_or(false);
+            if !ok {
+                return Err(Error::BadClassicalSignature);
+            }
         }
-        if !kes::verify_any(
-            &self.params,
-            &oc.kes_pk,
-            kes_period - start,
-            self.params.slot_in_kes_period(b.slot),
-            &b.encode(),
-            &header.kes_sig,
-        ) {
-            return Err(Error::BadKesSignature);
+        if let Some(sig) = &header.kes_sig {
+            let start = oc.start_period;
+            if kes_period < start || kes_period - start >= max_kes {
+                return Err(Error::KesPeriodOutOfRange);
+            }
+            if !kes::verify_any(
+                &self.params,
+                &oc.kes_pk,
+                kes_period - start,
+                self.params.slot_in_kes_period(b.slot),
+                &signed,
+                sig,
+            ) {
+                return Err(Error::BadKesSignature);
+            }
         }
 
         // All checks passed: update state.

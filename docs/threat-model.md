@@ -86,10 +86,13 @@ curves, which is not post-quantum sound. Sources: Midnight docs, consensus and c
 - "Minutes" matters for consensus specifically: an attacker who can recover a key from a public key
   within one KES period (36 hours on Cardano) or even within the forging window can impersonate a
   pool live, not just steal dormant funds.
-- Cardano's own direction (Dec 2026 roadmap, CIP-1341 draft for ML-DSA-44 block headers, CIP-1300
-  for ML-DSA/SLH-DSA in Plutus) is "verify old, sign new": historical blocks stay valid under
-  the rules of their time, new authorizations need PQ signatures after a cutoff. Headers grow to
-  about 6 KB, above today's limit, so a hard fork is required.
+- Cardano's own direction (Dec 2026 roadmap; an unnumbered draft CIP in CIPs PR #1341 that swaps
+  the KES leaf for ML-DSA-44, still in triage; CIP-0206, CIPs PR #1300, for ML-DSA/SLH-DSA
+  verification in Plutus) is "verify old, sign new": historical blocks stay valid under the rules
+  of their time, new authorizations need PQ signatures after a cutoff. The PR #1341 author
+  estimates ~6 KB headers. That is above both mainnet's current `maxBlockHeaderSize` (1,100
+  bytes) and the constitution's 5,000-byte ceiling for it (guardrail MBHS-01), so it needs a
+  hard fork plus a guardrail change. Its scope is the KES leaf only, not the VRF or op-certs.
 
 **Planning assumption for Tesseract:** treat a CRQC as possible within the lifetime of keys and
 data created today, and treat harvest-now-decrypt-later as already happening.
@@ -108,11 +111,13 @@ revealed by a spend can be drained.
 
 **Mitigation.**
 - Replace Ed25519 with **ML-DSA** (FIPS 204). ML-DSA-44: 1,312-byte public key, 2,420-byte
-  signature, fast verification on phone-class CPUs. ML-DSA-65 for long-lived cold keys.
+  signature, fast verification on phone-class CPUs. (Tesseract now uses SLH-DSA for cold keys
+  and hash-based KES for block signing; see below and SPEC §2.)
 - **Hybrid during transition:** sign with Ed25519 and ML-DSA, accept a block only if both verify,
   until a hard-fork cutoff after which only PQ signatures authorize new actions.
 - Optional compact alternative: **FN-DSA** (Falcon, FIPS 206, still being finalized). NIST's
-  September 2026 plan mandates fixed-point arithmetic for signing; we must use only that variant,
+  September 2026 plan, posted for comment, proposes allowing only fixed-point arithmetic for
+  signing; we must use only that variant,
   because floating-point Falcon signing has a history of side-channel leaks (see A5).
 - **SLH-DSA** (FIPS 205, hash-based) for the highest-value, rarely used keys (cold keys, genesis
   delegates, upgrade authorization): large signatures (~7.8 KB for 128s) but security rests only on
@@ -136,8 +141,10 @@ rules to reject it.
   forward-secure variants) map naturally to KES: each period uses fresh one-time keys whose
   secret seeds are derived and then erased, and security reduces to hash preimage/second-preimage
   resistance, which Grover only weakens quadratically.
-- Alternative (used by the PR #1 prototype): a Merkle tree of ML-DSA-44 period keys. Simpler to
-  build, larger signatures, and forward security still depends on erasure plus lattice hardness.
+- Tesseract's default (PR #8) is such a scheme: a two-layer WOTS+/XMSS^MT-style tree with
+  ~1.5 KB signatures. The alternative it keeps as an option (and used first, in PR #1) is a
+  Merkle tree of ML-DSA-44 period keys: larger signatures, and forward security depends on
+  erasure plus lattice hardness.
 - Keep Genesis-style density checks and Mithril/checkpoint anchors (once PQ, see Q4) as a second
   line of defense against long-range forks.
 
@@ -154,16 +161,17 @@ Candidates:
 
 | Option | Idea | Pros | Cons |
 |--------|------|------|------|
-| Hash-based iVRF (Esgin et al., ePrint 2022/993) | Merkle tree over pre-generated hash-chain outputs; reveal the leaf for each slot | Only hash assumptions; small, fast to verify; fits phones | Keys are bounded in number of evaluations and must be renewed; outputs pre-committed |
+| Hash-based iVRF (Esgin et al., ePrint 2022/993) | Merkle tree over pre-generated hash-chain outputs; reveal the leaf for each slot (Tesseract uses chains of length one and a new tree per epoch) | Only hash assumptions; small, fast to verify; fits phones | Keys are bounded in number of evaluations and must be renewed; outputs pre-committed |
 | Lattice VRF (e.g. LB-VRF, Esgin et al. 2021) | VRF from Module-SIS/LWE | Small-ish proofs (~5 KB) | Few-time keys, needs key refresh; less studied |
 | Hash-based VRF via STARK | pk = H(sk); output y = PRF(sk, nonce‖slot); proof = STARK that y was computed with the committed sk | Only hash assumptions; well understood | Proofs tens of KB; proving cost (a fit for GPUs, see §6) |
 | Unique-signature VRF | VRF from a PQ unique signature | Simple | No efficient PQ unique signature exists today |
 | Commit-reveal or threshold beacon instead of VRF | Leaders derived from shared randomness | Avoids the primitive | Loses private leader election, which A4 then exploits |
 
 Recommendation: the Tesseract prototype (PR #1) uses the hash-based iVRF, which matches this
-model's preference for hash-only assumptions. Its renewal schedule must be tied to KES/op-cert
-rotation, and the pre-committed outputs must be bound to the epoch nonce so that they cannot be
-used to grind (A3). Keep a VRF abstraction so the STARK-based or lattice VRF can replace it if
+model's preference for hash-only assumptions. Commitments are renewed every epoch, must be
+stable on chain before any input to that epoch's nonce exists, and the stake snapshot must be
+fixed by the same point, so that neither keys nor stake can be chosen after the nonce is known
+(SPEC §5). That stops key grinding; it does not stop grinding of the nonce itself (A3). Keep a VRF abstraction so the STARK-based or lattice VRF can replace it if
 iVRF key sizes or renewal costs prove too high.
 
 ### 4.4 Q4: Shor vs. BLS12-381 and pairing-based SNARKs
@@ -325,7 +333,7 @@ Ordered by deadline, not difficulty.
 1. **Now:** hybrid ML-KEM for all key agreement (Q7). Pre-commit PQ keys for pools and governance
    bodies under today's keys (Q1). Start AI-assisted audit and fuzzing of all new code (A1).
 2. **Next hard fork:** hybrid Ed25519 + ML-DSA headers and op-certs; hash-based KES (Q1, Q2);
-   header size limits raised (CIP-1341 direction).
+   header size limit raised (`maxBlockHeaderSize`, today 1,100 bytes, ceiling 5,000).
 3. **Research track, prototype in Tesseract:** PQ VRF (Q3), PQ-sound anti-grinding sequential
    function (Q5), STARK-based stake aggregation to replace BLS in Mithril (Q4).
 4. **Cutoff:** after a published date, only PQ signatures authorize new blocks, certificates and
@@ -333,11 +341,45 @@ Ordered by deadline, not difficulty.
 5. **Midnight:** same signature path for AURA/GRANDPA/partner-chain keys (Q6); migrate the ledger
    proof system to a hash-based one (Q4).
 
+## 7a. Crypto-agility and lattice-margin commitments
+
+Lattice cryptanalysis is an active field. Asymptotic quantum results on module lattices do not
+break ML-DSA's parameter sets, but they show the safety margin can move. The right response is
+agility, margin and monitoring, not a bigger claim. These commitments are adapted from Kyle's
+UMBRA project (`Kshot3000/UMBRA`, `docs/LATTICE_THREAT_MODEL.md` and
+`docs/ARCHITECTURE_CRITIQUE.md` §6), and a PR that breaks one of them needs a written reason.
+
+1. **Every signed object names its scheme.** Headers, op-certs and votes carry a `scheme_id` from
+   a fixed registry. The id is inside the signed bytes, an unknown id is rejected, and an id's
+   meaning is never changed (a new combination gets a new id). The expected id comes only from the
+   era schedule, never from a peer, so there is no downgrade negotiation.
+2. **Standard parameter sets only.** ML-DSA and SLH-DSA are used at their FIPS 204/205 sets. Any
+   non-standard lattice construction (for example the Chipmunk-class vote multisignatures in
+   `docs/vote-aggregation.md`) needs a lattice-estimator run under both the classical and the
+   quantum sieving cost models, quoted at the minimum of the two, before it is called secure.
+3. **A hash-based fallback for every lattice use.** Long-lived identity (cold keys) already uses
+   SLH-DSA, block signing uses hash-based KES, leader election uses the hash iVRF, and vote
+   certificates use hash-KES votes with ALBA. ML-DSA stays for wallets and transactions, with
+   SLH-DSA as the registered fallback scheme id. A lattice break should cost a scheme switch, not
+   a redesign.
+4. **Hash outputs of at least 256 bits** wherever a commitment must resist Grover search (Q8).
+5. **Published numbers are checked.** Every benchmark figure in the docs must trace to a raw file
+   in `bench/results/`, and `scripts/check_evidence.py` (run in CI) fails on any mismatch.
+6. **Standing watch.** The lattice and hash-based cryptanalysis literature is reviewed at each
+   phase gate (each hard-fork-sized milestone), and the outcome is logged below, including "no
+   change".
+
+Review log:
+
+- 2026-12-08: Commitments adopted. No known attack changes the security level of ML-DSA-44,
+  SLH-DSA-128s or the 256-bit hashes Tesseract uses.
+
 ## 8. Open questions
 
 - Which PQ VRF meets a ~10 KB header budget and phone-class verification time?
-- Can a hash-based KES fit KES period counts (62 periods × 36 h today) with acceptable signature
-  size, or should periods be lengthened?
+- Hash-based KES at today's 62 × 36 h periods gives ~1.5 KB signatures (PR #8). Is a per-slot
+  one-time key acceptable operationally (persisted `last_signed` state, ~15 s tree build per
+  period), or should the top signature be sent once per period?
 - What is the bandwidth and storage cost of PQ headers at Cardano's block rate, and does Peras or
   Leios change the budget?
 - How do we handle funds and pools whose owners never migrate before the cutoff?
@@ -349,8 +391,12 @@ Ordered by deadline, not difficulty.
 - NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA); FIPS 206 (FN-DSA) in progress,
   NIST pqc-forum "New plan for FN-DSA" (Sept 2026).
 - CIP-0161, Ouroboros Phalanx: anti-grinding via class-group VDFs.
-- Cardano post-quantum roadmap (Dec 2026); CIP-1341 (ML-DSA-44 block headers, draft);
-  CIP-1300 (PQ signatures in Plutus, draft).
+- Cardano post-quantum roadmap (Dec 2026); cardano-foundation/CIPs PR #1341, "CIP-???? |
+  ML-DSA-44 KES Leaf for Post Quantum Consensus" (open, triage); CIP-0206 (CIPs PR #1300,
+  post-quantum signature verification builtins for Plutus, open).
+- Esgin, Ersoy, Kuchta, Loss, Sakzad, Steinfeld, Yang, Zhao, *A New Look at Blockchain Leader
+  Election: Simple, Efficient, Sustainable and Post-Quantum*, ePrint 2022/993 (AsiaCCS 2023).
+- Cardano constitution, Appendix I guardrails MBHS-01 to MBHS-05 (`maxBlockHeaderSize`).
 - David, Gaži, Kiayias, Russell, *Ouroboros Praos* (2018); Badertscher et al., *Ouroboros Genesis*
   (2018).
 - Esgin et al., *Practical Post-Quantum Few-Time Verifiable Random Function with Applications to

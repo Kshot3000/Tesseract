@@ -308,14 +308,22 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
 
 - The registry is append-only. A new combination gets a new id, and an
   unknown id is rejected.
-- `Params::era_schedule` maps slots to eras. The id a header must carry comes
-  from the schedule alone (rule 5), so relabelling a hybrid header as PQ-only to
-  drop its classical signature fails, and so does the reverse.
+- `Params::era_schedule` maps slots to **scheme ids** (so to eras and the KES
+  construction together). The id a header must carry is a pure lookup in it
+  (rule 5): there is no separate node-local KES setting. Relabelling a hybrid
+  header as PQ-only to drop its classical signature fails, and so does the reverse.
+- The schedule is validated when built: it starts at slot 0, slots strictly
+  increase, every id is registered, eras never go backwards, and all entries
+  use one KES construction. An invalid schedule is an error, not a panic.
+- Every registry entry also names its cold-key scheme (SLH-DSA-SHA2-128s for
+  all of 0x01 to 0x05), so ids keep fixed meanings if a second cold scheme is
+  ever added.
 - Operational certificates are bound to one scheme id (and carry the classical
   key for eras that need one). A certificate issued for the hybrid era can't be
   used after cutover, so pools register a PQ-only certificate before it.
-- The checkpoint value commits to the era schedule's hash, so nodes that
-  disagree about the schedule can't agree on the checkpoint.
+- The checkpoint value commits to the era schedule's hash, which covers every
+  `(slot, scheme id)` pair. Nodes that disagree about any part of the schedule,
+  the KES construction included, can't agree on the checkpoint.
 
 ### Prototype simplifications
 

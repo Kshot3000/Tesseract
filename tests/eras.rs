@@ -5,16 +5,16 @@ use tesseract::block::Header;
 use tesseract::chain::{checkpoint_value, ChainStore};
 use tesseract::forge::Forger;
 use tesseract::ledger::{Error, Ledger};
-use tesseract::params::{Era, EraSchedule, Params};
+use tesseract::params::{Era, EraSchedule, KesScheme, Params};
 
 const S: u64 = 600; // slots per epoch in Params::small()
 
 fn schedule() -> EraSchedule {
-    EraSchedule(vec![
-        (0, Era::Classical),
-        (S, Era::Hybrid),
-        (2 * S, Era::PqOnly),
-    ])
+    EraSchedule::from_eras(
+        &[(0, Era::Classical), (S, Era::Hybrid), (2 * S, Era::PqOnly)],
+        KesScheme::HashWots,
+    )
+    .unwrap()
 }
 
 fn setup_with(params: Params) -> (Ledger, Forger) {
@@ -125,7 +125,8 @@ fn signatures_cover_the_tag() {
     // Two chains identical except for their schedules: the same slot is
     // hybrid on one, PQ-only on the other. A PQ-only header's KES signature
     // can't be reused under the hybrid tag, because the tag is in the signed bytes.
-    let pq_params = Params::small().with_eras(EraSchedule::always(Era::PqOnly));
+    let pq_params =
+        Params::small().with_eras(EraSchedule::always(Era::PqOnly, KesScheme::HashWots));
     let (mut pq_ledger, mut pq_pool) = setup_with(pq_params);
     let (mut hy_ledger, mut hy_pool) = setup();
     let pq = forge_in(&mut pq_ledger, &mut pq_pool, S, 2 * S);
@@ -138,7 +139,8 @@ fn signatures_cover_the_tag() {
 fn hybrid_era_certificate_is_useless_after_cutover() {
     // A pool that only ever registered hybrid-era certificates can't produce
     // PQ-only headers: the certificate is bound to scheme 0x02.
-    let hybrid_only = Params::small().with_eras(EraSchedule::always(Era::Hybrid));
+    let hybrid_only =
+        Params::small().with_eras(EraSchedule::always(Era::Hybrid, KesScheme::HashWots));
     let mut pool = Forger::new(&[78; 32], &hybrid_only);
     let mut ledger = Ledger::new(Params::small().with_eras(schedule()), [3; 32]);
     pool.register(&mut ledger, 100).unwrap();

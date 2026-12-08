@@ -36,7 +36,7 @@ impl Forger {
     pub fn new(seed: &Hash, params: &Params) -> Self {
         let cold = ColdKey::from_seed(&h("tesseract/forger/cold", &[seed]));
         let (scheme, max_kes_periods, slots_per_kes_period) = (
-            params.kes_scheme,
+            params.kes_scheme(),
             params.max_kes_periods,
             params.slots_per_kes_period,
         );
@@ -202,8 +202,7 @@ fn issue_all(
     start_period: u32,
 ) -> BTreeMap<u8, OpCert> {
     let mut out = BTreeMap::new();
-    for &(_, era) in &params.era_schedule.0 {
-        let id = scheme::id_for(era, params.kes_scheme);
+    for id in params.era_schedule.ids() {
         let def = scheme::lookup(id).expect("registered");
         let cvk = def.classical.then(|| classical.verifying_key().to_bytes());
         out.entry(id)

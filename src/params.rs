@@ -21,9 +21,8 @@ pub struct Params {
     /// Slots after which a registration is settled (deeper than any rollback
     /// the protocol allows). Praos: 3k/f = 129,600 slots on mainnet.
     pub stability_window: u64,
-    /// Block-signing construction (see `kes.rs` and `hashkes.rs`).
-    pub kes_scheme: KesScheme,
-    /// Which era (classical, hybrid, PQ-only) each slot is in.
+    /// Header scheme id for every slot: era (classical, hybrid, PQ-only) and
+    /// block-signing construction. The chain's single source for both.
     pub era_schedule: EraSchedule,
     /// Cutover checkpoint: `(block_no, H(block hash, schedule hash))`. Every
     /// chain must contain exactly this block at this height. See SPEC §11.
@@ -39,8 +38,7 @@ impl Params {
             max_kes_periods: 64,
             nonce_cutoff: 288_000,
             stability_window: 129_600,
-            kes_scheme: KesScheme::HashWots,
-            era_schedule: EraSchedule::always(Era::PqOnly),
+            era_schedule: EraSchedule::always(Era::PqOnly, KesScheme::HashWots),
             checkpoint: None,
         }
     }
@@ -54,8 +52,7 @@ impl Params {
             max_kes_periods: 64,
             nonce_cutoff: 400,
             stability_window: 100,
-            kes_scheme: KesScheme::HashWots,
-            era_schedule: EraSchedule::always(Era::PqOnly),
+            era_schedule: EraSchedule::always(Era::PqOnly, KesScheme::HashWots),
             checkpoint: None,
         }
     }
@@ -76,9 +73,14 @@ impl Params {
         slot % self.slots_per_kes_period
     }
 
+    /// Block-signing (KES) construction, as fixed by the era schedule.
+    pub fn kes_scheme(&self) -> KesScheme {
+        self.era_schedule.kes()
+    }
+
     /// Header scheme id the schedule requires at `slot`.
     pub fn scheme_id_at(&self, slot: u64) -> u8 {
-        crate::scheme::id_for(self.era_schedule.era_at(slot), self.kes_scheme)
+        self.era_schedule.id_at(slot)
     }
 
     pub fn with_eras(mut self, schedule: EraSchedule) -> Self {
@@ -87,7 +89,7 @@ impl Params {
     }
 
     pub fn with_kes(mut self, scheme: KesScheme) -> Self {
-        self.kes_scheme = scheme;
+        self.era_schedule = self.era_schedule.with_kes(scheme);
         self
     }
 }

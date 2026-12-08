@@ -10,6 +10,8 @@ publish = false
 fips204 = { version = "0.5", default-features = false, features = ["ml-dsa-44", "default-rng"] }
 fips205 = { version = "0.5", default-features = false, features = ["slh-dsa-sha2-128s", "default-rng"] }
 blake2 = "0.10"
+num-bigint = "0.4"
+num-traits = "0.2"
 
 [profile.release]
 debug = false

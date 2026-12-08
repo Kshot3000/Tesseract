@@ -7,7 +7,8 @@ use crate::block::{pool_id, Header, OpCert};
 use crate::hash::{h, Hash};
 use crate::ivrf;
 use crate::kes;
-use crate::params::{is_leader, Params};
+use crate::leader::{is_leader_exact, neg_ln_one_minus};
+use crate::params::Params;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -46,6 +47,8 @@ pub struct Pool {
 
 pub struct Ledger {
     pub params: Params,
+    /// `-ln(1 - f)` in fixed point, fixed at genesis.
+    neg_ln_1mf: num_bigint::BigInt,
     pools: BTreeMap<Hash, Pool>,
     total_stake: u64,
     /// Finalised nonce per epoch.
@@ -63,7 +66,9 @@ impl Ledger {
         // Epoch 1's nonce is fixed at genesis too, so commitments for 0 and 1
         // can be made at genesis.
         nonces.insert(1, h("tesseract/nonce/genesis-1", &[&genesis_nonce]));
+        let (num, den) = params.active_slot_coeff;
         Ledger {
+            neg_ln_1mf: neg_ln_one_minus(num, den),
             params,
             pools: BTreeMap::new(),
             total_stake: 0,
@@ -87,6 +92,20 @@ impl Ledger {
             },
         );
         id
+    }
+
+    /// `(pool stake, total stake)`.
+    pub fn stake(&self, pool: &Hash) -> (u64, u64) {
+        (
+            self.pools.get(pool).map_or(0, |p| p.stake),
+            self.total_stake,
+        )
+    }
+
+    /// Deterministic fixed-point leader check for `pool` with leader output `output`.
+    pub fn is_leader(&self, pool: &Hash, output: &Hash) -> bool {
+        let (stake, total) = self.stake(pool);
+        is_leader_exact(output, &self.neg_ln_1mf, stake, total)
     }
 
     pub fn relative_stake(&self, pool: &Hash) -> f64 {
@@ -193,8 +212,6 @@ impl Ledger {
             .get(&epoch)
             .ok_or(Error::NoCommitment { epoch })?;
         let oc = pool.opcert.clone().ok_or(Error::NoOpCert)?;
-        let sigma = self.relative_stake(&b.pool_id);
-        let f = self.params.active_slot_coeff;
         let depth = ivrf::depth_for(self.params.slots_per_epoch);
         let kes_period = self.params.kes_period_of(b.slot);
         let max_kes = self.params.max_kes_periods;
@@ -204,7 +221,7 @@ impl Ledger {
         let nonce = self.nonce_for(epoch);
         let out = ivrf::verify(&commitment, depth, index, &nonce, &b.leader_proof)
             .ok_or(Error::BadLeaderProof)?;
-        if !is_leader(&out.leader, f, sigma) {
+        if !self.is_leader(&b.pool_id, &out.leader) {
             return Err(Error::NotLeader);
         }
 

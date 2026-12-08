@@ -7,7 +7,7 @@ use crate::hash::{h, Hash};
 use crate::ivrf::IvrfKey;
 use crate::kes::{KesKey, KesScheme};
 use crate::ledger::{Error, Ledger};
-use crate::params::{is_leader, Params};
+use crate::params::Params;
 
 pub struct Forger {
     pub cold: ColdKey,
@@ -106,12 +106,9 @@ impl Forger {
         let key = self.ivrf_keys.get(&p.epoch_of(slot))?;
         let nonce = ledger.nonce_for(p.epoch_of(slot));
         let (out, _) = key.eval(p.slot_in_epoch(slot), &nonce);
-        is_leader(
-            &out.leader,
-            p.active_slot_coeff,
-            ledger.relative_stake(&self.pool_id()),
-        )
-        .then_some(out.leader)
+        ledger
+            .is_leader(&self.pool_id(), &out.leader)
+            .then_some(out.leader)
     }
 
     /// Forge a header for `slot` on top of the ledger's tip.

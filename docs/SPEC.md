@@ -252,13 +252,34 @@ blocks arrive 3 slots after they're forged, k = 20):
 |---|---|---|---|
 | All honest | 14 (1 block) | identical on every node | n/a |
 | 30% adversary withholding blocks | 41 (1 block) | identical on every node | 28% (stake 30%) |
+| 30% adversary equivocating | 81 (2 blocks) | identical on every node | 7% (stake 30%) |
+| 30% adversary grinding the nonce | 29 (2 blocks) | identical on every node | 26% (stake 30%) |
 
-The adversary keeps its blocks private and releases them only when its chain is
-longer than every honest node's. With under half the stake it never gets more
-than one block ahead, and its share of the final chain stays at or below its
-stake, as Praos's chain-quality property predicts. This is a smoke test of the
-implementation, not a security proof. Selfish-mining-style and grinding
-strategies are future work.
+The withholding adversary keeps its blocks private and releases them only when
+its chain is longer than every honest node's. With under half the stake it
+never gets more than one block ahead, and its share of the final chain stays
+at or below its stake, as Praos's chain-quality property predicts.
+
+The equivocating adversary (`mode=equivocate`) forges two different blocks
+for every slot it leads — which requires a cloned KES key state, since the
+hash KES refuses to sign one slot twice — and shows each half of the network
+a different one, with gossip showing everyone both a few slots later. Common
+prefix still held and the deepest rollback was 2 blocks, but chain growth
+fell (127 blocks in 3,600 slots, against 174 all-honest): equivocation costs
+the whole network density, and the adversary's own share collapsed to 7%,
+because its next block builds on only one of its two versions.
+
+The grinding adversary (`mode=grind`) prices each block it leads before the
+nonce cutoff: its next-epoch iVRF key is already committed (rule 7.1) and
+its stake already snapshotted (rule 7.0), so it can only choose whether its
+nonce contribution counts. It dropped 11 blocks whose contribution would
+have cost it leader slots next epoch — and still finished below both its
+stake share and the withholding adversary's share. In this configuration
+the greedy one-block-at-a-time grinder does not pay; that is one adversary
+strategy at one stake level, not a bound on grinding in general.
+
+These are smoke tests of the implementation, not security proofs.
+Selfish-mining-style strategies are future work.
 
 ## 9. Midnight
 

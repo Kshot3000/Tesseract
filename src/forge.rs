@@ -6,7 +6,7 @@ use ed25519_dalek::{Signer as _, SigningKey};
 
 use crate::block::{body_hash, ColdKey, Header, HeaderBody, OpCert};
 use crate::hash::{h, Hash};
-use crate::ivrf::IvrfKey;
+use crate::ivrf::{IvrfKey, IvrfOutput};
 use crate::kes::{KesKey, KesScheme};
 use crate::ledger::{Error, Ledger};
 use crate::params::Params;
@@ -146,6 +146,32 @@ impl Forger {
         ledger
             .is_leader(&self.pool_id(), p.epoch_of(slot), &out.leader)
             .then_some(out.leader)
+    }
+
+    /// Full iVRF output for `slot` (leader value and nonce contribution),
+    /// if this pool has a key for the slot's epoch.
+    pub fn ivrf_output(&self, ledger: &mut Ledger, slot: u64) -> Option<IvrfOutput> {
+        let p = ledger.params.clone();
+        let key = self.ivrf_keys.get(&p.epoch_of(slot))?;
+        let nonce = ledger.nonce_for(p.epoch_of(slot));
+        let (out, _) = key.eval(p.slot_in_epoch(slot), &nonce);
+        Some(out)
+    }
+
+    /// How many slots of `epoch` this pool would lead if that epoch ran
+    /// under `nonce`. The pool's key for the epoch must already exist (it
+    /// is committed long before the epoch's nonce is final, SPEC rule 7.1),
+    /// so the nonce is the only input an adversary can still influence.
+    pub fn count_leader_slots(&self, ledger: &Ledger, epoch: u64, nonce: &Hash) -> Option<u64> {
+        let key = self.ivrf_keys.get(&epoch)?;
+        let mut n = 0;
+        for i in 0..ledger.params.slots_per_epoch {
+            let (out, _) = key.eval(i, nonce);
+            if ledger.is_leader(&self.pool_id(), epoch, &out.leader) {
+                n += 1;
+            }
+        }
+        Some(n)
     }
 
     /// Forge a header for `slot` on top of the ledger's tip.

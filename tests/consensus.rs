@@ -10,7 +10,7 @@ fn setup(n: usize) -> (Ledger, Vec<Forger>) {
         .map(|i| Forger::new(&[i as u8 + 1; 32], params.max_kes_periods))
         .collect();
     for p in pools.iter_mut() {
-        ledger.register_pool(p.cold.vk.clone(), 100);
+        p.register(&mut ledger, 100).unwrap();
         p.commit(&mut ledger, 0, None).unwrap();
         p.commit(&mut ledger, 1, None).unwrap();
     }
@@ -35,8 +35,6 @@ fn honest_block_is_accepted() {
     let hd = forge_at(&mut ledger, &mut pools, 0, 0);
     ledger.apply(&hd).unwrap();
     assert_eq!(ledger.tip().unwrap().1, 0);
-    // Headers land near the ~6 KB size the Cardano draft (CIP-1341) estimates.
-    assert!(hd.size() < 8_000, "header is {} bytes", hd.size());
 }
 
 #[test]
@@ -94,4 +92,40 @@ fn replayed_header_is_rejected() {
     let hd = forge_at(&mut ledger, &mut pools, 0, 0);
     ledger.apply(&hd).unwrap();
     assert_eq!(ledger.apply(&hd), Err(Error::NotAfterTip));
+}
+
+#[test]
+fn rotating_kes_key_revokes_the_old_one() {
+    let (mut ledger, mut pools) = setup(2);
+    let old = forge_at(&mut ledger, &mut pools, 0, 0);
+    // The pool rotates its hot key before publishing; the old header is now stale.
+    pools[0].rotate_kes(&mut ledger, &[99; 32], 0).unwrap();
+    assert_eq!(ledger.apply(&old), Err(Error::StaleOpCert));
+    let new = pools[0].forge(&mut ledger, old.body.slot, b"txs").unwrap();
+    ledger.apply(&new).unwrap();
+}
+
+#[test]
+fn opcert_must_be_signed_by_pool_and_counter_must_increase() {
+    let (mut ledger, pools) = setup(2);
+    let other = Forger::new(&[200; 32], 64);
+    // Signed by the wrong cold key.
+    let forged = other.cold.issue_opcert([1; 32], 5, 0);
+    assert_eq!(
+        ledger.register_opcert(&pools[0].pool_id(), forged),
+        Err(Error::BadOpCert)
+    );
+    // Replaying counter 0 is not an upgrade.
+    let replay = pools[0].cold.issue_opcert([1; 32], 0, 0);
+    assert_eq!(
+        ledger.register_opcert(&pools[0].pool_id(), replay),
+        Err(Error::OpCertCounterNotIncreased)
+    );
+}
+
+#[test]
+fn header_fits_cardano_cap() {
+    let (mut ledger, mut pools) = setup(3);
+    let hd = forge_at(&mut ledger, &mut pools, 0, 0);
+    assert!(hd.size() < 5_000, "header is {} bytes", hd.size());
 }

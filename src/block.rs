@@ -97,7 +97,9 @@ pub struct HeaderBody {
     pub body_hash: Hash,
     pub pool_id: Hash,
     pub leader_proof: IvrfProof,
-    pub opcert: OpCert,
+    /// Which of the pool's on-chain operational certificates signed this
+    /// header. Only the latest registered one is accepted.
+    pub opcert_counter: u64,
 }
 
 impl HeaderBody {
@@ -113,7 +115,7 @@ impl HeaderBody {
         for p in &self.leader_proof.path {
             b.extend_from_slice(p);
         }
-        self.opcert.encode(&mut b);
+        b.extend_from_slice(&self.opcert_counter.to_le_bytes());
         b
     }
 }

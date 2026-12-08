@@ -23,7 +23,7 @@ fn main() {
         .collect();
     // Uneven stake: pool i holds (i + 1) units.
     for (i, p) in pools.iter_mut().enumerate() {
-        ledger.register_pool(p.cold.vk.clone(), (i + 1) as u64);
+        p.register(&mut ledger, (i + 1) as u64).unwrap();
         p.commit(&mut ledger, 0, None).unwrap();
         p.commit(&mut ledger, 1, None).unwrap();
     }

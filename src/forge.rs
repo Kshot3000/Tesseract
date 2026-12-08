@@ -15,6 +15,7 @@ pub struct Forger {
     ivrf_keys: BTreeMap<u64, IvrfKey>,
     kes: KesSecret,
     opcert: OpCert,
+    max_kes_periods: u32,
 }
 
 impl Forger {
@@ -30,7 +31,34 @@ impl Forger {
             ivrf_keys: BTreeMap::new(),
             kes,
             opcert,
+            max_kes_periods,
         }
+    }
+
+    /// Register this pool with `stake` and publish its operational certificate.
+    pub fn register(&self, ledger: &mut Ledger, stake: u64) -> Result<Hash, Error> {
+        let id = ledger.register_pool(self.cold.vk.clone(), stake);
+        ledger.register_opcert(&id, self.opcert.clone())?;
+        Ok(id)
+    }
+
+    /// Replace the KES key (for example after a hot-key compromise, or when it
+    /// runs out of periods) and publish a new certificate with a higher
+    /// counter. The old KES key stops being accepted at once.
+    pub fn rotate_kes(
+        &mut self,
+        ledger: &mut Ledger,
+        seed: &Hash,
+        start_period: u32,
+    ) -> Result<(), Error> {
+        let kes = KesSecret::generate(seed, self.max_kes_periods);
+        let oc = self
+            .cold
+            .issue_opcert(kes.public_key(), self.opcert.counter + 1, start_period);
+        ledger.register_opcert(&self.pool_id(), oc.clone())?;
+        self.kes = kes;
+        self.opcert = oc;
+        Ok(())
     }
 
     pub fn pool_id(&self) -> Hash {
@@ -74,7 +102,9 @@ impl Forger {
         let nonce = ledger.nonce_for(epoch);
         let key = self.ivrf_keys.get(&epoch)?;
         let (_, proof) = key.eval(p.slot_in_epoch(slot), &nonce);
-        let period = p.kes_period_of(slot) - self.opcert.start_period;
+        let period = p
+            .kes_period_of(slot)
+            .checked_sub(self.opcert.start_period)?;
         if !self.kes.evolve_to(period) {
             return None;
         }
@@ -89,7 +119,7 @@ impl Forger {
             body_hash: body_hash(body),
             pool_id: self.pool_id(),
             leader_proof: proof,
-            opcert: self.opcert.clone(),
+            opcert_counter: self.opcert.counter,
         };
         let kes_sig = self.kes.sign(&body.encode());
         Some(Header { body, kes_sig })

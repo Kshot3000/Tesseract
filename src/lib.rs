@@ -6,6 +6,7 @@
 pub mod block;
 pub mod forge;
 pub mod hash;
+pub mod hashkes;
 pub mod ivrf;
 pub mod kes;
 pub mod ledger;

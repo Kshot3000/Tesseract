@@ -5,25 +5,37 @@ use std::collections::BTreeMap;
 use crate::block::{body_hash, ColdKey, Header, HeaderBody, OpCert};
 use crate::hash::{h, Hash};
 use crate::ivrf::IvrfKey;
-use crate::kes::KesSecret;
+use crate::kes::{KesKey, KesScheme};
 use crate::ledger::{Error, Ledger};
-use crate::params::is_leader;
+use crate::params::{is_leader, Params};
 
 pub struct Forger {
     pub cold: ColdKey,
     ivrf_master: Hash,
     ivrf_keys: BTreeMap<u64, IvrfKey>,
-    kes: KesSecret,
+    kes: KesKey,
     opcert: OpCert,
     max_kes_periods: u32,
+    slots_per_kes_period: u64,
+    scheme: KesScheme,
 }
 
 impl Forger {
     /// Build a pool's keys from one secret seed (a real pool would draw each
     /// from the OS RNG and keep the cold key offline).
-    pub fn new(seed: &Hash, max_kes_periods: u32) -> Self {
+    pub fn new(seed: &Hash, params: &Params) -> Self {
         let cold = ColdKey::from_seed(&h("tesseract/forger/cold", &[seed]));
-        let kes = KesSecret::generate(&h("tesseract/forger/kes", &[seed]), max_kes_periods);
+        let (scheme, max_kes_periods, slots_per_kes_period) = (
+            params.kes_scheme,
+            params.max_kes_periods,
+            params.slots_per_kes_period,
+        );
+        let kes = KesKey::generate(
+            scheme,
+            &h("tesseract/forger/kes", &[seed]),
+            max_kes_periods,
+            slots_per_kes_period,
+        );
         let opcert = cold.issue_opcert(kes.public_key(), 0, 0);
         Forger {
             cold,
@@ -32,6 +44,8 @@ impl Forger {
             kes,
             opcert,
             max_kes_periods,
+            slots_per_kes_period,
+            scheme,
         }
     }
 
@@ -51,7 +65,12 @@ impl Forger {
         seed: &Hash,
         start_period: u32,
     ) -> Result<(), Error> {
-        let kes = KesSecret::generate(seed, self.max_kes_periods);
+        let kes = KesKey::generate(
+            self.scheme,
+            seed,
+            self.max_kes_periods,
+            self.slots_per_kes_period,
+        );
         let oc = self
             .cold
             .issue_opcert(kes.public_key(), self.opcert.counter + 1, start_period);
@@ -121,7 +140,7 @@ impl Forger {
             leader_proof: proof,
             opcert_counter: self.opcert.counter,
         };
-        let kes_sig = self.kes.sign(&body.encode());
+        let kes_sig = self.kes.sign(p.slot_in_kes_period(slot), &body.encode())?;
         Some(Header { body, kes_sig })
     }
 }

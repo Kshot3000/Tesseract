@@ -1,13 +1,17 @@
 use tesseract::block::Header;
 use tesseract::forge::Forger;
 use tesseract::ledger::{Error, Ledger};
-use tesseract::params::Params;
+use tesseract::params::{KesScheme, Params};
 
 fn setup(n: usize) -> (Ledger, Vec<Forger>) {
-    let params = Params::small();
+    setup_with(n, KesScheme::HashWots)
+}
+
+fn setup_with(n: usize, scheme: KesScheme) -> (Ledger, Vec<Forger>) {
+    let params = Params::small().with_kes(scheme);
     let mut ledger = Ledger::new(params.clone(), [42; 32]);
     let mut pools: Vec<Forger> = (0..n)
-        .map(|i| Forger::new(&[i as u8 + 1; 32], params.max_kes_periods))
+        .map(|i| Forger::new(&[i as u8 + 1; 32], &params))
         .collect();
     for p in pools.iter_mut() {
         p.register(&mut ledger, 100).unwrap();
@@ -108,7 +112,7 @@ fn rotating_kes_key_revokes_the_old_one() {
 #[test]
 fn opcert_must_be_signed_by_pool_and_counter_must_increase() {
     let (mut ledger, pools) = setup(2);
-    let other = Forger::new(&[200; 32], 64);
+    let other = Forger::new(&[200; 32], &Params::small());
     // Signed by the wrong cold key.
     let forged = other.cold.issue_opcert([1; 32], 5, 0);
     assert_eq!(
@@ -135,4 +139,33 @@ fn cold_key_is_hash_based_and_small() {
     let (_, pools) = setup(1);
     // SLH-DSA-SHA2-128s public key: 32 bytes, the same size as Ed25519's today.
     assert_eq!(pools[0].cold.vk.len(), 32);
+}
+
+#[test]
+fn ml_dsa_kes_still_works() {
+    let (mut ledger, mut pools) = setup_with(3, KesScheme::MlDsa44);
+    let hd = forge_at(&mut ledger, &mut pools, 0, 0);
+    ledger.apply(&hd).unwrap();
+    let mut bad = forge_at(&mut ledger, &mut pools, 1, hd.body.slot + 1);
+    bad.body.body_hash[0] ^= 1;
+    assert_eq!(ledger.apply(&bad), Err(Error::BadKesSignature));
+}
+
+#[test]
+fn signature_from_the_other_scheme_is_rejected() {
+    let (mut ml_ledger, mut ml_pools) = setup_with(1, KesScheme::MlDsa44);
+    let (mut h_ledger, mut h_pools) = setup_with(1, KesScheme::HashWots);
+    let ml = forge_at(&mut ml_ledger, &mut ml_pools, 0, 0);
+    let mut hd = forge_at(&mut h_ledger, &mut h_pools, 0, 0);
+    hd.kes_sig = ml.kes_sig;
+    assert_eq!(h_ledger.apply(&hd), Err(Error::BadKesSignature));
+}
+
+#[test]
+fn hash_kes_header_is_much_smaller() {
+    let (mut l1, mut p1) = setup_with(1, KesScheme::MlDsa44);
+    let (mut l2, mut p2) = setup_with(1, KesScheme::HashWots);
+    let a = forge_at(&mut l1, &mut p1, 0, 0).size();
+    let b = forge_at(&mut l2, &mut p2, 0, 0).size();
+    assert!(b + 2_000 < a, "hash {b} B vs ML-DSA {a} B");
 }

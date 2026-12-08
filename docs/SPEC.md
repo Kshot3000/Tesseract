@@ -56,6 +56,38 @@ Each stake pool holds:
   Recovering an earlier key requires inverting H. A production version must
   zeroize the old seed and keep the key in protected memory.
 
+## 4b. Hash-based KES (`src/hashkes.rs`, the default)
+
+A profile of XMSS^MT (NIST SP 800-208) with two layers, following
+`docs/ouroboros-pq.md`. n = 16 bytes, Winternitz w = 16, so 35 chains per WOTS+
+signature, the same security setting as SLH-DSA-128.
+
+- `pub_seed` and the chain seeds `s_t` are derived from the key seed as in §4.
+- **Top layer:** one WOTS+ key per period `t`, secret from `H(s_t, "top")`. The
+  top tree is the Merkle tree over these keys. KES public key =
+  `H("hkes/pk", pub_seed, top_root)`.
+- **Bottom layer, per period:** one WOTS+ key per slot of the period, secret
+  from `H(s_t, "bottom")`. The top key `t` signs the bottom tree's root once.
+- **Signature** for slot offset `j` of period `t`: `(t, j, pub_seed, WOTS+ sig on
+  H(header), bottom path, top WOTS+ sig on the bottom root, top path)`. At
+  mainnet parameters: 4 + 4 + 16 + 560 + 17·16 + 560 + 6·16 = **1,516 bytes**.
+- **Verify:** recompute the bottom leaf from the WOTS+ signature, climb to the
+  bottom root, recompute top leaf `t` from the top signature, climb to the top
+  root, compare with the KES public key. That is at most ~1,100 hash calls (~0.1 ms).
+- **One-time keys.** Each WOTS+ key may sign only once. The signer refuses to sign
+  a slot offset at or below one it already signed in that period. Signing two
+  headers for one slot (equivocation) would let others forge a third header for
+  that slot, so honest nodes must persist `last_signed` across restarts.
+- **Forward security** is per period, as in Cardano. Evolving erases `s_t` and
+  the period's bottom tree secrets.
+- **Cost.** Building a period's bottom tree is ~2^17 × 525 hash calls, about
+  15 s on one server core. That's negligible once per 36 hours, but it must be
+  built **before** the period starts so the first slot isn't missed.
+  (The prototype builds it lazily.)
+
+ML-DSA-44 KES (§4) stays available through `Params::kes_scheme`, for a chain that
+prefers a standardised signature over hand-built hash-tree code.
+
 ## 5. Leader election with an indexed VRF (`src/ivrf.rs`)
 
 Praos needs a function that only the pool can evaluate, that has exactly one
@@ -99,10 +131,11 @@ paths from the seed. Verifying takes about 20 hashes.
 HeaderBody = block_no u64 | slot u64 | prev 32 | body_hash 32 | pool_id 32
            | iVRF proof (v 32 | depth u8 | path 32·depth)
            | opcert_counter u64
-Header     = HeaderBody | KES signature over encode(HeaderBody)
+Header     = HeaderBody | scheme tag u8 | KES signature over encode(HeaderBody)
 ```
 
-At mainnet parameters: 120 + 640 + 3,929 = **4,689 bytes**.
+At mainnet parameters: 120 + 640 + 1 + 1,516 = **2,277 bytes** with hash KES,
+or 4,690 bytes with ML-DSA-44 KES.
 
 ## 7. Validity rules (`src/ledger.rs`)
 
@@ -115,7 +148,7 @@ A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is
 3. `P` is registered. `π` verifies against `C_{P,e}` at index `i` under `η_e`, with path length `⌈log2 N⌉`.
 4. `y_leader < φ_f(σ_P)`.
 5. `P` has a registered OC, and the header's `opcert_counter` equals its counter.
-6. `start_period ≤ t < start_period + T` for that OC, and the KES signature verifies under its `kes_pk` for relative period `t - start_period`.
+6. `start_period ≤ t < start_period + T` for that OC, and the KES signature (of the chain's scheme) verifies under its `kes_pk` for relative period `t - start_period` and, for hash KES, slot offset `s mod slots_per_kes_period`.
 
 ## 7a. Operational certificates on chain
 
@@ -165,7 +198,8 @@ writing only permissioned validators produce blocks.
 
 ## 10. Open problems and known gaps
 
-- **Header size.** 4.7 KB, under Cardano's 5 KB cap but with little room left. Options: FN-DSA (Falcon) for KES leaves (~0.7 KB signatures) once a mature implementation exists, or a shallower iVRF tree that spends a few extra hashes.
+- **Header size.** 2.3 KB with hash KES. Further savings: share the top WOTS+ signature across a period (send it once per period, not per header), or FN-DSA (Falcon) leaves.
+- **Hash KES is unreviewed code.** WOTS+ and the tree are hand-written. Before production, replace them with a vetted XMSS/LMS library or get them audited, and add persistent `last_signed` state.
 - **OC activation delay.** OCs take effect immediately in the prototype. They need a fixed activation delay (§7a).
 - **Floating-point threshold.** Must become exact rational arithmetic.
 - **Forks.** The simulator is single-chain. Chain selection and rollback are not implemented.

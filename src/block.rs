@@ -5,7 +5,7 @@ use fips205::traits::{KeyGen, SerDes, Signer, Verifier};
 
 use crate::hash::{h, Hash};
 use crate::ivrf::IvrfProof;
-use crate::kes::KesSignature;
+use crate::kes::KesSig;
 
 pub const COLD_VK_LEN: usize = slh::PK_LEN;
 pub const COLD_SIG_LEN: usize = slh::SIG_LEN;
@@ -131,7 +131,7 @@ impl HeaderBody {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
     pub body: HeaderBody,
-    pub kes_sig: KesSignature,
+    pub kes_sig: KesSig,
 }
 
 impl Header {

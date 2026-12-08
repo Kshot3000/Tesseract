@@ -1,0 +1,117 @@
+//! Binary Merkle tree over 32-byte leaves, used by both the iVRF and the KES.
+
+use crate::hash::{h, Hash};
+
+/// A full tree, stored level by level. `levels[0]` is the (padded) leaf level.
+#[derive(Clone)]
+pub struct MerkleTree {
+    levels: Vec<Vec<Hash>>,
+    n_leaves: usize,
+}
+
+fn node(l: &Hash, r: &Hash) -> Hash {
+    h("tesseract/merkle/node", &[l, r])
+}
+
+fn empty_leaf() -> Hash {
+    h("tesseract/merkle/empty", &[])
+}
+
+impl MerkleTree {
+    pub fn new(leaves: Vec<Hash>) -> Self {
+        assert!(!leaves.is_empty(), "Merkle tree needs at least one leaf");
+        let n_leaves = leaves.len();
+        let width = n_leaves.next_power_of_two();
+        let mut level = leaves;
+        level.resize(width, empty_leaf());
+        let mut levels = vec![level];
+        while levels.last().unwrap().len() > 1 {
+            let prev = levels.last().unwrap();
+            let next = prev.chunks(2).map(|c| node(&c[0], &c[1])).collect();
+            levels.push(next);
+        }
+        MerkleTree { levels, n_leaves }
+    }
+
+    pub fn root(&self) -> Hash {
+        self.levels.last().unwrap()[0]
+    }
+
+    pub fn depth(&self) -> usize {
+        self.levels.len() - 1
+    }
+
+    pub fn len(&self) -> usize {
+        self.n_leaves
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.n_leaves == 0
+    }
+
+    /// Authentication path (sibling hashes, bottom-up) for leaf `index`.
+    pub fn prove(&self, index: usize) -> Vec<Hash> {
+        assert!(index < self.n_leaves, "leaf index out of range");
+        let mut path = Vec::with_capacity(self.depth());
+        let mut i = index;
+        for level in &self.levels[..self.depth()] {
+            path.push(level[i ^ 1]);
+            i >>= 1;
+        }
+        path
+    }
+}
+
+/// Check that `leaf` sits at `index` under `root`. The path length fixes the
+/// tree depth, so callers must check it against the depth they expect.
+pub fn verify(root: &Hash, leaf: &Hash, index: usize, path: &[Hash]) -> bool {
+    if path.len() < usize::BITS as usize && index >> path.len() != 0 {
+        return false;
+    }
+    let mut acc = *leaf;
+    let mut i = index;
+    for sib in path {
+        acc = if i & 1 == 0 {
+            node(&acc, sib)
+        } else {
+            node(sib, &acc)
+        };
+        i >>= 1;
+    }
+    &acc == root
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn leaves(n: usize) -> Vec<Hash> {
+        (0..n)
+            .map(|i| h("t", &[&(i as u64).to_le_bytes()]))
+            .collect()
+    }
+
+    #[test]
+    fn every_leaf_verifies_and_wrong_ones_do_not() {
+        for n in [1, 2, 3, 7, 8, 33] {
+            let ls = leaves(n);
+            let t = MerkleTree::new(ls.clone());
+            for (i, l) in ls.iter().enumerate() {
+                let p = t.prove(i);
+                assert!(verify(&t.root(), l, i, &p));
+                assert!(!verify(&t.root(), &[0u8; 32], i, &p));
+                if n > 1 {
+                    assert!(!verify(&t.root(), l, (i + 1) % n, &p));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn index_beyond_depth_is_rejected() {
+        let ls = leaves(4);
+        let t = MerkleTree::new(ls.clone());
+        let p = t.prove(1);
+        assert!(!verify(&t.root(), &ls[1], 1 + 4, &p));
+    }
+}

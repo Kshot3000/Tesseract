@@ -21,6 +21,7 @@ Needs Rust 1.85 or newer.
 ```sh
 cargo test --release                 # unit and consensus-rule tests
 cargo run --release --bin sim        # 8 pools, 6 small epochs of block production
+cargo run --release --bin netsim -- delay=2 adv=0.3   # per-node chains, network delay, withholding adversary
 cargo run --release --example bench  # costs and header size at Cardano mainnet parameters
 ```
 
@@ -63,15 +64,38 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
 | `src/block.rs` | Headers, operational certificates, cold keys |
 | `src/ledger.rs` | The consensus rules: header validation and epoch randomness |
 | `src/forge.rs` | What a stake pool runs to produce blocks |
-| `src/bin/sim.rs` | Multi-pool simulator |
+| `src/scheme.rs` | Header scheme-id registry and era schedule (classical, hybrid, PQ-only) |
+| `src/chain.rs` | Chain selection: competing branches, longest chain, rollback limit `k` |
+| `src/bin/sim.rs` | Multi-pool simulator (single chain) |
+| `src/bin/netsim.rs` | Network simulator: each pool runs its own node, with delays and forks |
 | `examples/bench.rs` | Costs at Cardano mainnet parameters |
+
+## Migration plan
+
+How a chain gets from today's classical cryptography to post-quantum, in
+SPEC §11 with the reasoning:
+
+1. **Classical era** (today): Ed25519 credentials.
+2. **Hybrid era**: every header carries an Ed25519 signature **and** a
+   post-quantum (hash-based) signature, and both must verify. This guards
+   against quantum attacks and against flaws in young PQ code at the same time.
+3. **PQ-only era**: after a hard fork that names a **checkpoint** block, so
+   classical-era history can't be rewritten with forged classical signatures.
+4. Throughout: hash-based crypto in consensus wherever it fits (leader election,
+   block signing, cold keys), and ML-DSA for wallets and transactions.
 
 ## Roadmap
 
 1. ~~Shrink headers under 5 KB~~ (done: operational certificates on chain, then hash-based KES).
-2. **Exact-arithmetic leader threshold**, as Cardano does, so every node agrees bit for bit.
-3. **Forks and chain selection** in the simulator, with adversarial pools (withholding, grinding, equivocation).
-4. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9).
-5. **Hybrid mode** (Ed25519 + ML-DSA side by side) for a migration that matches Cardano's "verify old, sign new" plan.
-6. **Light-client verification** on phones and in WASM.
-7. Track the ML-DSA KES draft CIP (CIPs PR #1341, no CIP number yet) and align formats once it settles.
+2. ~~Deterministic leader threshold~~ (done: big-integer fixed point, no floats, `src/leader.rs`).
+3. ~~Forks and chain selection~~ (done: `chain.rs` and `netsim`; withholding adversary included. Grinding and equivocation adversaries are still to do).
+4. ~~Fix each epoch's stake distribution before its randomness exists~~ (done: stake
+   for epoch `e` is the snapshot at the start of epoch `e - 1`, SPEC rule 7.0).
+5. ~~Settle iVRF commitments deeply before they count~~ (done: a commitment for
+   epoch `e` must land a stability window before epoch `e - 1` starts, SPEC rule 7.1).
+6. ~~Hybrid-era headers~~ (done: scheme-id registry, era schedule, Ed25519 AND
+   post-quantum signatures, checkpointed cutover; SPEC §11).
+7. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9).
+8. **Post-quantum vote aggregation** for Peras/Leios-style certificates (the main open research item; see `docs/signature-choice.md`).
+9. **Light-client verification** on phones and in WASM.
+10. Track the ML-DSA KES draft CIP (CIPs PR #1341, no CIP number yet) and align formats once it settles.

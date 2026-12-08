@@ -114,13 +114,13 @@ fn opcert_must_be_signed_by_pool_and_counter_must_increase() {
     let (mut ledger, pools) = setup(2);
     let other = Forger::new(&[200; 32], &Params::small());
     // Signed by the wrong cold key.
-    let forged = other.cold.issue_opcert([1; 32], 5, 0);
+    let forged = other.cold.issue_opcert(0x03, None, [1; 32], 5, 0);
     assert_eq!(
         ledger.register_opcert(&pools[0].pool_id(), forged),
         Err(Error::BadOpCert)
     );
     // Replaying counter 0 is not an upgrade.
-    let replay = pools[0].cold.issue_opcert([1; 32], 0, 0);
+    let replay = pools[0].cold.issue_opcert(0x03, None, [1; 32], 0, 0);
     assert_eq!(
         ledger.register_opcert(&pools[0].pool_id(), replay),
         Err(Error::OpCertCounterNotIncreased)
@@ -158,7 +158,8 @@ fn signature_from_the_other_scheme_is_rejected() {
     let ml = forge_at(&mut ml_ledger, &mut ml_pools, 0, 0);
     let mut hd = forge_at(&mut h_ledger, &mut h_pools, 0, 0);
     hd.kes_sig = ml.kes_sig;
-    assert_eq!(h_ledger.apply(&hd), Err(Error::BadKesSignature));
+    // Caught by the tag/variant check, before any cryptography runs.
+    assert_eq!(h_ledger.apply(&hd), Err(Error::CredentialMismatch));
 }
 
 #[test]
@@ -168,4 +169,50 @@ fn hash_kes_header_is_much_smaller() {
     let a = forge_at(&mut l1, &mut p1, 0, 0).size();
     let b = forge_at(&mut l2, &mut p2, 0, 0).size();
     assert!(b + 2_000 < a, "hash {b} B vs ML-DSA {a} B");
+}
+
+#[test]
+fn stake_changes_only_count_from_a_later_snapshot() {
+    let (mut ledger, pools) = setup(2);
+    let id = pools[0].pool_id();
+    let slots = ledger.params.slots_per_epoch;
+    assert_eq!(ledger.stake_for(&id, 2), (100, 200));
+    // A change during epoch 1, while epoch 2's randomness is forming, must not
+    // affect epoch 2: that would let a pool grind with its stake.
+    ledger.set_stake(&id, 0, slots + 50).unwrap();
+    assert_eq!(ledger.stake_for(&id, 1), (100, 200));
+    assert_eq!(ledger.stake_for(&id, 2), (100, 200));
+    assert_eq!(ledger.stake_for(&id, 3), (0, 100));
+}
+
+#[test]
+fn emptied_pool_stops_leading_after_the_snapshot() {
+    let (mut ledger, mut pools) = setup(2);
+    let slots = ledger.params.slots_per_epoch;
+    let id = pools[0].pool_id();
+    for e in 2..4 {
+        pools[0].commit(&mut ledger, e, Some(0)).unwrap();
+    }
+    ledger.set_stake(&id, 0, 10).unwrap(); // in epoch 0: counts from epoch 2
+    let leads = |l: &mut Ledger, p: &Forger, from: u64, to: u64| {
+        (from..to)
+            .filter(|&s| p.check_leader(l, s).is_some())
+            .count()
+    };
+    assert!(leads(&mut ledger, &pools[0], slots, 2 * slots) > 0); // epoch 1: still old stake
+    assert_eq!(leads(&mut ledger, &pools[0], 2 * slots, 3 * slots), 0); // epoch 2: zero
+}
+
+#[test]
+fn commitment_must_settle_before_the_nonce_forms() {
+    let (mut ledger, mut pools) = setup(1);
+    let s = ledger.params.slots_per_epoch;
+    let w = ledger.params.stability_window;
+    // Epoch 3's nonce starts forming at the first slot of epoch 2.
+    let deadline = 2 * s;
+    assert!(matches!(
+        pools[0].commit(&mut ledger, 3, Some(deadline - w + 1)),
+        Err(Error::LateCommitment { .. })
+    ));
+    pools[0].commit(&mut ledger, 3, Some(deadline - w)).unwrap();
 }

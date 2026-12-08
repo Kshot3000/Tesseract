@@ -6,6 +6,7 @@ use fips205::traits::{KeyGen, SerDes, Signer, Verifier};
 use crate::hash::{h, Hash};
 use crate::ivrf::IvrfProof;
 use crate::kes::KesSig;
+use crate::scheme::HEADER_DOMAIN;
 
 pub const COLD_VK_LEN: usize = slh::PK_LEN;
 pub const COLD_SIG_LEN: usize = slh::SIG_LEN;
@@ -39,8 +40,19 @@ impl ColdKey {
         pool_id(&self.vk)
     }
 
-    pub fn issue_opcert(&self, kes_pk: Hash, counter: u64, start_period: u32) -> OpCert {
+    /// Delegate block signing for header scheme `scheme_id` to a KES key
+    /// and, in eras that need one, a classical Ed25519 hot key.
+    pub fn issue_opcert(
+        &self,
+        scheme_id: u8,
+        classical_vk: Option<[u8; 32]>,
+        kes_pk: Hash,
+        counter: u64,
+        start_period: u32,
+    ) -> OpCert {
         let mut oc = OpCert {
+            scheme_id,
+            classical_vk,
             kes_pk,
             counter,
             start_period,
@@ -59,9 +71,14 @@ pub fn pool_id(cold_vk: &[u8]) -> Hash {
     h("tesseract/pool-id", &[cold_vk])
 }
 
-/// Operational certificate: the cold key delegates block signing to a KES key.
+/// Operational certificate: the cold key delegates block signing to a KES key
+/// (and, before the PQ-only era, a classical Ed25519 key). It is bound to one
+/// header scheme id, so a delegation made for one era can't be replayed in
+/// another.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpCert {
+    pub scheme_id: u8,
+    pub classical_vk: Option<[u8; 32]>,
     pub kes_pk: Hash,
     pub counter: u64,
     pub start_period: u32,
@@ -70,7 +87,15 @@ pub struct OpCert {
 
 impl OpCert {
     fn signed_bytes(&self) -> Vec<u8> {
-        let mut b = Vec::with_capacity(44);
+        let mut b = Vec::with_capacity(80);
+        b.push(self.scheme_id);
+        match &self.classical_vk {
+            Some(vk) => {
+                b.push(1);
+                b.extend_from_slice(vk);
+            }
+            None => b.push(0),
+        }
         b.extend_from_slice(&self.kes_pk);
         b.extend_from_slice(&self.counter.to_le_bytes());
         b.extend_from_slice(&self.start_period.to_le_bytes());
@@ -96,9 +121,12 @@ impl OpCert {
     }
 }
 
-/// Everything in a header except the KES signature, which signs these bytes.
+/// Everything in a header except its signatures, which all sign `encode()`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeaderBody {
+    /// Scheme id from `scheme::REGISTRY`. Must equal what the era schedule
+    /// says for this slot.
+    pub scheme_id: u8,
     pub block_no: u64,
     pub slot: u64,
     pub prev: Hash,
@@ -111,8 +139,19 @@ pub struct HeaderBody {
 }
 
 impl HeaderBody {
+    /// The bytes every header signature covers: a fixed domain string, then
+    /// the wire encoding, which starts with the scheme id. So no signature can
+    /// be lifted onto a header with another tag, or onto another kind of object.
+    pub fn signed_bytes(&self) -> Vec<u8> {
+        let mut b = HEADER_DOMAIN.to_vec();
+        b.extend_from_slice(&self.encode());
+        b
+    }
+
+    /// Wire encoding (scheme id first).
     pub fn encode(&self) -> Vec<u8> {
-        let mut b = Vec::with_capacity(4096);
+        let mut b = Vec::with_capacity(1024);
+        b.push(self.scheme_id);
         b.extend_from_slice(&self.block_no.to_le_bytes());
         b.extend_from_slice(&self.slot.to_le_bytes());
         b.extend_from_slice(&self.prev);
@@ -131,13 +170,26 @@ impl HeaderBody {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
     pub body: HeaderBody,
-    pub kes_sig: KesSig,
+    /// Post-quantum signature (hybrid and PQ-only eras).
+    pub kes_sig: Option<KesSig>,
+    /// Ed25519 signature (classical and hybrid eras).
+    pub classical_sig: Option<[u8; 64]>,
 }
 
 impl Header {
     pub fn encode(&self) -> Vec<u8> {
         let mut b = self.body.encode();
-        self.kes_sig.encode(&mut b);
+        match &self.kes_sig {
+            Some(s) => s.encode(&mut b),
+            None => b.push(0xff),
+        }
+        match &self.classical_sig {
+            Some(s) => {
+                b.push(1);
+                b.extend_from_slice(s);
+            }
+            None => b.push(0),
+        }
         b
     }
 

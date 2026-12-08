@@ -264,7 +264,7 @@ blocks arrive 3 slots after they're forged, k = 20):
 |---|---|---|---|
 | All honest | 14 (1 block) | identical on every node | n/a |
 | 30% adversary withholding blocks | 41 (1 block) | identical on every node | 28% (stake 30%) |
-| 30% adversary equivocating | 81 (2 blocks) | identical on every node | 7% (stake 30%) |
+| 30% adversary equivocating | 26 (2 blocks) | identical on every node | 16% (stake 30%) |
 | 30% adversary grinding the nonce | 29 (2 blocks) | identical on every node | 26% (stake 30%) |
 
 The withholding adversary keeps its blocks private and releases them only when
@@ -275,16 +275,39 @@ at or below its stake, as Praos's chain-quality property predicts.
 The equivocating adversary (`mode=equivocate`) forges two different blocks
 for every slot it leads — which requires a cloned KES key state, since the
 hash KES refuses to sign one slot twice — and shows each half of the network
-a different one, with gossip showing everyone both a few slots later. Common
-prefix still held and the deepest rollback was 2 blocks, but chain growth
-fell (127 blocks in 3,600 slots, against 174 all-honest): equivocation costs
-the whole network density, and the adversary's own share collapsed to 7%,
-because its next block builds on only one of its two versions. Since
+a different one, with gossip showing everyone both a few slots later. Since
 registrations moved into block bodies, the rival block differs from the
-original only in its body (the same registrations in reverse order), and
+original only in its body (the same registrations in reverse order), so
 the adversary can only equivocate in slots where a registration is in
-flight — 39 equivocations in this run, against 47 before the change; the
-chain outcomes in the table above are unchanged.
+flight. Since the mempool (below) drains on inclusion, a registration is
+in flight only until the first block carries it, so those slots are now
+rare: 4 equivocations in this run, against 39 when every block in the
+settlement window carried the set. That scarcity is an artifact of how the
+simulator builds a rival body, not a bound on equivocation in general.
+Common prefix still held and the deepest rollback was 2 blocks, but chain
+growth fell further (110 blocks in 3,600 slots, against 174 all-honest)
+and the adversary's share rose to 16% (17 of 110): with so few
+equivocations, the density cost now comes from a different effect — 20
+blocks were forged on a branch where the epoch's commitments had landed
+only on the rival branch. A pool leads with its local iVRF key whether or
+not its commitment is on the branch it builds on, so those blocks were
+invalid against their parent's state and no node accepted them.
+
+**Mempool and re-submission** (`src/mempool.rs`): registrations now reach
+block bodies through a mempool. A pool submits a registration once; the
+first block to carry it drains it; if that block is rolled back, the
+registration is re-broadcast — unless the same registration also landed on
+the chain that replaced the block (the equivocating twin case). A
+re-submitted commitment that misses rule 7.1's settlement window is still
+lost. In the standard configuration above, no scenario needed a
+re-submission: the carrying block, or its twin, always survived on the
+winning chain. At `delay=6` the equivocating run does exercise the path:
+10 re-submissions (one epoch's full commitment set, re-broadcast after a
+rollback in which neither twin survived), with common prefix still
+holding (117 blocks, 60 rollbacks, deepest 3, adversary 16%). The
+simulator's mempool is a single shared gossip layer — any node's rollback
+re-broadcasts for everyone — which idealises each pool re-submitting its
+own registrations.
 
 The grinding adversary (`mode=grind`) prices each block it leads before the
 nonce cutoff: its next-epoch iVRF key is already committed (rule 7.1) and
@@ -425,11 +448,15 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   that carried the registration only.
 - **Forks.** Chain selection exists (§8a), and registrations are
   branch-local now (see the first item above): a branch that never included
-  a commitment's carrying block cannot use that commitment. What is still
-  not modelled is a pool re-submitting a registration whose carrying block
-  was rolled back — the simulator's pools re-register every epoch, so a
-  lost registration costs at most one epoch, but a real mempool would
-  re-broadcast it.
+  a commitment's carrying block cannot use that commitment. Re-submission
+  is modelled (§8a): a mempool (`src/mempool.rs`) holds each registration
+  from submission until a block carries it, and re-broadcasts it when the
+  carrying block rolls back, unless it landed on the surviving chain.
+  Still idealised: the mempool is one shared gossip layer for all nodes
+  (a rollback observed by any node re-broadcasts for everyone, standing in
+  for each pool re-submitting its own), there is no mempool size limit or
+  fee-based eviction, and a commitment re-submitted after rule 7.1's
+  window has closed is lost — the pool does not lead in that epoch.
 - **Proof of the iVRF in the Praos model.** The ePrint paper proves its
   security for Algorand-style election. A careful argument (or a formal proof)
   for Praos's dynamic-stake, semi-synchronous setting is still needed.

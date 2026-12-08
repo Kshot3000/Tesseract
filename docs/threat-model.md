@@ -341,6 +341,39 @@ Ordered by deadline, not difficulty.
 5. **Midnight:** same signature path for AURA/GRANDPA/partner-chain keys (Q6); migrate the ledger
    proof system to a hash-based one (Q4).
 
+## 7a. Crypto-agility and lattice-margin commitments
+
+Lattice cryptanalysis is an active field. Asymptotic quantum results on module lattices do not
+break ML-DSA's parameter sets, but they show the safety margin can move. The right response is
+agility, margin and monitoring, not a bigger claim. These commitments are adapted from Kyle's
+UMBRA project (`Kshot3000/UMBRA`, `docs/LATTICE_THREAT_MODEL.md` and
+`docs/ARCHITECTURE_CRITIQUE.md` §6), and a PR that breaks one of them needs a written reason.
+
+1. **Every signed object names its scheme.** Headers, op-certs and votes carry a `scheme_id` from
+   a fixed registry. The id is inside the signed bytes, an unknown id is rejected, and an id's
+   meaning is never changed (a new combination gets a new id). The expected id comes only from the
+   era schedule, never from a peer, so there is no downgrade negotiation.
+2. **Standard parameter sets only.** ML-DSA and SLH-DSA are used at their FIPS 204/205 sets. Any
+   non-standard lattice construction (for example the Chipmunk-class vote multisignatures in
+   `docs/vote-aggregation.md`) needs a lattice-estimator run under both the classical and the
+   quantum sieving cost models, quoted at the minimum of the two, before it is called secure.
+3. **A hash-based fallback for every lattice use.** Long-lived identity (cold keys) already uses
+   SLH-DSA, block signing uses hash-based KES, leader election uses the hash iVRF, and vote
+   certificates use hash-KES votes with ALBA. ML-DSA stays for wallets and transactions, with
+   SLH-DSA as the registered fallback scheme id. A lattice break should cost a scheme switch, not
+   a redesign.
+4. **Hash outputs of at least 256 bits** wherever a commitment must resist Grover search (Q8).
+5. **Published numbers are checked.** Every benchmark figure in the docs must trace to a raw file
+   in `bench/results/`, and `scripts/check_evidence.py` (run in CI) fails on any mismatch.
+6. **Standing watch.** The lattice and hash-based cryptanalysis literature is reviewed at each
+   phase gate (each hard-fork-sized milestone), and the outcome is logged below, including "no
+   change".
+
+Review log:
+
+- 2026-12-08: Commitments adopted. No known attack changes the security level of ML-DSA-44,
+  SLH-DSA-128s or the 256-bit hashes Tesseract uses.
+
 ## 8. Open questions
 
 - Which PQ VRF meets a ~10 KB header budget and phone-class verification time?

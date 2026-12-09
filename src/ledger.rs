@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::block::{pool_id, Block, Header, OpCert, Registration};
+use crate::block::{pool_id, Block, Header, HeaderBody, OpCert, Registration};
 use crate::hash::{h, Hash};
 use crate::ivrf;
 use crate::kes::{self, KesScheme, KesSig};
@@ -172,6 +172,22 @@ impl Ledger {
     pub fn is_leader(&self, pool: &Hash, epoch: u64, output: &Hash) -> bool {
         let (stake, total) = self.stake_for(pool, epoch);
         is_leader_exact(output, &self.neg_ln_1mf, stake, total)
+    }
+
+    /// The leader output a header's iVRF proof yields under this (parent)
+    /// state, or `None` if the proof does not verify against the pool's
+    /// commitment for the header's epoch. This is the same output `apply`
+    /// checks with `is_leader`; it is exposed so chain selection can break
+    /// equal-length ties by leader output (SPEC §8a). Takes `&mut self`
+    /// only because resolving the epoch nonce may finalise earlier epochs,
+    /// exactly as in `apply`.
+    pub fn leader_output(&mut self, b: &HeaderBody) -> Option<Hash> {
+        let epoch = self.params.epoch_of(b.slot);
+        let index = self.params.slot_in_epoch(b.slot);
+        let commitment = *self.pools.get(&b.pool_id)?.commitments.get(&epoch)?;
+        let depth = ivrf::depth_for(self.params.slots_per_epoch);
+        let nonce = self.nonce_for(epoch);
+        ivrf::verify(&commitment, depth, index, &nonce, &b.leader_proof).map(|out| out.leader)
     }
 
     pub fn relative_stake(&self, pool: &Hash) -> f64 {

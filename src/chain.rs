@@ -3,7 +3,16 @@
 //! Every accepted block stores the ledger state *after* it, so a header on any
 //! branch is validated against its own parent's state. The selection rule is
 //! Praos's: prefer the longer chain, but never roll back more than `k` blocks
-//! from the current tip. Ties keep the current chain.
+//! from the current tip. A *slot tie* — two valid blocks for the same slot
+//! on the same parent — is broken by leader output (Praos's tie-break):
+//! the numerically smaller output wins, and an exact tie — the same output
+//! on both blocks, as with one pool's equivocated blocks at one slot —
+//! keeps the current chain. Equal-length forks whose tips are for
+//! different slots are NOT switched: an earlier version of this rule
+//! switched on any equal-length fork and the network simulator showed it
+//! tripling honest rollbacks (59 → 180 in the default run) as nodes
+//! flip-flopped between forks that a single longer block would have
+//! settled anyway (SPEC §8a).
 
 use std::collections::HashMap;
 
@@ -18,6 +27,9 @@ struct Entry {
     state: Ledger,
     parent: Hash,
     block_no: u64,
+    /// Leader output of this block under its parent's state, recorded at
+    /// insertion so equal-length ties can be broken without re-verifying.
+    leader: Option<Hash>,
 }
 
 pub struct ChainStore {
@@ -93,6 +105,11 @@ impl ChainStore {
         self.blocks.get(h).map(|e| &e.header)
     }
 
+    /// Leader output recorded for a stored block (see the tie-break rule).
+    pub fn leader_output_of(&self, h: &Hash) -> Option<Hash> {
+        self.blocks.get(h).and_then(|e| e.leader)
+    }
+
     pub fn contains(&self, h: &Hash) -> bool {
         h == &GENESIS || self.blocks.contains_key(h)
     }
@@ -124,6 +141,10 @@ impl ChainStore {
         if !self.contains(&parent) {
             return Err(Error::WrongPrev);
         }
+        // The leader output under the parent's state, for tie-breaking.
+        // Computed on a throwaway clone: resolving it may finalise epoch
+        // nonces, and the stored parent state must not move.
+        let leader = self.state(&parent).clone().leader_output(&header.body);
         let mut state = self.state(&parent).clone();
         apply(&mut state)?;
         let block_no = header.body.block_no;
@@ -139,11 +160,29 @@ impl ChainStore {
                 state,
                 parent,
                 block_no,
+                leader,
             },
         );
 
-        if block_no < self.height() {
+        let height = self.height();
+        if block_no + 1 < height {
             return Ok(Added::SideBranch);
+        }
+        if block_no + 1 == height {
+            // Slot tie only: same slot and same parent as the current tip,
+            // and the candidate's leader output strictly smaller. Anything
+            // else at equal length stays a side branch (see module docs).
+            let wins = match self.blocks.get(&self.tip) {
+                Some(tip) => {
+                    tip.header.body.slot == header.body.slot
+                        && tip.parent == parent
+                        && matches!((leader, tip.leader), (Some(c), Some(t)) if c < t)
+                }
+                None => false,
+            };
+            if !wins {
+                return Ok(Added::SideBranch);
+            }
         }
         let rolled_back = self.rollback_depth(&hash);
         if rolled_back > self.k {

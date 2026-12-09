@@ -31,6 +31,15 @@
 //!   below): the hash KES refuses to sign one slot twice, so a single key
 //!   copy cannot equivocate — a real equivocator must clone its key state,
 //!   which is exactly the forward-security failure KES is meant to punish.
+//! * `coordinate`: the coordinating equivocator. It splits the network into
+//!   two halves by node index and, for every slot it leads, forges one block
+//!   on each half's own current tip, so each half keeps building on the
+//!   adversary's branch for that half instead of converging on one twin.
+//!   Its block reaches its own half after the normal delay and the other
+//!   half only `cross` slots later (default 200): the adversary times the
+//!   release of its own blocks, and honest blocks built on a twin are
+//!   unusable by the other half until the twin itself arrives, so the fork
+//!   persists for the whole cross window.
 //! * `grind`: nonce grinding by selective publication. Before the nonce
 //!   cutoff, the adversary prices each block it could publish: its iVRF key
 //!   for next epoch is already committed (rule 7.1) and its stake is already
@@ -80,6 +89,7 @@ enum Mode {
     Withhold,
     Equivocate,
     Grind,
+    Coordinate,
 }
 
 fn arg(args: &HashMap<String, String>, key: &str, default: f64) -> f64 {
@@ -140,14 +150,16 @@ fn main() {
     let settle = arg(&args, "settle", k as f64) as u64;
     let target = arg(&args, "target", (settle + 1).min(k) as f64) as u64;
     let give_up = arg(&args, "give_up", 3.0) as u64;
+    let cross = arg(&args, "cross", 200.0) as u64;
     let seed = arg(&args, "seed", 0.0) as u64;
     let adv = (alpha > 0.0).then_some(0usize);
     let mode = match args.get("mode").map(String::as_str) {
         None | Some("withhold") => Mode::Withhold,
         Some("equivocate") => Mode::Equivocate,
         Some("grind") => Mode::Grind,
+        Some("coordinate") => Mode::Coordinate,
         Some(other) => {
-            eprintln!("unknown mode={other} (withhold, equivocate, grind)");
+            eprintln!("unknown mode={other} (withhold, equivocate, grind, coordinate)");
             std::process::exit(2);
         }
     };
@@ -291,6 +303,79 @@ fn main() {
         // on its private tip.
         let mut leaders = 0;
         for i in 0..n {
+            if Some(i) == adv && mode == Mode::Coordinate {
+                // Coordinating equivocator (see the mode list at the top):
+                // one block per network half, each forged on that half's
+                // own current tip — taken from a representative honest
+                // node's store — and released to the other half only after
+                // the `cross` window. Half 0 is signed by the adversary's
+                // own key, half 1 by the cloned twin key.
+                let reps: [Option<usize>; 2] = [
+                    honest.iter().copied().find(|t| t % 2 == 0),
+                    honest.iter().copied().find(|t| t % 2 == 1),
+                ];
+                let mut led = false;
+                let mut published_first = false;
+                for (half, rep) in reps.iter().enumerate() {
+                    let Some(rep) = *rep else { continue };
+                    let base = nodes[rep].tip_hash();
+                    let mut view = nodes[rep].state_at(&base).unwrap().clone();
+                    let forged = if half == 0 {
+                        if pools[i].check_leader(&mut view, slot).is_none() {
+                            None
+                        } else {
+                            pools[i].forge_block(&mut view, slot, carrying.clone())
+                        }
+                    } else if let Some(t) = twin.as_mut() {
+                        if t.check_leader(&mut view, slot).is_none() {
+                            None
+                        } else {
+                            let mut reversed = carrying.clone();
+                            reversed.reverse();
+                            let mut payload = b"tesseract/netsim/rival".to_vec();
+                            payload.extend_from_slice(&slot.to_le_bytes());
+                            t.forge_block_with_payload(&mut view, slot, reversed, &payload)
+                        }
+                    } else {
+                        None
+                    };
+                    let Some(block) = forged else { continue };
+                    led = true;
+                    // Validity is parent-state-determined: check against a
+                    // clone of the parent state before publishing, exactly
+                    // as recipients will. An invalid block is never
+                    // published and its registrations stay in the mempool.
+                    let mut check = nodes[rep].state_at(&base).unwrap().clone();
+                    if check.apply_block(&block).is_err() {
+                        invalid += 1;
+                        continue;
+                    }
+                    produced += 1;
+                    if half == 1 && published_first {
+                        equivocations += 1;
+                    }
+                    if half == 0 {
+                        published_first = true;
+                        // The adversary's own node follows half 0's branch
+                        // when it can (the parent may not have reached it).
+                        let _ = nodes[i].add_block(&block);
+                    }
+                    mempool.include_block(&block);
+                    all_blocks.insert(block.header.hash(), block.clone());
+                    for to in (0..n).filter(|&t| t != i) {
+                        let at = if to % 2 == half {
+                            slot + 1 + delay
+                        } else {
+                            slot + 1 + delay + cross
+                        };
+                        deliver(&mut inbox, at, to, &block);
+                    }
+                }
+                if led {
+                    leaders += 1;
+                }
+                continue;
+            }
             let base = if Some(i) == adv && mode == Mode::Withhold {
                 priv_tip
             } else {
@@ -332,6 +417,9 @@ fn main() {
                 continue;
             }
             match mode {
+                Mode::Coordinate => {
+                    unreachable!("the coordinating adversary is handled above and continues")
+                }
                 Mode::Withhold => {
                     priv_tip = block.header.hash();
                     private.push(block);
@@ -451,6 +539,9 @@ fn main() {
                 Mode::Withhold => "private-chain attack",
                 Mode::Equivocate => "equivocating (two blocks per led slot)",
                 Mode::Grind => "grinding the epoch nonce by selective publication",
+                Mode::Coordinate => {
+                    "coordinating equivocation (per-half branches, timed cross-release)"
+                }
             };
             println!(
                 "  adversary: pool 0 with {:.0}% of stake, {strategy}",
@@ -485,7 +576,7 @@ fn main() {
                 100.0 * adv_blocks as f64 / final_chain.len().max(1) as f64,
                 alpha * 100.0
             ),
-            Mode::Equivocate => println!(
+            Mode::Equivocate | Mode::Coordinate => println!(
                 "equivocations: {equivocations}; adversary blocks in the honest chain: {adv_blocks} of {} ({:.1}%, stake {:.0}%)",
                 final_chain.len(),
                 100.0 * adv_blocks as f64 / final_chain.len().max(1) as f64,

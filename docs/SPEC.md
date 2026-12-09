@@ -272,6 +272,7 @@ Default run (`seed=0`, depth 20, nodes refuse rollbacks deeper than 20):
 | All honest | 59 (1 block) | held | n/a |
 | 30% private-chain attack | 18 (1 block) | held | 0% (stake 30%) |
 | 30% equivocating | 50 (1 block) | held | 3.2% (stake 30%; 128 equivocations, see below) |
+| 30% coordinating equivocation (`cross=200`) | 22 (1 block) | **VIOLATED** | 46.6% (stake 30%; 91 equivocations, see below) |
 | 30% grinding the nonce | 33 (1 block) | held | 29.6% (stake 30%) |
 
 **The private-chain attack** (`mode=withhold`, the default mode) forks from
@@ -329,9 +330,38 @@ every led slot: 128 equivocations in the default run, 118 and 126 with
 equivocator's share of the honest chain collapsed to 3.2% (0.4% with both
 other seeds) against its 30% stake: under longest-chain selection its
 blocks split across two forks and mostly land on the losing one. That is
-one adversary shape at one stake level, not a bound on equivocation — a
-smarter equivocator that coordinates which twin each part of the network
-builds on is not modelled.
+one adversary shape at one stake level, not a bound on equivocation.
+
+The coordinating equivocator (`mode=coordinate`) is that smarter shape.
+It splits the network into two halves by node index and, for every slot
+it leads, forges one block on *each half's own current tip* — so each
+half keeps building on the adversary's branch for that half — and it
+times the release of its own blocks: a block reaches its own half after
+the normal 2-slot delay and the other half only after a further `cross`
+slots. (Honest gossip is unchanged; honest blocks built on a twin are
+simply unusable by the other half until the twin itself arrives.) The
+`cross` window is the adversary's assumed network capability, and the
+result depends on it sharply (default run, `seed=0`):
+
+| `cross` | Honest rollbacks (deepest) | Common prefix at 20 | Adversary share |
+|---|---|---|---|
+| 20 slots | 350 (4 blocks) | held | 35.1% (130 equivocations) |
+| 50 slots | 265 (8 blocks) | held | 38.3% (127 equivocations) |
+| 200 slots | 22 (1 block) | **VIOLATED** | 46.6% (91 equivocations) |
+
+At `cross=200` common prefix at depth 20 was violated in all three seeds
+tried (0, 1, 2): the halves' pruned chains disagreed for 6,396–6,659 of
+the 7,200 slots, and the adversary's share of the reported honest chain
+was 45.1–46.6% against its 30% stake. The violation is a *persistent
+split*, not a deep reorg — the deepest single rollback across the three
+seeds was 8 blocks (1 in the default seed): once the halves diverge,
+longest-chain tie-breaking keeps each half on its own branch and neither
+ever rolls back onto the other within the run. At shorter windows the
+fork heals, but at a cost the plain equivocator never imposed: hundreds
+of rollbacks and an adversary share above its stake. One adversary
+shape, one stake level, one delay model — not a bound on equivocation,
+and the 200-slot cross-release capability is an assumption, not a
+measurement of any real network.
 
 **Mempool and re-submission** (`src/mempool.rs`): registrations reach block
 bodies through a mempool. A pool submits a registration once; the first

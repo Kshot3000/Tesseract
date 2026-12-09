@@ -965,10 +965,19 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   the `late=` scenario the eclipse is decisive: the commitment never
   leaves the pool's own node, the pool leads no slot in the window,
   nothing ever carries or re-queues it, and the pool is starved for
-  the epoch exactly as under `miss=`. Still idealised: peer selection
-  itself (among non-eclipsed nodes every peer still receives every
-  registration after the same delay), and KES period anchors are not
-  gossiped at all in the simulator (a global known-anchor list is
+  the epoch exactly as under `miss=`. Peer selection is now modelled
+  too (issue #90): netsim `fanout=<f>` bounds each gossip send to at
+  most `f` peers, picked deterministically from the run seed, and the
+  measured outcomes (bench/results/partial-gossip.md) are that the
+  honest, late and equivocate-recovery outcomes above survive fanout
+  2 and 3 unchanged — deliveries fall with the bound and re-queue
+  counts shift in either direction, but no commitment that landed
+  under unbounded gossip fails to land and no pool is starved. Still
+  idealised: the fanout recipients are uniform (no topology, no
+  adversarial peer selection), gossip is single-hop (recipients never
+  re-forward a submission; re-gossip happens only on rollback), every
+  send still arrives after the same delay, and KES period anchors are
+  not gossiped at all in the simulator (a global known-anchor list is
   offered to every forger), so no eclipse of the anchor path is
   modelled. The pending set is bounded
   (`MAX_PENDING` = 1,024) with a stated eviction policy — an

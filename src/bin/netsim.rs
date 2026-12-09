@@ -117,6 +117,17 @@
 //! soundness argument remains the union bound labelled Gap in
 //! `docs/SPEC.md` §12.
 //!
+//! `finsv=1` (with `fin=1`) is the ShortVote variant of `fincert=1`:
+//! the certificate is built from `ShortVote`s (PR #41) and verified
+//! against per-seat period anchors registered at startup from each
+//! seat's vote key (`vote::AnchorBook`, first valid anchor wins —
+//! here every seat's anchor is registered before slot 0, an
+//! idealisation of the ledger registration a deployment would carry
+//! in blocks). Vote casting and transport still carry full votes;
+//! only the certificate's votes shrink. The report labels the
+//! evidence line `telescope certificate (short votes)` so the two
+//! certificate paths cannot be confused.
+//!
 //! `peras=1` runs the same votes through Ouroboros Peras instead of
 //! the finality gadget (the two are alternatives here; `fin` wins if
 //! both are set). A block whose round votes reach a quorum — 3/4 of
@@ -212,7 +223,7 @@ use tesseract::hash::{h, Hash};
 use tesseract::ledger::Ledger;
 use tesseract::mempool::Mempool;
 use tesseract::params::{KesScheme, Params};
-use tesseract::vote::{self, Committee, Vote};
+use tesseract::vote::{self, Committee, ShortVote, Vote};
 
 const GENESIS: Hash = [0; 32];
 
@@ -476,6 +487,8 @@ fn main() {
     let seed = arg(&args, "seed", 0.0) as u64;
     let fin = arg(&args, "fin", 0.0) > 0.0;
     let fincert = fin && arg(&args, "fincert", 0.0) > 0.0;
+    let finsv = fin && arg(&args, "finsv", 0.0) > 0.0;
+    let fincert_any = fincert || finsv;
     let peras = !fin && arg(&args, "peras", 0.0) > 0.0;
     let voting = fin || peras;
     let boost = arg(&args, "boost", 15.0) as u64;
@@ -635,7 +648,24 @@ fn main() {
     };
     // Telescope parameters for `fincert=1`, chosen for this committee:
     // the strongest soundness on offer at 20-bit model reliability.
-    let tele_params = if fincert {
+    // Period anchors for the ShortVote certificate path (`finsv=1`):
+    // every seat registers its anchor for every vote period up front.
+    let anchor_book = if finsv {
+        let mut book = vote::AnchorBook::default();
+        for (i, key) in vote_keys.iter().enumerate() {
+            for period in 0..vote_periods {
+                let a = key
+                    .anchor_at(period)
+                    .expect("anchor for an in-range period");
+                book.register(&committee, i as u32, a)
+                    .expect("a seat's own anchor registers");
+            }
+        }
+        Some(book)
+    } else {
+        None
+    };
+    let tele_params = if fincert_any {
         let n_f = ((n - 1) / 3).max(1);
         let n_p = n - n_f;
         match [128, 96, 64, 48, 32, 16]
@@ -809,7 +839,7 @@ fn main() {
             vote_inbox = keep;
             // Finalize from the last three rounds' votes.
             let cur = slot / round_len;
-            if fin && fincert {
+            if fin && fincert_any {
                 // Certificate path: a block finalizes only behind a
                 // verified Telescope certificate built from one round's
                 // votes for that exact block (see the module docs).
@@ -845,9 +875,27 @@ fn main() {
                                 continue; // already failed on this exact vote set
                             }
                             cert_attempts += 1;
-                            let cert = vote::prove_telescope(&p, r, &best, votes)
-                                .filter(|c| vote::verify_telescope(&committee, &p, r, &best, c));
-                            let Some(cert) = cert else {
+                            let cert_len = if finsv {
+                                let short: Vec<ShortVote> =
+                                    votes.iter().map(ShortVote::from).collect();
+                                vote::prove_telescope(&p, r, &best, &short)
+                                    .filter(|c| {
+                                        vote::verify_telescope_short(
+                                            &committee,
+                                            anchor_book.as_ref().unwrap(),
+                                            &p,
+                                            r,
+                                            &best,
+                                            c,
+                                        )
+                                    })
+                                    .map(|c| c.encoded_len())
+                            } else {
+                                vote::prove_telescope(&p, r, &best, votes)
+                                    .filter(|c| vote::verify_telescope(&committee, &p, r, &best, c))
+                                    .map(|c| c.encoded_len())
+                            };
+                            let Some(cert_len) = cert_len else {
                                 cert_failed += 1;
                                 cert_tried[i].insert((r, best), votes.len());
                                 continue;
@@ -855,7 +903,7 @@ fn main() {
                             match nodes[i].finalize(&best) {
                                 Ok(rb) => {
                                     fin_events += 1;
-                                    fin_evidence_bytes += cert.encoded_len() as u64;
+                                    fin_evidence_bytes += cert_len as u64;
                                     if rb > 0 {
                                         fin_rollbacks += 1;
                                     }
@@ -1642,10 +1690,11 @@ fn main() {
         } else {
             0.0
         };
-        if fincert {
+        if fincert_any {
             let p = tele_params.unwrap();
             println!(
-                "finality evidence: telescope certificate (n_p {}, n_f {}, chain length {}, starts {}, model soundness {:.1} bits, model failure {:.1} bits); proof attempts {cert_attempts}, failed {cert_failed}; mean evidence per finalization {mean_evidence:.0} bytes",
+                "finality evidence: telescope certificate{} (n_p {}, n_f {}, chain length {}, starts {}, model soundness {:.1} bits, model failure {:.1} bits); proof attempts {cert_attempts}, failed {cert_failed}; mean evidence per finalization {mean_evidence:.0} bytes",
+                if finsv { " (short votes)" } else { "" },
                 p.n_p,
                 p.n_f,
                 p.u,

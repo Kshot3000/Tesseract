@@ -367,6 +367,56 @@ fn certificate_finality_stalls_safely_under_partition() {
 }
 
 #[test]
+fn honest_network_finalizes_via_short_vote_certificate() {
+    // finsv=1: same as the fincert pin, but the certificate is built
+    // from ShortVotes checked against registered period anchors. If
+    // anchor registration or the short-vote verify path starves,
+    // finalizations drop to zero and this fails.
+    let out = run(&["epochs=1", "fin=1", "finsv=1"]);
+    assert!(out.contains("finality safety: held"), "{out}");
+    assert!(
+        out.contains("finality evidence: telescope certificate (short votes)"),
+        "{out}"
+    );
+    assert!(!out.contains("finalizations 0,"), "{out}");
+    assert!(
+        !out.contains("finalized height over honest nodes: min 0 "),
+        "honest nodes must finalize via short-vote certificate: {out}"
+    );
+    assert!(
+        !out.contains("finalized before depth-20 settlement: 0"),
+        "short-vote certificates must settle some blocks early: {out}"
+    );
+}
+
+#[test]
+fn short_vote_certificate_finality_stalls_safely_under_partition() {
+    // The PR #64 partition stall must hold for short votes too: each
+    // half's exact-target short votes are too few for the lottery, so
+    // finalization stays at the pre-split prefix and safety holds.
+    let out = run(&["epochs=1", "fin=1", "finsv=1", "adv=0.3", "mode=coordinate"]);
+    assert!(!out.contains("equivocating votes seen 0"), "{out}");
+    assert!(out.contains("finality safety: held"), "{out}");
+    let line = out
+        .lines()
+        .find(|l| l.contains("finalized height over honest nodes: min "))
+        .expect("finalized-height line");
+    let min_h: u64 = line
+        .split("min ")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        min_h < 20,
+        "short-vote certificate finality must stall at the pre-split prefix, got min {min_h}: {out}"
+    );
+}
+
+#[test]
 fn equivocating_voter_below_the_bound_cannot_break_finality() {
     // 30% stake, equivocating both blocks and votes across the two halves.
     // The larger half plus the adversary passes 2/3 and finalizes; the

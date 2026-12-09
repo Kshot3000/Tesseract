@@ -744,6 +744,32 @@ for want of an anchor, and the honest chain, rollbacks, settlement and
 adversary share match the relay control
 (bench/results/anchor-eclipse-fix.md).
 
+Registration gossip is optionally a relay rather than a single hop
+(issue #95; bench/results/multi-hop-gossip.md): netsim `hops=<h>` lets
+a registration advance one hop per delay step — the originating send
+(epoch-boundary submission or rollback re-gossip) is hop 1, and a
+recipient of a hop-k delivery with k < h re-sends it, arriving
+`delay` slots later at its own peers. A node forwards a registration
+it received at most once per propagation, keyed on the mempool's
+registration identity; a rollback re-gossip starts a fresh propagation
+with a fresh hop budget. Relay sends take the same recipient rule as
+originating sends, so `fanout=<f>` bounds them too and `eclipse=<pool>`
+still cuts both directions. Measured: every chain-level outcome —
+chain length, common prefix at depth 20, pool-1 blocks per epoch,
+invalid forgeries, rollbacks, settlement, adversary share — is
+unchanged at h = 1, 2, 3 in the honest, late, equivocate-recovery and
+eclipse+fanout=2 scenarios. What moves is the recovery traffic: in a
+fully connected mesh the relay copies are duplicates the mempool
+dedupes, while under `fanout=2` the re-submission load the bound
+leaves behind (41 vs 18 in the unbounded control) falls to 10 and 9 at
+h = 2 and 3 as relay generations reach nodes the direct send missed.
+The re-submission counts that do move — late 1 → 0 at h=2, equivocate
+18 → 1 at h=3 — are reported at the smallest h where they change; the
+mechanism (relay raises the number of nodes holding a registration at
+rollback time, so the re-queue is not needed) is conjectured, not
+instrumented. With `hops` absent, or h = 1, no re-send ever fires:
+output is byte-identical to the single-hop model, regression-pinned.
+
 The grinding adversary (`mode=grind`) prices each block it leads before the
 nonce cutoff: its next-epoch iVRF key is already committed (rule 7.1) and
 its stake already snapshotted (rule 7.0), so it can only choose whether its
@@ -1022,8 +1048,15 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   honest, late and equivocate-recovery outcomes above survive fanout
   2 and 3 unchanged — deliveries fall with the bound and re-queue
   counts shift in either direction, but no commitment that landed
-  under unbounded gossip fails to land and no pool is starved. The
-  anchor path is modelled too (issue #87): under netsim
+  under unbounded gossip fails to land and no pool is starved.
+  Registration gossip is optionally a relay too (`hops=<h>`, issue
+  #95): a registration advances one hop per delay step, each node
+  forwarding a registration it received at most once per propagation;
+  measured (bench/results/multi-hop-gossip.md), every chain-level
+  outcome is unchanged at h = 1, 2, 3 in the honest, late,
+  equivocate-recovery and eclipse+fanout=2 scenarios, and the
+  re-submission counts that move are reported at the smallest h where
+  they change. The anchor path is modelled too (issue #87): under netsim
   `anchors=relay` each pool's next-period anchor enters its own node's
   mempool at the period boundary and gossips to peers through the
   registration path (so `fanout=` and `eclipse=` apply to it), and a
@@ -1044,9 +1077,9 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   bench/results/anchor-eclipse-fix.md) the eclipsed pool keeps its
   control output in all three scenarios and the chain outcomes match
   the relay control. Still idealised: the fanout recipients are uniform
-  (no topology, no adversarial peer selection), gossip is single-hop
-  (recipients never re-forward a submission; re-gossip happens only on
-  rollback), every send still arrives after the same delay. Two pools
+  (no topology, no adversarial peer selection), gossip is single-hop by
+  default and relay forwarding is once per propagation (no epidemic
+  re-forwarding), every send still arrives after the same delay. Two pools
   eclipsed at once are now measured too (issue #100;
   bench/results/two-pool-eclipse.md): `eclipse=<p1>,<p2>` and
   `aeclipse=<p1>,<p2>` cut both pools simultaneously, and in the

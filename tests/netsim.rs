@@ -898,6 +898,34 @@ fn bounded_fanout_keeps_the_honest_outcome_with_fewer_deliveries() {
 }
 
 #[test]
+fn hops_absent_or_one_or_large_reproduces_the_single_hop_model() {
+    // Issue #95: with `hops` absent the run is today's single-hop
+    // model; with hops=1 no re-send ever fires; with hops large enough
+    // to cover the network every relay copy is a duplicate the mempool
+    // dedupes — the full report is identical apart from the conditional
+    // relay line, which is printed only when the flag is set.
+    let plain = run(&["pools=10", "epochs=2"]);
+    let one = run(&["pools=10", "epochs=2", "hops=1"]);
+    let wide = run(&["pools=10", "epochs=2", "hops=99"]);
+    let plain_lines: Vec<&str> = plain.lines().collect();
+    let one_stripped: Vec<&str> = one
+        .lines()
+        .filter(|l| !l.contains("gossip relay:"))
+        .collect();
+    let wide_stripped: Vec<&str> = wide
+        .lines()
+        .filter(|l| !l.contains("gossip relay:"))
+        .collect();
+    assert_eq!(one_stripped, plain_lines, "{one}");
+    assert_eq!(wide_stripped, plain_lines, "{wide}");
+    assert!(one.contains("gossip relay: at most 1 send events"), "{one}");
+    assert!(
+        wide.contains("gossip relay: at most 99 send events"),
+        "{wide}"
+    );
+}
+
+#[test]
 fn bounded_fanout_keeps_the_equivocate_recovery_outcome() {
     // Issue #90, equivocate recovery scenario (delay=6, seed=1 — the
     // seed where rollback re-queues fire): at fanout=2 the chain

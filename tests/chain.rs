@@ -1,5 +1,5 @@
 use tesseract::block::Header;
-use tesseract::chain::{Added, ChainStore};
+use tesseract::chain::{Added, ChainStore, FinalizeError};
 use tesseract::forge::Forger;
 use tesseract::ledger::{Error, Ledger};
 use tesseract::params::Params;
@@ -301,4 +301,60 @@ fn orphan_is_rejected() {
     let a1 = forge_on(&genesis, &mut pools, 0, 0);
     let a2 = forge_on(&after(&genesis, &a1), &mut pools, 0, a1.body.slot + 1);
     assert_eq!(store.add(&a2), Err(Error::WrongPrev));
+}
+
+#[test]
+fn finality_pins_the_chain() {
+    let (genesis, mut pools) = setup(2);
+    let mut store = ChainStore::new(genesis.clone(), 10);
+    // Branch A: a1. Branch B: b1 <- b2 <- b3 (longer).
+    let a1 = forge_on(&genesis, &mut pools, 0, 0);
+    let b1 = forge_on(&genesis, &mut pools, 1, 0);
+    let s1 = after(&genesis, &b1);
+    let b2 = forge_on(&s1, &mut pools, 1, b1.body.slot + 1);
+    let b3 = forge_on(&after(&s1, &b2), &mut pools, 1, b2.body.slot + 1);
+    store.add(&a1).unwrap();
+    assert_eq!(store.finalize(&a1.hash()), Ok(0));
+    assert_eq!(store.finalized_height(), 1);
+    store.add(&b1).unwrap();
+    store.add(&b2).unwrap();
+    assert_eq!(
+        store.add(&b3),
+        Ok(Added::ConflictsWithFinal),
+        "a longer branch off the finalized block is never followed"
+    );
+    assert_eq!(store.tip_hash(), a1.hash());
+    assert_eq!(
+        store.finalize(&b2.hash()),
+        Err(FinalizeError::Conflict),
+        "a conflicting block cannot be finalized"
+    );
+    assert_eq!(store.finalize(&[7; 32]), Err(FinalizeError::Unknown));
+    assert!(store.is_ancestor(&a1.hash(), &a1.hash()));
+    assert!(!store.is_ancestor(&b1.hash(), &a1.hash()));
+}
+
+#[test]
+fn finalizing_a_side_branch_switches_to_it() {
+    let (genesis, mut pools) = setup(2);
+    let mut store = ChainStore::new(genesis.clone(), 10);
+    // Main chain a1 <- a2; side branch b1 <- b2 kept because it is not longer.
+    let a1 = forge_on(&genesis, &mut pools, 0, 0);
+    let a2 = forge_on(&after(&genesis, &a1), &mut pools, 0, a1.body.slot + 1);
+    let b1 = forge_on(&genesis, &mut pools, 1, 0);
+    let b2 = forge_on(&after(&genesis, &b1), &mut pools, 1, b1.body.slot + 1);
+    store.add(&a1).unwrap();
+    store.add(&a2).unwrap();
+    store.add(&b1).unwrap();
+    store.add(&b2).unwrap();
+    // Whichever two-block branch won the tie-break, finalize the other's
+    // first block: the store must move onto that branch's longest chain.
+    let (other1, other2) = if store.tip_hash() == a2.hash() {
+        (b1.hash(), b2.hash())
+    } else {
+        (a1.hash(), a2.hash())
+    };
+    assert_eq!(store.finalize(&other1), Ok(2));
+    assert_eq!(store.tip_hash(), other2);
+    assert_eq!(store.finalized(), other1);
 }

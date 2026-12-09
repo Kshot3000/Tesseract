@@ -418,6 +418,66 @@ These are tests of the implementation, not security proofs. Selfish-mining
 variants that release part of a private chain, and adaptive corruption, are
 future work.
 
+### 8b. Finality gadget with post-quantum votes (`netsim fin=1`)
+
+A GRANDPA-style gadget on top of chain selection, used to test the voting
+rule that §9 needs for Midnight and that Peras-style settlement needs for
+Cardano.
+
+- **Votes.** Every `round` slots (default 20), each pool signs a real
+  hash-KES vote (`src/vote.rs`) for the block `vdepth` blocks behind its tip
+  (default 2). Votes gossip with the block delay, and every recipient
+  verifies them.
+- **Finalization.** A node finalizes the highest block whose voters hold more
+  than 2/3 of stake, among the last three rounds' votes. A vote for a block
+  counts for all its ancestors. Each seat's first vote in a round counts;
+  later conflicting votes are recorded as equivocation evidence.
+- **Effect on chain selection.** The node's chain then never leaves the
+  finalized block. `ChainStore::finalize` switches to the longest chain through
+  it if needed, and a longer branch that does not contain it is kept aside
+  (`Added::ConflictsWithFinal`).
+- **What is checked.** Finality safety, on every slot: no two honest nodes
+  hold conflicting finalized blocks.
+- **Adversary.** Under `mode=coordinate` the adversary also equivocates its
+  votes. Each half of the network gets a vote for its own branch, the second
+  signed by a cloned vote key, because the hash KES refuses a second vote in a
+  round. The other half sees each vote only after the `cross` window.
+
+Results, 10 pools, 3 epochs:
+
+| Run | Finality safety | Finalized height, honest nodes (min / max) | Longest honest chain |
+|---|---|---|---|
+| no adversary | held | 319 / 319 | 324 |
+| coordinate, 30% | held | 3 / 243 | 245 |
+| coordinate, 33–39%, seeds 0 and 1 | held | 0–5 / 250–268 | 254–270 |
+| coordinate, 41% and 45%, seeds 0 and 1 | **VIOLATED** | 224–247 / 266–276 | 269–279 |
+
+What the numbers show:
+
+- **The threshold is the stake arithmetic.** The adversary is pool 0, and the
+  nine honest pools split 4 (even indices) against 5 (odd). A half finalizes
+  its own branch once its honest stake plus the adversary's passes 2/3. For
+  the smaller half, `4/9 (1 - a) + a > 2/3` needs `a > 0.40`, and the
+  violations start exactly there.
+- **Below the threshold** the larger half finalizes its branch and the smaller
+  half stalls (min finalized height 0–5): a loss of liveness, never of
+  safety.
+- **Against the theory.** GRANDPA's bound is 1/3 of stake for an adversary
+  that splits the honest stake evenly. This network's uneven split is why the
+  break comes at 40% here and not at 1/3, so these runs do not test the 1/3
+  edge itself.
+- **Without an adversary**, finality trails the tip by about 5 blocks (vote
+  depth 2 plus the round and gossip delay).
+
+Gaps:
+
+- Votes go to everyone, and nothing re-broadcasts, so a stalled half never
+  catches up. GRANDPA's round structure (prevote, precommit) and catch-up
+  messages are not modelled.
+- Finalization uses full votes, not an ALBA certificate: 10 pools are far too
+  few for ALBA at 128 bits.
+- There is no slashing for the recorded equivocation evidence.
+
 ## 9. Midnight
 
 Midnight is a Substrate-based partner chain. It uses AURA (round-robin block
@@ -431,9 +491,10 @@ writing only permissioned validators produce blocks.
   from targeted denial-of-service attacks.
 - **Finality is the hard part.** A GRANDPA commit carries signatures from 2/3 of
   validators. With ML-DSA-44 that is about 2.4 KB per vote with no aggregation:
-  roughly 240 KB for 100 validators. Options to study: committee sampling with
-  the iVRF, hash-based aggregation through a STARK proof of many signature
-  checks, or lattice-based aggregate signatures (still research).
+  roughly 240 KB for 100 validators. Tesseract's route, measured: hash-KES
+  votes (1,408 B, or 726 B with per-period anchors) and an ALBA Telescope
+  certificate, about 134 KB at 500 seats (`docs/vote-aggregation.md`). The
+  voting rule itself, with equivocating votes, is simulated in §8b.
 
 ## 11. Migration: classical, hybrid, then checkpointed PQ-only
 

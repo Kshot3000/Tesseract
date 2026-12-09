@@ -48,3 +48,34 @@ fn equivocating_adversary_actually_equivocates() {
     assert!(!out.contains("equivocations: 0;"), "{out}");
     assert!(out.contains("common prefix"), "{out}");
 }
+
+#[test]
+fn honest_network_finalizes_with_pq_votes() {
+    let out = run(&["epochs=1", "fin=1"]);
+    assert!(out.contains("finality safety: held"), "{out}");
+    assert!(out.contains("invalid votes rejected 0"), "{out}");
+    assert!(
+        !out.contains("finalized height over honest nodes: min 0 "),
+        "honest nodes must finalize something: {out}"
+    );
+}
+
+#[test]
+fn equivocating_voter_below_the_bound_cannot_break_finality() {
+    // 30% stake, equivocating both blocks and votes across the two halves.
+    // The larger half plus the adversary passes 2/3 and finalizes; the
+    // smaller half stalls (a liveness loss) but nobody finalizes a
+    // conflicting block.
+    let out = run(&["epochs=1", "fin=1", "adv=0.3", "mode=coordinate"]);
+    assert!(!out.contains("equivocating votes seen 0"), "{out}");
+    assert!(out.contains("finality safety: held"), "{out}");
+}
+
+#[test]
+fn equivocating_voter_above_the_bound_breaks_finality() {
+    // At 45% the smaller half (4 of 9 honest pools) plus the adversary
+    // also passes 2/3, so both halves finalize their own branch. The
+    // simulator must be able to see that.
+    let out = run(&["epochs=1", "fin=1", "adv=0.45", "mode=coordinate"]);
+    assert!(out.contains("finality safety: VIOLATED"), "{out}");
+}

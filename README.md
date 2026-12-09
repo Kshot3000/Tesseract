@@ -21,7 +21,8 @@ Needs Rust 1.85 or newer.
 ```sh
 cargo test --release                 # unit and consensus-rule tests
 cargo run --release --bin sim        # 8 pools, 6 small epochs of block production
-cargo run --release --bin netsim -- adv=0.3 seed=1   # per-node chains, network delay, adversary (mode=withhold|equivocate|grind), common-prefix check
+cargo run --release --bin netsim -- adv=0.3 seed=1   # per-node chains, network delay, adversary (mode=withhold|equivocate|grind|coordinate), common-prefix check
+cargo run --release --bin netsim -- fin=1 adv=0.3 mode=coordinate   # finality gadget with post-quantum votes; equivocating voter
 cargo run --release --example bench  # costs and header size at Cardano mainnet parameters
 ```
 
@@ -97,7 +98,7 @@ SPEC §11 with the reasoning:
    epoch `e` must land a stability window before epoch `e - 1` starts, SPEC rule 7.1).
 6. ~~Hybrid-era headers~~ (done: scheme-id registry, era schedule, Ed25519 AND
    post-quantum signatures, checkpointed cutover; SPEC §11).
-7. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9).
+7. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9). In progress: `netsim fin=1` runs a finality gadget with real hash-KES votes. Safety held against an equivocating voter below the stake threshold and broke above it (SPEC §8b). Prevote/precommit rounds and catch-up are still to do.
 8. **Post-quantum vote aggregation** for Peras/Leios-style certificates (the main open research item; see `docs/signature-choice.md`). In progress: `src/vote.rs` has hash-KES votes and ALBA lottery and Telescope certificates. Telescope over short votes (one period anchor per seat per KES period) measured at ~134 KB against 634 KB for all votes (500 seats), below the best cited lattice scheme (~190 KB) (`docs/vote-aggregation.md`).
 9. **Light-client verification** on phones and in WASM.
 10. Track the ML-DSA KES draft CIP (CIPs PR #1341, no CIP number yet) and align formats once it settles.

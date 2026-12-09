@@ -2,11 +2,15 @@
 
 Measured 2026-12-09 on the Hermes seat's Windows host (i9-11900KF @
 3.50GHz, release build), netsim binary of branch
-hermes/multi-hop-gossip-95 @ 6fb7263 (fresh off origin/main a4c0f93).
-Every scenario runs with `hops` absent (the control, today's single-hop
-model), at `hops=1`, `hops=2` and `hops=3` on the same tree, same
-seeds; the control column is measured here, not copied from older bench
-files.
+hermes/multi-hop-gossip-95 @ 592a971 — rebased onto origin/main
+8459bf2 (merges of #87 anchor relay and #93 pending pressure) and
+re-verified there: all 16 runs reproduce every figure below exactly,
+and the h=1 report stays byte-identical to the control in all four
+scenarios. (The original measurement was @ 6fb7263, fresh off
+origin/main a4c0f93, before those merges.) Every scenario runs with
+`hops` absent (the control, today's single-hop model), at `hops=1`,
+`hops=2` and `hops=3` on the same tree, same seeds; the control column
+is measured here, not copied from older bench files.
 
 Model: `hops=<h>` replaces the single-hop registration gossip with a
 relay. The originating send — an epoch-boundary submission or a
@@ -165,5 +169,7 @@ that replaced the block. Still idealised: recipients are uniform (no
 topology, no adversarial peer selection), forwarding is once per
 propagation (no epidemic re-forwarding), every hop still arrives after
 the same `delay`, relay copies are deduped by mempool identity (no
-fee- or nonce-based admission), and KES period anchors are still not
-gossiped at all.
+fee- or nonce-based admission), and these runs use the default global
+known-anchor model, so KES period anchors are not gossiped here (the
+opt-in per-node anchor relay of issue #87 is not exercised by this
+sweep).

@@ -80,13 +80,15 @@ Smallest h where any figure changes: **h=2**, where the re-submission
 disappear. The scripted path is untouched — the commitment still lands
 in pool 0's carrying block (slot 1192, rolled back at slot 1398 per
 bench/results/partial-gossip.md), the epoch-2 invalid blocks and the
-chain outcome are identical at every h. Conjectured mechanism (not
-instrumented — labelled as such): the re-queue fires only when the
-rolled-back block's registration did not land on the chain that
-replaced it; relay raises the number of nodes holding the registration
-at rollback time, so the re-queue is no longer needed. At 3 pools there
-are only 2 peers, so this scenario is a control for reach, not a
-stress — the same caveat as in bench/results/partial-gossip.md.
+chain outcome are identical at every h. Mechanism — **Measured**
+(issue #102; counter table below): the relay's second generation
+re-delivers the commitment into the rolling-back node's pending set
+after pool 0's block consumed it at forge time, so the rollback scan
+finds it already pending and does not re-queue (already-pending
+0 → 1, landed 0 → 0 — the counters account for the whole loss,
+remainder 0). At 3 pools there are only 2 peers, so this scenario is a
+control for reach, not a stress — the same caveat as in
+bench/results/partial-gossip.md.
 
 ## Equivocate recovery (PR #26/#76 scenario)
 
@@ -115,7 +117,9 @@ re-queues mean fewer propagations. Exactly: h=2 runs 30 submissions +
 18 re-gossips = 48 propagations × 90 = 4320; h=3 runs 30 + 1 = 31 × 99
 = 3069. Pool 1's deliveries follow the same split (450 = 3 × 90
 submissions + 2 × 90 re-gossips at h=2; 297 = 3 × 99 at h=3). Same
-conjectured mechanism as the late scenario, at larger amplitude.
+mechanism as the late scenario at larger amplitude — **Measured**
+(issue #102; counter table below): of the 17 lost re-submissions, 16
+are suppressions-by-landing and 1 already-pending; remainder 0.
 
 ## Eclipse under fanout (PR #94 configuration)
 
@@ -149,6 +153,115 @@ relay generations 2–3 spread the registrations to nodes the direct send
 missed. Chain outcomes are unchanged. Smallest h where any figure
 changes: **h=2**.
 
+## Relay suppression counters (issue #102)
+
+The re-submission collapses above (late 1 → 0 at h=2; equivocate
+18 → 1 at h=3) were labelled Conjectured in the first measurement of
+this file. Issue #102 instruments the rollback scan instead: every
+rolled-back registration that is NOT re-queued is attributed to one
+of three reasons inside `Mempool::rolled_back_detail` — landed on the
+chain that replaced the block; already pending on the rolling-back
+node; carrying block with no in-flight record on that node — and the
+two relay-side candidate mechanisms are counted too: re-gossips fired
+with every recipient already holding the registration, and relay
+re-sends suppressed by the forward-once key within rollback re-gossip
+propagations. The counters print only under `hops=`, so the default
+report stays byte-identical; the control column carries none, and the
+h=1 column is the control's own state (h=1 is byte-identical to the
+control in both scenarios apart from the two conditional lines —
+re-verified on this tree). Measured on branch
+hermes/relay-suppression-102 @ d7d617a (rebased onto #101's head
+349a137, which absorbed #103 two-pool eclipse and a main merge —
+all eight scenario outputs re-run on the rebased tree are
+byte-identical to the measurements below), same commands and seeds
+as the tables above.
+
+`netsim pools=3 epochs=3 late=1:2 adv=0.3 seed=0 watch=1 [hops=N]`:
+
+| counter | control | h=1 | h=2 | h=3 |
+| --- | --- | --- | --- | --- |
+| re-submissions (all pools) | 1 | 1 | 0 | 0 |
+| not re-queued: landed on the replacing chain | — | 0 | 0 | 0 |
+| not re-queued: already pending on the rolling-back node | — | 0 | 1 | 1 |
+| not re-queued: carrying block with no in-flight record | — | 174 | 174 | 174 |
+| re-gossips fired with every recipient already holding | — | 1 | 0 | 0 |
+| relay re-sends suppressed by the forward-once key in re-gossip propagations | — | 0 | 0 | 0 |
+
+Loss at h=2 = 1 − 0 = 1; the deltas vs h=1 are already-pending +1,
+landed +0, no-record +0 — the counters account for the whole loss,
+remainder 0. The control's single re-queue (a peer re-broadcasting
+pool 1's late commitment after pool 0's carrying block rolls back at
+slot 1398) is suppressed because a relay re-send delivers the
+commitment back into that node's pending set after its own block
+consumed it at forge time; at h=1 no re-send ever fires and the node
+re-queues.
+
+`netsim epochs=3 adv=0.3 mode=equivocate delay=6 seed=1 watch=1 [hops=N]`:
+
+| counter | control | h=1 | h=2 | h=3 |
+| --- | --- | --- | --- | --- |
+| re-submissions (all pools) | 18 | 18 | 18 | 1 |
+| not re-queued: landed on the replacing chain | — | 12 | 12 | 28 |
+| not re-queued: already pending on the rolling-back node | — | 0 | 0 | 1 |
+| not re-queued: carrying block with no in-flight record | — | 612 | 612 | 612 |
+| re-gossips fired with every recipient already holding | — | 18 | 18 | 1 |
+| relay re-sends suppressed by the forward-once key in re-gossip propagations | — | 0 | 0 | 80 |
+
+Loss at h=3 = 18 − 1 = 17; the deltas vs h=1 are landed +16,
+already-pending +1, no-record +0 — exact, remainder 0. At h=2 nothing
+moves (loss 0, deltas 0). The collapse threshold is h=3 here and h=2
+in the late scenario because what matters is whether a relay
+generation arrives before the scan, which depends on send time, delay
+and rollback slot; per-registration delivery timing is not
+instrumented, so the threshold itself stays an observation, not a
+measurement.
+
+Reading of the candidate mechanisms, all Measured on this tree:
+
+- **Scan suppression (the packet's mechanism (a)) is the whole
+  story.** Both sub-paths fire: landed dominates equivocate (16 of
+  the 17 lost re-submissions — the relay's later generations reach
+  more forgers, so more rolled-back registrations are already on the
+  chain that replaced the block), already-pending dominates late
+  (1 of 1 — the relay re-delivers the registration into the
+  rolling-back node's pending after its own block consumed it). The
+  attribution to the relay follows from the design: h=1 is
+  byte-identical to the control, so every delta is relay-caused.
+- **The forward-once key (mechanism (c)) is ruled out as the
+  cause.** A rollback re-gossip mints a fresh propagation id and a
+  fresh hop budget, so the key can never suppress the re-gossip's own
+  send — it only bounds relay re-sends inside a propagation.
+  Measured: 0 suppressions at h ≤ 2 in both scenarios (at h=1 no
+  re-send ever fires; at h=2 re-sends fire but every node sees each
+  copy once), and 80 at equivocate h=3 — all inside the single
+  re-gossip that still fired (a 9-re-sender × 9-peer mesh produces
+  duplicate arrivals at nodes that already re-sent for that
+  propagation). Nothing correlates with the 17 lost re-submissions:
+  the re-submission count is fixed at the scan, before any re-gossip
+  fires.
+- **The "every recipient already holds" condition is measured but
+  is not the loss.** At equivocate h=1/h=2 all 18 re-gossips fired
+  with every recipient already holding the registration — the
+  control's re-gossip traffic was entirely redundant — yet
+  re-submissions stayed 18. At late h=1 the single re-gossip had both
+  peers holding already; at h ≥ 2 no re-gossip fires at all because
+  the scan suppresses the re-queue first.
+- **No-in-flight-record is structural, not part of the collapse.**
+  612 (equivocate) / 174 (late) blocks fell off a node's chain with
+  no in-flight record on that node at scan time — identical at every
+  h, so zero contribution to the loss; those registrations were never
+  re-queued by that node in the control either (the old `rolled_back`
+  returned 0 for them; the counter only made the existing behaviour
+  visible).
+
+Regression pins hold in every run: chain length 204 / 294, rollbacks
+6 (deepest 1) / 556 (deepest 2), common prefix at depth 20 held,
+pool-1 blocks per epoch [42, 48, 0] / [6, 9, 6], adversary share 0 of
+204 / 98 of 294 (33.3%), equivocations 110, invalid blocks 50 / 0,
+delivery totals 20/54/72 and 432/4320/3069 — all exactly the figures
+in the tables above. `cargo test --release` on this tree: 180 passed,
+0 failed (the rebased base carries one extra test from #103).
+
 ## Verdict
 
 Labelled **Measured** (this tree, these scenarios): the relay preserves
@@ -161,11 +274,16 @@ h=2 (41 → 10); honest baseline — no change at any h (deliveries only).
 The delivery arithmetic matches the model exactly in every scenario
 (forward-once per node per propagation; 99-delivery ceiling per
 propagation in a 10-node mesh; propagations = submissions +
-rollback re-gossips). Labelled **Conjectured** (not instrumented):
-why the re-queues are suppressed — relay raises the number of nodes
-holding a registration when its carrying block rolls back, and a
-re-queue fires only when the registration did not land on the chain
-that replaced the block. Still idealised: recipients are uniform (no
+rollback re-gossips). Labelled **Measured** (issue #102 counters,
+table above): the re-queues are suppressed at the rollback scan — the
+registration landed on the chain that replaced the block, or was
+already pending on the rolling-back node after a relay re-delivery —
+and the two paths account for every lost re-submission in both
+scenarios (equivocate 16 + 1 = 17; late 1 = 1; remainders 0). The
+forward-once key is ruled out: it never suppresses a re-gossip's own
+send (a re-gossip mints a fresh propagation id), and its 80 measured
+suppressions at equivocate h=3 are re-send traffic inside the single
+re-gossip that still fired. Still idealised: recipients are uniform (no
 topology, no adversarial peer selection), forwarding is once per
 propagation (no epidemic re-forwarding), every hop still arrives after
 the same `delay`, relay copies are deduped by mempool identity (no

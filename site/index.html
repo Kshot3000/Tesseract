@@ -75,8 +75,8 @@
       </figure>
 
       <dl class="figures">
-        <div><dt>Post-quantum header</dt><dd>2,281 <small>B</small></dd><p>PQ-only, hash KES, mainnet parameters</p></div>
-        <div><dt>Hash KES signature</dt><dd>1,516 <small>B</small></dd><p>WOTS+ one-time key, two-layer tree</p></div>
+        <div><dt>Post-quantum header</dt><dd>1,598 <small>B</small></dd><p>PQ-only, anchored hash KES, mainnet parameters</p></div>
+        <div><dt>KES signature per header</dt><dd>834 <small>B</small></dd><p>WOTS+ slot half; the period half is registered once per period</p></div>
         <div><dt>iVRF verify</dt><dd>~4 <small>µs</small></dd><p>about 20 hashes per leader proof</p></div>
         <div><dt>Header validation</dt><dd>~0.1 <small>ms</small></dd><p>full check, in the simulator</p></div>
       </dl>
@@ -132,7 +132,7 @@
     <!-- 2. Measured -->
     <section class="band tint" id="measured">
       <div class="sec-head">
-        <h2>A post-quantum header is about 2.3 KB, inside Cardano's 5,000-byte ceiling</h2>
+        <h2>A post-quantum header is about 1.6 KB, inside Cardano's 5,000-byte ceiling</h2>
         <p>Header sizes are exact byte counts at mainnet parameters from <code>examples/bench.rs</code>. A CI script checks every published number against the raw benchmark output, so the paper cannot drift from the code.</p>
       </div>
       <div class="measure-grid">
@@ -140,29 +140,31 @@
           <div class="chart-head"><span>Header size, bytes</span><span class="legend"><i class="lg-pq"></i>Tesseract, measured <i class="lg-ref"></i>for comparison</span></div>
           <div class="bars" id="bars">
             <div class="bar-row ref"><span class="bar-name">Praos today (classical)</span><span class="bar-track"><span class="bar" style="width:13.8%"></span></span><span class="bar-val">~900</span></div>
-            <div class="bar-row lead"><span class="bar-name">PQ-only, hash KES</span><span class="bar-track"><span class="bar" style="width:35.1%"></span></span><span class="bar-val">2,281</span></div>
-            <div class="bar-row"><span class="bar-name">Hybrid, hash KES + Ed25519</span><span class="bar-track"><span class="bar" style="width:36.1%"></span></span><span class="bar-val">2,345</span></div>
-            <div class="bar-row"><span class="bar-name">PQ-only, ML-DSA-44 KES</span><span class="bar-track"><span class="bar" style="width:72.2%"></span></span><span class="bar-val">4,694</span></div>
-            <div class="bar-row"><span class="bar-name">Hybrid, ML-DSA-44 KES</span><span class="bar-track"><span class="bar" style="width:73.2%"></span></span><span class="bar-val">4,758</span></div>
+            <div class="bar-row lead"><span class="bar-name">PQ-only, anchored hash KES</span><span class="bar-track"><span class="bar" style="width:24.6%"></span></span><span class="bar-val">1,598</span></div>
+            <div class="bar-row"><span class="bar-name">Hybrid, anchored + Ed25519</span><span class="bar-track"><span class="bar" style="width:25.6%"></span></span><span class="bar-val">1,662</span></div>
+            <div class="bar-row"><span class="bar-name">PQ-only, hash KES</span><span class="bar-track"><span class="bar" style="width:35.1%"></span></span><span class="bar-val">2,280</span></div>
+            <div class="bar-row"><span class="bar-name">Hybrid, hash KES + Ed25519</span><span class="bar-track"><span class="bar" style="width:36.1%"></span></span><span class="bar-val">2,344</span></div>
+            <div class="bar-row"><span class="bar-name">PQ-only, ML-DSA-44 KES</span><span class="bar-track"><span class="bar" style="width:72.2%"></span></span><span class="bar-val">4,693</span></div>
+            <div class="bar-row"><span class="bar-name">Hybrid, ML-DSA-44 KES</span><span class="bar-track"><span class="bar" style="width:73.2%"></span></span><span class="bar-val">4,757</span></div>
             <div class="bar-row ref"><span class="bar-name">Cardano CIPs PR #1341 draft</span><span class="bar-track"><span class="bar" style="width:92.3%"></span></span><span class="bar-val">~6,000</span></div>
             <div class="rules" aria-hidden="true">
               <span class="rule" style="left:16.9%"><em>1,100 today's limit</em></span>
               <span class="rule rule-warm" style="left:76.9%"><em>5,000 guardrail</em></span>
             </div>
           </div>
-          <figcaption>Scale 0 to 6,500 bytes. Praos today and the CIP draft are cited estimates, not measurements. The guardrail is MBHS-01 in Cardano's constitution. A 2.3 KB header needs a parameter change on mainnet, but not a change to the constitution's guardrail.</figcaption>
+          <figcaption>Scale 0 to 6,500 bytes. Praos today and the CIP draft are cited estimates, not measurements. The guardrail is MBHS-01 in Cardano's constitution. A 1.6 KB header needs a parameter change on mainnet, but not a change to the constitution's guardrail. The anchored scheme also puts one 727-byte anchor per pool per 36-hour KES period into block bodies.</figcaption>
         </figure>
 
         <div class="side">
-          <h3>Where the 2,281 bytes go</h3>
-          <div class="stackbar" aria-label="Header breakdown: KES signature 1,516 bytes, iVRF proof 641 bytes, header body 120 bytes, tags 4 bytes">
-            <span style="flex:1516" class="sb-kes"></span><span style="flex:641" class="sb-vrf"></span><span style="flex:120" class="sb-body"></span><span style="flex:4" class="sb-tag"></span>
+          <h3>Where the 1,598 bytes go</h3>
+          <div class="stackbar" aria-label="Header breakdown: KES slot signature 834 bytes, iVRF proof 641 bytes, header fields 121 bytes, tags 2 bytes">
+            <span style="flex:834" class="sb-kes"></span><span style="flex:641" class="sb-vrf"></span><span style="flex:121" class="sb-body"></span><span style="flex:2" class="sb-tag"></span>
           </div>
           <ul class="keylist">
-            <li><i class="sb-kes"></i>KES signature <b>1,516</b></li>
-            <li><i class="sb-vrf"></i>iVRF proof and depth <b>641</b></li>
-            <li><i class="sb-body"></i>Header body <b>120</b></li>
-            <li><i class="sb-tag"></i>Scheme tag and lengths <b>4</b></li>
+            <li><i class="sb-kes"></i>KES slot signature <b>834</b></li>
+            <li><i class="sb-vrf"></i>iVRF proof <b>641</b></li>
+            <li><i class="sb-body"></i>Header fields <b>121</b></li>
+            <li><i class="sb-tag"></i>Tag and flag <b>2</b></li>
           </ul>
           <h3>Time per operation</h3>
           <table class="timings">
@@ -176,7 +178,7 @@
           </table>
         </div>
       </div>
-      <p class="note gap"><b>Gap.</b> Praos's security depends on the network delay &Delta;, and &Delta; grows with header size. The effect of 2.3 KB headers on the real stake-pool network has not been measured.</p>
+      <p class="note gap"><b>Gap.</b> Praos's security depends on the network delay &Delta;, and &Delta; grows with header size. The effect of 1.6 to 2.3 KB headers on the real stake-pool network has not been measured.</p>
     </section>
 
     <!-- 3. Claims -->
@@ -208,7 +210,7 @@
         <li data-k="cited"><span class="c-text">Praos's persistence and liveness theorem</span><span class="lbl cited">Cited</span></li>
         <li data-k="conjectured" class="key"><span class="c-text">Tesseract inherits Praos's guarantees <small>Conjecture 9, the open proof. Section 6 of the paper gives the strategy</small></span><span class="lbl conjectured">Conjectured</span></li>
         <li data-k="conjectured"><span class="c-text">The same, against quantum adversaries <small>Needs the key lemma lifted to the quantum random-oracle model</small></span><span class="lbl conjectured">Conjectured</span></li>
-        <li data-k="measured"><span class="c-text">Header sizes of 2,281 B and 2,345 B with hash KES</span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">Header sizes of 1,598 B (anchored hash KES) and 2,280 B (hash KES)</span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">Timings in section 8.2 <small>On a noisy shared VM</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">A Telescope certificate over short hash-KES votes is 134 KB and verifies in 10 ms <small>500 seats, proving more than 300 of 450 votes</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">Simulator: common prefix holds at 30% stake against private-chain, equivocating and grinding adversaries, and breaks against a partition-capable one <small>The simulator is too weak to count as evidence of security</small></span><span class="lbl measured">Measured</span></li>
@@ -233,13 +235,13 @@
           <p>Today's Cardano. Secure only until a large quantum computer exists.</p>
         </li>
         <li class="era era-hybrid">
-          <span class="era-ids">Scheme 0x02 or 0x04</span>
+          <span class="era-ids">Scheme 0x02, 0x04 or 0x06</span>
           <h3>Hybrid</h3>
           <div class="gate"><span class="g g-on">Ed25519</span><span class="and">and</span><span class="g g-pq">Hash KES</span></div>
           <p>Both signatures must verify, so a header is unforgeable if either scheme holds. Costs 64 bytes per header.</p>
         </li>
         <li class="era era-pq">
-          <span class="era-ids">Scheme 0x03 or 0x05</span>
+          <span class="era-ids">Scheme 0x03, 0x05 or 0x07</span>
           <h3>Post-quantum only</h3>
           <div class="gate"><span class="g g-off">Ed25519</span><span class="g g-pq">Hash KES</span></div>
           <p>Ed25519 is rejected. Operational certificates are bound to one id, so hybrid-era certificates stop working.</p>
@@ -382,7 +384,7 @@
               <tr><td data-l="Gap">Quantum random-oracle model and quantum composition</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Hash KES proof and audit</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Vote certificates for Peras and GRANDPA</td><td data-l="Status"><span class="st mid">Prototype, 130 KB</span></td></tr>
-              <tr><td data-l="Gap">Phone measurements; &Delta; under 2.3 KB headers</td><td data-l="Status"><span class="st open">Open</span></td></tr>
+              <tr><td data-l="Gap">Phone measurements; &Delta; under 1.6 KB headers</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Anti-grinding (Phalanx) uses class-group VDFs that a quantum computer can shortcut</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Hash KES last signed slot lost on restart</td><td data-l="Status"><span class="st done">Closed, PRs #30, #31</span></td></tr>
               <tr><td data-l="Gap">Registrations lost when their block rolls back</td><td data-l="Status"><span class="st done">Closed, PR #26</span></td></tr>

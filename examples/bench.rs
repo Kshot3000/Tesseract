@@ -4,11 +4,13 @@
 
 use std::time::Instant;
 
-use tesseract::block::ColdKey;
+use tesseract::block::{ColdKey, Registration};
+use tesseract::forge::Forger;
 use tesseract::hashkes::{self, HashKesSecret};
 use tesseract::ivrf::{self, IvrfKey};
 use tesseract::kes::{self, KesSecret};
-use tesseract::params::Params;
+use tesseract::ledger::Ledger;
+use tesseract::params::{Era, EraSchedule, KesScheme, Params};
 
 fn time<T>(label: &str, iters: u32, mut f: impl FnMut() -> T) -> T {
     let t = Instant::now();
@@ -86,7 +88,7 @@ fn main() {
         assert!(oc.verify(&cold.vk))
     });
 
-    let ivrf_bytes = 32 + 1 + 32 * proof.path.len(); // value, depth byte, path
+    let ivrf_bytes = 32 + 1 + 32 * proof.path.len(); // value, path count byte, path
     let mut kes_bytes = Vec::new();
     sig.encode(&mut kes_bytes);
     let mut oc_bytes = Vec::new();
@@ -94,13 +96,12 @@ fn main() {
     // scheme id + block no + slot + prev + body hash + pool id + counter,
     // then the KES tag byte and the classical-signature flag byte.
     let fixed = 1 + 8 + 8 + 32 + 32 + 32 + 8 + 1 + 1;
-    let ivrf_bytes = ivrf_bytes + 1; // depth byte
     let total_ml = fixed + ivrf_bytes + kes_bytes.len();
     let total_h = fixed + ivrf_bytes + hkes_bytes.len();
     println!("\nHeader size breakdown at these parameters:     ML-DSA KES   hash KES");
     println!("  fixed fields, scheme id, flags              {fixed:>8} B {fixed:>8} B");
     println!(
-        "  iVRF proof (value + depth + {:>2}-hash path)  {ivrf_bytes:>8} B {ivrf_bytes:>8} B",
+        "  iVRF proof (value + count + {:>2}-hash path)  {ivrf_bytes:>8} B {ivrf_bytes:>8} B",
         proof.path.len()
     );
     println!(
@@ -120,4 +121,49 @@ fn main() {
     );
     println!("  (today's Praos header is ~1 KB; mainnet maxBlockHeaderSize is 1,100 B,");
     println!("   and the constitution's guardrail MBHS-01 caps it at 5,000 B)");
+
+    // Real headers: forged by a pool and validated by the ledger at these
+    // parameters, so the sizes below are what goes on the wire.
+    println!("\nForged and validated headers (Header::size):");
+    for kes in [
+        KesScheme::MlDsa44,
+        KesScheme::HashWots,
+        KesScheme::HashAnchored,
+    ] {
+        for era in [Era::PqOnly, Era::Hybrid] {
+            let params = p.clone().with_eras(EraSchedule::always(era, kes));
+            let mut ledger = Ledger::new(params.clone(), nonce);
+            let mut pool = Forger::new(&[8; 32], &params);
+            pool.register(&mut ledger, 1).unwrap();
+            pool.commit(&mut ledger, 0, None).unwrap();
+            let slot = (0..)
+                .find(|&s| pool.check_leader(&mut ledger, s).is_some())
+                .unwrap();
+            let header = pool.forge(&mut ledger, slot, b"body").unwrap();
+            ledger.apply(&header).expect("forged header validates");
+            println!(
+                "  {:<36} scheme 0x{:02x} {:>6} B",
+                format!("{kes:?}, {era:?}"),
+                header.body.scheme_id,
+                header.size()
+            );
+            if kes == KesScheme::HashAnchored && era == Era::PqOnly {
+                if let Some(Registration::Anchor { anchor, .. }) = pool.anchor(0) {
+                    let mut reg = Vec::new();
+                    Registration::Anchor {
+                        pool: pool.pool_id(),
+                        anchor,
+                    }
+                    .encode(&mut reg);
+                    let per_period =
+                        p.slots_per_kes_period * p.active_slot_coeff.0 / p.active_slot_coeff.1;
+                    println!(
+                        "  (anchored: one {} B anchor registration per pool per KES period;",
+                        reg.len()
+                    );
+                    println!("   about {per_period} blocks per KES period at f = 1/20)");
+                }
+            }
+        }
+    }
 }

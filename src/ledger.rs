@@ -5,6 +5,7 @@ use std::fmt;
 
 use crate::block::{pool_id, Block, Header, HeaderBody, OpCert, Registration};
 use crate::hash::{h, Hash};
+use crate::hashkes::{self, PeriodAnchor};
 use crate::ivrf;
 use crate::kes::{self, KesScheme, KesSig};
 use crate::leader::{is_leader_exact, neg_ln_one_minus};
@@ -52,6 +53,15 @@ pub enum Error {
     /// The parent block is stored, but its ledger state has been pruned
     /// as settled (SPEC §8a), so a child cannot be validated against it.
     PrunedParent,
+    /// An anchored header's KES period has no registered anchor on this
+    /// branch (SPEC §7b).
+    NoAnchor {
+        period: u32,
+    },
+    /// A period anchor that no KES key of the pool certifies.
+    BadAnchor,
+    /// A different anchor is already registered for this key and period.
+    AnchorConflict,
 }
 
 impl fmt::Display for Error {
@@ -77,6 +87,10 @@ pub struct Pool {
     /// scheme; registering a newer one replaces a pending one that never
     /// activated.
     pub pending_opcerts: BTreeMap<u8, (OpCert, u64)>,
+    /// Registered KES period anchors (SPEC §7b), by (KES public key,
+    /// period relative to that key's certificate). Keyed by the KES key
+    /// so a rotated key needs anchors of its own.
+    pub anchors: BTreeMap<(Hash, u32), PeriodAnchor>,
 }
 
 /// Chain state as of one block. Cloned per block by `chain::ChainStore`, so
@@ -136,6 +150,7 @@ impl Ledger {
                 commitments: BTreeMap::new(),
                 opcerts: BTreeMap::new(),
                 pending_opcerts: BTreeMap::new(),
+                anchors: BTreeMap::new(),
             },
         );
         id
@@ -286,6 +301,47 @@ impl Ledger {
         Ok(())
     }
 
+    /// Register a KES period anchor for `pool` (SPEC §7b). It must verify
+    /// under the KES key of one of the pool's certificates for an anchored
+    /// scheme, current or pending, and is stored under that key. The first anchor for a key
+    /// and period wins: re-registering the same one is a no-op, a different
+    /// one is refused. Only the key holder can make a second anchor, by
+    /// signing a second bottom root with the period's top one-time key,
+    /// and the first stays authoritative.
+    ///
+    /// No timing rule: an anchor affects neither leader election nor the
+    /// nonce, so registering it late only costs the pool its own blocks.
+    /// Like every registration it is branch-local.
+    pub fn register_anchor(&mut self, pool: &Hash, anchor: PeriodAnchor) -> Result<(), Error> {
+        let max = self.params.max_kes_periods;
+        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        let key = p
+            .opcerts
+            .values()
+            .chain(p.pending_opcerts.values().map(|(oc, _)| oc))
+            .filter(|oc| {
+                scheme::lookup(oc.scheme_id).and_then(|d| d.kes) == Some(KesScheme::HashAnchored)
+            })
+            .map(|oc| oc.kes_pk)
+            .find(|pk| hashkes::verify_anchor(pk, max, &anchor))
+            .ok_or(Error::BadAnchor)?;
+        match p.anchors.get(&(key, anchor.period)) {
+            Some(old) if *old == anchor => Ok(()),
+            Some(_) => Err(Error::AnchorConflict),
+            None => {
+                p.anchors.insert((key, anchor.period), anchor);
+                Ok(())
+            }
+        }
+    }
+
+    /// True if exactly this anchor is registered for `pool` on this branch.
+    pub fn has_anchor(&self, pool: &Hash, anchor: &PeriodAnchor) -> bool {
+        self.pools
+            .get(pool)
+            .is_some_and(|p| p.anchors.values().any(|a| a == anchor))
+    }
+
     /// Make `pool`'s pending certificate for `scheme_id` current if its
     /// activation slot has been reached by `slot`. Branch-local, like
     /// everything in this state: a branch that never carried the
@@ -361,6 +417,9 @@ impl Ledger {
                 Registration::OpCert { pool, opcert } => {
                     self.register_opcert(pool, opcert.clone(), Some(slot))?
                 }
+                Registration::Anchor { pool, anchor } => {
+                    self.register_anchor(pool, anchor.clone())?
+                }
             }
         }
         Ok(())
@@ -414,6 +473,7 @@ impl Ledger {
             (None, None)
                 | (Some(KesScheme::MlDsa44), Some(KesSig::MlDsa(_)))
                 | (Some(KesScheme::HashWots), Some(KesSig::Hash(_)))
+                | (Some(KesScheme::HashAnchored), Some(KesSig::Slot(_)))
         );
         if !kes_ok || def.classical != header.classical_sig.is_some() {
             return Err(Error::CredentialMismatch);
@@ -426,6 +486,23 @@ impl Ledger {
         let depth = ivrf::depth_for(self.params.slots_per_epoch);
         let kes_period = self.params.kes_period_of(b.slot);
         let max_kes = self.params.max_kes_periods;
+        // An anchored signature is checked against the anchor registered on
+        // this branch for the signing key and period (SPEC §7b).
+        let anchor = match &header.kes_sig {
+            Some(KesSig::Slot(_)) => {
+                let rel = kes_period
+                    .checked_sub(oc.start_period)
+                    .filter(|&r| r < max_kes)
+                    .ok_or(Error::KesPeriodOutOfRange)?;
+                Some(
+                    pool.anchors
+                        .get(&(oc.kes_pk, rel))
+                        .cloned()
+                        .ok_or(Error::NoAnchor { period: rel })?,
+                )
+            }
+            _ => None,
+        };
         let cutoff = self.params.nonce_cutoff;
 
         // Leader election.
@@ -462,14 +539,15 @@ impl Ledger {
             if kes_period < start || kes_period - start >= max_kes {
                 return Err(Error::KesPeriodOutOfRange);
             }
-            if !kes::verify_any(
-                &self.params,
-                &oc.kes_pk,
-                kes_period - start,
-                self.params.slot_in_kes_period(b.slot),
-                &signed,
-                sig,
-            ) {
+            let rel = kes_period - start;
+            let offset = self.params.slot_in_kes_period(b.slot);
+            let ok = match (sig, &anchor) {
+                (KesSig::Slot(s), Some(a)) => {
+                    kes::verify_anchored(&self.params, a, rel, offset, &signed, s)
+                }
+                _ => kes::verify_any(&self.params, &oc.kes_pk, rel, offset, &signed, sig),
+            };
+            if !ok {
                 return Err(Error::BadKesSignature);
             }
         }

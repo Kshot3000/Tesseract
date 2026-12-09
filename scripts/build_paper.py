@@ -335,7 +335,7 @@ def main():
     }
 
     stats = [
-        ("2,281 B", "post-quantum block header, hash KES", "#81-headers-measured"),
+        ("1,598 B", "post-quantum block header, anchored hash KES", "#81-headers-measured"),
         ("134 KB", "vote certificate for a 500-seat committee", "#84-votes-and-certificates-measured"),
         (f"{total}", "claims, each with its evidence label", "#13-claim-register"),
         ("1", "open proof: Praos with the iVRF", "#62-the-claim"),

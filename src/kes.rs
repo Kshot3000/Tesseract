@@ -185,7 +185,7 @@ mod tests {
 
 // ------------------------------------------------------------ scheme choice
 
-use crate::hashkes::{self, HashKesSecret, HashKesSignature, HashKesState};
+use crate::hashkes::{self, HashKesSecret, HashKesSignature, HashKesState, PeriodAnchor, SlotSig};
 
 /// Which KES construction the chain uses. A protocol parameter: every pool
 /// on a chain uses the same one.
@@ -195,6 +195,19 @@ pub enum KesScheme {
     MlDsa44,
     /// WOTS+ one-time key per slot under a two-layer hash tree (~1.5 KB signatures).
     HashWots,
+    /// The same hash KES keys, but a header carries only the per-slot half
+    /// of the signature (~0.8 KB). The per-period half, a
+    /// [`PeriodAnchor`], is registered on chain once per pool per KES
+    /// period (SPEC §7b).
+    HashAnchored,
+}
+
+impl KesScheme {
+    /// True for the constructions built on [`HashKesSecret`] (one-time
+    /// keys, so signing progress must be checkpointed).
+    pub fn is_hash(self) -> bool {
+        matches!(self, KesScheme::HashWots | KesScheme::HashAnchored)
+    }
 }
 
 pub enum KesKey {
@@ -206,6 +219,8 @@ pub enum KesKey {
 pub enum KesSig {
     MlDsa(KesSignature),
     Hash(HashKesSignature),
+    /// Per-slot half of a hash-KES signature; its period anchor is on chain.
+    Slot(SlotSig),
 }
 
 impl KesSig {
@@ -217,6 +232,10 @@ impl KesSig {
             }
             KesSig::Hash(s) => {
                 out.push(1);
+                s.encode(out)
+            }
+            KesSig::Slot(s) => {
+                out.push(2);
                 s.encode(out)
             }
         }
@@ -232,7 +251,7 @@ impl KesKey {
     ) -> Self {
         match scheme {
             KesScheme::MlDsa44 => KesKey::MlDsa(KesSecret::generate(seed, max_periods)),
-            KesScheme::HashWots => {
+            KesScheme::HashWots | KesScheme::HashAnchored => {
                 KesKey::Hash(HashKesSecret::generate(seed, max_periods, slots_per_period))
             }
         }
@@ -273,11 +292,29 @@ impl KesKey {
         HashKesSecret::restore(seed, max_periods, slots_per_period, state).map(KesKey::Hash)
     }
 
-    /// Sign for slot `offset` within the current period.
-    pub fn sign(&mut self, offset: u64, msg: &[u8]) -> Option<KesSig> {
+    /// Sign for slot `offset` within the current period, in the form
+    /// `scheme` puts in a header.
+    pub fn sign(&mut self, scheme: KesScheme, offset: u64, msg: &[u8]) -> Option<KesSig> {
+        match (self, scheme) {
+            (KesKey::MlDsa(k), KesScheme::MlDsa44) => Some(KesSig::MlDsa(k.sign(msg))),
+            (KesKey::Hash(k), KesScheme::HashWots) => k.sign(offset, msg).map(KesSig::Hash),
+            (KesKey::Hash(k), KesScheme::HashAnchored) => {
+                k.sign(offset, msg).map(|s| KesSig::Slot(s.slot_part()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The period anchor for relative KES `period`, which must not be
+    /// before the key's current period (forward security: earlier periods'
+    /// secrets are gone). None for the ML-DSA KES.
+    pub fn anchor_at(&mut self, period: u32) -> Option<PeriodAnchor> {
         match self {
-            KesKey::MlDsa(k) => Some(KesSig::MlDsa(k.sign(msg))),
-            KesKey::Hash(k) => k.sign(offset, msg).map(KesSig::Hash),
+            // The current period's anchor comes from the bottom tree the
+            // key signs with, built once.
+            KesKey::Hash(k) if period == k.period() => Some(k.anchor()),
+            KesKey::Hash(k) => k.anchor_at(period),
+            KesKey::MlDsa(_) => None,
         }
     }
 }
@@ -300,6 +337,29 @@ pub fn verify_any(
         (KesScheme::HashWots, KesSig::Hash(s)) => {
             hashkes::verify(pk, max_periods, slots_per_period, period, offset, msg, s)
         }
+        // An anchored signature needs the registered anchor: see
+        // `verify_anchored`.
         _ => false,
     }
+}
+
+/// Verify an anchored header signature against the pool's registered
+/// anchor for the period. The anchor was checked against the pool's KES
+/// public key when it was registered (`hashkes::verify_anchor`).
+pub fn verify_anchored(
+    params: &crate::params::Params,
+    anchor: &PeriodAnchor,
+    period: u32,
+    offset: u64,
+    msg: &[u8],
+    sig: &SlotSig,
+) -> bool {
+    hashkes::verify_slot(
+        anchor,
+        params.slots_per_kes_period,
+        period,
+        offset,
+        msg,
+        sig,
+    )
 }

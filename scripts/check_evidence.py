@@ -12,6 +12,8 @@ Checks:
   2. Every row of bench/results/xeon-4core.md matches the JSON.
   3. Every row of the measured table in docs/signature-choice.md matches
      the JSON (after removing thousands separators and annotations).
+  4. Header sizes in docs/SPEC.md §6, docs/whitepaper.md §8.1 and the
+     site's bar chart match bench/results/header-sizes.md (forged headers).
 
 Run from the repository root:  python3 scripts/check_evidence.py
 """
@@ -98,6 +100,52 @@ def check_table(path, rows, columns):
         fail(f"{path.relative_to(ROOT)}: only {seen} of {len(rows)} raw schemes found in the table")
 
 
+HEADERS = ROOT / "bench/results/header-sizes.md"
+
+
+def header_kind(label):
+    """('anchored'|'hash'|'mldsa', 'PqOnly'|'Hybrid') from a doc or site row label."""
+    low = label.lower()
+    kes = "anchored" if "anchored" in low else "mldsa" if "ml-dsa" in low else "hash" if "hash" in low else None
+    era = "Hybrid" if "hybrid" in low else "PqOnly" if "pq-only" in low else None
+    return kes, era
+
+
+def check_header_sizes():
+    raw = {}
+    names = {"HashAnchored": "anchored", "HashWots": "hash", "MlDsa44": "mldsa"}
+    for m in re.finditer(r"(\w+), (PqOnly|Hybrid)\s+scheme 0x[0-9a-f]{2}\s+(\d+) B", HEADERS.read_text()):
+        raw[(names[m.group(1)], m.group(2))] = int(m.group(3))
+    if len(raw) != 6:
+        fail(f"{HEADERS.relative_to(ROOT)}: expected 6 forged header sizes, found {len(raw)}")
+        return 0
+    checked = set()
+
+    def check(where, kind, cell):
+        if kind not in raw:
+            return
+        if num(cell) != raw[kind]:
+            fail(f"{where}: {kind} header: doc {cell!r}, raw {raw[kind]}")
+        checked.add((where, kind))
+
+    spec = ROOT / "docs/SPEC.md"
+    for cells in table_rows(spec.read_text(), "| KES | PQ-only |"):
+        kes, _ = header_kind(cells[0])
+        check("docs/SPEC.md", (kes, "PqOnly"), cells[1])
+        check("docs/SPEC.md", (kes, "Hybrid"), cells[2])
+    paper = ROOT / "docs/whitepaper.md"
+    for cells in table_rows(paper.read_text(), "Header bytes"):
+        check("docs/whitepaper.md", header_kind(cells[0]), cells[1])
+    site = (ROOT / "site/index.html").read_text()
+    for m in re.finditer(r'<span class="bar-name">([^<]*(?:KES|anchored)[^<]*)</span>.*?<span class="bar-val">([\d,]+)</span>', site):
+        check("site/index.html", header_kind(m.group(1)), m.group(2))
+    for where in ("docs/SPEC.md", "docs/whitepaper.md", "site/index.html"):
+        n = sum(1 for w, _ in checked if w == where)
+        if n != 6:
+            fail(f"{where}: {n} of 6 forged header sizes found in its table")
+    return len(checked)
+
+
 def main():
     rows = json.loads(RAW.read_text())
     check_cert_model()
@@ -107,12 +155,13 @@ def main():
     # signature-choice.md rounds keygen for slow schemes and labels levels by hand,
     # so it is checked on the columns it quotes exactly.
     check_table(ROOT / "docs/signature-choice.md", rows, measured)
+    headers = check_header_sizes()
     if FAILS:
         print("FAIL")
         for f in FAILS:
             print("  " + f)
         sys.exit(1)
-    print(f"PASS: {len(rows)} schemes checked in 3 published tables")
+    print(f"PASS: {len(rows)} schemes checked in 3 published tables; {headers} header sizes in 3 places")
 
 
 if __name__ == "__main__":

@@ -97,7 +97,7 @@ impl Forger {
     ) -> Result<Self, std::io::Error> {
         let mut f = Forger::new(seed, params);
         f.store = Some(store.clone());
-        if params.kes_scheme() == KesScheme::HashWots {
+        if params.kes_scheme().is_hash() {
             if let Some(state) = store.load()? {
                 match KesKey::restore_hash(
                     &Self::kes_seed(seed),
@@ -119,14 +119,45 @@ impl Forger {
     }
 
     /// Register this pool at genesis with `stake` and publish its
-    /// operational certificate.
-    pub fn register(&self, ledger: &mut Ledger, stake: u64) -> Result<Hash, Error> {
+    /// operational certificates (and, under an anchored KES scheme, its
+    /// first period anchor).
+    pub fn register(&mut self, ledger: &mut Ledger, stake: u64) -> Result<Hash, Error> {
         let id = ledger.register_pool(self.cold.vk.clone(), stake, None);
         for oc in self.opcerts.values() {
             // Genesis registration: current at once, no activation delay.
             ledger.register_opcert(&id, oc.clone(), None)?;
         }
+        // Under an anchored scheme the first period's anchor is part of the
+        // genesis registration too; later ones ride in blocks.
+        if ledger.params.kes_scheme() == KesScheme::HashAnchored {
+            self.register_anchor(ledger, self.start_period)?;
+        }
         Ok(id)
+    }
+
+    /// The period anchor this pool registers for absolute KES `period`
+    /// (SPEC §7b): needed before its first header in that period under an
+    /// anchored scheme. Computable ahead of time, for the current period or
+    /// any later one the key covers. None unless the chain's KES scheme is
+    /// anchored, or for a period before the key's current one.
+    pub fn anchor(&mut self, period: u32) -> Option<Registration> {
+        if self.scheme != KesScheme::HashAnchored {
+            return None;
+        }
+        let rel = period.checked_sub(self.start_period)?;
+        Some(Registration::Anchor {
+            pool: self.pool_id(),
+            anchor: self.kes.anchor_at(rel)?,
+        })
+    }
+
+    /// Register the anchor for absolute KES `period` directly in `ledger`
+    /// (genesis set-up and tests; on a running chain it rides in a block).
+    pub fn register_anchor(&mut self, ledger: &mut Ledger, period: u32) -> Result<(), Error> {
+        match self.anchor(period) {
+            Some(Registration::Anchor { pool, anchor }) => ledger.register_anchor(&pool, anchor),
+            _ => Err(Error::BadAnchor),
+        }
     }
 
     /// Replace the KES key (for example after a hot-key compromise, or when it
@@ -306,7 +337,9 @@ impl Forger {
         let signed = body.signed_bytes();
         let kes_sig = match def.kes {
             Some(_) => {
-                let sig = self.kes.sign(p.slot_in_kes_period(slot), &signed)?;
+                let sig = self
+                    .kes
+                    .sign(p.kes_scheme(), p.slot_in_kes_period(slot), &signed)?;
                 // Write-ahead (SPEC §12): persist the signing progress
                 // BEFORE releasing the signature. If the checkpoint cannot
                 // be stored, the header is not returned: releasing a

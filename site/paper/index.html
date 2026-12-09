@@ -65,7 +65,7 @@
       <a class="btn" href="tesseract-whitepaper-draft-0.7.pdf">Download PDF</a>
       <a class="btn ghost" href="../">Project site</a>
     </div>
-    <p class="meta">About 64 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
+    <p class="meta">About 65 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
   </div>
   <div class="stats"><a class="stat" href="#81-headers-measured"><b>1,598 B</b><span>post-quantum block header, 30% smaller</span></a><a class="stat" href="#84-votes-and-certificates-measured"><b>134 KB</b><span>vote certificate for a 500-seat committee</span></a><a class="stat" href="#13-claim-register"><b>29</b><span>claims, each with its evidence label</span></a><a class="stat" href="#62-the-claim"><b>1</b><span>open proof: Praos with the iVRF</span></a></div>
 </section>
@@ -1383,7 +1383,7 @@ finding the gaps <em>between</em> the model and the deployed system:</p>
 <tbody>
 <tr>
 <td>Implementation bugs found by automated audit and fuzzing</td>
-<td>Small, spec-first code, one written rule per check, a test per rejection path. Every peer message goes through a total, bounded, canonical decoder (SPEC §6a). CI flips bits at every byte of valid headers, votes and certificates and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings <span class="claim"><span class="lbl measured">Measured</span></span>. No coverage-guided fuzzing or external audit yet.</td>
+<td>Small, spec-first code, one written rule per check, a test per rejection path. Every peer message goes through a total, bounded, canonical decoder (SPEC §6a). CI flips bits at every byte of valid headers, votes, certificates and Midnight AURA seals and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings, then runs whatever decodes through the full verifier, the parallel sync path included, and checks it neither panics nor is accepted <span class="claim"><span class="lbl measured">Measured</span></span>. That found one remote stall, now fixed: a commitment for a far-future epoch, then a header for that epoch, made every node fold the epoch nonce through every epoch in between, about <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mn>40</mn></mrow></msup></mrow></math> hashes for 70 bytes; commitments now reach at most four epochs ahead and such headers are refused first (SPEC §6a). No coverage-guided fuzzing or external audit yet.</td>
 </tr>
 <tr>
 <td>Side channels on PQ signing, especially on phones</td>
@@ -1501,8 +1501,9 @@ with descendant certificates (issue #88), and post-quantum finality evidence in 
 format, GRANDPA justifications for Midnight and Peras certificates for Cardano (PR #91), and the
 end-to-end side-channel review at code level (PR #84), with its one gap fixed: secrets are erased
 from memory when dropped or evolved; the period-anchor lockout under eclipse (PR #98);
-single-core header sync, now pre-checked in parallel (SPEC §7c); and post-quantum AURA block
-seals for Midnight (section 11).</p>
+single-core header sync, now pre-checked in parallel (SPEC §7c); post-quantum AURA block
+seals for Midnight (section 11); and a remote stall through far-future commitments, found by
+fuzzing the verifier (section 9, SPEC §6a).</p>
 <h2 id="11-midnight">11. Midnight</h2>
 <p>Midnight is a Substrate partner chain with AURA (round-robin authorship, sr25519) and GRANDPA
 (finality votes, Ed25519). AURA's schedule is public, so it needs no VRF: replacing sr25519 with

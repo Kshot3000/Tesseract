@@ -13,6 +13,13 @@ use crate::params::Params;
 use crate::scheme;
 use ed25519_dalek::{Signature, VerifyingKey};
 
+/// How many epochs past the epoch it lands in a commitment may target
+/// (rule 7.1). Honest pools commit two epochs ahead. The bound keeps every
+/// epoch a header can name within a few epochs of the chain, so resolving
+/// its nonce costs a few hashes and never a loop whose length an attacker
+/// chooses (`tests/consensus.rs`, found by `tests/fuzz.rs`).
+pub const COMMITMENT_HORIZON_EPOCHS: u64 = 4;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     UnknownPool,
@@ -25,6 +32,19 @@ pub enum Error {
     LateCommitment {
         target: u64,
         slot: Option<u64>,
+    },
+    /// A commitment for an epoch more than `COMMITMENT_HORIZON_EPOCHS`
+    /// past the one it lands in (rule 7.1).
+    EarlyCommitment {
+        target: u64,
+        slot: u64,
+    },
+    /// A header for an epoch more than `COMMITMENT_HORIZON_EPOCHS` past
+    /// the chain's: no commitment can exist for it, and resolving its
+    /// nonce would cost one hash per epoch in between.
+    TooFarAhead {
+        epoch: u64,
+        current: u64,
     },
     BadLeaderProof,
     NotLeader,
@@ -208,6 +228,9 @@ impl Ledger {
     pub fn leader_output(&mut self, b: &HeaderBody) -> Option<Hash> {
         let epoch = self.params.epoch_of(b.slot);
         let index = self.params.slot_in_epoch(b.slot);
+        if epoch > self.epoch.saturating_add(COMMITMENT_HORIZON_EPOCHS) {
+            return None;
+        }
         let commitment = *self.pools.get(&b.pool_id)?.commitments.get(&epoch)?;
         let depth = ivrf::depth_for(self.params.slots_per_epoch);
         let nonce = self.nonce_for(epoch);
@@ -245,6 +268,16 @@ impl Ledger {
         };
         if !on_time {
             return Err(Error::LateCommitment { target, slot: now });
+        }
+        if let Some(s) = now {
+            if target
+                > self
+                    .params
+                    .epoch_of(s)
+                    .saturating_add(COMMITMENT_HORIZON_EPOCHS)
+            {
+                return Err(Error::EarlyCommitment { target, slot: s });
+            }
         }
         let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
         // First commitment wins: a pool cannot swap it once made.
@@ -509,6 +542,15 @@ impl Ledger {
         }
         if b.block_no != next_no {
             return Err(Error::WrongBlockNo);
+        }
+        // Rule 7.1 bounds how far ahead a commitment reaches, so a header
+        // further ahead than that cannot be valid; refusing it here keeps
+        // `nonce_for` below to a few hashes.
+        if epoch > self.epoch.saturating_add(COMMITMENT_HORIZON_EPOCHS) {
+            return Err(Error::TooFarAhead {
+                epoch,
+                current: self.epoch,
+            });
         }
 
         // A pending operational certificate whose activation slot this
@@ -902,6 +944,9 @@ impl Ledger {
             } else {
                 if epoch > e {
                     break; // headers out of order: stop guessing
+                }
+                if e > epoch.saturating_add(COMMITMENT_HORIZON_EPOCHS) {
+                    break; // `apply` refuses it (TooFarAhead): stop guessing
                 }
                 while epoch < e {
                     nonce = h("tesseract/nonce/epoch", &[&nonce, &acc]);

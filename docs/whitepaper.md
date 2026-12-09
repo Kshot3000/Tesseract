@@ -1071,7 +1071,7 @@ finding the gaps *between* the model and the deployed system:
 
 | Risk | Status in Tesseract |
 |---|---|
-| Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Every peer message goes through a total, bounded, canonical decoder (SPEC §6a). CI flips bits at every byte of valid headers, votes and certificates and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings **[Measured]**. No coverage-guided fuzzing or external audit yet. |
+| Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Every peer message goes through a total, bounded, canonical decoder (SPEC §6a). CI flips bits at every byte of valid headers, votes, certificates and Midnight AURA seals and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings, then runs whatever decodes through the full verifier, the parallel sync path included, and checks it neither panics nor is accepted **[Measured]**. That found one remote stall, now fixed: a commitment for a far-future epoch, then a header for that epoch, made every node fold the epoch nonce through every epoch in between, about $2^{40}$ hashes for 70 bytes; commitments now reach at most four epochs ahead and such headers are refused first (SPEC §6a). No coverage-guided fuzzing or external audit yet. |
 | Side channels on PQ signing, especially on phones | ML-DSA signing is constant time per attempt in the crate used. Every path in this repository that touches key material has had a code-level review (PR #84, `docs/side-channel-review.md`): signing branches only on public values, verification holds no secrets, and the checkpoint store holds no keys. Its one gap, nothing erasing secrets from memory, is closed: every type that holds key material zeroes it on drop, both KES keys zero the old period's secret when they evolve, so a rotated-out or evolved key no longer stays readable, and a test fails the build if any of them, or a dependency's private key, stops doing so. Copies the compiler or allocator made earlier are out of reach. No timing, cache or power measurements were taken. FN-DSA excluded as default partly for this reason. |
 | Learned strategies that push parameters to the edge of the assumptions | Keep margins on $\Delta$ and the stake condition. The simulator now runs an optimising adversary as well as fixed heuristics: LAM plans its withholding from its own schedule and gains 1 to 4 points at 30% stake without breaking settlement (section 8.3) **[Measured]**. It is a planner, not a search over all strategies. |
 | Targeted DoS on predicted leaders | Private leader election (Lemma 2, note on honest pools). |
@@ -1112,8 +1112,9 @@ with descendant certificates (issue #88), and post-quantum finality evidence in 
 format, GRANDPA justifications for Midnight and Peras certificates for Cardano (PR #91), and the
 end-to-end side-channel review at code level (PR #84), with its one gap fixed: secrets are erased
 from memory when dropped or evolved; the period-anchor lockout under eclipse (PR #98);
-single-core header sync, now pre-checked in parallel (SPEC §7c); and post-quantum AURA block
-seals for Midnight (section 11).
+single-core header sync, now pre-checked in parallel (SPEC §7c); post-quantum AURA block
+seals for Midnight (section 11); and a remote stall through far-future commitments, found by
+fuzzing the verifier (section 9, SPEC §6a).
 
 ## 11. Midnight
 

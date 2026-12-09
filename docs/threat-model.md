@@ -255,7 +255,10 @@ running the same AI-assisted audit tools ourselves before release; and a bug bou
 
 Status: every message a node receives from a peer is decoded by `src/wire.rs`, which is total,
 bounded and canonical (SPEC §6a), and `tests/adversarial.rs` runs a bit-flip sweep over every byte
-of valid headers, votes and certificates plus a seeded structure-aware fuzzer in CI. Coverage-guided
+of valid headers, votes, certificates and AURA seals plus a seeded structure-aware fuzzer in CI,
+which also runs whatever decodes through the verifier. That found a remote stall (a commitment for
+a far-future epoch made every node fold the epoch nonce through every epoch in between), fixed by
+bounding how far ahead a commitment and a header may reach (SPEC §7 rule 7.1). Coverage-guided
 fuzzing (cargo-fuzz), differential testing against a second implementation and an external audit
 are still to do.
 

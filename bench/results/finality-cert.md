@@ -40,6 +40,28 @@ at these vote-key parameters.
 | 20% private-chain, seed 0 | cert | 257 of 260 | 70.8 (62) | 257 / 257 | 1,737 | 12,465 B | 1,737 / 0 |
 | 30% coordinating equivocator, seed 0 | tally | 3 of 245 | 112.3 (94) | 3 / 243 | 932 | 12,946 B | — |
 | 30% coordinating equivocator, seed 0 | cert | 2 of 245 | 131.0 (168) | 2 / 6 | 23 | 11,160 B | 1,678 / 1,655 |
+| honest, seed 0 | short-vote cert | 319 of 323 | 60.3 (52) | 319 / 319 | 2,270 | 6,485 B | 2,270 / 0 |
+| honest, seed 1 | short-vote cert | 353 of 357 | 55.6 (50) | 353 / 353 | 2,460 | 6,462 B | 2,460 / 0 |
+| honest, seed 2 | short-vote cert | 331 of 335 | 58.5 (51) | 331 / 331 | 2,370 | 6,504 B | 2,370 / 0 |
+| 20% private-chain, seed 0 | short-vote cert | 257 of 260 | 70.8 (62) | 257 / 257 | 1,737 | 6,424 B | 1,737 / 0 |
+| 30% coordinating equivocator, seed 0 | short-vote cert | 2 of 245 | 131.0 (168) | 2 / 6 | 23 | 5,757 B | 1,678 / 1,655 |
+
+Short-vote certificates (`finsv=1`, added 2026-12-09, issue #67):
+the certificate is built from `ShortVote`s verified against per-seat
+period anchors registered at startup (a deployment would register
+them in ledger state; here every seat's anchor for every vote period
+is registered before slot 0). Findings:
+
+- **Identical outcomes, ~half the evidence.** In every scenario the
+  short-vote path reproduces the full-vote certificate's finalized
+  heights, fin-settled counts and latency means exactly (to the
+  printed digit), including the partition stall (same 1,678 attempts,
+  same 1,655 failures, same heights 2–6). Evidence per finalization
+  falls from ~12.5 KB to ~6.5 KB honest — the per-vote saving PR #41
+  measured at the vote level, carried through the certificate. The
+  500-seat compression (134 KB vs 260 KB) still does not appear at
+  10 seats and is not claimed here; what appears is the constant
+  per-vote factor.
 
 Findings:
 

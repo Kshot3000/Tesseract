@@ -255,6 +255,12 @@ Findings:
   where ancestor counting finalizes one branch. Open follow-up:
   descendant-support certificates (a vote for a descendant certifying
   its ancestors) are unmodelled.
+- Build the finality certificate over short votes. Done 2026-12-09
+  (`finsv=1`; `bench/results/finality-cert.md`): outcomes identical
+  to the full-vote certificate in every measured scenario, evidence
+  per finalization ~6.5 KB vs ~12.5 KB at 10 seats. Anchors are
+  registered at startup in the simulator; where they live in a
+  deployment stays the open item above.
 - Track Lemur through NIST's threshold call, and re-check once there is
   outside review of its parameters, a constant-time sampler and an audit.
 - Measure the vote and certificate code on a phone-class core.

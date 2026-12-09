@@ -152,6 +152,127 @@ fn rollback_does_not_resubmit_what_landed_on_the_surviving_chain() {
     assert_eq!(mp.pending(), std::slice::from_ref(&reg));
 }
 
+/// A commitment with arbitrary bytes: the mempool keys on identity
+/// only, so eviction tests do not need real iVRF commitments.
+fn raw_commitment(pools: &[Forger], epoch: u64) -> Registration {
+    Registration::Commitment {
+        pool: pools[0].pool_id(),
+        epoch,
+        commitment: [7; 32],
+    }
+}
+
+fn pending_epochs(mp: &Mempool) -> Vec<u64> {
+    mp.pending()
+        .iter()
+        .map(|r| match r {
+            Registration::Commitment { epoch, .. } => *epoch,
+            Registration::OpCert { .. } => u64::MAX,
+        })
+        .collect()
+}
+
+#[test]
+fn capacity_evicts_the_oldest_fresh_entry_first() {
+    let (_genesis, pools) = setup(1);
+    let mut mp = Mempool::with_capacity(3);
+    assert!(mp.submit(raw_commitment(&pools, 0)));
+    assert!(mp.submit(raw_commitment(&pools, 1)));
+    assert!(mp.submit(raw_commitment(&pools, 2)));
+    // Full: each further fresh submission evicts the oldest fresh
+    // entry, and the pending set never exceeds the capacity.
+    assert!(mp.submit(raw_commitment(&pools, 3)));
+    assert_eq!(pending_epochs(&mp), vec![1, 2, 3]);
+    assert_eq!(mp.evicted(), 1);
+    assert!(mp.submit(raw_commitment(&pools, 4)));
+    assert_eq!(pending_epochs(&mp), vec![2, 3, 4]);
+    assert_eq!(mp.evicted(), 2);
+}
+
+#[test]
+fn rebroadcasts_survive_eviction_pressure_ahead_of_fresh_submissions() {
+    let (genesis, mut pools) = setup(2);
+    let spe = genesis.params.slots_per_epoch;
+    let reg = commitment(&mut pools, 0, 2, spe);
+    let mut mp = Mempool::with_capacity(3);
+    assert!(mp.submit(reg.clone()));
+    let block = forge_block_on(&genesis, &mut pools, 1, 0, vec![reg.clone()]);
+    mp.include_block(&block);
+    // The rollback turns the queued entry into a protected re-broadcast.
+    assert_eq!(mp.rolled_back(&block.header.hash(), &[]), 1);
+
+    assert!(mp.submit(raw_commitment(&pools, 10)));
+    assert!(mp.submit(raw_commitment(&pools, 11)));
+    // Full: [reg (re-broadcast), 10, 11]. Overflow evicts the oldest
+    // FRESH entry (10), never the re-broadcast — evicting it first
+    // would reintroduce the lost-commitment failure.
+    assert!(mp.submit(raw_commitment(&pools, 12)));
+    assert!(mp.pending().contains(&reg));
+    assert!(!mp.pending().contains(&raw_commitment(&pools, 10)));
+    assert_eq!(mp.evicted(), 1);
+}
+
+#[test]
+fn a_full_pool_of_rebroadcasts_refuses_fresh_but_not_rebroadcasts() {
+    let (genesis, mut pools) = setup(2);
+    let spe = genesis.params.slots_per_epoch;
+    let a = commitment(&mut pools, 0, 2, spe);
+    let b = commitment(&mut pools, 0, 3, spe);
+    let mut mp = Mempool::with_capacity(2);
+
+    // Queue a and b, carry each in turn, roll both back: the pending
+    // set is now full and every entry is a protected re-broadcast.
+    assert!(mp.submit(a.clone()));
+    let block_a = forge_block_on(&genesis, &mut pools, 1, 0, vec![a.clone()]);
+    mp.include_block(&block_a);
+    assert_eq!(mp.rolled_back(&block_a.header.hash(), &[]), 1);
+    assert!(mp.submit(b.clone()));
+    let block_b = forge_block_on(
+        &genesis,
+        &mut pools,
+        1,
+        block_a.header.body.slot + 1,
+        vec![b.clone()],
+    );
+    mp.include_block(&block_b);
+    assert_eq!(mp.rolled_back(&block_b.header.hash(), &[]), 1);
+    assert_eq!(mp.pending().len(), 2);
+
+    // A fresh submission is refused rather than displacing either.
+    assert!(!mp.submit(raw_commitment(&pools, 9)));
+    assert_eq!(mp.pending().len(), 2);
+    assert_eq!(mp.evicted(), 0);
+
+    // A third re-broadcast still gets in, evicting the oldest
+    // re-broadcast (FIFO among equals): carry a out, queue and carry
+    // c, then roll c and a back in that order.
+    let c = commitment(&mut pools, 0, 4, spe);
+    let block_a2 = forge_block_on(
+        &genesis,
+        &mut pools,
+        1,
+        block_b.header.body.slot + 1,
+        vec![a.clone()],
+    );
+    mp.include_block(&block_a2);
+    assert!(mp.submit(c.clone()));
+    let block_c = forge_block_on(
+        &genesis,
+        &mut pools,
+        1,
+        block_a2.header.body.slot + 1,
+        vec![c.clone()],
+    );
+    mp.include_block(&block_c);
+    assert_eq!(mp.rolled_back(&block_c.header.hash(), &[]), 1);
+    // Pending is [b, c], both re-broadcasts; a's re-broadcast evicts b.
+    assert_eq!(mp.rolled_back(&block_a2.header.hash(), &[]), 1);
+    assert!(mp.pending().contains(&c));
+    assert!(mp.pending().contains(&a));
+    assert!(!mp.pending().contains(&b));
+    assert_eq!(mp.evicted(), 1);
+}
+
 #[test]
 fn settled_blocks_forget_their_registrations() {
     let (genesis, mut pools) = setup(2);

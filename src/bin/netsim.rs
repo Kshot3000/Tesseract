@@ -45,7 +45,14 @@
 //! boundary every pool's iVRF commitment for two epochs ahead is submitted
 //! to a shared mempool, and a block forged while a pending registration can
 //! still settle (rule 7.1: a stability window before the target's previous
-//! epoch starts) carries the whole pending set. Inclusion drains the
+//! epoch starts) carries the whole pending set. The hash KES's top
+//! material (SPEC §4b/§12) rides the same way: at the start of each KES
+//! period every pool queues the *next* period's registration in the mempool
+//! (built without evolving the key), so any block forged during this period
+//! carries it and it lands a full period before it is needed — a pool that
+//! enters a period whose material is still missing on its branch (e.g. after
+//! a rollback) queues the registration and skips the slot it leads — the
+//! material rides in the next block, whoever forges it. Inclusion drains the
 //! mempool: a registration therefore lands only on branches that include a
 //! carrying block, and if that block is rolled back the mempool
 //! re-broadcasts the registration (see `tesseract::mempool`) — unless it
@@ -65,6 +72,7 @@ use tesseract::block::{Block, Registration};
 use tesseract::chain::ChainStore;
 use tesseract::forge::Forger;
 use tesseract::hash::{h, Hash};
+use tesseract::kes::KesScheme;
 use tesseract::ledger::Ledger;
 use tesseract::mempool::Mempool;
 use tesseract::params::Params;
@@ -219,6 +227,28 @@ fn main() {
             }
         }
 
+        // Hash KES (SPEC §4b/§12): period P+1's top material reaches the
+        // chain only inside a block, and a pool whose period has no
+        // registered material skips the slots it leads — so if the material
+        // were queued at the period boundary, no block could ever carry it
+        // (every pool would skip, nothing would land). Instead, at the start
+        // of each period every pool queues the *next* period's registration,
+        // built without evolving the key (the key cannot go backwards, and
+        // evolving to build it would leave the current period unsigned). It
+        // rides in any block forged during this period and lands a full
+        // period before it is needed.
+        if params.kes_scheme() == KesScheme::HashWots {
+            let spk = params.slots_per_kes_period;
+            if params.slot_in_kes_period(slot) == 0 {
+                let next = slot + spk;
+                for p in pools.iter_mut() {
+                    if let Some(reg) = p.top_material_registration_ahead(next) {
+                        mempool.submit(reg);
+                    }
+                }
+            }
+        }
+
         // Deliver due blocks. A block whose parent hasn't arrived waits.
         loop {
             let mut progressed = false;
@@ -283,6 +313,15 @@ fn main() {
                         <= epoch.saturating_sub(1) * params.slots_per_epoch
                 }
                 Registration::OpCert { .. } => true,
+                // Top material has no settlement deadline, but it is only
+                // useful for its own period and later ones: carrying an
+                // already-passed period's material (which the sticky
+                // pending set keeps around) would just bloat every block.
+                // Re-landing it after a rollback is what lets a pool lead
+                // again, and that still happens while the period is live.
+                Registration::TopMaterial { material, .. } => {
+                    material.period >= params.kes_period_of(slot)
+                }
             })
             .cloned()
             .collect();
@@ -301,6 +340,21 @@ fn main() {
                 continue;
             }
             leaders += 1;
+            // Hash KES (SPEC §4b/§12): the header is verifiable only if the
+            // pool's top material for the slot's period is in the parent
+            // state. If it is not, queue the registration — it rides in
+            // the next block, whoever forges it — and skip this slot
+            // rather than forge a block every node would reject.
+            if params.kes_scheme() == KesScheme::HashWots {
+                if let Some(period) = pools[i].period_at(slot) {
+                    if !view.has_top_material(&pools[i].pool_id(), &pools[i].kes_pk(), period) {
+                        if let Some(reg) = pools[i].top_material_registration(slot) {
+                            mempool.submit(reg);
+                        }
+                        continue;
+                    }
+                }
+            }
             if Some(i) == adv
                 && mode == Mode::Grind
                 && grind_prefers_drop(&pools[i], &mut view, slot, &params)
@@ -323,7 +377,18 @@ fn main() {
                 continue;
             }
             produced += 1;
-            mempool.include_block(&block);
+            // A withheld block is never gossiped, so it is not public
+            // gossip and must not drain the shared mempool: the
+            // registrations it carries stay pending for the honest
+            // chain's blocks to carry and land. (The adversary's own
+            // private chain still applies them, via add_block below.)
+            // Draining here would let a private-chain adversary starve
+            // the honest chain of the very top material it needs to
+            // lead, stalling block production network-wide.
+            let withheld = Some(i) == adv && mode == Mode::Withhold;
+            if !withheld {
+                mempool.include_block(&block);
+            }
             all_blocks.insert(block.header.hash(), block.clone());
             if Some(i) != adv {
                 for to in (0..n).filter(|&t| t != i) {

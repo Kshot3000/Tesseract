@@ -12,9 +12,10 @@
 //! * `submit` queues a registration. Identity is what the ledger keys on:
 //!   a commitment is identified by (pool, epoch) — the first commitment
 //!   on a branch wins (§7), so a second submission for the same pool and
-//!   epoch is a no-op — and an operational certificate by (pool, scheme,
+//!   epoch is a no-op — an operational certificate by (pool, scheme,
 //!   counter), so a rotation to a higher counter is a distinct
-//!   registration that can queue alongside the old one.
+//!   registration that can queue alongside the old one, and top material
+//!   by (pool, KES key, period) — one material per period per key.
 //! * `include_block` is called when a block is forged: the registrations
 //!   it carries leave the pending set and are remembered under the
 //!   block's hash.
@@ -50,6 +51,11 @@ enum Identity {
         scheme_id: u8,
         counter: u64,
     },
+    TopMaterial {
+        pool: Hash,
+        kes_pk: Hash,
+        period: u32,
+    },
 }
 
 fn identity(reg: &Registration) -> Identity {
@@ -62,6 +68,15 @@ fn identity(reg: &Registration) -> Identity {
             pool: *pool,
             scheme_id: opcert.scheme_id,
             counter: opcert.counter,
+        },
+        Registration::TopMaterial {
+            pool,
+            kes_pk,
+            material,
+        } => Identity::TopMaterial {
+            pool: *pool,
+            kes_pk: *kes_pk,
+            period: material.period,
         },
     }
 }
@@ -101,16 +116,25 @@ impl Mempool {
         self.pending.is_empty()
     }
 
-    /// Record that `block` carries its registrations: they leave the
-    /// pending set and are remembered under the block's hash until the
-    /// block either settles or is rolled back. Safe to call for two
-    /// equivocating blocks carrying the same registrations — each gets
-    /// its own record.
+    /// Record that `block` carries its registrations. Commitments and
+    /// op certs are first-on-branch-wins, so they leave the pending set
+    /// and are remembered under the block's hash until the block either
+    /// settles or is rolled back. Top material is the exception: every
+    /// branch needs it, and a private-chain fork that diverged before the
+    /// registration landed still has to carry it, so it stays pending
+    /// (it is still recorded in flight for the rollback path). Safe to
+    /// call for two equivocating blocks carrying the same registrations —
+    /// each gets its own record.
     pub fn include_block(&mut self, block: &Block) {
         if block.registrations.is_empty() {
             return;
         }
-        let carried: Vec<Identity> = block.registrations.iter().map(identity).collect();
+        let carried: Vec<Identity> = block
+            .registrations
+            .iter()
+            .map(identity)
+            .filter(|id| !matches!(id, Identity::TopMaterial { .. }))
+            .collect();
         self.pending.retain(|r| !carried.contains(&identity(r)));
         self.in_flight
             .insert(block.header.hash(), block.registrations.clone());

@@ -119,12 +119,19 @@ impl Forger {
     }
 
     /// Register this pool at genesis with `stake` and publish its
-    /// operational certificate.
-    pub fn register(&self, ledger: &mut Ledger, stake: u64) -> Result<Hash, Error> {
+    /// operational certificate — and, under the hash KES, the top material
+    /// of the key's first period (SPEC §4b/§12), so the pool's earliest
+    /// headers are verifiable from slot 0.
+    pub fn register(&mut self, ledger: &mut Ledger, stake: u64) -> Result<Hash, Error> {
         let id = ledger.register_pool(self.cold.vk.clone(), stake, None);
         for oc in self.opcerts.values() {
             // Genesis registration: current at once, no activation delay.
             ledger.register_opcert(&id, oc.clone(), None)?;
+        }
+        if self.scheme == KesScheme::HashWots {
+            if let Some(material) = self.kes.top_material(0) {
+                ledger.register_top_material(&id, &self.kes.public_key(), &material)?;
+            }
         }
         Ok(id)
     }
@@ -144,7 +151,7 @@ impl Forger {
         start_period: u32,
         now: Option<u64>,
     ) -> Result<(), Error> {
-        let kes = KesKey::generate(
+        let mut kes = KesKey::generate(
             self.scheme,
             seed,
             self.max_kes_periods,
@@ -161,6 +168,13 @@ impl Forger {
         );
         for oc in opcerts.values() {
             ledger.register_opcert(&self.pool_id(), oc.clone(), now)?;
+        }
+        // The new key's first period needs its top material too (SPEC
+        // §4b/§12); it is valid as soon as the certificate activates.
+        if self.scheme == KesScheme::HashWots {
+            if let Some(material) = kes.top_material(0) {
+                ledger.register_top_material(&self.pool_id(), &kes.public_key(), &material)?;
+            }
         }
         self.kes = kes;
         self.opcerts = opcerts;
@@ -179,6 +193,73 @@ impl Forger {
 
     pub fn pool_id(&self) -> Hash {
         self.cold.pool_id()
+    }
+
+    /// This forger's KES public key (what its opcerts and top material
+    /// bind).
+    pub fn kes_pk(&self) -> Hash {
+        self.kes.public_key()
+    }
+
+    /// The KES period, relative to this key's start, that a header at
+    /// `slot` falls in (SPEC §4b). None if this key has no such period.
+    pub fn period_at(&self, slot: u64) -> Option<u32> {
+        let absolute = (slot / self.slots_per_kes_period) as u32;
+        absolute.checked_sub(self.start_period)
+    }
+
+    /// The registration that publishes this key's top material for the
+    /// period `slot` falls in (SPEC §4b/§12): the top WOTS+ signature over
+    /// the period's bottom root and the top Merkle path, constant across
+    /// the whole period, so every header of it can omit them. Building it
+    /// also builds the period's bottom tree — the period's first expensive
+    /// step — so a pool calls it as soon as it knows it will need the
+    /// period. None under the ML-DSA KES (which needs no registration),
+    /// for a period the key does not have, or once the key has evolved
+    /// past it.
+    pub fn top_material_registration(&mut self, slot: u64) -> Option<Registration> {
+        let period = self.period_at(slot)?;
+        let material = self.kes.top_material(period)?;
+        Some(Registration::TopMaterial {
+            pool: self.pool_id(),
+            kes_pk: self.kes_pk(),
+            material,
+        })
+    }
+
+    /// Like [`Forger::top_material_registration`], but builds the material
+    /// without evolving the key (SPEC §4b/§12). A pool uses this to
+    /// pre-register the *next* period's top material while it is still
+    /// signing the current one: evolving to build the material would make
+    /// every current-period header unsigned, and the key cannot go
+    /// backwards. `slot` must fall in a period this key has.
+    pub fn top_material_registration_ahead(&self, slot: u64) -> Option<Registration> {
+        let period = self.period_at(slot)?;
+        let material = self.kes.top_material_ahead(period)?;
+        Some(Registration::TopMaterial {
+            pool: self.pool_id(),
+            kes_pk: self.kes_pk(),
+            material,
+        })
+    }
+
+    /// Register this key's top material for the period `slot` falls in
+    /// straight into `ledger` (SPEC §4b/§12): the single-node shortcut the
+    /// simulator uses, standing in for a block carrying the registration.
+    pub fn register_top_material_at(
+        &mut self,
+        ledger: &mut Ledger,
+        slot: u64,
+    ) -> Result<(), Error> {
+        let Some(Registration::TopMaterial {
+            pool,
+            kes_pk,
+            material,
+        }) = self.top_material_registration(slot)
+        else {
+            return Err(Error::KesPeriodOutOfRange);
+        };
+        ledger.register_top_material(&pool, &kes_pk, &material)
     }
 
     /// Generate (and keep) this pool's iVRF key for `epoch`, returning the

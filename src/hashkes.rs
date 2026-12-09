@@ -238,6 +238,10 @@ pub struct HashKesSecret {
     bottom: Option<Bottom>,
 }
 
+/// Per-header KES signature (SPEC §4b). Only the bottom part rides in the
+/// header: the top WOTS+ signature over the bottom root and the top Merkle
+/// path are constant for the whole period, so they are registered once per
+/// period on chain as [`TopMaterial`] and looked up at validation time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HashKesSignature {
     pub period: u32,
@@ -245,8 +249,6 @@ pub struct HashKesSignature {
     pub pub_seed: Node,
     pub wots: Vec<Node>,
     pub bottom_path: Vec<Node>,
-    pub top_wots: Vec<Node>,
-    pub top_path: Vec<Node>,
 }
 
 impl HashKesSignature {
@@ -254,17 +256,62 @@ impl HashKesSignature {
         out.extend_from_slice(&self.period.to_le_bytes());
         out.extend_from_slice(&(self.offset as u32).to_le_bytes());
         out.extend_from_slice(&self.pub_seed);
-        for part in [
-            &self.wots,
-            &self.bottom_path,
-            &self.top_wots,
-            &self.top_path,
-        ] {
+        for part in [&self.wots, &self.bottom_path] {
             out.push(part.len() as u8);
             for n in part.iter() {
                 out.extend_from_slice(n);
             }
         }
+    }
+}
+
+/// The part of the KES signature that is constant for a whole period: the top
+/// WOTS+ signature over the period's bottom root, and the top Merkle path.
+/// Registered once per period on chain (SPEC §12) so every header of the
+/// period can omit it. `period` is relative to the KES key's start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TopMaterial {
+    pub period: u32,
+    pub pub_seed: Node,
+    pub bottom_root: Node,
+    pub top_wots: Vec<Node>,
+    pub top_path: Vec<Node>,
+}
+
+impl TopMaterial {
+    /// period (4) || pub_seed (16) || bottom_root (16) || top_wots
+    /// (1 + 35·16) || top_path (1 + d·16), d = depth(max_periods).
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.period.to_le_bytes());
+        out.extend_from_slice(&self.pub_seed);
+        out.extend_from_slice(&self.bottom_root);
+        for part in [&self.top_wots, &self.top_path] {
+            out.push(part.len() as u8);
+            for n in part.iter() {
+                out.extend_from_slice(n);
+            }
+        }
+    }
+
+    /// Check this material binds `bottom_root` for `period` under KES public
+    /// key `pk`: the top signature recomputes to the top tree's leaf for the
+    /// period and the path climbs it to the key's root.
+    pub fn verify(&self, pk: &Hash) -> bool {
+        let t = self.period as u64;
+        let rd = root_digest(&self.pub_seed, self.period, &self.bottom_root);
+        let Some(top_leaf) = wots_pk_from_sig(&self.top_wots, &self.pub_seed, &[0, t, 0], &rd)
+        else {
+            return false;
+        };
+        let top_root = root_from_path(
+            &self.pub_seed,
+            0,
+            0,
+            top_leaf,
+            self.period as usize,
+            &self.top_path,
+        );
+        public_key(&self.pub_seed, &top_root) == *pk
     }
 }
 
@@ -446,6 +493,78 @@ impl HashKesSecret {
         });
     }
 
+    /// The top material for period `period`: the bottom tree's root, the top
+    /// WOTS+ signature over it, and the top Merkle path (SPEC §4b). This is
+    /// what the pool registers on chain once per period; building it also
+    /// builds the period's bottom tree, which is what makes the period
+    /// signable. Returns None for a period the key does not have.
+    pub fn top_material(&mut self, period: u32) -> Option<TopMaterial> {
+        if period >= self.max_periods || !self.evolve_to(period) {
+            return None;
+        }
+        self.ensure_bottom();
+        let b = self.bottom.as_ref().unwrap();
+        Some(TopMaterial {
+            period: self.period,
+            pub_seed: self.pub_seed,
+            bottom_root: b.tree.root(),
+            top_wots: b.top_sig.clone(),
+            top_path: self.top.path(self.period as usize),
+        })
+    }
+
+    /// Build the top material for `period` without advancing the signing
+    /// state (SPEC §4b/§12).
+    ///
+    /// [`Self::top_material`] evolves the key to `period`, which is right
+    /// when the pool is about to sign in that period — but a pool that must
+    /// *pre-register* the next period's material while it is still signing
+    /// the current one cannot evolve: the key cannot go backwards, so
+    /// evolving to the next period would leave every current-period header
+    /// unsigned. This derives the period's chain secret locally and builds
+    /// its material, leaving the signing state untouched. The bottom tree
+    /// is built fresh, not cached: it is deterministic, so the signing
+    /// build later reproduces the same tree.
+    ///
+    /// Returns None for a period the key does not have — one before the
+    /// key's current period or at/after `max_periods`.
+    pub fn top_material_ahead(&self, period: u32) -> Option<TopMaterial> {
+        if period >= self.max_periods || period < self.period {
+            return None;
+        }
+        if period == self.period {
+            if let Some(b) = self.bottom.as_ref() {
+                return Some(TopMaterial {
+                    period,
+                    pub_seed: self.pub_seed,
+                    bottom_root: b.tree.root(),
+                    top_wots: b.top_sig.clone(),
+                    top_path: self.top.path(period as usize),
+                });
+            }
+        }
+        let mut chain = self.chain;
+        for _ in self.period..period {
+            chain = h("tesseract/hkes/next", &[&chain]);
+        }
+        let t = period as u64;
+        let sec = period_secret(&chain, "bottom");
+        let leaves = (0..self.slots_per_period)
+            .map(|j| wots_pk(&sec, &self.pub_seed, &[1, t, j]))
+            .collect();
+        let tree = Tree::new(&self.pub_seed, 1, t, leaves);
+        let top_sec = period_secret(&chain, "top");
+        let msg = root_digest(&self.pub_seed, period, &tree.root());
+        let top_sig = wots_sign(&top_sec, &self.pub_seed, &[0, t, 0], &msg);
+        Some(TopMaterial {
+            period,
+            pub_seed: self.pub_seed,
+            bottom_root: tree.root(),
+            top_wots: top_sig,
+            top_path: self.top.path(period as usize),
+        })
+    }
+
     /// Sign `msg` for slot `offset` within the current period. Returns None if
     /// that slot (or a later one) was already signed: a WOTS+ key must never
     /// sign twice.
@@ -470,12 +589,15 @@ impl HashKesSecret {
             pub_seed: ps,
             wots: wots_sign(&sec, &ps, &[1, t, offset], &d),
             bottom_path: b.tree.path(offset as usize),
-            top_wots: b.top_sig.clone(),
-            top_path: self.top.path(period as usize),
         })
     }
 }
 
+/// Verify a per-header KES signature (SPEC §4b) against the registered
+/// [`TopMaterial`] for the header's period. `pk` is the pool's KES public key
+/// from its opcert; `period`/`offset` are relative to the key's start, as in
+/// the signature and the material.
+#[allow(clippy::too_many_arguments)]
 pub fn verify(
     pk: &Hash,
     max_periods: u32,
@@ -484,11 +606,14 @@ pub fn verify(
     offset: u64,
     msg: &[u8],
     s: &HashKesSignature,
+    top: &TopMaterial,
 ) -> bool {
     if s.period != period
         || s.offset != offset
         || offset >= slots_per_period
-        || s.top_path.len() != depth(max_periods as u64)
+        || top.period != period
+        || s.pub_seed != top.pub_seed
+        || top.top_path.len() != depth(max_periods as u64)
         || s.bottom_path.len() != depth(slots_per_period)
     {
         return false;
@@ -500,12 +625,7 @@ pub fn verify(
         return false;
     };
     let bottom_root = root_from_path(ps, 1, t, leaf, offset as usize, &s.bottom_path);
-    let rd = root_digest(ps, period, &bottom_root);
-    let Some(top_leaf) = wots_pk_from_sig(&s.top_wots, ps, &[0, t, 0], &rd) else {
-        return false;
-    };
-    let top_root = root_from_path(ps, 0, 0, top_leaf, period as usize, &s.top_path);
-    &public_key(ps, &top_root) == pk
+    bottom_root == top.bottom_root && top.verify(pk)
 }
 
 #[cfg(test)]
@@ -517,11 +637,12 @@ mod tests {
         let mut k = HashKesSecret::generate(&[5; 32], 4, 10);
         let pk = k.public_key();
         for p in 0..4 {
+            let top = k.top_material(p).unwrap();
             for j in [0u64, 3, 9] {
                 let s = k.sign(j, b"header").unwrap();
-                assert!(verify(&pk, 4, 10, p, j, b"header", &s));
-                assert!(!verify(&pk, 4, 10, p, j, b"other", &s));
-                assert!(!verify(&pk, 4, 10, p, (j + 1) % 10, b"header", &s));
+                assert!(verify(&pk, 4, 10, p, j, b"header", &s, &top));
+                assert!(!verify(&pk, 4, 10, p, j, b"other", &s, &top));
+                assert!(!verify(&pk, 4, 10, p, (j + 1) % 10, b"header", &s, &top));
             }
             k.evolve();
         }
@@ -541,10 +662,11 @@ mod tests {
         let mut k = HashKesSecret::generate(&[5; 32], 4, 8);
         let pk = k.public_key();
         assert!(k.evolve_to(2));
+        let top = k.top_material(2).unwrap();
         let s = k.sign(1, b"h").unwrap();
         let mut forged = s.clone();
         forged.period = 1;
-        assert!(!verify(&pk, 4, 8, 1, 1, b"h", &forged));
+        assert!(!verify(&pk, 4, 8, 1, 1, b"h", &forged, &top));
         assert!(!k.evolve_to(1));
     }
 
@@ -570,7 +692,8 @@ mod tests {
         assert!(r.sign(3, b"b").is_none());
         assert!(r.sign(2, b"b").is_none());
         let s = r.sign(4, b"c").unwrap();
-        assert!(verify(&pk, 4, 10, 0, 4, b"c", &s));
+        let top = r.top_material(0).unwrap();
+        assert!(verify(&pk, 4, 10, 0, 4, b"c", &s, &top));
     }
 
     #[test]
@@ -635,17 +758,23 @@ mod tests {
     fn tampered_signature_rejected() {
         let mut k = HashKesSecret::generate(&[5; 32], 2, 8);
         let pk = k.public_key();
+        let top = k.top_material(0).unwrap();
         let s = k.sign(0, b"h").unwrap();
-        for part in 0..4 {
+        for part in 0..2 {
             let mut f = s.clone();
             let v = match part {
                 0 => &mut f.wots,
-                1 => &mut f.bottom_path,
-                2 => &mut f.top_wots,
-                _ => &mut f.top_path,
+                _ => &mut f.bottom_path,
             };
             v[0][0] ^= 1;
-            assert!(!verify(&pk, 2, 8, 0, 0, b"h", &f));
+            assert!(!verify(&pk, 2, 8, 0, 0, b"h", &f, &top));
         }
+        // A tampered top material is rejected too.
+        let mut bad_top = top.clone();
+        bad_top.top_wots[0][0] ^= 1;
+        assert!(!verify(&pk, 2, 8, 0, 0, b"h", &s, &bad_top));
+        let mut bad_top2 = top.clone();
+        bad_top2.bottom_root[0] ^= 1;
+        assert!(!verify(&pk, 2, 8, 0, 0, b"h", &s, &bad_top2));
     }
 }

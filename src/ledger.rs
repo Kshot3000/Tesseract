@@ -5,6 +5,7 @@ use std::fmt;
 
 use crate::block::{pool_id, Block, Header, OpCert, Registration};
 use crate::hash::{h, Hash};
+use crate::hashkes::TopMaterial;
 use crate::ivrf;
 use crate::kes::{self, KesScheme, KesSig};
 use crate::leader::{is_leader_exact, neg_ln_one_minus};
@@ -47,6 +48,18 @@ pub enum Error {
     CheckpointMismatch,
     KesPeriodOutOfRange,
     BadKesSignature,
+    /// The hash-KES header's period has no top material registered on this
+    /// branch (SPEC §4b/§12).
+    NoKesTopMaterial {
+        period: u32,
+    },
+    /// The top material's KES key is not one of the pool's registered
+    /// opcerts.
+    TopMaterialUnknownKey,
+    /// The top material does not verify under the claimed KES key.
+    BadTopMaterial,
+    /// A different top material is already registered for the pool's period.
+    ConflictingTopMaterial,
     /// The hash KES checkpoint could not be persisted (SPEC §12).
     CheckpointIo(String),
 }
@@ -74,6 +87,10 @@ pub struct Pool {
     /// scheme; registering a newer one replaces a pending one that never
     /// activated.
     pub pending_opcerts: BTreeMap<u8, (OpCert, u64)>,
+    /// Registered hash-KES top material per (KES public key, relative
+    /// period), SPEC §4b. A header of a period is only verifiable once the
+    /// pool's material for that period is here.
+    pub top_material: BTreeMap<(Hash, u32), TopMaterial>,
 }
 
 /// Chain state as of one block. Cloned per block by `chain::ChainStore`, so
@@ -133,6 +150,7 @@ impl Ledger {
                 commitments: BTreeMap::new(),
                 opcerts: BTreeMap::new(),
                 pending_opcerts: BTreeMap::new(),
+                top_material: BTreeMap::new(),
             },
         );
         id
@@ -286,6 +304,62 @@ impl Ledger {
         }
     }
 
+    /// Register a pool's top material for one KES period (SPEC §4b/§12):
+    /// the top WOTS+ signature over the period's bottom root and the top
+    /// Merkle path — the part of every hash-KES signature of the period that
+    /// is constant across it. Headers of the period are accepted only on
+    /// branches where this material is registered, so it is branch-local
+    /// exactly like the other registrations: it exists only on the branch of
+    /// the block that carried it, and a rollback past that block abandons it
+    /// (re-registration on the surviving branch is how a pool recovers).
+    ///
+    /// `kes_pk` must match the KES public key of one of the pool's
+    /// registered opcerts (current or pending), and the material must
+    /// actually verify under that key: the top signature recomputes to the
+    /// top tree's leaf and the path climbs it to the key's root.
+    /// `material.period` is relative to the key's start. An identical
+    /// re-registration is a no-op; a different one for the same period is
+    /// rejected, since a period's material is determined by the key.
+    pub fn register_top_material(
+        &mut self,
+        pool: &Hash,
+        kes_pk: &Hash,
+        material: &TopMaterial,
+    ) -> Result<(), Error> {
+        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        let known = p.opcerts.values().any(|oc| &oc.kes_pk == kes_pk)
+            || p.pending_opcerts
+                .values()
+                .any(|(oc, _)| &oc.kes_pk == kes_pk);
+        if !known {
+            return Err(Error::TopMaterialUnknownKey);
+        }
+        if material.period >= self.params.max_kes_periods {
+            return Err(Error::KesPeriodOutOfRange);
+        }
+        if !material.verify(kes_pk) {
+            return Err(Error::BadTopMaterial);
+        }
+        let key = (*kes_pk, material.period);
+        match p.top_material.get(&key) {
+            Some(existing) if existing != material => Err(Error::ConflictingTopMaterial),
+            Some(_) => Ok(()),
+            None => {
+                p.top_material.insert(key, material.clone());
+                Ok(())
+            }
+        }
+    }
+
+    /// True if `pool` has top material registered on this branch for KES
+    /// key `kes_pk`'s period `rel` (relative to the key's start, SPEC
+    /// §4b/§12) — i.e. whether the pool can currently lead in that period.
+    pub fn has_top_material(&self, pool: &Hash, kes_pk: &Hash, rel: u32) -> bool {
+        self.pools
+            .get(pool)
+            .is_some_and(|p| p.top_material.contains_key(&(*kes_pk, rel)))
+    }
+
     pub fn tip(&self) -> Option<(Hash, u64, u64)> {
         self.tip
     }
@@ -342,6 +416,11 @@ impl Ledger {
                 Registration::OpCert { pool, opcert } => {
                     self.register_opcert(pool, opcert.clone(), Some(slot))?
                 }
+                Registration::TopMaterial {
+                    pool,
+                    kes_pk,
+                    material,
+                } => self.register_top_material(pool, kes_pk, material)?,
             }
         }
         Ok(())
@@ -404,9 +483,34 @@ impl Ledger {
             .get(&b.scheme_id)
             .cloned()
             .ok_or(Error::NoOpCert)?;
-        let depth = ivrf::depth_for(self.params.slots_per_epoch);
+        // Delegation from cold key to KES key: only the pool's current
+        // on-chain certificate counts. Checked before the KES lookups so a
+        // stale header reports StaleOpCert, not a missing top material.
+        if b.opcert_counter != oc.counter {
+            return Err(Error::StaleOpCert);
+        }
+        // The KES period the header sits in (relative to the key's start)
+        // and, under the hash KES, the registered top material it is
+        // checked against (SPEC §4b/§12). Resolved here, before the
+        // leader check, so the pool borrow ends before the mutable nonce
+        // lookups.
         let kes_period = self.params.kes_period_of(b.slot);
         let max_kes = self.params.max_kes_periods;
+        let kes_top = if let Some(KesSig::Hash(_)) = &header.kes_sig {
+            if kes_period < oc.start_period || kes_period - oc.start_period >= max_kes {
+                return Err(Error::KesPeriodOutOfRange);
+            }
+            let rel = kes_period - oc.start_period;
+            Some(
+                pool.top_material
+                    .get(&(oc.kes_pk, rel))
+                    .ok_or(Error::NoKesTopMaterial { period: rel })?
+                    .clone(),
+            )
+        } else {
+            None
+        };
+        let depth = ivrf::depth_for(self.params.slots_per_epoch);
         let cutoff = self.params.nonce_cutoff;
 
         // Leader election.
@@ -415,12 +519,6 @@ impl Ledger {
             .ok_or(Error::BadLeaderProof)?;
         if !self.is_leader(&b.pool_id, epoch, &out.leader) {
             return Err(Error::NotLeader);
-        }
-
-        // Delegation from cold key to KES key: only the pool's current
-        // on-chain certificate counts.
-        if b.opcert_counter != oc.counter {
-            return Err(Error::StaleOpCert);
         }
 
         // Block signatures: every one the scheme requires, over the same
@@ -439,17 +537,14 @@ impl Ledger {
             }
         }
         if let Some(sig) = &header.kes_sig {
-            let start = oc.start_period;
-            if kes_period < start || kes_period - start >= max_kes {
-                return Err(Error::KesPeriodOutOfRange);
-            }
             if !kes::verify_any(
                 &self.params,
                 &oc.kes_pk,
-                kes_period - start,
+                kes_period - oc.start_period,
                 self.params.slot_in_kes_period(b.slot),
                 &signed,
                 sig,
+                kes_top.as_ref(),
             ) {
                 return Err(Error::BadKesSignature);
             }

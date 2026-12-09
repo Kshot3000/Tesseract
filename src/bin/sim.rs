@@ -39,6 +39,17 @@ fn main() {
                 p.commit(&mut ledger, e + 2, Some(slot)).unwrap();
             }
         }
+        // At the start of each KES period, every pool registers that
+        // period's top material (SPEC §4b/§12): constant for the period,
+        // registered once, and every header of it verifies against it.
+        // (The real protocol rides it in a block like commitments; this
+        // single-node simulator registers it out of band, as it does the
+        // commitments.)
+        if params.slot_in_kes_period(slot) == 0 {
+            for p in pools.iter_mut() {
+                p.register_top_material_at(&mut ledger, slot).unwrap();
+            }
+        }
         let leaders: Vec<(usize, [u8; 32])> = pools
             .iter()
             .enumerate()

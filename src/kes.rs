@@ -185,7 +185,7 @@ mod tests {
 
 // ------------------------------------------------------------ scheme choice
 
-use crate::hashkes::{self, HashKesSecret, HashKesSignature, HashKesState};
+use crate::hashkes::{self, HashKesSecret, HashKesSignature, HashKesState, TopMaterial};
 
 /// Which KES construction the chain uses. A protocol parameter: every pool
 /// on a chain uses the same one.
@@ -273,6 +273,29 @@ impl KesKey {
         HashKesSecret::restore(seed, max_periods, slots_per_period, state).map(KesKey::Hash)
     }
 
+    /// The once-per-period top material for the hash KES (SPEC §4b): the
+    /// part of the signature that every header of a period would otherwise
+    /// repeat. None for the ML-DSA KES, which carries its period key in each
+    /// signature.
+    pub fn top_material(&mut self, period: u32) -> Option<TopMaterial> {
+        match self {
+            KesKey::Hash(k) => k.top_material(period),
+            KesKey::MlDsa(_) => None,
+        }
+    }
+
+    /// The once-per-period top material for a period the key has not evolved
+    /// to yet, built without advancing the signing state (see
+    /// [`HashKesSecret::top_material_ahead`]). A pool uses this to
+    /// pre-register the next period's material while it is still signing the
+    /// current one. None for the ML-DSA KES.
+    pub fn top_material_ahead(&self, period: u32) -> Option<TopMaterial> {
+        match self {
+            KesKey::Hash(k) => k.top_material_ahead(period),
+            KesKey::MlDsa(_) => None,
+        }
+    }
+
     /// Sign for slot `offset` within the current period.
     pub fn sign(&mut self, offset: u64, msg: &[u8]) -> Option<KesSig> {
         match self {
@@ -282,7 +305,9 @@ impl KesKey {
     }
 }
 
-/// Verify a header signature under the chain's scheme.
+/// Verify a header signature under the chain's scheme. `top` is the
+/// registered top material for the header's period; it must be present for
+/// the hash KES and is ignored by the ML-DSA KES.
 pub fn verify_any(
     params: &crate::params::Params,
     pk: &Hash,
@@ -290,6 +315,7 @@ pub fn verify_any(
     offset: u64,
     msg: &[u8],
     sig: &KesSig,
+    top: Option<&TopMaterial>,
 ) -> bool {
     let (max_periods, slots_per_period) = (params.max_kes_periods, params.slots_per_kes_period);
     match (params.kes_scheme(), sig) {
@@ -298,7 +324,19 @@ pub fn verify_any(
             verify(pk, d, period, msg, s)
         }
         (KesScheme::HashWots, KesSig::Hash(s)) => {
-            hashkes::verify(pk, max_periods, slots_per_period, period, offset, msg, s)
+            let Some(top) = top else {
+                return false;
+            };
+            hashkes::verify(
+                pk,
+                max_periods,
+                slots_per_period,
+                period,
+                offset,
+                msg,
+                s,
+                top,
+            )
         }
         _ => false,
     }

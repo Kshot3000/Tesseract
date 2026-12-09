@@ -56,7 +56,10 @@ fn main() {
     let mut hk = time("Hash KES: keygen, 64 top WOTS+ keys", 1, || {
         HashKesSecret::generate(&[6; 32], p.max_kes_periods, p.slots_per_kes_period)
     });
-    let hsig = time("Hash KES: build period tree (2^17 WOTS+)", 1, || {
+    let htop = time("Hash KES: build period tree + top material", 1, || {
+        hk.top_material(0).unwrap()
+    });
+    let hsig = time("Hash KES: sign header (first slot of period)", 1, || {
         hk.sign(0, &msg).unwrap()
     });
     let mut off = 1;
@@ -64,19 +67,26 @@ fn main() {
         off += 1;
         hk.sign(off, &msg).unwrap()
     });
-    time("Hash KES: verify header", 1000, || {
-        assert!(hashkes::verify(
-            &hk.public_key(),
-            p.max_kes_periods,
-            p.slots_per_kes_period,
-            0,
-            0,
-            &msg,
-            &hsig
-        ))
-    });
+    time(
+        "Hash KES: verify header (against top material)",
+        1000,
+        || {
+            assert!(hashkes::verify(
+                &hk.public_key(),
+                p.max_kes_periods,
+                p.slots_per_kes_period,
+                0,
+                0,
+                &msg,
+                &hsig,
+                &htop
+            ))
+        },
+    );
     let mut hkes_bytes = Vec::new();
     hsig.encode(&mut hkes_bytes);
+    let mut htop_bytes = Vec::new();
+    htop.encode(&mut htop_bytes);
 
     let cold = ColdKey::from_seed(&[4; 32]);
     let oc = time("OpCert: SLH-DSA-128s cold sign (a few/year)", 3, || {
@@ -104,9 +114,14 @@ fn main() {
         proof.path.len()
     );
     println!(
-        "  KES signature                               {:>8} B {:>8} B",
+        "  KES signature, per header                       {:>8} B {:>8} B",
         kes_bytes.len(),
         hkes_bytes.len()
+    );
+    println!(
+        "  top material, registered once per period        {:>8} {:>8} B",
+        "-",
+        htop_bytes.len()
     );
     println!("  total, PQ-only era                          {total_ml:>8} B {total_h:>8} B");
     println!(
@@ -117,6 +132,10 @@ fn main() {
     println!(
         "  (operational certificate, {} B, is registered on chain once instead)",
         oc_bytes.len()
+    );
+    println!(
+        "  (the hash KES's top material, {} B, is registered once per period instead)",
+        htop_bytes.len()
     );
     println!("  (today's Praos header is ~1 KB; mainnet maxBlockHeaderSize is 1,100 B,");
     println!("   and the constitution's guardrail MBHS-01 caps it at 5,000 B)");

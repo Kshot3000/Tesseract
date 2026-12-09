@@ -37,6 +37,9 @@ fn forge_in(ledger: &mut Ledger, pool: &mut Forger, from: u64, to: u64) -> Heade
     let s = (from..to)
         .find(|&s| pool.check_leader(ledger, s).is_some())
         .expect("a single pool leads some slot in an epoch");
+    // Hash KES (SPEC §4b/§12): the slot's period needs its top material
+    // registered on this branch before the header can validate.
+    pool.register_top_material_at(ledger, s).unwrap();
     pool.forge(ledger, s, b"txs").unwrap()
 }
 

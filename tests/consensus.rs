@@ -119,6 +119,11 @@ fn rotating_kes_key_revokes_the_old_one_after_the_activation_delay() {
     assert_eq!(ledger.apply(&early), Err(Error::StaleOpCert));
     // From the activation slot on, the new certificate is current.
     let slot = next_lead(&mut ledger, &pools, 0, activation);
+    // The new key's top material for that period must be registered on the
+    // branch (SPEC §4b/§12) before the first header of it validates.
+    pools[0]
+        .register_top_material_at(&mut ledger, slot)
+        .unwrap();
     let new = pools[0].forge(&mut ledger, slot, b"txs").unwrap();
     ledger.apply(&new).unwrap();
 }
@@ -278,8 +283,21 @@ fn nonce_preview_matches_the_nonce_that_finalises() {
         p.commit(&mut ledger, 2, Some(0)).unwrap();
         p.commit(&mut ledger, 3, Some(0)).unwrap();
     }
-    // Forge every led slot of epoch 1, in order, on one chain.
+    // Forge every led slot of epoch 1, in order, on one chain. As the
+    // chain enters each new KES period, every pool registers that
+    // period's top material (SPEC §4b/§12) — the key state only moves
+    // forward, so the material is built in period order.
+    let spk = ledger.params.slots_per_kes_period;
+    let mut upto = 0u32;
     for slot in spe..2 * spe {
+        let period = (slot / spk) as u32;
+        if period > upto {
+            for p in pools.iter_mut() {
+                p.register_top_material_at(&mut ledger, (period as u64) * spk)
+                    .unwrap();
+            }
+            upto = period;
+        }
         for p in pools.iter_mut() {
             if p.check_leader(&mut ledger, slot).is_some() {
                 let hd = p.forge(&mut ledger, slot, b"txs").unwrap();

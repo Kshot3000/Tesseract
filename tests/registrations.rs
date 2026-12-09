@@ -76,7 +76,7 @@ fn commitment_carried_in_a_block_counts_only_on_that_branch() {
         "carrying block landed too late for the settlement rule"
     );
     assert_eq!(store.add_block(&a1), Ok(Added::NewTip { rolled_back: 0 }));
-    let a_state = store.tip_state().clone();
+    let mut a_state = store.tip_state().clone();
 
     // A competing branch that never carried the registration. (Pool 1's
     // next leader slot, not a1's: the hash KES refuses to sign one slot
@@ -89,6 +89,11 @@ fn commitment_carried_in_a_block_counts_only_on_that_branch() {
     // state) but not on branch B (no commitment there). Same KES rule:
     // hd_b uses pool 0's next leader slot after hd_a's.
     let hd_a = forge_on(&a_state, &mut pools, 0, 2 * spe);
+    // SPEC §4b/§12: pool 0 leads in period 16 here, so the period's top
+    // material must be registered on this branch for the header to verify.
+    pools[0]
+        .register_top_material_at(&mut a_state, hd_a.body.slot)
+        .unwrap();
     after(&a_state, &hd_a);
     let hd_b = forge_on(&b_state, &mut pools, 0, hd_a.body.slot + 1);
     let mut s = b_state.clone();
@@ -113,8 +118,7 @@ fn block_whose_body_hash_does_not_match_is_rejected() {
 
 #[test]
 fn late_commitment_in_a_block_invalidates_the_block() {
-    let (genesis, mut pools) = setup(2);
-    let mut store = ChainStore::new(genesis.clone(), 10);
+    let (mut genesis, mut pools) = setup(2);
     let spe = genesis.params.slots_per_epoch;
     let c = pools[0].prepare_commitment(2, spe);
     let reg = Registration::Commitment {
@@ -127,6 +131,13 @@ fn late_commitment_in_a_block_invalidates_the_block() {
     let late_from = spe - genesis.params.stability_window + 1;
     let block = forge_block_on(&genesis, &mut pools, 1, late_from, vec![reg]);
     let slot = block.header.body.slot;
+    // SPEC §4b/§12: pool 1 forges in a later KES period, so that period's
+    // top material must be registered on the validating branch — otherwise
+    // the ledger rejects the header before the commitment rule under test.
+    pools[1]
+        .register_top_material_at(&mut genesis, slot)
+        .unwrap();
+    let mut store = ChainStore::new(genesis.clone(), 10);
     assert_eq!(
         store.add_block(&block),
         Err(Error::LateCommitment {
@@ -166,7 +177,7 @@ fn opcert_carried_in_a_block_counts_only_on_that_branch() {
     let a1_state = after(&genesis, &a1);
     let a2 = forge_block_on(&a1_state, &mut pools, 0, a1.body.slot + 1, vec![reg]);
     assert_eq!(store.add_block(&a2), Ok(Added::NewTip { rolled_back: 0 }));
-    let a2_state = store.tip_state().clone();
+    let mut a2_state = store.tip_state().clone();
 
     // Branch B from genesis: never carries the certificate.
     let b1 = forge_on(&genesis, &mut pools, 1, 0);
@@ -200,6 +211,13 @@ fn opcert_carried_in_a_block_counts_only_on_that_branch() {
     // From the activation slot on, branch A's new certificate is current:
     // the rotated key leads, and the old key's header is the stale one.
     let hd_a = forge_on(&a2_state, &mut pools, 0, activation);
+    // SPEC §4b/§12: hd_a is the rotated key's header in the period the
+    // activation slot falls in; register that period's top material on this
+    // branch so the header verifies. (On the network this registration rides
+    // in a block; registered directly here as the single-node shortcut.)
+    pools[0]
+        .register_top_material_at(&mut a2_state, hd_a.body.slot)
+        .unwrap();
     after(&a2_state, &hd_a);
     let mut s = a2_state.clone();
     assert_eq!(s.apply(&old_late), Err(Error::StaleOpCert));
@@ -272,4 +290,86 @@ fn rival_block_differing_only_by_payload_is_a_valid_second_block() {
         store_b.add_block(&rival),
         Ok(Added::NewTip { rolled_back: 0 })
     );
+}
+
+#[test]
+fn header_for_an_unregistered_period_is_rejected() {
+    let (genesis, mut pools) = setup(2);
+    let spk = genesis.params.slots_per_kes_period;
+    // `setup` registered each pool's period-0 top material only (via
+    // `Forger::register`). Pool 0's first lead in a later period has none:
+    // the ledger rejects the header before any signature check (SPEC
+    // §4b/§12), even though the pool is an honest leader there.
+    let hd = forge_on(&genesis, &mut pools, 0, spk);
+    let period = (hd.body.slot / spk) as u32;
+    assert!(period >= 1, "test needs a lead outside period 0");
+    let mut s = genesis.clone();
+    assert_eq!(s.apply(&hd), Err(Error::NoKesTopMaterial { period }));
+    // Registering the period's top material — the once-per-period on-chain
+    // registration — makes the very same header validate.
+    pools[0]
+        .register_top_material_at(&mut s, hd.body.slot)
+        .unwrap();
+    s.apply(&hd).unwrap();
+}
+
+#[test]
+fn top_material_carried_in_a_block_counts_only_on_that_branch() {
+    let (genesis, mut pools) = setup(2);
+    let mut store = ChainStore::new(genesis.clone(), 10);
+    let spk = genesis.params.slots_per_kes_period;
+
+    // Period-0 blocks on two branches first, while pool 0's key can still
+    // sign period 0 (it cannot evolve backwards once the period-1 material
+    // is built).
+    let a1 = forge_on(&genesis, &mut pools, 0, 0);
+    assert_eq!(store.add(&a1), Ok(Added::NewTip { rolled_back: 0 }));
+    let a1_state = after(&genesis, &a1);
+    let b1 = forge_on(&genesis, &mut pools, 1, 0);
+    assert_eq!(store.add(&b1), Ok(Added::SideBranch));
+    let b_state = after(&genesis, &b1);
+
+    // Pool 0's top material for its second period (SPEC §4b/§12).
+    let reg = pools[0].top_material_registration(spk).unwrap();
+    match &reg {
+        Registration::TopMaterial {
+            pool,
+            kes_pk,
+            material,
+        } => {
+            assert_eq!(*pool, pools[0].pool_id());
+            assert_eq!(*kes_pk, pools[0].kes_pk());
+            assert_eq!(material.period, 1);
+        }
+        _ => unreachable!(),
+    }
+
+    // Branch A: a block carrying the material. Forged by pool 1 — pool 0's
+    // key has already moved to period 1, so it cannot sign period 0 any
+    // more — from just after a1's slot: a2 extends a1, and still lands in
+    // period 0, where pool 1's own top material is registered.
+    let a2 = forge_block_on(&a1_state, &mut pools, 1, a1.body.slot + 1, vec![reg]);
+    assert!(
+        a2.header.body.slot < spk,
+        "carrying block must land in period 0"
+    );
+    assert_eq!(store.add_block(&a2), Ok(Added::NewTip { rolled_back: 0 }));
+    let a2_state = store.tip_state().clone();
+    assert!(
+        a2_state.has_top_material(&pools[0].pool_id(), &pools[0].kes_pk(), 1),
+        "branch A must carry the registration"
+    );
+    assert!(
+        !b_state.has_top_material(&pools[0].pool_id(), &pools[0].kes_pk(), 1),
+        "branch B never carried it"
+    );
+
+    // A period-1 header by pool 0 validates on branch A and is rejected on
+    // branch B, where the registration never landed.
+    let hd_a = forge_on(&a2_state, &mut pools, 0, spk);
+    after(&a2_state, &hd_a);
+    let hd_b = forge_on(&b_state, &mut pools, 0, hd_a.body.slot + 1);
+    let period = (hd_b.body.slot / spk) as u32;
+    let mut s = b_state.clone();
+    assert_eq!(s.apply(&hd_b), Err(Error::NoKesTopMaterial { period }));
 }

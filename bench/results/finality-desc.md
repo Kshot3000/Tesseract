@@ -118,7 +118,57 @@ is unchanged (3 / 243).
 
 Labels: Measured, in this simulator, on one network model and seed 0
 (honest seeds 0 to 2). Not evidence of security. The certificate's
-soundness is still the union-bound argument labelled Gap in SPEC §12. The
-ancestry check uses the verifier's own block store; a deployment must ship
-the headers between target and voted blocks, as GRANDPA justifications
-do. That transport is not modelled.
+soundness is still the union-bound argument labelled Gap in SPEC §12. In
+the runs above the ancestry check used the verifier's own block store;
+the next section replaces it with shipped headers (issue #88).
+
+## Justifications: verifying without the block store (issue #88)
+
+Measured 2026-12-09 at main 165ef39 plus this change, same scenarios,
+`seats=40`. A descendant certificate now travels with a *justification*
+(`src/justification.rs`): the distinct headers on the path from each
+ballot's voted block back to the certified block, the certified block
+excluded, as GRANDPA's `votes_ancestries`. `netsim findesc=1` verifies
+every certificate against an ancestry oracle built from those headers
+alone (the verifier hashes each header itself and follows `prev` links),
+never against its own store, and reports the headers and bytes shipped.
+
+Decisions do not change. In all 20 runs (full and short votes over the
+nine scenarios, plus two runs with anchored KES headers) the finalized
+heights, finalizations, latency and safety verdicts are line-for-line
+identical to the store-based runs above, and 0 of 32,350 proofs failed.
+
+| Scenario | Headers per finalization, mean (max) | Justification B, mean | Short-vote cert + justification B | All supporting votes + justification B |
+|---|---|---|---|---|
+| honest, seed 0 | 0.10 (1) | 189 | 25,305 | 53,309 |
+| honest, seed 1 | 0.07 (1) | 135 | 25,368 | 53,255 |
+| honest, seed 2 | 0.09 (1) | 181 | 25,314 | 53,301 |
+| private chain 20% | 0.13 (2) | 261 | 25,123 | 52,669 |
+| coordinate 20% | 1.29 (14) | 2,489 | 26,717 | 52,381 |
+| coordinate 30% | 0.05 (1) | 93 | 19,665 | 37,482 |
+| coordinate 33% | 0.02 (1) | 50 | 19,492 | 37,234 |
+| coordinate 41% | 0.02 (1) | 48 | 19,640 | 37,419 |
+| coordinate 45% | 0.02 (1) | 37 | 20,251 | 38,751 |
+| honest, seed 0, anchored KES | 0.10 (1) | 123 | 25,251 | 53,243 |
+| coordinate 30%, anchored KES | 0.05 (1) | 61 | 19,596 | 37,450 |
+
+Headers are the simulator's (mean 1,928 B with plain hash KES, 1,246 B
+anchored). Full-vote certificates plus justification are 37.0 to
+48.6 KB. The last column counts every supporting vote as a full vote
+with its block, as in the evidence column above.
+
+- **Justifications are almost free.** Votes are cast `vdepth` = 2 blocks
+  behind the tip and the node certifies the highest block a supermajority
+  supports, so nearly every ballot is for the certified block itself.
+  About 1% or less of the short-vote certificate's bytes ship as headers, except
+  at 20% coordinating, where the larger half's votes spread over up to 14
+  blocks past the target and headers are 9% of the total.
+- **Bound.** The headers are at most the distance from the target to the
+  highest voted block, once each, so a justification costs
+  `headers × header size`. At the production anchored header (1,598 B,
+  `header-sizes.md`), 14 headers would be about 22 KB: Estimate.
+
+Labels: Measured, in this simulator, on one network model. The oracle
+checks hash linkage only; header signatures are not re-checked, because
+ancestry is all a certificate needs (a forged link needs a hash
+collision). Not evidence of security.

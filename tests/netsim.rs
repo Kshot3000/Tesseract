@@ -611,6 +611,40 @@ fn finalized_line(out: &str) -> &str {
         .expect("finalized-height line")
 }
 
+/// Parses the justification report line: (mean headers, max headers,
+/// certificate + justification bytes, all votes + justification bytes).
+fn justification_figures(out: &str) -> (f64, usize, usize, usize) {
+    let l = out
+        .lines()
+        .find(|l| l.starts_with("justification (headers shipped"))
+        .expect("justification line");
+    let after = |key: &str| -> &str {
+        let i = l.find(key).unwrap_or_else(|| panic!("{key} in {l}")) + key.len();
+        l[i..].split([' ', ')', ';']).next().unwrap()
+    };
+    (
+        after("): mean ").parse().unwrap(),
+        after("(max ").parse().unwrap(),
+        after("certificate + justification mean ").parse().unwrap(),
+        after("all supporting votes + their justification mean ")
+            .parse()
+            .unwrap(),
+    )
+}
+
+/// The certificate is verified against the shipped headers alone, and the
+/// headers plus the certificate must stay smaller than shipping every
+/// supporting vote.
+fn assert_justification_is_compact(out: &str) {
+    assert!(out.contains("verified without the local store"), "{out}");
+    let (mean, max, cert, full) = justification_figures(out);
+    assert!(mean >= 0.0 && (mean <= max as f64 || max == 0), "{out}");
+    assert!(
+        cert < full,
+        "certificate + justification {cert} >= all votes {full}: {out}"
+    );
+}
+
 #[test]
 fn descendant_support_certificate_finalizes_what_the_tally_does_under_partition() {
     // findesc=1 with stake-proportional seats (seats=40): the certificate
@@ -639,6 +673,7 @@ fn descendant_support_certificate_finalizes_what_the_tally_does_under_partition(
         finalized_line(&desc),
         "same finalized heights as the tally\n{tally}\n{desc}"
     );
+    assert_justification_is_compact(&desc);
 }
 
 #[test]
@@ -656,6 +691,7 @@ fn descendant_support_certificate_finalizes_an_honest_network() {
         !out.contains("finalized before depth-20 settlement: 0"),
         "{out}"
     );
+    assert_justification_is_compact(&out);
 }
 
 #[test]

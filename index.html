@@ -48,7 +48,7 @@
     <!-- First screen: the paper's title page -->
     <section class="band hero">
       <div class="hero-text">
-        <p class="kicker">White paper draft 0.4, 9 December 2026. A research prototype for Cardano and Midnight.</p>
+        <p class="kicker">White paper draft 0.5, 9 December 2026. A research prototype for Cardano and Midnight.</p>
         <h1>Ouroboros Praos, rebuilt for the quantum era</h1>
         <p class="abstract">
           Praos depends on elliptic curves in three places: the VRF that privately elects slot leaders,
@@ -64,7 +64,7 @@
         </aside>
         <div class="cta">
           <a class="btn btn-primary" href="paper/">Read the white paper</a>
-          <a class="btn" href="paper/tesseract-whitepaper-draft-0.4.pdf">Download PDF</a>
+          <a class="btn" href="paper/tesseract-whitepaper-draft-0.5.pdf">Download PDF</a>
           <a class="btn" href="https://github.com/Kshot3000/Tesseract" rel="noopener">Code on GitHub</a>
         </div>
       </div>
@@ -184,14 +184,14 @@
     <!-- 3. Claims -->
     <section class="band" id="claims">
       <div class="sec-head">
-        <h2>Twenty claims, each with its evidence</h2>
+        <h2>Twenty-three claims, each with its evidence</h2>
         <p>"Proven" here means proved in the paper, short enough to check by hand, and not yet peer reviewed. The building blocks are proven or cited; the composition is not yet.</p>
       </div>
-      <div class="tally" aria-label="9 proven, 3 cited, 5 measured, 3 conjectured">
-        <span class="t-proven" style="flex:9"><span class="w">Proven&nbsp;</span>9</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:5"><span class="w">Measured&nbsp;</span>5</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
+      <div class="tally" aria-label="9 proven, 3 cited, 8 measured, 3 conjectured">
+        <span class="t-proven" style="flex:9"><span class="w">Proven&nbsp;</span>9</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:8"><span class="w">Measured&nbsp;</span>8</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
       </div>
       <div class="filters" role="group" aria-label="Filter claims by label">
-        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 20</button>
+        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 23</button>
         <button type="button" class="chip" data-f="proven" aria-pressed="false">Proven</button>
         <button type="button" class="chip" data-f="cited" aria-pressed="false">Cited</button>
         <button type="button" class="chip" data-f="measured" aria-pressed="false">Measured</button>
@@ -213,11 +213,14 @@
         <li data-k="measured"><span class="c-text">Header sizes of 1,598 B (anchored hash KES) and 2,280 B (hash KES)</span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">Timings in section 8.2 <small>On a noisy shared VM</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">A Telescope certificate over short hash-KES votes is 134 KB and verifies in 10 ms <small>500 seats, proving more than 300 of 450 votes</small></span><span class="lbl measured">Measured</span></li>
-        <li data-k="measured"><span class="c-text">Simulator: common prefix holds at 30% stake against private-chain, equivocating and grinding adversaries, and breaks against a partition-capable one <small>The simulator is too weak to count as evidence of security</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">Simulator: common prefix holds at 30% stake against private-chain, equivocating, grinding and lookahead-aware adversaries, and breaks against a partition-capable one <small>The simulator is too weak to count as evidence of security</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="proven"><span class="c-text">Hardware choice does not affect security <small>By definition of the model</small></span><span class="lbl proven">Proven</span></li>
         <li data-k="proven"><span class="c-text">AI-driven attackers are covered by the model; AI's real impact is on implementations <small>By definition; the second half is not a cryptographic claim</small></span><span class="lbl proven">Proven</span></li>
         <li data-k="proven"><span class="c-text">A vote certificate cannot be accepted for a block that at most n<sub>f</sub> seats signed, except with probability below 2<sup>&minus;128</sup> per query <small>Proposition 10, classical random-oracle model</small></span><span class="lbl proven">Proven</span></li>
         <li data-k="measured"><span class="c-text">Finality with post-quantum votes stays safe below the stake threshold and breaks above it <small>In the network simulator; weak evidence</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">An attacker that plans withholding from its own leader schedule takes 1 to 4 points more than its 30% stake, without breaking common prefix <small>Lookahead-aware withholding after Cai's LAM; 18 simulator runs, weak evidence</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">Finality by Telescope certificate matches vote tallies without a partition and stalls under one <small>In the network simulator, at a toy 10-seat committee</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">A Winternitz w&nbsp;=&nbsp;256 vote signature is 288 B instead of 560 B, for 9 times the verification hashing</span><span class="lbl measured">Measured</span></li>
       </ol>
     </section>
 
@@ -301,7 +304,7 @@
           </table>
         </div>
       </div>
-      <p class="note gap"><b>Gap.</b> A certificate proves that <em>more than</em> the chosen number of valid votes existed, not that the whole quorum signed, so the committee and its margin must be sized together. Short votes cost 347 KB of anchors per 500 seats per period, which pays off once a verifier checks about three certificates a period. Soundness rests on a written union-bound argument, not a machine-checked proof, and the certificate is not yet wired into a finality round. Details: <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/vote-aggregation.md">docs/vote-aggregation.md</a>.</p>
+      <p class="note gap"><b>Gap.</b> A certificate proves that <em>more than</em> the chosen number of valid votes existed, not that the whole quorum signed, so the committee and its margin must be sized together. Short votes cost 347 KB of anchors per 500 seats per period, which pays off once a verifier checks about three certificates a period. Soundness rests on a written union-bound argument, not a machine-checked proof. In the simulator, finality now runs on these certificates and finalizes exactly what vote tallies do without a partition; under one, certificates for an exact block stall where tallies do not. Details: <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/vote-aggregation.md">docs/vote-aggregation.md</a>.</p>
     </section>
 
     <!-- 6. Hash -->
@@ -353,7 +356,7 @@
             <tbody>
               <tr><td data-l="Risk">Bugs found by automated audit and fuzzing</td><td data-l="Status">Every peer message goes through a strict decoder that cannot panic, over-allocate or accept two encodings of one value. CI flips every byte of valid headers, votes and certificates and checks none gets through, and fuzzes every decoder. No external audit yet.</td></tr>
               <tr><td data-l="Risk">Side channels on post-quantum signing, especially on phones</td><td data-l="Status">ML-DSA signing is constant time per attempt in the crate used; not reviewed end to end.</td></tr>
-              <tr><td data-l="Risk">Strategies that push parameters to the edge of the assumptions</td><td data-l="Status">Keep margins on &Delta; and the stake condition; a stronger simulated adversary is planned.</td></tr>
+              <tr><td data-l="Risk">Strategies that push parameters to the edge of the assumptions</td><td data-l="Status">Keep margins on &Delta; and the stake condition. The simulator now runs an optimising attacker that plans its withholding from its own leader schedule: at 30% stake it gains 1 to 4 points of chain share, and settlement held in all 18 runs.</td></tr>
               <tr><td data-l="Risk">Targeted denial of service on predicted leaders</td><td data-l="Status">Leaders stay private until they publish (Lemma 2).</td></tr>
             </tbody>
           </table>
@@ -374,7 +377,7 @@
           <li><b>Replace or prove the hash KES.</b> Each key's last signed slot now persists across restarts.</li>
           <li><b>Lift the key lemma to the quantum random-oracle model</b> and settle quantum composition.</li>
           <li><b>Get outside review</b> from cryptographers who work on Ouroboros, and submit to a venue.</li>
-          <li><b>Measure the network:</b> &Delta; with real header sizes, benchmarks on phones, and a finality round that uses the ALBA vote certificate.</li>
+          <li><b>Measure the network:</b> &Delta; with real header sizes, benchmarks on phones, and finality certificates that survive a network partition.</li>
         </ol>
         <div class="scroll">
           <table class="gaps stack">
@@ -386,6 +389,10 @@
               <tr><td data-l="Gap">Vote certificates for Peras and GRANDPA</td><td data-l="Status"><span class="st mid">Prototype, 130 KB</span></td></tr>
               <tr><td data-l="Gap">Phone measurements; &Delta; under 1.6 KB headers</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Anti-grinding (Phalanx) uses class-group VDFs that a quantum computer can shortcut</td><td data-l="Status"><span class="st open">Open</span></td></tr>
+              <tr><td data-l="Gap">Funds and pools whose owners never migrate</td><td data-l="Status"><span class="st open">Open</span></td></tr>
+              <tr><td data-l="Gap">An attacker that plans from its own leader schedule</td><td data-l="Status"><span class="st mid">Measured, no mitigation</span></td></tr>
+              <tr><td data-l="Gap">A finality round that uses the vote certificate</td><td data-l="Status"><span class="st done">Closed, PR #64</span></td></tr>
+              <tr><td data-l="Gap">Registration mempool had no size limit</td><td data-l="Status"><span class="st done">Closed, PR #58</span></td></tr>
               <tr><td data-l="Gap">Hash KES last signed slot lost on restart</td><td data-l="Status"><span class="st done">Closed, PRs #30, #31</span></td></tr>
               <tr><td data-l="Gap">Registrations lost when their block rolls back</td><td data-l="Status"><span class="st done">Closed, PR #26</span></td></tr>
               <tr><td data-l="Gap">Pool registrations carried as transactions in blocks</td><td data-l="Status"><span class="st done">Closed, PR #23</span></td></tr>
@@ -402,7 +409,7 @@
         <p>Every number on this page comes from the white paper and the repository. If you work on Ouroboros or post-quantum signatures, review of Conjecture 9 is the most useful help.</p>
         <div class="cta">
           <a class="btn btn-light" href="paper/">Read the white paper</a>
-          <a class="btn btn-ghost" href="paper/tesseract-whitepaper-draft-0.4.pdf">Download PDF</a>
+          <a class="btn btn-ghost" href="paper/tesseract-whitepaper-draft-0.5.pdf">Download PDF</a>
           <a class="btn btn-ghost" href="https://github.com/Kshot3000/Tesseract/issues" rel="noopener">Open an issue</a>
         </div>
       </div>
@@ -410,7 +417,7 @@
   </main>
 
   <footer class="band footer">
-    <p><b>Tesseract</b>, white paper draft 0.4, 9 December 2026. Research prototype, not audited, not for production use.</p>
+    <p><b>Tesseract</b>, white paper draft 0.5, 9 December 2026. Research prototype, not audited, not for production use.</p>
     <p>Code and paper at <a href="https://github.com/Kshot3000/Tesseract" rel="noopener">github.com/Kshot3000/Tesseract</a>. Built by Kyle Cox and team.</p>
   </footer>
 

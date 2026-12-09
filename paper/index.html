@@ -4,31 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight</title>
-<meta name="description" content="Draft 0.4 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. New: 1,598-byte post-quantum headers, 30% smaller, and strict decoders fuzzed in CI against automated bug hunting. Every claim is labelled, and the central proof is still open.">
-<meta name="claude:search" content="The Tesseract white paper as its own website: a long-form research paper on post-quantum Ouroboros consensus with animated figures (a turning tesseract, iVRF leader election, hash KES forward security, the migration checkpoint, an ALBA Telescope certificate and an interactive finality split), labelled claims and a printable PDF.">
+<meta name="description" content="Draft 0.5 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys, 1,598-byte headers and 134 KB vote certificates. New: finality on post-quantum certificates and an attacker that plans from its own leader schedule, measured in a simulator of real nodes. Every claim is labelled, and the central proof is still open.">
+<meta name="claude:search" content="The Tesseract white paper as its own website: a long-form research paper on post-quantum Ouroboros consensus with animated figures (a turning tesseract, iVRF leader election, hash KES forward security, the migration checkpoint, an ALBA Telescope certificate, an interactive finality split and a lookahead withholding attack), labelled claims and a printable PDF.">
 <link rel="canonical" href="https://kshot3000.github.io/Tesseract/paper/">
 <meta name="theme-color" content="#1d2bd8">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Tesseract">
 <meta property="og:title" content="Tesseract white paper: post-quantum Ouroboros for Cardano and Midnight">
-<meta property="og:description" content="Draft 0.4 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. New: 1,598-byte post-quantum headers, 30% smaller, and strict decoders fuzzed in CI against automated bug hunting. Every claim is labelled, and the central proof is still open.">
+<meta property="og:description" content="Draft 0.5 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys, 1,598-byte headers and 134 KB vote certificates. New: finality on post-quantum certificates and an attacker that plans from its own leader schedule, measured in a simulator of real nodes. Every claim is labelled, and the central proof is still open.">
 <meta property="og:url" content="https://kshot3000.github.io/Tesseract/paper/">
 <meta property="og:image" content="https://kshot3000.github.io/Tesseract/paper/card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Tesseract white paper, draft 0.4: a fine-line tesseract beside the title, with the paper's key figures.">
+<meta property="og:image:alt" content="Tesseract white paper, draft 0.5: a fine-line tesseract beside the title, with the paper's key figures.">
 <meta property="article:published_time" content="2026-12-09">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Tesseract white paper: post-quantum Ouroboros for Cardano and Midnight">
-<meta name="twitter:description" content="Draft 0.4 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. New: 1,598-byte post-quantum headers, 30% smaller, and strict decoders fuzzed in CI against automated bug hunting. Every claim is labelled, and the central proof is still open.">
+<meta name="twitter:description" content="Draft 0.5 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys, 1,598-byte headers and 134 KB vote certificates. New: finality on post-quantum certificates and an attacker that plans from its own leader schedule, measured in a simulator of real nodes. Every claim is labelled, and the central proof is still open.">
 <meta name="twitter:image" content="https://kshot3000.github.io/Tesseract/paper/card.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke='%231d2bd8' stroke-width='2'%3E%3Crect x='3' y='3' width='26' height='26' rx='2'/%3E%3Crect x='10' y='10' width='12' height='12' rx='1'/%3E%3Cpath d='M3 3l7 7M29 3l-7 7M3 29l7-7M29 29l-7-7'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Spectral:ital,wght@0,300;0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="paper.css?v=4">
+<link rel="stylesheet" href="paper.css?v=5">
 <script>try{var t=localStorage.getItem('tesseract-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": "Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight", "version": "0.4", "datePublished": "2026-12-09", "description": "Draft 0.4 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. New: 1,598-byte post-quantum headers, 30% smaller, and strict decoders fuzzed in CI against automated bug hunting. Every claim is labelled, and the central proof is still open.", "url": "https://kshot3000.github.io/Tesseract/paper/", "image": "https://kshot3000.github.io/Tesseract/paper/card.png", "isPartOf": {"@type": "WebSite", "name": "Tesseract", "url": "https://kshot3000.github.io/Tesseract/"}, "codeRepository": "https://github.com/Kshot3000/Tesseract", "author": {"@type": "Organization", "name": "Tesseract contributors", "url": "https://github.com/Kshot3000/Tesseract"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": "Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight", "version": "0.5", "datePublished": "2026-12-09", "description": "Draft 0.5 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys, 1,598-byte headers and 134 KB vote certificates. New: finality on post-quantum certificates and an attacker that plans from its own leader schedule, measured in a simulator of real nodes. Every claim is labelled, and the central proof is still open.", "url": "https://kshot3000.github.io/Tesseract/paper/", "image": "https://kshot3000.github.io/Tesseract/paper/card.png", "isPartOf": {"@type": "WebSite", "name": "Tesseract", "url": "https://kshot3000.github.io/Tesseract/"}, "codeRepository": "https://github.com/Kshot3000/Tesseract", "author": {"@type": "Organization", "name": "Tesseract contributors", "url": "https://github.com/Kshot3000/Tesseract"}}</script>
 </head>
 <body>
 <a class="skip" href="#paper">Skip to the paper</a>
@@ -39,11 +39,11 @@
       <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="26" height="26" rx="2"/><rect x="10" y="10" width="12" height="12" rx="1" class="bi"/><path d="M3 3l7 7M29 3l-7 7M3 29l7-7M29 29l-7-7" class="bi"/></svg>
       <span>Tesseract</span>
     </a>
-    <span class="bar-title" aria-hidden="true">White paper <em>draft 0.4</em></span>
+    <span class="bar-title" aria-hidden="true">White paper <em>draft 0.5</em></span>
     <span class="bar-sec" aria-live="off"></span>
     <nav class="bar-links" aria-label="Paper">
       <button type="button" class="toc-btn" aria-expanded="false" aria-controls="toc">Contents</button>
-      <a href="tesseract-whitepaper-draft-0.4.pdf">PDF</a>
+      <a href="tesseract-whitepaper-draft-0.5.pdf">PDF</a>
       <a href="https://github.com/Kshot3000/Tesseract">Code</a>
       <a href="../" class="nl-x">Project site</a>
       <button type="button" class="theme" aria-label="Switch colour theme" title="Theme"><span aria-hidden="true"></span></button>
@@ -56,25 +56,25 @@
   <figure class="cover-fig"><canvas id="hero" role="img" aria-label="A tesseract, the four-dimensional cube, turning slowly. Drag to turn it."></canvas>
     <figcaption><b>Fig. 1.</b> A tesseract turning in four dimensions. Drag to turn it.</figcaption></figure>
   <div class="cover-text">
-    <p class="kicker"><span>White paper</span><span>Draft 0.4</span><span>9 December 2026</span></p>
+    <p class="kicker"><span>White paper</span><span>Draft 0.5</span><span>9 December 2026</span></p>
     <h1>Tesseract:<br>Post&#8209;Quantum Ouroboros Consensus for Cardano and Midnight</h1>
     <p class="dek">Ouroboros Praos keeps its structure. Its elliptic-curve VRF, block signatures, cold keys and committee votes are replaced by constructions whose security rests on hash functions alone.</p>
     <p class="status"><b>Research prototype, not audited.</b> The building blocks are proven or cited; the central composition is a conjecture with a stated proof strategy.</p>
     <div class="cover-cta">
       <a class="btn primary" href="#abstract">Read the paper <span aria-hidden="true">&darr;</span></a>
-      <a class="btn" href="tesseract-whitepaper-draft-0.4.pdf">Download PDF</a>
+      <a class="btn" href="tesseract-whitepaper-draft-0.5.pdf">Download PDF</a>
       <a class="btn ghost" href="../">Project site</a>
     </div>
-    <p class="meta">About 45 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
+    <p class="meta">About 52 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
   </div>
-  <div class="stats"><a class="stat" href="#81-headers-measured"><b>1,598 B</b><span>post-quantum block header, 30% smaller</span></a><a class="stat" href="#84-votes-and-certificates-measured"><b>134 KB</b><span>vote certificate for a 500-seat committee</span></a><a class="stat" href="#13-claim-register"><b>20</b><span>claims, each with its evidence label</span></a><a class="stat" href="#62-the-claim"><b>1</b><span>open proof: Praos with the iVRF</span></a></div>
+  <div class="stats"><a class="stat" href="#81-headers-measured"><b>1,598 B</b><span>post-quantum block header, 30% smaller</span></a><a class="stat" href="#84-votes-and-certificates-measured"><b>134 KB</b><span>vote certificate for a 500-seat committee</span></a><a class="stat" href="#13-claim-register"><b>23</b><span>claims, each with its evidence label</span></a><a class="stat" href="#62-the-claim"><b>1</b><span>open proof: Praos with the iVRF</span></a></div>
 </section>
 
 <div class="layout">
   <aside class="toc" id="toc" aria-label="Contents">
     <p class="toc-h">Contents</p>
     <nav><ol><li><a href="#1-how-to-read-this-paper"><span class="toc-n">1</span>How to read this paper</a></li><li><a href="#2-background-and-threat"><span class="toc-n">2</span>Background and threat</a><ol><li><a href="#21-ouroboros-praos">2.1 Ouroboros Praos</a></li><li><a href="#22-what-a-quantum-computer-breaks">2.2 What a quantum computer breaks</a></li><li><a href="#23-adversary-model">2.3 Adversary model</a></li></ol></li><li><a href="#3-the-protocol"><span class="toc-n">3</span>The protocol</a><ol><li><a href="#31-primitives">3.1 Primitives</a></li><li><a href="#32-keys">3.2 Keys</a></li><li><a href="#33-leader-election-with-the-ivrf-spec-5">3.3 Leader election with the iVRF</a></li><li><a href="#34-the-timing-rules-that-make-the-ivrf-safe-spec-7-pr-14">3.4 The timing rules that make the iVRF safe</a></li><li><a href="#35-block-signing-spec-4-4b">3.5 Block signing</a></li><li><a href="#36-header-and-validity-rules">3.6 Header and validity rules</a></li><li><a href="#37-epoch-randomness-spec-8">3.7 Epoch randomness</a></li><li><a href="#38-chain-selection-spec-8a-pr-13">3.8 Chain selection</a></li></ol></li><li><a href="#4-security-of-the-building-blocks"><span class="toc-n">4</span>Security of the building blocks</a><ol><li><a href="#41-hash-assumptions">4.1 Hash assumptions</a></li><li><a href="#42-ivrf-uniqueness">4.2 iVRF uniqueness</a></li><li><a href="#43-ivrf-leader-election-under-adversarial-keys">4.3 iVRF leader election under adversarial keys</a></li><li><a href="#44-forward-secure-block-signing">4.4 Forward-secure block signing</a></li><li><a href="#45-cold-keys">4.5 Cold keys</a></li><li><a href="#46-the-hybrid-era">4.6 The hybrid era</a></li><li><a href="#47-scheme-binding-and-no-downgrade">4.7 Scheme binding and no downgrade</a></li><li><a href="#48-the-checkpoint">4.8 The checkpoint</a></li><li><a href="#49-vote-certificates">4.9 Vote certificates</a></li></ol></li><li><a href="#5-migration-classical-hybrid-post-quantum-only"><span class="toc-n">5</span>Migration: classical, hybrid, post-quantum-only</a></li><li><a href="#6-main-security-claim-and-the-open-proof"><span class="toc-n">6</span>Main security claim and the open proof</a><ol><li><a href="#61-what-praos-proves">6.1 What Praos proves</a></li><li><a href="#62-the-claim">6.2 The claim</a></li><li><a href="#63-proof-strategy">6.3 Proof strategy</a></li></ol></li><li><a href="#7-quantum-adversaries-what-changes-in-the-proofs"><span class="toc-n">7</span>Quantum adversaries: what changes in the proofs</a></li><li><a href="#8-performance"><span class="toc-n">8</span>Performance</a><ol><li><a href="#81-headers-measured">8.1 Headers</a></li><li><a href="#82-computation-measured">8.2 Computation</a></li><li><a href="#83-simulation-measured-weak-evidence">8.3 Simulation</a></li><li><a href="#84-votes-and-certificates-measured">8.4 Votes and certificates</a></li><li><a href="#85-finality-with-post-quantum-votes-measured-weak-evidence">8.5 Finality with post-quantum votes</a></li></ol></li><li><a href="#9-hardware-and-ai-attacks"><span class="toc-n">9</span>Hardware and &quot;AI attacks&quot;</a></li><li><a href="#10-known-gaps"><span class="toc-n">10</span>Known gaps</a></li><li><a href="#11-midnight"><span class="toc-n">11</span>Midnight</a></li><li><a href="#12-roadmap-to-a-proven-protocol"><span class="toc-n">12</span>Roadmap to a proven protocol</a></li><li><a href="#13-claim-register"><span class="toc-n">13</span>Claim register</a></li><li><a href="#references"><span class="toc-n"></span>References</a></li></ol></nav>
-    <p class="toc-foot"><a href="tesseract-whitepaper-draft-0.4.pdf">PDF</a> &middot; <a href="../">Project site</a></p>
+    <p class="toc-foot"><a href="tesseract-whitepaper-draft-0.5.pdf">PDF</a> &middot; <a href="../">Project site</a></p>
   </aside>
   <article class="paper" id="paper">
     <section class="abstract" id="abstract" aria-labelledby="abstract-h">
@@ -94,7 +94,9 @@ post-quantum signatures must verify, and a checkpointed post-quantum-only cutove
 votes (Peras on Cardano, GRANDPA on Midnight) it uses hash-KES votes compressed with
 Approximate Lower Bound Arguments (ALBA): measured at 134 KB per certificate for a 500-seat
 committee, below the best published lattice multisignature we found (about 190 KB), with hash
-functions as the only assumption.</p>
+functions as the only assumption. In a simulator that runs real nodes, finality runs on these
+certificates, and the strongest withholding attacker tried, one that plans from its own leader
+schedule, gains a few points of chain share without breaking settlement.</p>
 <p>This paper says exactly how much of that is proven. The properties of the individual building
 blocks are either proven here or cited from peer-reviewed work. The central claim, that Praos
 keeps its guarantees when its VRF is replaced by the iVRF under Tesseract's commitment-timing
@@ -102,8 +104,8 @@ rules, is <strong>not yet proven</strong>. We state it as a conjecture, prove th
 classical random-oracle model, and list exactly what a full proof still needs.</p>
     </section>
     <aside class="news" aria-label="What changed in this draft">
-      <p class="news-h">Solved in draft 0.4</p>
-      <p>Draft 0.4 solves three problems left open in draft 0.3:</p><ul class="solved"><li><strong>Post-quantum headers are 30% smaller: 1,598 bytes, down from 2,280.</strong> The per-period half of each pool's hash-KES signatures is registered on chain once per 36-hour period instead of riding in every header (section 3.5, section 8.1; issue #33).</li><li><strong>Nodes are hardened against automated bug hunting, which AI makes cheap.</strong> Every message a node receives is decoded strictly: no input can crash it, make it allocate more than it received, or be accepted in two encodings. CI flips bits at every byte of valid headers, votes and certificates and fuzzes every decoder; 3 million cases per decoder ran clean (section 9).</li><li><strong>A simulator result is corrected.</strong> A bug crippled the equivocating attacker; fixed, it takes about its stake (32.5% of the chain at 30%) and common prefix still holds (section 8.3). Header sizes, previously 1 byte high, are now measured from forged headers and checked in CI.</li></ul>
+      <p class="news-h">New in draft 0.5</p>
+      <p>Draft 0.5 adds five results the paper had not yet reported:</p><ul class="solved"><li><strong>An attacker that plans from its own leader schedule gains a little, and settlement holds.</strong> A lookahead-aware withholding adversary, after Cai's LAM, takes 1 to 4 points more than its stake at 30%, and common prefix held in all 18 runs; honest nodes pay in rollbacks (section 8.3).</li><li><strong>Finality runs on post-quantum certificates in the simulator.</strong> With no partition, Telescope certificates finalize exactly what vote tallies do, and none of 8,837 proofs failed. Under a partition they stall where tallies do not: a new finding (section 8.5).</li><li><strong>Smaller votes have a measured price.</strong> Winternitz <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0003D;</mo><mn>256</mn></mrow></math> cuts a vote's one-time signature from 560 to 288 bytes, for 9 times the hashing (section 8.4).</li><li><strong>The open proof is mapped.</strong> Of the nine assumptions the iVRF argument makes, five are proven or cited for Praos and four are open (section 6.3).</li><li><strong>Registrations and migration are pinned down.</strong> A pool that misses or loses its epoch registration forges nothing that epoch, the registration mempool is bounded, and the paper tracks the external deadlines and Cardano's draft plans for owners who never migrate (sections 3.4, 5).</li></ul>
     </aside>
     <div class="legend" aria-label="Claim labels used in this paper">
       <p>Every claim carries a label:</p><ul><li><span class="lbl proven">Proven</span></li><li><span class="lbl cited">Cited</span></li><li><span class="lbl measured">Measured</span></li><li><span class="lbl estimate">Estimate</span></li><li><span class="lbl conjectured">Conjectured</span></li><li><span class="lbl gap">Gap</span></li></ul>
@@ -148,7 +150,7 @@ claim below carries one of these labels:</p>
 </tbody>
 </table></div>
 <p>"The prototype" means the Rust code at github.com/Kshot3000/Tesseract. Where a result depends on
-code in a pull request, the PR number is given. Every PR this draft cites (up to #43) has merged
+code in a pull request, the PR number is given. Every PR this draft cites (up to #72) has merged
 to <code>main</code>.</p>
 <p><strong>Short answer to "is Tesseract provably secure?"</strong> Not yet. Its building blocks are, under
 standard hash assumptions (with one exception, the hand-written hash KES, whose proof is
@@ -311,6 +313,14 @@ blocks) now sits well above the simulator's <math xmlns="http://www.w3.org/1998/
 (PR #23), so they exist only on the branch that carries them and are re-submitted from a mempool if
 that branch rolls back (PR #26). The security argument in section 6 assumes both rules hold as
 stated above.</p>
+<p>Two simulator tests pin what happens when a registration goes wrong (PRs #52, #56). A pool that
+never submits its commitment for an epoch, or whose commitment is rolled back after rule 7.1's
+window closes and re-submitted too late, forges no valid block in that epoch, while every other
+pool forges normally. A missed registration costs the pool one epoch and cannot be repaired late:
+the rule working as intended. The mempool that carries registrations is bounded at 1,024 pending
+entries (PR #58). On overflow it evicts the oldest fresh submission first and keeps re-broadcasts
+after a rollback, so a pool's only recovery path is the last thing dropped. That is an
+implementation choice, not a security proof, and fees are out of scope.</p>
 <h3 id="35-block-signing-spec-4-4b">3.5 Block signing <span class="ref">SPEC §4, §4b</span></h3>
 <p>The default KES is a two-layer hash-based tree. The top layer has one WOTS+ key per KES period.
 Each period's bottom layer has one WOTS+ key per slot, and the period's top key signs the bottom
@@ -613,6 +623,22 @@ own analysis, which Cardano has not published as a formal proof either.</p>
 <p><span class="claim"><span class="lbl gap">Gap</span></span> The prototype's classical leg is a plain Ed25519 key per certificate, not Sum6 KES, and
 it uses the iVRF in every era. On Cardano the ECVRF would be replaced by the iVRF at the start of
 the hybrid era, with its own registration lead time (rule 7.1).</p>
+<p><strong>Deadlines</strong><span class="claim"><span class="lbl cited">Cited</span><span class="lbl-note">checked 9 December 2026</span></span> NIST IR 8547 (final, October 2026) deprecates
+quantum-vulnerable public-key algorithms after 2030 and disallows them after 2035. Neither
+ecosystem has chosen a scheme. Cardano's CPS-0030 (consensus) and CPS-0027 (Plutus) are problem
+statements with empty lists of proposed solutions; Midnight's MPS-0050 (post-quantum confidentiality
+for shielded notes, accepted November 2026) and MPS-0051 (post-quantum authorisation for unshielded
+spending) are open. So Tesseract's choices conflict with no adopted direction. That is a statement
+about the public record, not a security claim (<code>docs/threat-model.md</code>).</p>
+<p><strong>Owners who never migrate [Cited; Gap].</strong> The cutover says when classical keys stop counting, not
+what happens to the funds and pools of owners who never move. Three Cardano CIP drafts opened on
+7 December 2026 (cardano-foundation/CIPs PRs #1346 to #1348; proposed, not adopted) give the most
+complete public answer we found. First, a post-quantum key is attached to an existing credential,
+so nothing is forced to move. Then governance and new inflows to legacy addresses are cut off,
+then staking rewards. Only years later, and by a fresh governance decision, are legacy signatures
+retired, with a quantum-safe recovery proof (knowledge of a parent key above a hardened derivation
+step) that stays available until the final stage. Tesseract records that ordering as a candidate
+pattern and adopts none of it; the question stays open.</p>
 <h2 id="6-main-security-claim-and-the-open-proof">6. Main security claim and the open proof</h2>
 <h3 id="61-what-praos-proves">6.1 What Praos proves</h3>
 <p class="thm"><strong>Theorem 8 (Praos, dynamic stake)</strong><span class="claim"><span class="lbl cited">Cited</span></span> David, Gaži, Kiayias and Russell, <em>Ouroboros Praos</em>,
@@ -684,6 +710,13 @@ slot leaders.</p>
 </tr>
 </tbody>
 </table></div>
+<p><code>docs/ouroboros-pq.md</code> section 4.6 (PR #54) checks the same question from the other side. It lists
+the nine assumptions the iVRF paper's own argument makes in Algorand's setting and labels each for
+Praos. Five hold: uniqueness (Proven), honest-key pseudorandomness (Cited), adversarial-key
+unpredictability (Proven, classical ROM, Lemma 2), and leader privacy and independent leader and
+nonce outputs (Proven, ROM). Four are open: Lemma 2 against a quantum adversary, the nonce-grinding
+bound redone for iVRF outputs, and whether rule 7.0's stake snapshot and rule 7.1's per-epoch keys
+fit Praos's dynamic-stake model. They are items 1 and 2 below, and section 7.</p>
 <p>The remaining work, item by item:</p>
 <ol>
 <li><strong>(d) Grinding bound.</strong> Show that the number of distinct <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B7;</mi><mi>e</mi></msub></mrow></math> values the adversary can
@@ -884,6 +917,11 @@ prefix is checked on every slot at depth 20.</p>
 <td>29.1%</td>
 </tr>
 <tr>
+<td>Lookahead-aware withholding: plans from its own known leader schedule</td>
+<td>held</td>
+<td>31.0%</td>
+</tr>
+<tr>
 <td>Coordinating equivocation: one block on each half's tip, the other half sees it 200 slots late</td>
 <td><strong>violated</strong></td>
 <td>47.3%</td>
@@ -897,6 +935,53 @@ three seeds, about its stake, and forces 549 to 668 honest rollbacks (at most 3 
 against 75 without it: churn, not a safety failure, at this stake. Every row gives identical chains
 with anchored hash KES (<code>netsim kes=anchored</code>), at a mean header size of 1,246 B against 1,928 B
 at the simulator's parameters.</p>
+<p>The lookahead row is the strongest strategy the simulator has run (PR #70; raw runs in
+<code>bench/results/lam-withholding.md</code>). Once the epoch nonce is fixed, a pool can compute its own leader
+slots for the whole epoch. Leader privacy hides a pool's schedule from other pools, not from itself,
+in Praos as here. Cai (ePrint 2025/1428) turns that knowledge into an optimal withholding plan,
+Lookahead-Aware Mining (LAM), and reports miners with 5% of stake beating honest mining in his
+model. Our adversary adapts his mapping: weighted interval scheduling over its own slots picks the
+withholding segments expected to displace the most honest blocks, and outside them it publishes
+honestly. Over three seeds at each stake:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Adversary stake</th>
+<th>LAM share of honest chain</th>
+<th>Private-chain baseline</th>
+<th>Common prefix at depth 20</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>5%</td>
+<td>4.3% to 6.5%</td>
+<td>0%</td>
+<td>held (6 of 6 runs)</td>
+</tr>
+<tr>
+<td>20%</td>
+<td>19.3% to 25.2%</td>
+<td>0%</td>
+<td>held (6 of 6 runs)</td>
+</tr>
+<tr>
+<td>30%</td>
+<td>31.0% to 34.0%</td>
+<td>0% to 18.5%</td>
+<td>held (6 of 6 runs)</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="fig" data-fig="lam" id="fig-lam"><div class="fig-stage"><canvas role="img" aria-label="Animation: a strip of slots with the adversary&#x27;s slots marked in red ahead of time. A cursor sweeps the epoch; honest blocks join the chain, the adversary&#x27;s blocks inside a shaded segment drop to a withheld row, then rise together and replace two honest blocks. Below, a chart of chain share against stake: lookahead-aware points sit on or just above the share-equals-stake line at 5%, 20% and 30%, private-chain points mostly at zero."></canvas><button type="button" class="fig-play" aria-label="Pause animation" title="Pause"><span aria-hidden="true"></span></button></div><figcaption><b>Fig. 6.</b> <span class="fig-title">Withholding planned from the adversary's own schedule.</span> Top: once the epoch nonce is fixed, the adversary (red) knows its own leader slots, plans a segment where they outnumber the honest blocks it expects, withholds inside it and releases at its end, displacing honest blocks. Bottom: measured share of the final chain over three seeds per stake, against the private-chain attacker; common prefix held in all 18 runs.</figcaption></figure>
+
+<p>At 30% LAM beats its stake in every seed, by 1 to 4 points; at 20% in two seeds of three; at 5% it
+is within noise, so Cai's 5% result does not reproduce at these parameters. Common prefix held in
+all 18 runs, so the edge is a chain-quality effect, not a settlement break. Honest nodes pay for it
+in rollbacks: 121 to 187 at 20% and 30% stake, against 75 without an adversary. The plan prices
+honest blocks at their expected rate, so it adapts Cai's strategy rather than reproducing his exact
+optimum. No mitigation is adopted: shorter epochs would shrink the lookahead window, at the cost of
+more nonce and registration churn (<code>docs/threat-model.md</code> A7).</p>
 <p>The harness detects failures. With nodes allowed to roll back 40 blocks, a 45% private-chain
 attacker breaks common prefix at depth 20 in all four seeds tried, and takes up to 59% of the
 chain, above its stake. A 20% attacker breaks depth 6 in two of four seeds, and depth 20 in none. Settlement depth has to grow
@@ -949,7 +1034,7 @@ vote keys have 1,024 rounds per period and 64 periods.</p>
 </tr>
 </tbody>
 </table></div>
-<figure class="fig" data-fig="sizes" id="fig-sizes"><div class="fig-stage"><canvas role="img" aria-label="Bar chart: every vote 634 KB, ALBA lottery 376 KB, Telescope 260 KB, Telescope over short votes 134 KB; a dashed reference at 190 KB for Lemur."></canvas><button type="button" class="fig-play" aria-label="Pause animation" title="Pause"><span aria-hidden="true"></span></button></div><figcaption><b>Fig. 6.</b> <span class="fig-title">Certificate size for a 500-seat committee.</span> Measured bytes for one certificate proving more than 300 of 450 honest votes. The dashed line is the cited size of the Lemur lattice multisignature at 1,024 signers.</figcaption></figure>
+<figure class="fig" data-fig="sizes" id="fig-sizes"><div class="fig-stage"><canvas role="img" aria-label="Bar chart: every vote 634 KB, ALBA lottery 376 KB, Telescope 260 KB, Telescope over short votes 134 KB; a dashed reference at 190 KB for Lemur."></canvas><button type="button" class="fig-play" aria-label="Pause animation" title="Pause"><span aria-hidden="true"></span></button></div><figcaption><b>Fig. 7.</b> <span class="fig-title">Certificate size for a 500-seat committee.</span> Measured bytes for one certificate proving more than 300 of 450 honest votes. The dashed line is the cited size of the Lemur lattice multisignature at 1,024 signers.</figcaption></figure>
 
 <p>Short votes need each seat's period anchor (694 B) registered once per KES period, 347 KB for the
 whole committee. A certificate over short votes saves about 125 KB, so the anchors pay for
@@ -957,6 +1042,12 @@ themselves once a verifier checks about three certificates per period; a node fo
 round checks up to 1,024. Proving takes about 9 ms. Across the other committee settings measured,
 Telescope over short votes ranges from 55 KB (375 honest, proving more than 125) to 184 KB (450
 honest, proving more than 350).</p>
+<p><strong>Smaller one-time signatures</strong><span class="claim"><span class="lbl measured">Measured</span></span> A vote's WOTS+ signature uses Winternitz parameter
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0003D;</mo><mn>16</mn></mrow></math>: 35 chains of 16 bytes, 560 B. A vote-only key with <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0003D;</mo><mn>256</mn></mrow></math> needs 18 chains, 288 B, and
+saves 272 B per vote, but each chain is 16 times longer. Verification takes 9.0 times the hashes
+(2,365 against 264) and signing 8.6 times: about 0.75 ms each against 0.09 ms, on a shared AMD EPYC
+VM (<code>bench/results/wots-w256.md</code>, PR #60). Production stays at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0003D;</mo><mn>16</mn></mrow></math>. Whether 272 B per vote is
+worth that hashing is a protocol decision, not taken here.</p>
 <p>For comparison <span class="claim"><span class="lbl cited">Cited</span></span>: BLS aggregate certificates are a few hundred bytes but are broken by
 Shor; the Lemur lattice multisignature reports 190.3 KB at 1,024 signers.</p>
 <h3 id="85-finality-with-post-quantum-votes-measured-weak-evidence">8.5 Finality with post-quantum votes <span class="claim"><span class="lbl measured">Measured</span><span class="lbl-note">weak evidence</span></span></h3>
@@ -965,7 +1056,7 @@ slots each pool signs a real hash-KES vote for the block two behind its tip; eve
 every vote. A node finalizes the highest block whose voters hold more than two thirds of stake
 among the last three rounds' votes (a vote counts for all ancestors), and then never leaves it.
 Finality safety, that no two honest nodes finalize conflicting blocks, is checked on every slot.</p>
-<figure class="fig" data-fig="finality" id="fig-finality"><div class="fig-stage"><canvas role="img" aria-label="Interactive animation: a chain forks into two branches. Vote particles fly from two groups of honest pools and from a red adversary to each branch. Two meters show each branch&#x27;s support against a two-thirds line. A slider sets the adversary&#x27;s stake."></canvas><button type="button" class="fig-play" aria-label="Pause animation" title="Pause"><span aria-hidden="true"></span></button></div><div class="fig-controls"><label for="adv">Adversary stake</label><input id="adv" type="range" min="0" max="50" step="1" value="30" aria-describedby="adv-out"><output id="adv-out" for="adv">30%</output></div><figcaption><b>Fig. 7.</b> <span class="fig-title">Finality under a network split.</span> The adversary splits honest stake 4 to 5 and votes for both branches. A branch is finalized when its votes pass two thirds of stake. Drag the slider: below 40% adversarial stake only one branch can finalize; above it both do, which is the safety violation measured in section 8.5.</figcaption></figure>
+<figure class="fig" data-fig="finality" id="fig-finality"><div class="fig-stage"><canvas role="img" aria-label="Interactive animation: a chain forks into two branches. Vote particles fly from two groups of honest pools and from a red adversary to each branch. Two meters show each branch&#x27;s support against a two-thirds line. A slider sets the adversary&#x27;s stake."></canvas><button type="button" class="fig-play" aria-label="Pause animation" title="Pause"><span aria-hidden="true"></span></button></div><div class="fig-controls"><label for="adv">Adversary stake</label><input id="adv" type="range" min="0" max="50" step="1" value="30" aria-describedby="adv-out"><output id="adv-out" for="adv">30%</output></div><figcaption><b>Fig. 8.</b> <span class="fig-title">Finality under a network split.</span> The adversary splits honest stake 4 to 5 and votes for both branches. A branch is finalized when its votes pass two thirds of stake. Drag the slider: below 40% adversarial stake only one branch can finalize; above it both do, which is the safety violation measured in section 8.5.</figcaption></figure>
 
 <div class="table-wrap"><table>
 <thead>
@@ -1005,9 +1096,77 @@ there. Below it, the larger half finalizes and the smaller half stalls: a loss o
 of safety. GRANDPA's bound is one third for an adversary that splits honest stake evenly; this
 network's uneven split moves the edge to 40%, so these runs do not test the one-third edge itself.
 Without an adversary, finality trails the tip by about 5 blocks.</p>
-<p><span class="claim"><span class="lbl gap">Gap</span></span> Votes are not yet aggregated into certificates in the simulator (10 pools are too few
-for ALBA at 128 bits), GRANDPA's prevote and precommit phases and catch-up messages are not
-modelled, so a stalled half never recovers, and recorded equivocations are not slashed.</p>
+<p><strong>Certificates inside the finality rule</strong><span class="claim"><span class="lbl measured">Measured</span><span class="lbl-note">weak evidence</span></span> With <code>netsim fincert=1</code>
+(PR #64, raw runs in <code>bench/results/finality-cert.md</code>), a block finalizes only when a Telescope
+certificate built from one round's votes for exactly that block verifies; votes for descendants
+no longer count for ancestors. Ten seats are far too few for 128-bit ALBA, so the certificate
+parameters are a toy (model soundness about <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mo>&#x02212;</mo><mn>64</mn></mrow></msup></mrow></math>). These runs test the wiring and the
+behaviour, not the soundness.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Run</th>
+<th>Path</th>
+<th>Finalized height, honest nodes</th>
+<th>Mean finality latency (slots)</th>
+<th>Failed proofs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No adversary, seeds 0 to 2</td>
+<td>tally</td>
+<td>319, 353, 331</td>
+<td>60.3, 55.6, 58.5</td>
+<td>n/a</td>
+</tr>
+<tr>
+<td>No adversary, seeds 0 to 2</td>
+<td>certificate</td>
+<td>319, 353, 331</td>
+<td>60.3, 55.6, 58.5</td>
+<td>0 of 7,100</td>
+</tr>
+<tr>
+<td>20% private chain</td>
+<td>tally</td>
+<td>257</td>
+<td>70.6</td>
+<td>n/a</td>
+</tr>
+<tr>
+<td>20% private chain</td>
+<td>certificate</td>
+<td>257</td>
+<td>70.8</td>
+<td>0 of 1,737</td>
+</tr>
+<tr>
+<td>30% coordinating equivocator</td>
+<td>tally</td>
+<td>3 to 243</td>
+<td>112.3</td>
+<td>n/a</td>
+</tr>
+<tr>
+<td>30% coordinating equivocator</td>
+<td>certificate</td>
+<td>2 to 6</td>
+<td>131.0</td>
+<td>1,655 of 1,678</td>
+</tr>
+</tbody>
+</table></div>
+<p>Without a partition the two paths finalize the same blocks, and the certificate is about 3%
+smaller than the round's votes; the large saving of section 8.4 needs a large committee. Under the
+partition the certificate path stalls at the prefix before the split: each half's branch gets only
+its own half's votes for that exact block, fewer than the certificate needs. The tally path instead
+finalizes the larger half's branch by counting votes for descendants. Finality safety held on both
+paths. At this committee size, certificates for an exact block are strictly more fragile under
+partition than tallies. Whether certificates in which a vote for a descendant also certifies its
+ancestors close that gap is not modelled.</p>
+<p><span class="claim"><span class="lbl gap">Gap</span></span> GRANDPA's prevote and precommit phases and catch-up messages are not modelled, so a
+stalled half never recovers, and recorded equivocations are not slashed.</p>
 <h2 id="9-hardware-and-ai-attacks">9. Hardware and "AI attacks"</h2>
 <p><strong>Hardware adds no cryptographic security</strong><span class="claim"><span class="lbl proven">Proven</span><span class="lbl-note">by definition</span></span> The theorems and
 conjectures above quantify over all adversaries of bounded running time. Which device the honest
@@ -1042,7 +1201,7 @@ finding the gaps <em>between</em> the model and the deployed system:</p>
 </tr>
 <tr>
 <td>Learned strategies that push parameters to the edge of the assumptions</td>
-<td>Keep margins on <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math> and the stake condition; the simulator's private-chain and coordinating adversaries (section 8.3) are a start, not a search.</td>
+<td>Keep margins on <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math> and the stake condition. The simulator now runs an optimising adversary as well as fixed heuristics: LAM plans its withholding from its own schedule and gains 1 to 4 points at 30% stake without breaking settlement (section 8.3) <span class="claim"><span class="lbl measured">Measured</span></span>. It is a planner, not a search over all strategies.</td>
 </tr>
 <tr>
 <td>Targeted DoS on predicted leaders</td>
@@ -1065,8 +1224,8 @@ finding the gaps <em>between</em> the model and the deployed system:</p>
 </thead>
 <tbody>
 <tr>
-<td>Praos-with-iVRF proof (Conjecture 9)</td>
-<td>Section 6.3; SPEC §12; issue #35</td>
+<td>Praos-with-iVRF proof (Conjecture 9): four of nine assumptions open</td>
+<td>Section 6.3; SPEC §12; <code>docs/ouroboros-pq.md</code> §4.6</td>
 <td>The main security claim</td>
 </tr>
 <tr>
@@ -1080,9 +1239,19 @@ finding the gaps <em>between</em> the model and the deployed system:</p>
 <td>Forward security</td>
 </tr>
 <tr>
-<td>Finality protocol: prevote/precommit, catch-up, slashing; certificates not yet used in the simulator</td>
+<td>Finality protocol: prevote/precommit, catch-up, slashing; exact-block certificates stall under partition</td>
 <td>Section 8.5; SPEC §8b</td>
 <td>Peras and GRANDPA finality</td>
+</tr>
+<tr>
+<td>Own-schedule lookahead: LAM gains above its stake at 20% to 30%; no mitigation adopted</td>
+<td>Section 8.3; <code>docs/threat-model.md</code> A7</td>
+<td>Chain quality and rewards</td>
+</tr>
+<tr>
+<td>Funds and pools whose owners never migrate</td>
+<td>Section 5; <code>docs/threat-model.md</code> §8</td>
+<td>Cutover policy</td>
 </tr>
 <tr>
 <td>Committee sampling for vote certificates</td>
@@ -1121,7 +1290,10 @@ with mempool re-submission (PR #26), the operational-certificate activation dela
 <code>last_signed</code> state for the hash KES (PRs #30, #31), a real private-chain attacker (PR #28), and an
 implemented vote certificate (PRs #39, #41). Closed in draft 0.4: strict wire decoding with an
 adversarial test harness (PR #69), and anchored hash KES, which takes headers from 2,280 to 1,598
-bytes (issue #33, PR #71).</p>
+bytes (issue #33, PR #71). Closed in draft 0.5: finality by Telescope certificate in the simulator
+(PR #64), a lookahead-aware attacker (PR #70), a bounded registration mempool (PR #58), simulator
+tests for missed and late registrations (PRs #52, #56), the <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0003D;</mo><mn>256</mn></mrow></math> vote-signature measurement
+(PR #60), and the iVRF assumption map (PR #54).</p>
 <h2 id="11-midnight">11. Midnight</h2>
 <p>Midnight is a Substrate partner chain with AURA (round-robin authorship, sr25519) and GRANDPA
 (finality votes, Ed25519). AURA's schedule is public, so it needs no VRF: replacing sr25519 with
@@ -1130,10 +1302,14 @@ optional private leader selection.</p>
 <p>GRANDPA is where this draft moves furthest. Its votes are now hash-KES votes with one-vote-per-round
 built into the key, its certificates are Telescope proofs of about 134 KB for a 500-seat committee
 (section 8.4), and a GRANDPA-style finality rule over those votes keeps finality safety in the
-simulator up to the stake threshold its network split predicts (section 8.5). What is still missing
+simulator up to the stake threshold its network split predicts (section 8.5). Finality in the
+simulator now runs on those certificates; under a partition, certificates for an exact block stall
+where vote tallies do not, which a GRANDPA design has to account for. What is still missing
 for Midnight: GRANDPA's two-phase rounds and catch-up, the authority-set handover, and an
 integration with Substrate itself. Midnight's ledger proof system is also curve-based and needs its
-own plan.</p>
+own plan. Midnight has opened two problem statements on the ledger side, MPS-0050 (post-quantum
+confidentiality for shielded notes, the harvest-now, decrypt-later risk) and MPS-0051 (post-quantum
+authorisation for unshielded spending); both are outside consensus and outside Tesseract's scope.</p>
 <h2 id="12-roadmap-to-a-proven-protocol">12. Roadmap to a proven protocol</h2>
 <p>In order:</p>
 <ol>
@@ -1143,12 +1319,13 @@ own plan.</p>
 <li>Lift Lemma 2 and Proposition 10 to the QROM (section 7) and settle quantum composition.</li>
 <li>Get outside review: submit the proof to cryptographers who work on Ouroboros, and to a venue.
    Until then, every "Proven" in this paper means "proved here, not yet peer reviewed".</li>
-<li>Complete the finality protocol: prevote and precommit, catch-up, Telescope certificates inside
-   the simulator, and committee sampling.</li>
+<li>Complete the finality protocol: prevote and precommit, catch-up, certificates that survive a
+   partition (votes for descendants certifying ancestors), and committee sampling.</li>
 <li>Measure <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math> with realistic header sizes and run the benchmarks on phones.</li>
+<li>Decide the never-migrate policy, and whether own-schedule lookahead needs a mitigation.</li>
 </ol>
 <h2 id="13-claim-register">13. Claim register</h2>
-<div class="tally" role="img" aria-label="9 proven, 3 cited, 5 measured, 3 conjectured"><span class="t-proven" style="flex:9" title="Proven: 9"></span><span class="t-cited" style="flex:3" title="Cited: 3"></span><span class="t-measured" style="flex:5" title="Measured: 5"></span><span class="t-conjectured" style="flex:3" title="Conjectured: 3"></span></div><div class="filters" role="group" aria-label="Filter claims by label"><button type="button" class="chip on" data-f="all" aria-pressed="true">All <span>20</span></button><button type="button" class="chip" data-f="proven" aria-pressed="false">Proven <span>9</span></button><button type="button" class="chip" data-f="cited" aria-pressed="false">Cited <span>3</span></button><button type="button" class="chip" data-f="measured" aria-pressed="false">Measured <span>5</span></button><button type="button" class="chip" data-f="conjectured" aria-pressed="false">Conjectured <span>3</span></button></div><div class="table-wrap"><table class="register" id="register">
+<div class="tally" role="img" aria-label="9 proven, 3 cited, 8 measured, 3 conjectured"><span class="t-proven" style="flex:9" title="Proven: 9"></span><span class="t-cited" style="flex:3" title="Cited: 3"></span><span class="t-measured" style="flex:8" title="Measured: 8"></span><span class="t-conjectured" style="flex:3" title="Conjectured: 3"></span></div><div class="filters" role="group" aria-label="Filter claims by label"><button type="button" class="chip on" data-f="all" aria-pressed="true">All <span>23</span></button><button type="button" class="chip" data-f="proven" aria-pressed="false">Proven <span>9</span></button><button type="button" class="chip" data-f="cited" aria-pressed="false">Cited <span>3</span></button><button type="button" class="chip" data-f="measured" aria-pressed="false">Measured <span>8</span></button><button type="button" class="chip" data-f="conjectured" aria-pressed="false">Conjectured <span>3</span></button></div><div class="table-wrap"><table class="register" id="register">
 <thead>
 <tr>
 <th>#</th>
@@ -1172,11 +1349,14 @@ own plan.</p>
 <tr data-k="measured"><td class="num">13</td><td>Header sizes 1,598 B / 1,662 B (anchored hash KES) and 2,280 B / 2,344 B (hash KES)</td><td><span class="lbl measured">Measured</span></td></tr>
 <tr data-k="measured"><td class="num">14</td><td>Timings in section 8.2</td><td><span class="lbl measured">Measured</span><span class="lbl-note">(noisy VM)</span></td></tr>
 <tr data-k="measured"><td class="num">15</td><td>A Telescope certificate over short hash-KES votes is 134 KB and verifies in 10 ms (500 seats, proving more than 300 of 450)</td><td><span class="lbl measured">Measured</span></td></tr>
-<tr data-k="measured"><td class="num">16</td><td>Simulator: common prefix holds at 30% stake against private-chain, equivocating and grinding adversaries, and breaks against a partition-capable one</td><td><span class="lbl measured">Measured</span><span class="lbl-note">but the simulator is too weak to count as evidence of security</span></td></tr>
+<tr data-k="measured"><td class="num">16</td><td>Simulator: common prefix holds at 30% stake against private-chain, equivocating, grinding and lookahead-aware adversaries, and breaks against a partition-capable one</td><td><span class="lbl measured">Measured</span><span class="lbl-note">but the simulator is too weak to count as evidence of security</span></td></tr>
 <tr data-k="proven"><td class="num">17</td><td>Hardware choice does not affect security</td><td><span class="lbl proven">Proven</span><span class="lbl-note">(by definition of the model)</span></td></tr>
 <tr data-k="proven"><td class="num">18</td><td>AI-driven attackers are covered by the model; AI's real impact is on implementations</td><td><span class="lbl proven">Proven</span><span class="lbl-note">(by definition) / not a cryptographic claim</span></td></tr>
 <tr data-k="proven"><td class="num">19</td><td>A certificate cannot be accepted for a block that at most <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mi>f</mi></msub></mrow></math> seats signed, except with probability below <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mo>&#x02212;</mo><mn>128</mn></mrow></msup></mrow></math> per query</td><td><span class="lbl proven">Proven</span><span class="lbl-note">(Proposition 10, classical ROM)</span></td></tr>
 <tr data-k="measured"><td class="num">20</td><td>Finality with PQ votes stays safe below the stake threshold and breaks above it, in the simulator</td><td><span class="lbl measured">Measured</span><span class="lbl-note">weak evidence</span></td></tr>
+<tr data-k="measured"><td class="num">21</td><td>A lookahead-aware withholding adversary takes 1 to 4 points more than its 30% stake, without breaking common prefix, in the simulator</td><td><span class="lbl measured">Measured</span><span class="lbl-note">weak evidence</span></td></tr>
+<tr data-k="measured"><td class="num">22</td><td>Finality by Telescope certificate matches vote tallies without a partition and stalls under one, in the simulator</td><td><span class="lbl measured">Measured</span><span class="lbl-note">weak evidence</span></td></tr>
+<tr data-k="measured"><td class="num">23</td><td>A <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0003D;</mo><mn>256</mn></mrow></math> vote signature is 288 B and costs 9.0 times the verification hashes of <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0003D;</mo><mn>16</mn></mrow></math></td><td><span class="lbl measured">Measured</span></td></tr>
 </tbody>
 </table></div>
 <h2 id="references">References</h2>
@@ -1193,6 +1373,12 @@ own plan.</p>
 <li>Brassard, Høyer, Tapp. <em>Quantum Cryptanalysis of Hash and Claw-Free Functions.</em> LATIN 1998.</li>
 <li>Buchmann, Dahmen, Hülsing. <em>XMSS: A Practical Forward Secure Signature Scheme Based on Minimal
   Security Assumptions.</em> PQCrypto 2011.</li>
+<li>Cai. <em>Strategic Mining in Proof-of-Stake with Practical Random Election</em> (Lookahead-Aware
+  Mining). Cryptology ePrint Archive 2025/1428.</li>
+<li>Cardano Problem Statements CPS-0030 (<em>Quantum-secure settlement layer</em>) and CPS-0027 (Plutus
+  scope); Rusch, Wiley, Leathers, Dean, <em>Post-Quantum Credential Migration</em>, <em>Legacy Signature
+  Retirement</em> and <em>Unclaimed Property for Unrecovered Legacy Value</em>, CIP drafts,
+  cardano-foundation/CIPs PRs #1346 to #1348 (December 2026, proposed).</li>
 <li>Chaidos, Kiayias, Reyzin, Zinovyev. <em>Approximate Lower Bound Arguments.</em> Eurocrypt 2024; ePrint
   2023/1655.</li>
 <li>David, Gaži, Kiayias, Russell. <em>Ouroboros Praos: An Adaptively-Secure, Semi-synchronous
@@ -1206,7 +1392,10 @@ own plan.</p>
 <li>Stewart, Kokoris-Kogias. <em>GRANDPA: a Byzantine Finality Gadget.</em> arXiv:2007.01560, 2020.</li>
 <li>Hülsing. <em>W-OTS+: Shorter Signatures for Hash-Based Signature Schemes.</em> AFRICACRYPT 2013.</li>
 <li>Hülsing, Kudinov. <em>Recovering the Tight Security Proof of SPHINCS+.</em> Asiacrypt 2022.</li>
+<li>Midnight Proposals MPS-0050 (post-quantum confidentiality for shielded note delivery) and
+  MPS-0051 (post-quantum authorisation for unshielded spending).</li>
 <li>NIST FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), SP 800-208 (stateful hash-based signatures).</li>
+<li>NIST IR 8547, <em>Transition to Post-Quantum Cryptography Standards</em> (final, October 2026).</li>
 <li>Unruh. <em>Universally Composable Quantum Multi-Party Computation.</em> Eurocrypt 2010.</li>
 <li>Unruh. <em>Revocable Quantum Timed-Release Encryption.</em> Journal of the ACM, 2015 (one-way to hiding
   lemma).</li>
@@ -1214,14 +1403,15 @@ own plan.</p>
   Computation, 2015.</li>
 <li>Repository documents: <code>docs/SPEC.md</code>, <code>docs/threat-model.md</code>, <code>docs/ouroboros-pq.md</code>,
   <code>docs/signature-choice.md</code>, <code>docs/HARDWARE.md</code>, <code>docs/vote-aggregation.md</code>,
-  <code>bench/results/vote-cert.md</code>; independent reviews VERIFY-1 and VERIFY-2 on issue #6.</li>
+  <code>bench/results/vote-cert.md</code>, <code>bench/results/lam-withholding.md</code>, <code>bench/results/finality-cert.md</code>,
+  <code>bench/results/wots-w256.md</code>; independent reviews VERIFY-1 and VERIFY-2 on issue #6.</li>
 </ul>
     <section class="cite" id="cite" aria-labelledby="cite-h">
       <h2 id="cite-h">Cite this draft</h2>
       <pre><code>@misc{tesseract2026,
   title  = {Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight},
   author = {{Tesseract contributors}},
-  note   = {White paper, draft 0.4. Research prototype, not audited},
+  note   = {White paper, draft 0.5. Research prototype, not audited},
   year   = {2026},
   url    = {https://kshot3000.github.io/Tesseract/paper/}
 }</code></pre>
@@ -1234,9 +1424,9 @@ own plan.</p>
 <footer class="foot">
   <div class="foot-in">
     <p><b>Tesseract</b> is a research prototype. Not audited, not for production, and not a proposal from Cardano or Midnight. Every number on this page comes from the repository.</p>
-    <p><a href="../">Project site</a> &middot; <a href="https://github.com/Kshot3000/Tesseract">Repository</a> &middot; <a href="tesseract-whitepaper-draft-0.4.pdf">PDF</a> &middot; <a href="#top">Back to top</a></p>
+    <p><a href="../">Project site</a> &middot; <a href="https://github.com/Kshot3000/Tesseract">Repository</a> &middot; <a href="tesseract-whitepaper-draft-0.5.pdf">PDF</a> &middot; <a href="#top">Back to top</a></p>
   </div>
 </footer>
-<script src="paper.js?v=4" defer></script>
+<script src="paper.js?v=5" defer></script>
 </body>
 </html>

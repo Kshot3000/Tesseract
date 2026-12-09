@@ -100,7 +100,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "tesseract-ckpt-{name}-{}-{}",
             std::process::id(),
-            std::thread::current().name().unwrap_or("t").replace("::", "_")
+            std::thread::current()
+                .name()
+                .unwrap_or("t")
+                .replace("::", "_")
         ));
         let _ = fs::remove_dir_all(&dir);
         CheckpointStore::new(dir.join("kes.ckpt"), max_periods, slots_per_period)
@@ -122,7 +125,10 @@ mod tests {
         assert_eq!(store.load().unwrap(), None);
         store.save(&state).unwrap();
         assert_eq!(store.load().unwrap(), Some(state));
-        assert_eq!(fs::read(store.path()).unwrap().len(), HashKesState::ENCODED_LEN);
+        assert_eq!(
+            fs::read(store.path()).unwrap().len(),
+            HashKesState::ENCODED_LEN
+        );
         // A second save replaces the live file atomically.
         let next = HashKesState {
             period: 2,
@@ -143,7 +149,7 @@ mod tests {
         store.save(&first).unwrap();
         // A crash halfway through the next save's temp write: the live file
         // must still describe the previous state.
-        fs::write(tmp_of(&store), &[9, 9, 9]).unwrap();
+        fs::write(tmp_of(&store), [9, 9, 9]).unwrap();
         assert_eq!(store.load().unwrap(), Some(first));
         // And the next real save still works over the leftover temp file.
         let next = HashKesState {

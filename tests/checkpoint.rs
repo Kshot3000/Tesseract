@@ -22,11 +22,7 @@ fn temp_store(name: &str, params: &Params) -> CheckpointStore {
 }
 
 /// A registered, committed pool on a fresh ledger, optionally checkpointed.
-fn setup(
-    params: &Params,
-    seed: &[u8; 32],
-    store: Option<CheckpointStore>,
-) -> (Ledger, Forger) {
+fn setup(params: &Params, seed: &[u8; 32], store: Option<CheckpointStore>) -> (Ledger, Forger) {
     let mut ledger = Ledger::new(params.clone(), [42; 32]);
     let mut pool = match store {
         Some(s) => Forger::restored(seed, params, s).unwrap(),

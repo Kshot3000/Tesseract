@@ -98,7 +98,7 @@ SPEC §11 with the reasoning:
 6. ~~Hybrid-era headers~~ (done: scheme-id registry, era schedule, Ed25519 AND
    post-quantum signatures, checkpointed cutover; SPEC §11).
 7. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9).
-8. **Post-quantum vote aggregation** for Peras/Leios-style certificates (the main open research item; see `docs/signature-choice.md`).
+8. **Post-quantum vote aggregation** for Peras/Leios-style certificates (the main open research item; see `docs/signature-choice.md`). Started: `src/vote.rs` has hash-KES votes and a lottery certificate, measured at 1.3 to 1.7x smaller than a full quorum at realistic assurance (`docs/vote-aggregation.md`); Telescope is next.
 9. **Light-client verification** on phones and in WASM.
 10. Track the ML-DSA KES draft CIP (CIPs PR #1341, no CIP number yet) and align formats once it settles.
 11. ~~Carry registrations in blocks~~ (done: iVRF commitments and operational

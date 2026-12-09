@@ -89,6 +89,42 @@ so far. **Rejected for Tesseract** unless the setup can be removed.
    security still comes from the hash function.
 4. **Do not adopt E** while it needs a trusted setup.
 
+## Measured: lottery certificate prototype (2026-12-09)
+
+`src/vote.rs` implements the vote type (hash-KES signature over
+`domain || scheme id || round || block`, one KES slot per round, so the
+one-time-key guard refuses a second vote in a round) and the *simple lottery
+with retries* member of the ALBA family. It is **not** the Telescope
+construction, so these are upper bounds on route B. Raw output:
+`bench/results/vote-cert.md` (`cargo run --release --example certs`, one
+shared Xeon core). Parameters come from exact binomial tails at 128-bit
+soundness and 2^-40 honest failure; the tests re-check both bounds on the
+integer threshold. Votes are 1,408 B (1,024 rounds per KES period).
+
+| Honest votes `n_p` | Valid votes below which no cert exists `n_f` | Votes revealed | Cert | Full quorum |
+|---|---|---|---|---|
+| 450 | 350 | 342 | 482 kB | 634 kB |
+| 450 | 300 | 267 | 376 kB | 634 kB |
+| 450 | 250 | 199 | 280 kB | 634 kB |
+| 375 | 125 | 95 | 134 kB | 528 kB |
+
+Real 500-seat run (`n_p`=450, `n_f`=300): cert 375,940 B, verify 29 ms, prove
+~1 s (1,207 lottery attempts); the 375-vote full cert is 528,000 B, 40 ms.
+
+**What this corrects.** The estimate above (3 to 5 times smaller) holds only for
+a wide gap between `n_p` and `n_f`. A certificate proves that *more than `n_f`*
+valid votes existed, not that `n_p` did. To assure `h` honest votes against `a`
+adversarial seats you must set `n_f = h + a - 1`, which narrows the gap and
+sends the lottery toward revealing nearly everything: 1.3 to 1.7 times smaller
+at realistic settings, 3.9 times only when assuring just 25% of the committee.
+The wide-gap cases use `n_f` so low that the assurance is weak.
+Also open: the lottery hashes each vote, so a prover with a large honest set
+does ~2^10 attempts of work; Telescope and ALBA's other constructions trade
+that work for fewer revealed votes. Implementing Telescope is the next step
+for route B. Until it shows a better measured size, route D (lattice
+synchronized multisignatures) stays the only route that could reach tens of kB.
+Label: Measured (sizes, times); Gap (no formal soundness proof here).
+
 ## Next steps
 
 - Prototype the vote type and an ALBA Telescope certificate in Rust, and measure

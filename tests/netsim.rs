@@ -977,6 +977,76 @@ fn fanoutadv_at_or_above_peer_count_reproduces_unbounded_gossip() {
 }
 
 #[test]
+fn adversarial_fanout_keeps_the_honest_outcome_with_fewer_deliveries() {
+    // Issue #113, honest baseline (bench/results/adversarial-fanout.md):
+    // under adversarial selection at fanout=2 pool 1's registrations
+    // reach peers 6 times (vs 8 uniform) and the run schedules 66
+    // deliveries (vs 74) — the drop is exactly Δre-submissions × f —
+    // yet every outcome figure is the uniform control's: chain 323,
+    // 75 rollbacks, pool 1 forging [9, 18, 10] across the epochs,
+    // common prefix held. The adversary concentrates gossip on
+    // holders, so fewer nodes hold pool 1's registrations when its
+    // carrying blocks roll back and no peer re-queue fires at all.
+    let out = run(&["pools=10", "epochs=3", "watch=1", "fanoutadv=2"]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    assert!(out.contains("honest chain length: 323 blocks"), "{out}");
+    let line = out
+        .lines()
+        .find(|l| l.contains("gossip eclipse: pool 1"))
+        .expect("watch report line");
+    assert!(
+        line.contains("gossip deliveries of pool 1 registrations to peers: 6;"),
+        "{out}"
+    );
+    assert!(line.contains("0 by its own node, 0 by peers"), "{out}");
+    assert!(line.contains("by epoch: [9, 18, 10]"), "{out}");
+    assert!(
+        out.contains("registration gossip deliveries scheduled: 66"),
+        "{out}"
+    );
+}
+
+#[test]
+fn adversarial_fanout_keeps_the_equivocate_recovery_outcome() {
+    // Issue #113, equivocate recovery scenario (delay=6, seed=1 — the
+    // seed where rollback re-queues fire): at fanoutadv=2 the chain
+    // outcome is the uniform control's (294 blocks, common prefix
+    // held, adversary 98 of 294), but the recovery traffic moves UP:
+    // pool 1's deliveries 8 -> 14, pool 1's peer re-queues 1 -> 4 and
+    // total re-submissions 22 -> 27 — adversarial selection changes
+    // WHO holds a registration when its carrying block rolls back,
+    // not whether recovery happens.
+    let out = run(&[
+        "epochs=3",
+        "adv=0.3",
+        "mode=equivocate",
+        "delay=6",
+        "seed=1",
+        "watch=1",
+        "fanoutadv=2",
+    ]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    assert!(out.contains("honest chain length: 294 blocks"), "{out}");
+    assert!(
+        out.contains("registrations re-submitted after rollbacks: 27"),
+        "{out}"
+    );
+    let line = out
+        .lines()
+        .find(|l| l.contains("gossip eclipse: pool 1"))
+        .expect("watch report line");
+    assert!(
+        line.contains("gossip deliveries of pool 1 registrations to peers: 14;"),
+        "{out}"
+    );
+    assert!(line.contains("by epoch: [6, 9, 6]"), "{out}");
+    assert!(
+        out.contains("registration gossip deliveries scheduled: 114"),
+        "{out}"
+    );
+}
+
+#[test]
 fn pending_flag_absent_or_at_default_reproduces_the_default_report() {
     // Issue #93: `pending=<n>` must not perturb the default report.
     // With the flag absent the pressure line is not printed at all;

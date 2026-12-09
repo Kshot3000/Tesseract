@@ -1113,6 +1113,20 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   2 and 3 unchanged — deliveries fall with the bound and re-queue
   counts shift in either direction, but no commitment that landed
   under unbounded gossip fails to land and no pool is starved.
+  Adversarial peer selection is now modelled too (issue #113): netsim
+  `fanoutadv=<f>` keeps the same bound, but the `f` recipients are the
+  ones that minimise distinct new holders of the gossiped registration
+  (peers whose pending set already holds it first, then index order;
+  no random draws, so runs stay reproducible). Measured
+  (bench/results/adversarial-fanout.md): the control columns reproduce
+  the uniform fanout figures exactly, and in the honest, late and
+  equivocate-recovery scenarios at f = 2 and f = 3 every chain-level
+  outcome is unchanged — pool 1 forges [9, 18, 10] and [6, 9, 6],
+  chain length, rollback and equivocation shares identical, common
+  prefix held in every run; what moves is recovery traffic, in both
+  directions depending on the scenario (down in the honest run: fewer
+  holders when carrying blocks roll back; up in equivocate recovery:
+  different holders at rollback time).
   Registration gossip is optionally a relay too (`hops=<h>`, issue
   #95): a registration advances one hop per delay step, each node
   forwarding a registration it received at most once per propagation;
@@ -1140,10 +1154,13 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   was unchanged. With self-anchoring headers (§7b;
   bench/results/anchor-eclipse-fix.md) the eclipsed pool keeps its
   control output in all three scenarios and the chain outcomes match
-  the relay control. Still idealised: the fanout recipients are uniform
-  (no topology, no adversarial peer selection), gossip is single-hop by
+  the relay control. Still idealised: fanout recipients are chosen
+  from live mempool state, but there is no network topology (eligible
+  peers are the mesh minus sender and eclipsed node, and the
+  adversarial preference only sees pending-set membership, not
+  in-flight or settled knowledge), gossip is single-hop by
   default and relay forwarding is once per propagation (no epidemic
-  re-forwarding), every send still arrives after the same delay. Two pools
+  re-forwarding), and every send still arrives after the same delay. Two pools
   eclipsed at once are now measured too (issue #100;
   bench/results/two-pool-eclipse.md): `eclipse=<p1>,<p2>` and
   `aeclipse=<p1>,<p2>` cut both pools simultaneously, and in the

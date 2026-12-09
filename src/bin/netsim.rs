@@ -91,6 +91,17 @@
 //! formed. The adversary's vote equivocation under `mode=coordinate`
 //! applies unchanged, so each half can be shown a different "quorum".
 //!
+//! Settlement latency is measured, not just common prefix: a block is
+//! *settled* at the first slot where every honest node holds it in its
+//! chain with at least `settle` blocks on top of it. Under `peras=1` a
+//! block is also *cert-settled* at the first slot where every honest
+//! node holds it and, in each node's own view, it is either settled as
+//! above or carries a recorded certificate boost — Peras's claim is
+//! exactly that certification settles a block long before it is
+//! `settle` deep. The report gives mean/median/max latency (settlement
+//! slot minus the block's own slot) over the blocks of the final honest
+//! chain, plus how many of them a certificate settled before depth did.
+//!
 //! Registrations travel in block bodies, not out of band: at each epoch
 //! boundary every pool's iVRF commitment for two epochs ahead is submitted
 //! to a shared mempool, and a block forged while a pending registration can
@@ -366,6 +377,11 @@ fn main() {
     // and the report counters (honest nodes only).
     let mut cool_until = vec![0u64; n];
     let (mut certs_formed, mut cooldowns, mut weight_switches) = (0u64, 0u64, 0u64);
+    // Settlement latency (see the module docs): first slot at which a
+    // block was settled — by depth, or (Peras) by depth-or-certificate —
+    // for every honest node at once.
+    let mut settled_at: HashMap<Hash, u64> = HashMap::new();
+    let mut cert_settled_at: HashMap<Hash, u64> = HashMap::new();
 
     for slot in 0..epochs * params.slots_per_epoch {
         // Commitments for two epochs ahead enter the mempool.
@@ -838,6 +854,37 @@ fn main() {
             prefix_broken_slots += 1;
         }
 
+        // Settlement tracking: count, per block, in how many honest
+        // nodes' chains it is already `settle` deep — and, under Peras,
+        // in how many it is that deep or carries a certificate boost.
+        {
+            let mut depth_ok: HashMap<Hash, usize> = HashMap::new();
+            let mut cert_ok: HashMap<Hash, usize> = HashMap::new();
+            for &i in &honest {
+                let c = nodes[i].chain();
+                for (idx, h) in c.iter().enumerate() {
+                    if c.len() - 1 - idx >= settle as usize {
+                        *depth_ok.entry(*h).or_default() += 1;
+                        *cert_ok.entry(*h).or_default() += 1;
+                    } else if peras && nodes[i].boost_of(h) > 0 {
+                        *cert_ok.entry(*h).or_default() += 1;
+                    }
+                }
+            }
+            for (h, cnt) in depth_ok {
+                if cnt == honest.len() {
+                    settled_at.entry(h).or_insert(slot);
+                }
+            }
+            if peras {
+                for (h, cnt) in cert_ok {
+                    if cnt == honest.len() {
+                        cert_settled_at.entry(h).or_insert(slot);
+                    }
+                }
+            }
+        }
+
         // Finality safety: no two honest nodes hold conflicting finalized blocks.
         if fin {
             let f: Vec<Hash> = honest.iter().map(|&i| nodes[i].finalized()).collect();
@@ -933,6 +980,50 @@ fn main() {
             "peras: first honest node's tip chain weight {} vs length {}",
             nodes[honest[0]].chain_weight(&tip0).unwrap_or(0),
             nodes[honest[0]].height()
+        );
+    }
+    // Settlement latency over the final honest chain's blocks (genesis
+    // has no header and is skipped). A block still in the last `settle`
+    // blocks at run end is expectedly unsettled; the count is reported
+    // either way so a short run cannot hide behind its averages.
+    let latency = |map: &HashMap<Hash, u64>| -> (usize, f64, u64, u64) {
+        let mut ls: Vec<u64> = final_chain
+            .iter()
+            .filter_map(|h| {
+                let s = map.get(h)?;
+                let slot = nodes[honest[0]].header(h)?.body.slot;
+                Some(s.saturating_sub(slot))
+            })
+            .collect();
+        ls.sort_unstable();
+        let mean = if ls.is_empty() {
+            0.0
+        } else {
+            ls.iter().sum::<u64>() as f64 / ls.len() as f64
+        };
+        let median = ls.get(ls.len() / 2).copied().unwrap_or(0);
+        let max = ls.last().copied().unwrap_or(0);
+        (ls.len(), mean, median, max)
+    };
+    let chain_blocks = final_chain
+        .iter()
+        .filter(|h| nodes[honest[0]].header(h).is_some())
+        .count();
+    let (sn, smean, smedian, smax) = latency(&settled_at);
+    println!(
+        "settlement latency at depth {settle}: {sn} of {chain_blocks} final-chain blocks settled for every honest node; mean {smean:.1} slots, median {smedian}, max {smax}; {} not settled by run end",
+        chain_blocks - sn
+    );
+    if peras {
+        let (cn, cmean, cmedian, cmax) = latency(&cert_settled_at);
+        let by_cert = cert_settled_at
+            .iter()
+            .filter(|(&h, &cs)| {
+                final_chain.contains(&h) && settled_at.get(&h).is_none_or(|&ds| cs < ds)
+            })
+            .count();
+        println!(
+            "peras settlement latency (depth {settle} or certificate): {cn} of {chain_blocks} final-chain blocks settled for every honest node; mean {cmean:.1} slots, median {cmedian}, max {cmax}; settled by certificate before depth: {by_cert}"
         );
     }
     if adv.is_some() {

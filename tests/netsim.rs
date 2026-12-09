@@ -76,6 +76,39 @@ fn honest_network_certifies_blocks_with_peras() {
 }
 
 #[test]
+fn peras_certificates_settle_blocks_before_depth() {
+    // Peras's claimed regime is an honest (or near-honest) network: the
+    // certificate path must actually settle final-chain blocks before
+    // they are `settle` deep, and the reported cert-settled mean latency
+    // must beat the depth-only mean in the same run. If a refactor
+    // starves certification again, this fails instead of the fast path
+    // silently reverting to plain Praos timing.
+    let out = run(&["epochs=1", "peras=1"]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    assert!(
+        !out.contains("settled by certificate before depth: 0"),
+        "certificates must settle some blocks early: {out}"
+    );
+    let parse_mean = |marker: &str| -> f64 {
+        let line = out.lines().find(|l| l.contains(marker)).expect("line");
+        line.split("mean ")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let depth_mean = parse_mean("settlement latency at depth 20:");
+    let cert_mean = parse_mean("peras settlement latency");
+    assert!(
+        cert_mean < depth_mean,
+        "cert-settled mean {cert_mean} must beat depth-only mean {depth_mean}: {out}"
+    );
+}
+
+#[test]
 fn equivocating_voter_below_the_bound_cannot_break_finality() {
     // 30% stake, equivocating both blocks and votes across the two halves.
     // The larger half plus the adversary passes 2/3 and finalizes; the

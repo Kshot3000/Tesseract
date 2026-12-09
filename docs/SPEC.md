@@ -1007,11 +1007,20 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   only anchor carriers strand on a rollback its headers can never
   validate again — while the late scenario's chain outcome is unchanged
   (the pool's own blocks keep carrying its anchors, and peers'
-  rollback re-queues of them are not cut). Still idealised: peer
-  selection itself (among non-eclipsed nodes every peer still receives
-  every registration and every anchor after the same delay), one pool
-  eclipsed at a time, and the relay model's uniform-delay delivery of
-  anchors through the registration gossip path. The pending set is bounded
+  rollback re-queues of them are not cut). Peer selection is modelled
+  too (issue #90): netsim `fanout=<f>` bounds each gossip send to at
+  most `f` peers, picked deterministically from the run seed, and the
+  measured outcomes (bench/results/partial-gossip.md) are that the
+  honest, late and equivocate-recovery outcomes above survive fanout
+  2 and 3 unchanged — deliveries fall with the bound and re-queue
+  counts shift in either direction, but no commitment that landed
+  under unbounded gossip fails to land and no pool is starved. Still
+  idealised: one pool eclipsed at a time, the relay model's
+  uniform-delay delivery of anchors through the registration gossip
+  path, the fanout recipients are uniform (no topology, no
+  adversarial peer selection), and gossip is single-hop (recipients
+  never re-forward a submission; re-gossip happens only on rollback).
+  The pending set is bounded
   (`MAX_PENDING` = 1,024) with a stated eviction policy — an
   implementation choice, not a security proof, and with no fee-based
   eviction (fees are out of scope): on overflow the oldest pending
@@ -1050,6 +1059,12 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
 - **Side channels.** The ML-DSA crate signs in constant time per attempt.
   The repo's own secret-handling paths have had a code-level end-to-end
   review — `docs/side-channel-review.md` (issue #83): no secret-dependent
-  control flow found; the absence of secret zeroization is recorded as a Gap
-  with a DECISION NEEDED recommendation. Measurement-based (cache/timing)
+  control flow found; the absence of secret zeroization was recorded as a Gap
+  (F3). Its recommendation is applied: every type holding key material
+  (`HashKesSecret`, `KesSecret`, `IvrfKey`, `ColdKey`, `Forger`) zeroes it on
+  drop, both KES `evolve`s zero the old chain value before replacing it, and
+  per-call period secrets live in `Zeroizing` wrappers; `tests/zeroize.rs`
+  checks each type, and the dependencies' private keys, at compile time.
+  Copies the compiler or allocator made earlier, and anything already in
+  swap or a core dump, are out of reach. Measurement-based (cache/timing)
   analysis remains out of scope.

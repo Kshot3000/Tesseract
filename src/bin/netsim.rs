@@ -277,6 +277,18 @@
 //! a missing anchor on delivery (counted, not panicked on: a node
 //! rejects a block its branch cannot validate), and the pool's blocks
 //! on the final honest chain per epoch.
+//!
+//! `fanout=<f>` bounds peer selection (issue #90): each gossip send
+//! event — an initial submission or a rollback re-gossip — delivers
+//! the registration to at most `f` peers instead of every peer. The
+//! recipients are picked deterministically from the run seed (a
+//! splitmix64 stream, partial Fisher–Yates), so the same seed and
+//! arguments always reach the same peers. Peers not reached by gossip
+//! can still learn a registration from a block body that carries it.
+//! With `fanout` absent (or `f` at least the peer count) the send
+//! reaches every peer in the original order and the run is unchanged.
+//! The report prints the bound and the total number of registration
+//! gossip deliveries scheduled, but only when `fanout` is set.
 
 use std::collections::HashMap;
 
@@ -514,29 +526,92 @@ fn reg_pool(reg: &Registration) -> Hash {
     }
 }
 
+/// One draw from a splitmix64 stream — the deterministic source for
+/// fanout peer selection (issue #90). Seeded once per run from the
+/// run seed, so recipient sets are reproducible run over run.
+fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// The recipients of one gossip send from node `from`: every peer
+/// except the sender and the eclipsed node, in index order — or, with
+/// `fanout=<f>` set and `f` below the peer count, `f` of those peers
+/// picked by the seeded stream (partial Fisher–Yates). The unbounded
+/// path consumes no draws and preserves the original order exactly.
+fn gossip_recipients(
+    n: usize,
+    from: usize,
+    eclipse: Option<usize>,
+    fanout: Option<usize>,
+    rng: &mut u64,
+) -> Vec<usize> {
+    let mut peers: Vec<usize> = (0..n)
+        .filter(|&to| to != from && Some(to) != eclipse)
+        .collect();
+    if let Some(f) = fanout {
+        if f < peers.len() {
+            for i in 0..f {
+                let j = i + (splitmix64(rng) % (peers.len() - i) as u64) as usize;
+                peers.swap(i, j);
+            }
+            peers.truncate(f);
+        }
+    }
+    peers
+}
+
+/// Registration gossip in flight, plus the state its delivery rules
+/// need: the seeded stream fanout selection draws from (issue #90)
+/// and the count of deliveries scheduled, for the report.
+struct Gossip {
+    queue: Vec<(u64, usize, Registration)>,
+    rng: u64,
+    deliveries: u64,
+}
+
+/// The delivery rules for registration gossip: the gossip-layer
+/// eclipse (issue #79) and the bounded fanout (issue #90).
+#[derive(Clone, Copy)]
+struct GossipPolicy {
+    eclipse: Option<usize>,
+    fanout: Option<usize>,
+}
+
 /// Submit `reg` to node `from`'s own mempool at once and gossip it to
 /// every peer, arriving after `delay` slots (block messages take
 /// 1 + delay; registration gossip takes delay). Under `eclipse=<pool>`
 /// that pool's node gossips nothing out and receives no gossip in —
 /// the cut is applied here, at the send side, so an eclipsed node's
-/// registrations can reach peers only inside block bodies.
+/// registrations can reach peers only inside block bodies. With
+/// `fanout=<f>` the send reaches at most `f` peers (see
+/// `gossip_recipients`).
 fn submit_reg(
     mempools: &mut [Mempool],
-    gossip: &mut Vec<(u64, usize, Registration)>,
+    gossip: &mut Gossip,
     from: usize,
     reg: Registration,
     slot: u64,
     delay: u64,
-    eclipse: Option<usize>,
+    policy: GossipPolicy,
 ) {
     mempools[from].submit(reg.clone());
-    if Some(from) == eclipse {
+    if Some(from) == policy.eclipse {
         return;
     }
-    for to in 0..mempools.len() {
-        if to != from && Some(to) != eclipse {
-            gossip.push((slot + delay, to, reg.clone()));
-        }
+    let recipients = gossip_recipients(
+        mempools.len(),
+        from,
+        policy.eclipse,
+        policy.fanout,
+        &mut gossip.rng,
+    );
+    gossip.deliveries += recipients.len() as u64;
+    for to in recipients {
+        gossip.queue.push((slot + delay, to, reg.clone()));
     }
 }
 
@@ -701,6 +776,12 @@ fn main() {
         args.get("watch")
             .map(|v| v.parse().expect("watch=<pool index>"))
     });
+    // fanout=<f> — each registration-gossip send reaches at most f
+    // peers, chosen deterministically from the run seed (issue #90;
+    // see module docs). Absent = unbounded, exactly as before.
+    let fanout: Option<usize> = args
+        .get("fanout")
+        .map(|v| v.parse().expect("fanout=<peer count>"));
     let late_deadline =
         late.map(|(_, e)| e.saturating_sub(1) * params.slots_per_epoch - params.stability_window);
     let late_submit_slot = late_deadline.map(|d| d.saturating_sub(10));
@@ -778,7 +859,14 @@ fn main() {
     // node (issue #76), plus the registration gossip in flight between
     // them: (arrival slot, recipient node, registration).
     let mut mempools: Vec<Mempool> = (0..n).map(|_| Mempool::new()).collect();
-    let mut gossip: Vec<(u64, usize, Registration)> = Vec::new();
+    // Fanout peer selection draws from a stream seeded from the run
+    // nonce (which the `seed` argument already determines).
+    let mut gossip = Gossip {
+        queue: Vec::new(),
+        rng: u64::from_le_bytes(nonce[..8].try_into().unwrap()),
+        deliveries: 0,
+    };
+    let gossip_policy = GossipPolicy { eclipse, fanout };
     // Rollback re-queues that restored a registration to the mempool of
     // the node belonging to the pool that submitted it, and — for the
     // `late` scenario — the nodes that re-broadcast the late commitment.
@@ -1008,7 +1096,7 @@ fn main() {
                     },
                     slot,
                     delay,
-                    eclipse,
+                    gossip_policy,
                 );
             }
             if let Some(t) = twin.as_mut() {
@@ -1055,7 +1143,7 @@ fn main() {
                 reg,
                 slot,
                 delay,
-                eclipse,
+                gossip_policy,
             );
         }
 
@@ -1064,7 +1152,7 @@ fn main() {
         // was sent.
         {
             let mut keep = Vec::new();
-            for (at, to, reg) in gossip.drain(..) {
+            for (at, to, reg) in gossip.queue.drain(..) {
                 if at <= slot {
                     if let Some(w) = watch {
                         if reg_pool(&reg) == pools[w].pool_id() {
@@ -1083,7 +1171,7 @@ fn main() {
                     keep.push((at, to, reg));
                 }
             }
-            gossip = keep;
+            gossip.queue = keep;
         }
 
         // Anchored KES (SPEC §7b): at the start of each KES period every
@@ -1108,10 +1196,14 @@ fn main() {
                         // Never leaves its own node.
                         continue;
                     }
-                    for to in 0..n {
-                        if to != i {
-                            gossip.push((slot + delay, to, reg.clone()));
-                        }
+                    // Anchors are delivered to every peer (the
+                    // registration `eclipse=` cut does not apply to
+                    // them); `fanout=` still bounds the send.
+                    let recipients =
+                        gossip_recipients(n, i, None, gossip_policy.fanout, &mut gossip.rng);
+                    gossip.deliveries += recipients.len() as u64;
+                    for to in recipients {
+                        gossip.queue.push((slot + delay, to, reg.clone()));
                     }
                 }
             } else {
@@ -1596,25 +1688,30 @@ fn main() {
                     }
                 }
                 if Some(i) != eclipse {
-                    for to in 0..n {
-                        if to != i && Some(to) != eclipse {
-                            // Issue #87: under `aeclipse=<pool>` the
-                            // eclipsed pool's own anchors never leave its
-                            // own node — a re-queue of one of its anchors
-                            // is not gossiped out. Every other
-                            // registration (and another pool's anchor)
-                            // gossips as before.
-                            if Some(i) == aeclipse
-                                && matches!(
-                                    &reg,
-                                    Registration::Anchor { pool, .. }
-                                        if Some(*pool) == aeclipse.map(|a| pools[a].pool_id())
-                                )
-                            {
-                                continue;
-                            }
-                            gossip.push((slot + delay, to, reg.clone()));
-                        }
+                    let mut recipients = gossip_recipients(
+                        n,
+                        i,
+                        gossip_policy.eclipse,
+                        gossip_policy.fanout,
+                        &mut gossip.rng,
+                    );
+                    // Issue #87: under `aeclipse=<pool>` the eclipsed
+                    // pool's own anchors never leave its own node — a
+                    // re-queue of one of its anchors is not gossiped
+                    // out. Every other registration (and another pool's
+                    // anchor) gossips as before.
+                    if Some(i) == aeclipse
+                        && matches!(
+                            &reg,
+                            Registration::Anchor { pool, .. }
+                                if Some(*pool) == aeclipse.map(|a| pools[a].pool_id())
+                        )
+                    {
+                        recipients.clear();
+                    }
+                    gossip.deliveries += recipients.len() as u64;
+                    for to in recipients {
+                        gossip.queue.push((slot + delay, to, reg.clone()));
                     }
                 }
             }
@@ -2237,6 +2334,12 @@ fn main() {
     if rejected_other > 0 {
         println!(
             "blocks delivered but rejected for a reason other than a missing anchor: {rejected_other}"
+        );
+    }
+    if let Some(f) = fanout {
+        println!(
+            "gossip fanout: at most {f} peers per registration-gossip send (deterministic, seed-derived); registration gossip deliveries scheduled: {}",
+            gossip.deliveries
         );
     }
     if invalid > 0 {

@@ -107,7 +107,7 @@ classical random-oracle model, and list exactly what a full proof still needs.</
     </section>
     <aside class="news" aria-label="What changed in this draft">
       <p class="news-h">New in draft 0.7</p>
-      <p>Draft 0.7 fits the post-quantum finality evidence to each chain:</p><ul class="solved"><li><strong>Midnight: post-quantum GRANDPA justifications.</strong> Substrate's justification format and verification rules, with hash-KES precommits: 54 KB at 100 authorities, against 255 KB for ML-DSA-44 dropped into today's format (section 11).</li><li><strong>Cardano: post-quantum Peras certificates.</strong> Peras's 3/4 quorum over hash-KES votes: 272 KB at 500 seats, or 128 KB as a Telescope proof if Peras's safety can work with a weaker threshold (section 8.6).</li><li><strong>Finality proofs carry their own evidence.</strong> Certificates ship the block headers a verifier needs, and checking them from those headers alone, without the chain, changed no decision in 20 simulator runs: 0 of 32,350 proofs failed, at about 0.1 headers per finalization (section 8.5).</li><li><strong>Operators who vote on both chains get separate keys,</strong> so no one-time key ever signs twice (section 11).</li><li><strong>Also new since draft 0.6:</strong> a code-level side-channel review of every path that holds keys, which finds no secret-dependent control flow and one gap, no erasure of secrets from memory (PR #84, section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or 56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in the simulator, which changes no chain outcome (PR #85, section 8.3).</li></ul>
+      <p>Draft 0.7 fits the post-quantum finality evidence to each chain:</p><ul class="solved"><li><strong>Midnight: post-quantum GRANDPA justifications.</strong> Substrate's justification format and verification rules, with hash-KES precommits: 54 KB at 100 authorities, against 255 KB for ML-DSA-44 dropped into today's format (section 11).</li><li><strong>Cardano: post-quantum Peras certificates.</strong> Peras's 3/4 quorum over hash-KES votes: 272 KB at 500 seats, or 128 KB as a Telescope proof if Peras's safety can work with a weaker threshold (section 8.6).</li><li><strong>Finality proofs carry their own evidence.</strong> Certificates ship the block headers a verifier needs, and checking them from those headers alone, without the chain, changed no decision in 20 simulator runs: 0 of 32,350 proofs failed, at about 0.1 headers per finalization (section 8.5).</li><li><strong>Operators who vote on both chains get separate keys,</strong> so no one-time key ever signs twice (section 11).</li><li><strong>Also new since draft 0.6:</strong> a code-level side-channel review of every path that holds keys, which finds no secret-dependent control flow and one gap, no erasure of secrets from memory, now fixed: every type that holds key material zeroes it when dropped or evolved (PR #84, section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or 56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in the simulator, which changes no chain outcome (PR #85, section 8.3).</li></ul>
     </aside>
     <div class="legend" aria-label="Claim labels used in this paper">
       <p>Every claim carries a label:</p><ul><li><span class="lbl proven">Proven</span></li><li><span class="lbl cited">Cited</span></li><li><span class="lbl measured">Measured</span></li><li><span class="lbl estimate">Estimate</span></li><li><span class="lbl conjectured">Conjectured</span></li><li><span class="lbl gap">Gap</span></li></ul>
@@ -1360,7 +1360,7 @@ finding the gaps <em>between</em> the model and the deployed system:</p>
 </tr>
 <tr>
 <td>Side channels on PQ signing, especially on phones</td>
-<td>ML-DSA signing is constant time per attempt in the crate used. Every path in this repository that touches key material has had a code-level review (PR #84, <code>docs/side-channel-review.md</code>): signing branches only on public values, verification holds no secrets, and the checkpoint store holds no keys. One <span class="claim"><span class="lbl gap">Gap</span></span>: nothing erases secrets from memory, so a rotated-out KES key stays readable until the process exits; the fix (zeroize on drop) is recommended and awaits a decision. No timing, cache or power measurements were taken. FN-DSA excluded as default partly for this reason.</td>
+<td>ML-DSA signing is constant time per attempt in the crate used. Every path in this repository that touches key material has had a code-level review (PR #84, <code>docs/side-channel-review.md</code>): signing branches only on public values, verification holds no secrets, and the checkpoint store holds no keys. Its one gap, nothing erasing secrets from memory, is closed: every type that holds key material zeroes it on drop, both KES keys zero the old period's secret when they evolve, so a rotated-out or evolved key no longer stays readable, and a test fails the build if any of them, or a dependency's private key, stops doing so. Copies the compiler or allocator made earlier are out of reach. No timing, cache or power measurements were taken. FN-DSA excluded as default partly for this reason.</td>
 </tr>
 <tr>
 <td>Learned strategies that push parameters to the edge of the assumptions</td>
@@ -1415,11 +1415,6 @@ finding the gaps <em>between</em> the model and the deployed system:</p>
 <td>Substrate encoding not checked against a running Midnight node</td>
 <td>Section 11; <code>bench/results/chains.md</code></td>
 <td>Midnight integration</td>
-</tr>
-<tr>
-<td>No erasure of secret key material from memory (zeroize recommended, awaiting decision)</td>
-<td>Section 9; <code>docs/side-channel-review.md</code> F3</td>
-<td>Forward security after a memory compromise</td>
 </tr>
 <tr>
 <td>No parallel or batched header verification</td>
@@ -1482,7 +1477,8 @@ survive a partition (descendant support with stake-proportional seats), and the 
 finality latency measurements (PRs #47 to #49). Closed in draft 0.7: shipping the ancestry headers
 with descendant certificates (issue #88), and post-quantum finality evidence in each chain's own
 format, GRANDPA justifications for Midnight and Peras certificates for Cardano (PR #91), and the
-end-to-end side-channel review at code level (PR #84).</p>
+end-to-end side-channel review at code level (PR #84), with its one gap fixed: secrets are erased
+from memory when dropped or evolved.</p>
 <h2 id="11-midnight">11. Midnight</h2>
 <p>Midnight is a Substrate partner chain with AURA (round-robin authorship, sr25519) and GRANDPA
 (finality votes, Ed25519). AURA's schedule is public, so it needs no VRF: replacing sr25519 with

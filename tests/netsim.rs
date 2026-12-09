@@ -860,3 +860,85 @@ fn anchored_kes_runs_the_same_chain_with_smaller_headers() {
     };
     assert!(mean(&anchored) + 600 < mean(&plain), "{anchored}");
 }
+
+#[test]
+fn fanout_at_or_above_peer_count_reproduces_unbounded_gossip() {
+    // Issue #90: `fanout=<f>` with f at least the peer count must take
+    // the unbounded path — the whole report is identical to the same
+    // run without `fanout`, apart from the fanout report line itself,
+    // which is printed only when the flag is set.
+    let plain = run(&["pools=10", "epochs=2", "watch=1"]);
+    let wide = run(&["pools=10", "epochs=2", "watch=1", "fanout=99"]);
+    let stripped: Vec<&str> = wide
+        .lines()
+        .filter(|l| !l.contains("gossip fanout:"))
+        .collect();
+    assert_eq!(plain.lines().collect::<Vec<_>>(), stripped, "{wide}");
+    assert!(
+        wide.contains("gossip fanout: at most 99 peers per registration-gossip send"),
+        "{wide}"
+    );
+}
+
+#[test]
+fn bounded_fanout_keeps_the_honest_outcome_with_fewer_deliveries() {
+    // Issue #90, honest baseline (bench/results/partial-gossip.md):
+    // at fanout=2 pool 1's registrations reach peers 8 times instead
+    // of 27, yet every outcome figure is the unbounded one — chain
+    // 323, 75 rollbacks, pool 1 forging [9, 18, 10] across the
+    // epochs, common prefix held. What changes is recovery traffic:
+    // one of pool 1's registrations is re-queued by a peer under
+    // fanout where unbounded gossip produced none, because fewer
+    // nodes held it when its carrying block rolled back.
+    let out = run(&["pools=10", "epochs=3", "watch=1", "fanout=2"]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    assert!(out.contains("honest chain length: 323 blocks"), "{out}");
+    let line = out
+        .lines()
+        .find(|l| l.contains("gossip eclipse: pool 1"))
+        .expect("watch report line");
+    assert!(
+        line.contains("gossip deliveries of pool 1 registrations to peers: 8;"),
+        "{out}"
+    );
+    assert!(line.contains("by epoch: [9, 18, 10]"), "{out}");
+    assert!(
+        out.contains("registration gossip deliveries scheduled: 74"),
+        "{out}"
+    );
+}
+
+#[test]
+fn bounded_fanout_keeps_the_equivocate_recovery_outcome() {
+    // Issue #90, equivocate recovery scenario (delay=6, seed=1 — the
+    // seed where rollback re-queues fire): at fanout=2 the chain
+    // outcome is the unbounded one (294 blocks, common prefix held,
+    // adversary 98 of 294), pool 1's deliveries fall 45 -> 8, and the
+    // total re-submission count moves 18 -> 22 — bounded fanout
+    // changes how much re-queue traffic a rollback causes, not
+    // whether recovery happens.
+    let out = run(&[
+        "epochs=3",
+        "adv=0.3",
+        "mode=equivocate",
+        "delay=6",
+        "seed=1",
+        "watch=1",
+        "fanout=2",
+    ]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    assert!(out.contains("honest chain length: 294 blocks"), "{out}");
+    assert!(
+        out.contains("registrations re-submitted after rollbacks: 22"),
+        "{out}"
+    );
+    let line = out
+        .lines()
+        .find(|l| l.contains("gossip eclipse: pool 1"))
+        .expect("watch report line");
+    assert!(
+        line.contains("gossip deliveries of pool 1 registrations to peers: 8;"),
+        "{out}"
+    );
+    assert!(line.contains("by epoch: [6, 9, 6]"), "{out}");
+}

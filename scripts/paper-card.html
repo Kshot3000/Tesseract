@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<!-- Share card for the white paper site (1200 x 630). Rendered to site/paper/card.png by
+     scripts/render_paper_assets.js; the tesseract is drawn by site/paper/paper.js (still frame). -->
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Spectral:ital,wght@0,300;0,400;0,500;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/site/paper/paper.css">
+<style>
+  html,body{margin:0;width:1200px;height:630px;overflow:hidden;background:#fff}
+  .card{position:relative;width:1200px;height:630px;display:grid;grid-template-columns:690px 510px;
+    background:radial-gradient(55% 75% at 80% 45%,rgba(29,43,216,.10),transparent 70%),
+    linear-gradient(rgba(29,43,216,.055) 1px,transparent 1px) 0 0/30px 30px,
+    linear-gradient(90deg,rgba(29,43,216,.055) 1px,transparent 1px) 0 0/30px 30px,#fff}
+  .left{padding:58px 0 0 64px;display:flex;flex-direction:column}
+  .brand{display:flex;align-items:center;gap:12px;font:600 26px Spectral,serif;color:#14110f}
+  .brand .bi{stroke:#1d2bd8}
+  .kick{margin:40px 0 16px;font:600 15px Inter,sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#1d2bd8}
+  .kick span+span::before{content:"·";margin:0 10px;color:#b4b8c6}
+  h1{margin:0;font:400 60px/1.04 Spectral,serif;letter-spacing:-.022em;color:#14110f}
+  h1 em{font-style:italic;color:#1d2bd8}
+  .sub{margin:20px 0 0;font:400 22px/1.42 Spectral,serif;color:#2b2a33;max-width:560px}
+  .labels{display:flex;gap:8px;margin-top:26px}
+  .labels .lbl{font-size:14px;padding:6px 11px 6px 10px}
+  .stats{position:absolute;left:64px;right:64px;bottom:0;height:92px;display:grid;grid-template-columns:repeat(4,1fr);border-top:1.5px solid #14110f;background:rgba(255,255,255,.85)}
+  .stats div{padding:16px 0 0;display:flex;flex-direction:column;gap:3px}
+  .stats div+div{padding-left:22px;border-left:1px solid #dfe1e8}
+  .stats b{font:400 32px/1 Spectral,serif;color:#14110f;letter-spacing:-.02em}
+  .stats span{font:500 13.5px Inter,sans-serif;color:#585d6b}
+  .fig{position:relative;height:440px;margin-top:84px}
+  .fig canvas{width:510px;height:440px;display:block}
+  .url{position:absolute;right:64px;top:62px;font:500 14px "JetBrains Mono",monospace;color:#585d6b}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="left">
+    <div class="brand"><svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="26" height="26" rx="2"/><rect x="10" y="10" width="12" height="12" rx="1" class="bi"/><path d="M3 3l7 7M29 3l-7 7M3 29l7-7M29 29l-7-7" class="bi"/></svg>Tesseract</div>
+    <p class="kick"><span>White paper</span><span>Draft 0.3</span></p>
+    <h1>Post&#8209;quantum Ouroboros for <em>Cardano</em> and <em>Midnight</em></h1>
+    <p class="sub">Hash-only leader election, block signing, cold keys and vote certificates. Every claim labelled; the central proof still open.</p>
+    <div class="labels"><span class="lbl proven">Proven</span><span class="lbl cited">Cited</span><span class="lbl measured">Measured</span><span class="lbl conjectured">Conjectured</span></div>
+  </div>
+  <div class="fig"><canvas id="hero"></canvas></div>
+  <div class="url">kshot3000.github.io/Tesseract/paper</div>
+  <div class="stats">
+    <div><b>2,281 B</b><span>post-quantum block header</span></div>
+    <div><b>134 KB</b><span>vote certificate, 500 seats</span></div>
+    <div><b>20</b><span>labelled claims</span></div>
+    <div><b>1</b><span>open proof</span></div>
+  </div>
+</div>
+<script src="/site/paper/paper.js"></script>
+</body>
+</html>

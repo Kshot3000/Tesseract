@@ -40,7 +40,7 @@
         <a href="#hash" class="nl-x">Hash</a>
         <a href="#open" class="nl-x">Open problems</a>
       </nav>
-      <a class="nav-cta" href="whitepaper.html">White paper</a>
+      <a class="nav-cta" href="paper/">White paper</a>
     </div>
   </header>
 
@@ -48,7 +48,7 @@
     <!-- First screen: the paper's title page -->
     <section class="band hero">
       <div class="hero-text">
-        <p class="kicker">White paper draft 0.2, 8 December 2026. A research prototype for Cardano and Midnight.</p>
+        <p class="kicker">White paper draft 0.3, 9 December 2026. A research prototype for Cardano and Midnight.</p>
         <h1>Ouroboros Praos, rebuilt for the quantum era</h1>
         <p class="abstract">
           Praos depends on elliptic curves in three places: the VRF that privately elects slot leaders,
@@ -63,8 +63,8 @@
           <a href="#claims">Read the claim register</a>.
         </aside>
         <div class="cta">
-          <a class="btn btn-primary" href="whitepaper.html">Read the white paper</a>
-          <a class="btn" href="tesseract-whitepaper-draft-0.2.pdf">Download PDF</a>
+          <a class="btn btn-primary" href="paper/">Read the white paper</a>
+          <a class="btn" href="paper/tesseract-whitepaper-draft-0.3.pdf">Download PDF</a>
           <a class="btn" href="https://github.com/Kshot3000/Tesseract" rel="noopener">Code on GitHub</a>
         </div>
       </div>
@@ -182,18 +182,17 @@
     <!-- 3. Claims -->
     <section class="band" id="claims">
       <div class="sec-head">
-        <h2>Eighteen claims, each with its evidence</h2>
+        <h2>Twenty claims, each with its evidence</h2>
         <p>"Proven" here means proved in the paper, short enough to check by hand, and not yet peer reviewed. The building blocks are proven or cited; the composition is not yet.</p>
       </div>
-      <div class="tally" aria-label="8 proven, 3 cited, 3 measured, 1 estimate, 3 conjectured">
-        <span class="t-proven" style="flex:8"><span class="w">Proven&nbsp;</span>8</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:3"><span class="w">Measured&nbsp;</span>3</span><span class="t-estimate" style="flex:1"><span class="sr">Estimate </span>1</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
+      <div class="tally" aria-label="9 proven, 3 cited, 5 measured, 3 conjectured">
+        <span class="t-proven" style="flex:9"><span class="w">Proven&nbsp;</span>9</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:5"><span class="w">Measured&nbsp;</span>5</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
       </div>
       <div class="filters" role="group" aria-label="Filter claims by label">
-        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 18</button>
+        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 20</button>
         <button type="button" class="chip" data-f="proven" aria-pressed="false">Proven</button>
         <button type="button" class="chip" data-f="cited" aria-pressed="false">Cited</button>
         <button type="button" class="chip" data-f="measured" aria-pressed="false">Measured</button>
-        <button type="button" class="chip" data-f="estimate" aria-pressed="false">Estimate</button>
         <button type="button" class="chip" data-f="conjectured" aria-pressed="false">Conjectured</button>
       </div>
       <ol class="claims" id="claim-list">
@@ -211,10 +210,12 @@
         <li data-k="conjectured"><span class="c-text">The same, against quantum adversaries <small>Needs the key lemma lifted to the quantum random-oracle model</small></span><span class="lbl conjectured">Conjectured</span></li>
         <li data-k="measured"><span class="c-text">Header sizes of 2,281 B and 2,345 B with hash KES</span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">Timings in section 8.2 <small>On a noisy shared VM</small></span><span class="lbl measured">Measured</span></li>
-        <li data-k="estimate"><span class="c-text">ALBA vote certificates of about 110 to 230 kB</span><span class="lbl estimate">Estimate</span></li>
-        <li data-k="measured"><span class="c-text">Simulator: common prefix holds under withholding, equivocation and nonce-grinding adversaries at 30% stake <small>The simulator is still too weak to count as evidence of security</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">A Telescope certificate over short hash-KES votes is 134 KB and verifies in 10 ms <small>500 seats, proving more than 300 of 450 votes</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">Simulator: common prefix holds at 30% stake against private-chain, equivocating and grinding adversaries, and breaks against a partition-capable one <small>The simulator is too weak to count as evidence of security</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="proven"><span class="c-text">Hardware choice does not affect security <small>By definition of the model</small></span><span class="lbl proven">Proven</span></li>
         <li data-k="proven"><span class="c-text">AI-driven attackers are covered by the model; AI's real impact is on implementations <small>By definition; the second half is not a cryptographic claim</small></span><span class="lbl proven">Proven</span></li>
+        <li data-k="proven"><span class="c-text">A vote certificate cannot be accepted for a block that at most n<sub>f</sub> seats signed, except with probability below 2<sup>&minus;128</sup> per query <small>Proposition 10, classical random-oracle model</small></span><span class="lbl proven">Proven</span></li>
+        <li data-k="measured"><span class="c-text">Finality with post-quantum votes stays safe below the stake threshold and breaks above it <small>In the network simulator; weak evidence</small></span><span class="lbl measured">Measured</span></li>
       </ol>
     </section>
 
@@ -398,8 +399,8 @@
         <h2>Read the paper, check the proofs, run the code</h2>
         <p>Every number on this page comes from the white paper and the repository. If you work on Ouroboros or post-quantum signatures, review of Conjecture 9 is the most useful help.</p>
         <div class="cta">
-          <a class="btn btn-light" href="whitepaper.html">Read the white paper</a>
-          <a class="btn btn-ghost" href="tesseract-whitepaper-draft-0.2.pdf">Download PDF</a>
+          <a class="btn btn-light" href="paper/">Read the white paper</a>
+          <a class="btn btn-ghost" href="paper/tesseract-whitepaper-draft-0.3.pdf">Download PDF</a>
           <a class="btn btn-ghost" href="https://github.com/Kshot3000/Tesseract/issues" rel="noopener">Open an issue</a>
         </div>
       </div>
@@ -407,7 +408,7 @@
   </main>
 
   <footer class="band footer">
-    <p><b>Tesseract</b>, white paper draft 0.2, 8 December 2026. Research prototype, not audited, not for production use.</p>
+    <p><b>Tesseract</b>, white paper draft 0.3, 9 December 2026. Research prototype, not audited, not for production use.</p>
     <p>Code and paper at <a href="https://github.com/Kshot3000/Tesseract" rel="noopener">github.com/Kshot3000/Tesseract</a>. Built by Kyle Cox and team.</p>
   </footer>
 

@@ -1,12 +1,17 @@
 
 # Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight
 
-White paper, draft 0.2, 8 December 2026. Research prototype, not audited.
+White paper, draft 0.3, 9 December 2026. Research prototype, not audited.
 
-Draft 0.2 changes: header sizes corrected to the bench-measured values on the merged tree
-(2,281 / 2,345 / 4,694 / 4,758 B); section 8.3 updated with the equivocation and nonce-grinding
-adversaries merged in PR #20; roadmap item 1 updated to the merged state of PRs #10–#16, with
-PR #14's two VERIFY-2 must-fixes still open.
+Draft 0.3 changes: vote certificates are now implemented and measured (section 4.9, section 8.4):
+a Telescope certificate over short hash-KES votes is 134 KB for a 500-seat committee, against
+634 KB for the raw votes. A GRANDPA-style finality gadget with post-quantum votes runs in the
+network simulator (section 8.5). The VERIFY-2 must-fixes, registrations in blocks, the operational
+certificate activation delay and durable `last_signed` state have all merged, so their gaps are
+closed (sections 3.4, 3.2, 4.4). Chain selection now breaks slot ties by leader output and has
+Ouroboros Genesis's density rule for bootstrap (section 3.8). The simulator has a real
+private-chain attacker and a coordinating equivocator that does break common prefix (section 8.3).
+The claim register grows from 18 to 20 claims.
 
 ## Abstract
 
@@ -20,8 +25,10 @@ WOTS+/XMSS^MT-style KES for block signing, and SLH-DSA (FIPS 205) for cold keys.
 operational certificates on chain, which brings a post-quantum header to about 2.3 KB.
 It adds a migration path with scheme-tagged headers, a hybrid era in which both classical and
 post-quantum signatures must verify, and a checkpointed post-quantum-only cutover. For committee
-votes (Peras on Cardano, GRANDPA on Midnight) it proposes hash-KES votes compressed with
-Approximate Lower Bound Arguments (ALBA).
+votes (Peras on Cardano, GRANDPA on Midnight) it uses hash-KES votes compressed with
+Approximate Lower Bound Arguments (ALBA): measured at 134 KB per certificate for a 500-seat
+committee, below the best published lattice multisignature we found (about 190 KB), with hash
+functions as the only assumption.
 
 This paper says exactly how much of that is proven. The properties of the individual building
 blocks are either proven here or cited from peer-reviewed work. The central claim, that Praos
@@ -46,8 +53,8 @@ claim below carries one of these labels:
 | **[Gap]** | A known missing piece in the design or code, with where it is tracked. |
 
 "The prototype" means the Rust code at github.com/Kshot3000/Tesseract. Where a result depends on
-code in an open pull request rather than on `main`, the PR number is given. As of this draft,
-PRs #10, #11, #13, #14, #15 and #16 were open; all have since merged to `main`.
+code in a pull request, the PR number is given. Every PR this draft cites (up to #43) has merged
+to `main`.
 
 **Short answer to "is Tesseract provably secure?"** Not yet. Its building blocks are, under
 standard hash assumptions (with one exception, the hand-written hash KES, whose proof is
@@ -118,7 +125,7 @@ This section summarises `docs/SPEC.md`. Section numbers in brackets refer to the
 | Block signing, default | Hash KES: WOTS+ one-time key per slot, two-layer tree (XMSS^MT profile, n = 16 B, w = 16) | Hash only (tweakable hash) |
 | Block signing, option | Merkle tree of 64 ML-DSA-44 period keys (FIPS 204) | Module-LWE/SIS |
 | Cold key | SLH-DSA-SHA2-128s (FIPS 205) | Hash only |
-| Committee votes (design) | Hash-KES votes with an ALBA certificate (ePrint 2023/1655) | Random oracle |
+| Committee votes | Hash-KES votes with an ALBA Telescope certificate (ePrint 2023/1655) | Hash only (random oracle) |
 | Classical leg in the hybrid era | Ed25519 | Discrete log (not post-quantum) |
 
 ### 3.2 Keys
@@ -127,8 +134,10 @@ Each pool holds an SLH-DSA cold key (pool id = $H(\text{cvk})$), a KES key cover
 36 hours, and an iVRF master seed from which one iVRF key per epoch is derived. The cold key
 signs an operational certificate $(\text{kes\_pk}, \text{counter}, \text{start\_period},
 \text{scheme\_id})$, which is **registered on chain** rather than carried in every header [SPEC
-§7a]. A new certificate with a higher counter replaces the old one immediately, which is also a
-revocation mechanism.
+§7a]. A new certificate with a higher counter becomes current a fixed activation delay after the
+slot its registration landed in (equal to the stability window), so every node agrees on which
+certificate was current at every slot, even across rollbacks (PR #24). The price: revoking a
+compromised hot key also takes that delay.
 
 ### 3.3 Leader election with the iVRF [SPEC §5]
 
@@ -141,11 +150,12 @@ $\pi = (v_i, \text{path}_i)$, and everyone computes
 
 $$y^{\text{lead}} = H(\texttt{ivrf/leader}, C, v_i, \eta_e, i), \qquad y^{\text{nonce}} = H(\texttt{ivrf/nonce}, C, v_i, \eta_e, i).$$
 
-$P$ leads slot $i$ iff $y^{\text{lead}} / 2^{256} < \phi_f(\sigma_P)$. On `main` this comparison uses the
-first 64 bits and floating point. PR #10 makes it exact, with big-integer fixed-point arithmetic
-in the style of Cardano's `checkLeaderValue`. (Independent review: PASS, issue #6 VERIFY-2.)
+$P$ leads slot $i$ iff $y^{\text{lead}} / 2^{256} < \phi_f(\sigma_P)$. The comparison is exact, with
+big-integer fixed-point arithmetic in the style of Cardano's `checkLeaderValue` (PR #10). (Independent review: PASS, issue #6 VERIFY-2.)
 
 The proof is $32 + 32\lceil\log_2 N\rceil$ bytes, 640 bytes at $N = 432{,}000$.
+
+<!-- fig:ivrf -->
 
 ### 3.4 The timing rules that make the iVRF safe [SPEC §7, PR #14]
 
@@ -160,12 +170,13 @@ from blocks in epoch $e-1$. Two rules enforce this:
   ($3k/f$ = 129,600 slots on mainnet) is deeper than any rollback, so a fork cannot swap a
   commitment. The first registration for an epoch is final.
 
-**[Gap]** Rule 7.1 exists on `main` only in the weaker form "registered in an epoch $\le e-2$".
-PR #14 implements both rules, but independent review (VERIFY-2) found two must-fix issues: a pool
-registered after genesis enters the current and next epoch's snapshot, which reopens the grinding
-lever rule 7.0 closes; and the small test parameters set a stability window of about 5 blocks,
-below the simulator's $k = 20$. Registrations are also not yet carried as transactions inside
-blocks. The security argument in section 6 assumes both rules hold as stated above.
+Both rules are implemented (PR #14), including the two fixes independent review (VERIFY-2)
+asked for (PR #28): a pool registered after genesis now waits for the next snapshot instead of
+entering the current one, and the test parameters' stability window (1,200 slots, about 60
+blocks) now sits well above the simulator's $k = 20$. Registrations ride inside block bodies
+(PR #23), so they exist only on the branch that carries them and are re-submitted from a mempool if
+that branch rolls back (PR #26). The security argument in section 6 assumes both rules hold as
+stated above.
 
 ### 3.5 Block signing [SPEC §4, §4b]
 
@@ -179,6 +190,8 @@ structured address (layer, period, key index, chain, step), as in SPHINCS+.
 Each WOTS+ key may sign only once. The signer refuses to sign at or below the last slot offset it
 signed in a period. Forward security comes from a seed chain $s_{t+1} = H(s_t)$ whose old values are
 erased.
+
+<!-- fig:kes -->
 
 ### 3.6 Header and validity rules
 
@@ -200,8 +213,13 @@ iVRF's nonce output.
 
 ### 3.8 Chain selection [SPEC §8a, PR #13]
 
-Longest valid chain, with no rollback deeper than $k$ (2,160 on mainnet). Ties keep the current
-chain. Not yet modelled: Praos's tie-break by leader output and Ouroboros Genesis's density rule.
+Longest valid chain, with no rollback deeper than $k$ (2,160 on mainnet). Two blocks for the same
+slot on the same parent are ordered by leader output, smaller wins, so the winner does not depend on
+arrival order (PR #40); other equal-length forks keep the current chain. A node bootstrapping from
+scratch instead compares candidate chains by Ouroboros Genesis's density rule: more blocks in the
+stability window after the fork point wins (PR #42). An optional finality gadget (section 8.5)
+pins the chain at a block that more than two thirds of stake voted for; the node never leaves a
+finalized block.
 
 ## 4. Security of the building blocks
 
@@ -347,9 +365,11 @@ one signature for both. This lets a pool equivocate without burning its one-time
 not affect Praos's properties, which already allow adversarial pools to equivocate. It does matter
 if equivocation evidence is ever used for slashing; a 256-bit randomised digest would remove it.
 
-**[Gap]** The one-time property depends on persisting `last_signed` across restarts. The
-prototype resets it whenever the bottom tree is rebuilt. VERIFY-1 rated this the most important
-implementation item before any real use.
+The one-time property depends on remembering the last signed slot across restarts, which
+VERIFY-1 rated the most important implementation item. It is now persisted write-ahead: the forger
+writes a checkpoint atomically to disk *before* releasing each signature, refuses to sign if the
+write fails, and restores from it on startup (PRs #30, #31). Tests pin that a restarted forger
+refuses to re-sign a released slot.
 
 **Proposition 4 (ML-DSA KES) [Cited components, Proven composition by standard argument].** The
 optional KES is a Merkle tree over 64 ML-DSA-44 public keys with a hash-chain seed. Its forward
@@ -419,23 +439,84 @@ one. That is a social and release-engineering assumption, as with Cardano's hard
 combinator and Genesis bootstrap. Section 6 of `docs/ouroboros-pq.md` proposes attesting it with a
 PQ Mithril-style certificate.
 
-### 4.9 Vote certificates (design, not implemented)
+### 4.9 Vote certificates
+
+Fast settlement on Cardano (Peras) and finality on Midnight (GRANDPA) need a committee to vote on
+blocks, and a compact certificate that enough of it did. Today both use BLS12-381 aggregate
+signatures, which Shor breaks. Hash-based signatures do not aggregate, so a quorum of 450 raw
+1.4 KB votes is 634 KB. Tesseract replaces aggregation with an *argument of knowledge of many
+votes* that reveals only a small, hash-selected sample.
+
+**Votes [SPEC §12, `src/vote.rs`].** A seat signs $H(\texttt{tesseract/vote/v1}, \text{scheme\_id},
+r, B)$ for round $r$ and block $B$ with its hash-KES key, using KES slot $r$. Each WOTS+ key signs
+once, so the signer's one-time-key guard also refuses a second vote in the same round: an honest
+seat cannot equivocate by accident.
 
 **[Cited]** Chaidos, Kiayias, Reyzin and Zinovyev (Eurocrypt 2024, ePrint 2023/1655) define
-Approximate Lower Bound Arguments: a prover holding at least $n_p$ valid elements (here, votes)
-convinces a verifier that at least $n_f < n_p$ exist, by revealing a small, hash-selected subset.
-The non-interactive Telescope construction is sound in the random-oracle model: an adversary
-holding fewer than $n_f$ valid elements succeeds with probability about $2^{-\lambda_{\text{sec}}}$
-per oracle query. It needs no trusted setup.
+Approximate Lower Bound Arguments (ALBA): a prover holding at least $n_p$ valid elements convinces a
+verifier that more than $n_f < n_p$ exist, by revealing a small subset chosen by the random oracle.
+No trusted setup, no new assumption.
 
-**[Estimate]** At 128-bit security the paper's weighted construction reveals 139 votes at a
-66/33 honest-to-adversarial ratio, or 70 at 80/20. With 1.6 kB hash-KES votes that is about 225 kB
-or 112 kB per certificate, against about 600 kB for sending all 375 votes of a 500-seat committee
-at 75% quorum (`docs/vote-aggregation.md`, PR #15). None of this is implemented or measured yet.
+<!-- fig:telescope -->
 
-**[Conjectured]** Combining ALBA with hash-KES votes gives a certificate whose soundness rests on
-the random oracle and the KES alone. A proof needs ALBA's soundness composed with the KES's
-unforgeability, plus an analysis of how the committee is sampled.
+**Telescope, as implemented.** Each seat falls in a bin $b(s) = H(\texttt{bin}, r, B, s) \bmod n_p$. A
+proof is a start index $j < \text{starts}$ and a chain of seats $s_1, \ldots, s_u$ such that, with
+$c_0 = H(\texttt{start}, r, B, j)$ and $c_i = H(c_{i-1}, s_i)$, every step lands in the bin the
+chain so far points to, $b(s_{i}) = c_{i-1} \bmod n_p$, and a final filter passes,
+$H(\texttt{final}, c_u) < q \cdot 2^{64}$. Seats may repeat; each distinct vote is sent once. The
+prover finds a chain by depth-first search over its votes; the verifier recomputes about $2u$
+hashes and checks each distinct vote.
+
+**Proposition 10 (certificate soundness) [Proven, classical ROM, for the parameters used].** Fix a
+round $r$ and block $B$, and let $S$ be the set of seats holding a valid vote for $(r, B)$: every
+corrupted seat, and every honest seat that voted for $B$. Unless the adversary forges a hash-KES
+signature, every seat in an accepted certificate lies in $S$. If $|S| \le n_f$, the probability
+over the random oracle that any accepting certificate for $(r, B)$ exists is at most
+
+$$\text{starts} \cdot q \cdot \left(\frac{n_f}{n_p}\right)^{u} + \frac{Q^2}{2^{256}},$$
+
+where $Q$ counts oracle queries. The parameters in use push the first term below $2^{-128}$.
+
+*Proof.* Every hash in the certificate is computed from $(r, B, j)$ and seat indices, never from
+signature bytes, so the set of candidate chains is fixed by $S$. Outside an oracle collision (the
+second term), each $c_i$ is a fresh uniform answer on a distinct input, independent of the bins,
+which use a different domain tag. A
+fixed sequence of $u$ seats from $S$ therefore passes step $i$ with probability $1/n_p$, and the
+filter with probability $q$. Summing over the $\text{starts} \cdot |S|^u$ sequences bounds the
+expected number of accepting chains by $\text{starts} \cdot q \cdot (n_f/n_p)^u$, and Markov's
+inequality bounds the chance that one exists. ∎
+
+Three remarks on the proposition:
+
+- **Why seats, not signatures.** A malicious seat can reuse its own one-time keys to produce many
+  distinct valid signatures for one vote. If those bytes fed the hash, it could keep whichever
+  variant wins and so buy extra tickets. The first prototype had that flaw; a test now pins the
+  fix (`lottery_ignores_signature_bytes`).
+- **What a certificate proves.** More than $n_f$ seats signed $B$, not that $n_p$ did, and not
+  that they are honest. To assure $h$ honest votes against $a$ corrupted seats, set
+  $n_f = h + a - 1$. That narrows the gap $n_p - n_f$, and size grows quickly as it narrows.
+- **Grinding over blocks.** An adversary may try many candidate blocks. Each try costs at least one
+  oracle query and succeeds with probability below $2^{-128}$, so 128-bit soundness is per query,
+  as in ALBA.
+
+**Completeness [Measured].** An honest prover with $n_p$ votes fails only if no start yields a
+chain. We bound this by a branching process with $\text{Binomial}(n_p, 1/n_p)$ offspring and pick
+$\text{starts}$ for failure below $2^{-40}$. A test checks the model against the real search over
+4,000 rounds (`telescope_model_matches`).
+
+**Short votes [Measured].** About half of every vote is the same for all votes a seat casts in one
+KES period: the top WOTS+ signature on the period's bottom root, and its path. Tesseract registers
+that half once per seat per period as a *period anchor* (694 B; the first valid anchor wins), and
+a *short vote* carries only the per-slot half (726 B instead of 1,408 B). Checking a short vote
+against its anchor checks exactly what full verification checks; a test pins the equivalence.
+
+**[Cited]** The nearest lattice alternative we found, the Lemur multisignature submitted to NIST's
+threshold call, reports 190.3 KB at 1,024 signers for 128-bit security under Module-LWE/SIS
+(research code). Section 8.4 has the measured Telescope figures: 134 KB, on hash functions alone.
+
+**[Conjectured]** Composed with the finality rule, a certificate gives the same guarantee as the
+votes it samples. The proposition covers one certificate; a protocol proof also needs how the
+committee is sampled, and the finality protocol's own analysis (section 8.5).
 
 ## 5. Migration: classical, hybrid, post-quantum-only
 
@@ -454,6 +535,8 @@ The scheme-id registry is append-only: an id's meaning never changes, unknown id
 and the expected id comes only from the era schedule, so there is no negotiation to downgrade
 (Proposition 6). Operational certificates are bound to one id, so a hybrid-era certificate is
 useless after cutover.
+
+<!-- fig:migration -->
 
 **[Conjectured]** The protocol stays secure across the era boundaries. The per-era argument is
 Praos's, and Propositions 6 and 7 cover the boundary-specific attacks we know of (relabelling,
@@ -510,7 +593,7 @@ slot leaders.
 | (b) Adversarial parties' leader events are independent coins with probability $\phi_f(\sigma)$, even for keys they generate, given the beacon value | Lemma 2, per beacon value | **Proven** (classical ROM) |
 | (c) Honest parties' outputs hidden until published, so adaptive corruption cannot target future leaders | Note to Lemma 2; iVRF Thm 5.2 | **Proven** (ROM) / **Cited** (standard model) |
 | (d) Beacon resets: the adversary's power to bias $\eta$ is no more than Praos's $r$ | Same nonce construction as Praos; Lemma 2 applies to each candidate | **Conjectured** |
-| (e) Per-epoch keys and registration fit Praos's dynamic-stake model | Rules 7.0, 7.1 | **Conjectured**; implementation [Gap] (PR #14 must-fixes) |
+| (e) Per-epoch keys and registration fit Praos's dynamic-stake model | Rules 7.0, 7.1 | **Conjectured**; implemented (PRs #14, #28) |
 | (f) KES realises $\mathcal{F}_{\text{KES}}$ | Proposition 3 / 4 | **Conjectured** (hash KES) / standard (ML-DSA KES) |
 
 The remaining work, item by item:
@@ -612,15 +695,87 @@ low-end phone validates a Tesseract header in a few milliseconds **[Estimate]**.
 
 ### 8.3 Simulation [Measured, weak evidence]
 
-The network simulator (PR #13; 10 pools, 3,600 slots, 3-slot delay, $k = 20$) shows common prefix
-holding with a 30% withholding adversary, which takes 28.1% of the chain. **This is not evidence
-of security.** Independent review (VERIFY-2) found that the simulated withholding adversary never
-breaks common prefix even at 80% stake, so that mode is too weak to test the bound; it is a smoke
-test of the chain-selection code only. PR #20 added the two stronger adversary modes VERIFY-2
-asked for, at 30% stake: equivocation, which leaves the adversary 7.1% of the honest chain with
-common prefix holding, and nonce grinding, under which the adversary took 25.6% of the chain
-after dropping 11 blocks — at or below its stake share in both modes, with no amplification.
-A private-chain adversary that releases at the optimal moment is still not modelled.
+The network simulator (`src/bin/netsim.rs`: 10 pools, 3 epochs of 2,400 slots, $f = 1/20$,
+$k = 20$, 2-slot delivery delay) runs real Tesseract nodes: every block is forged with real iVRF
+proofs and hash-KES signatures, carried with its registrations, and validated by every node. Common
+prefix is checked on every slot at depth 20.
+
+| Adversary, 30% stake | Common prefix at depth 20 | Adversary share of honest chain |
+|---|---|---|
+| None (all honest) | held | n/a |
+| Private chain: forks, extends in secret, releases once it forces a deep reorg | held | 0% |
+| Equivocating: two blocks for every slot it leads | held | 3.0% |
+| Nonce grinding: drops blocks whose nonce contribution is unfavourable | held | 29.1% |
+| Coordinating equivocation: one block on each half's tip, the other half sees it 200 slots late | **violated** | 47.3% |
+
+The harness detects failures. With nodes allowed to roll back 40 blocks, a 45% private-chain
+attacker breaks common prefix at depth 20 in all four seeds tried, and takes up to 59% of the
+chain, above its stake. A 20% attacker breaks depth 6 in two of four seeds, and depth 20 in none. Settlement depth has to grow
+with adversarial stake and delay, as Praos's analysis says; that is why mainnet uses $k = 2{,}160$.
+
+The coordinating equivocator breaks common prefix at 30% because it is given a network capability:
+it delivers each block to one half of the network 200 slots before the other. That is outside
+Praos's $\Delta$-synchrony assumption for $\Delta = 2$, so it is not a counterexample to Praos; it
+shows what a partition-capable adversary does to a longest-chain protocol, and why finality
+(section 8.5) needs a vote threshold rather than chain length. With a 20- or 50-slot window the fork
+heals, at the cost of hundreds of rollbacks.
+
+**This is not evidence of security.** It is one network, one parameter set and a handful of
+adversary shapes, in a simulator written by the same authors as the protocol.
+
+### 8.4 Votes and certificates [Measured]
+
+A 500-seat committee with 450 honest votes, certificates proving more than 300
+(`examples/certs.rs`, raw output in `bench/results/vote-cert.md`, one shared Xeon core). Hash-KES
+vote keys have 1,024 rounds per period and 64 periods.
+
+| Certificate | Votes revealed | Bytes | Verify |
+|---|---|---|---|
+| Every vote of the quorum | 450 | 633,600 | not timed (375 votes: 41 ms) |
+| ALBA lottery with retries | 267 | 375,940 | 29 ms |
+| ALBA Telescope | 184 distinct (228 links) | 259,532 | 20 ms |
+| Telescope over short votes | 184 distinct | **134,044** | **10 ms** |
+
+<!-- fig:sizes -->
+
+Short votes need each seat's period anchor (694 B) registered once per KES period, 347 KB for the
+whole committee. A certificate over short votes saves about 125 KB, so the anchors pay for
+themselves once a verifier checks about three certificates per period; a node following every
+round checks up to 1,024. Proving takes about 9 ms. Across the other committee settings measured,
+Telescope over short votes ranges from 55 KB (375 honest, proving more than 125) to 184 KB (450
+honest, proving more than 350).
+
+For comparison **[Cited]**: BLS aggregate certificates are a few hundred bytes but are broken by
+Shor; the Lemur lattice multisignature reports 190.3 KB at 1,024 signers.
+
+### 8.5 Finality with post-quantum votes [Measured, weak evidence]
+
+A GRANDPA-style gadget runs on top of chain selection in the simulator (`netsim fin=1`). Every 20
+slots each pool signs a real hash-KES vote for the block two behind its tip; every node verifies
+every vote. A node finalizes the highest block whose voters hold more than two thirds of stake
+among the last three rounds' votes (a vote counts for all ancestors), and then never leaves it.
+Finality safety, that no two honest nodes finalize conflicting blocks, is checked on every slot.
+
+<!-- fig:finality -->
+
+| Run (coordinating equivocator, which also equivocates its votes) | Finality safety | Finalized height, honest nodes (min / max) |
+|---|---|---|
+| No adversary | held | 319 / 319 |
+| 30% | held | 3 / 243 |
+| 33% to 39%, two seeds | held | 0–5 / 250–268 |
+| 41% and 45%, two seeds | **violated** | 224–247 / 266–276 |
+
+The threshold is the stake arithmetic. The nine honest pools split 4 against 5; the smaller half
+finalizes its own branch once its honest stake plus the adversary's passes two thirds,
+$\tfrac{4}{9}(1-a) + a > \tfrac{2}{3}$, which needs $a > 0.40$, and violations start exactly
+there. Below it, the larger half finalizes and the smaller half stalls: a loss of liveness, never
+of safety. GRANDPA's bound is one third for an adversary that splits honest stake evenly; this
+network's uneven split moves the edge to 40%, so these runs do not test the one-third edge itself.
+Without an adversary, finality trails the tip by about 5 blocks.
+
+**[Gap]** Votes are not yet aggregated into certificates in the simulator (10 pools are too few
+for ALBA at 128 bits), GRANDPA's prevote and precommit phases and catch-up messages are not
+modelled, so a stalled half never recovers, and recorded equivocations are not slashed.
 
 ## 9. Hardware and "AI attacks"
 
@@ -646,7 +801,7 @@ finding the gaps *between* the model and the deployed system:
 |---|---|
 | Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Fuzzing and an external audit are not done yet. |
 | Side channels on PQ signing, especially on phones | ML-DSA signing is constant time per attempt in the crate used; not reviewed end to end. FN-DSA excluded as default partly for this reason. |
-| Learned strategies that push parameters to the edge of the assumptions | Keep margins on $\Delta$ and the stake condition; a stronger simulated adversary is planned. |
+| Learned strategies that push parameters to the edge of the assumptions | Keep margins on $\Delta$ and the stake condition; the simulator's private-chain and coordinating adversaries (section 8.3) are a start, not a search. |
 | Targeted DoS on predicted leaders | Private leader election (Lemma 2, note on honest pools). |
 | Social engineering of key holders | Out of scope for consensus. |
 
@@ -654,50 +809,58 @@ finding the gaps *between* the model and the deployed system:
 
 | Gap | Where tracked | Affects |
 |---|---|---|
-| Praos-with-iVRF proof (Conjecture 9) | Section 6.3; SPEC §12 | The main security claim |
+| Praos-with-iVRF proof (Conjecture 9) | Section 6.3; SPEC §12; issue #35 | The main security claim |
 | QROM and quantum composition | Section 7 | Security against quantum adversaries, formally |
-| Hash KES proof and audit; `last_signed` persistence | Proposition 3; SPEC §12; VERIFY-1 | Forward security; one-time key reuse |
-| Stake snapshot bug for post-genesis pools; small stability window in test params | PR #14, VERIFY-2 | Rule 7.0 / 7.1 in code |
-| Registrations not carried as transactions in blocks | SPEC §12 | Rule 7.1 across rollbacks |
-| Operational certificates take effect immediately | SPEC §7a | Agreement on the current certificate across rollbacks |
-| Simulator adversaries still weak (no private-chain release-timing attack) | PR #13, PR #20, VERIFY-2 | Empirical evidence only |
+| Hash KES proof and audit | Proposition 3; SPEC §12 | Forward security |
+| Finality protocol: prevote/precommit, catch-up, slashing; certificates not yet used in the simulator | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
+| Committee sampling for vote certificates | Section 4.9 | Certificate soundness inside a protocol |
+| Who carries period anchors (chain state or gossip) | Section 4.9; `docs/vote-aggregation.md` | Short-vote bandwidth |
 | $\Delta$ under 2.3 KB headers not measured | Section 8.1 | Praos's honest-stake condition |
-| Vote certificates not implemented | PR #15 | Peras and GRANDPA finality |
 | No phone measurement | `docs/signature-choice.md` | Light-client claims |
+| Simulator: one network model, partition capability assumed, no adaptive corruption | Section 8.3 | Empirical evidence only |
 | Anti-grinding (Phalanx) uses class-group VDFs, which a quantum computer can shortcut | `docs/threat-model.md` Q5 | Grinding cost if Phalanx is adopted |
+| Shared top WOTS+ signature per period for headers (about 2.3 KB to 1.5 KB) | Issue #33 | Header size |
+
+Closed since draft 0.2: the VERIFY-2 must-fixes (PR #28), registrations in block bodies (PR #23)
+with mempool re-submission (PR #26), the operational-certificate activation delay (PR #24), durable
+`last_signed` state for the hash KES (PRs #30, #31), a real private-chain attacker (PR #28), and an
+implemented vote certificate (PRs #39, #41).
 
 ## 11. Midnight
 
 Midnight is a Substrate partner chain with AURA (round-robin authorship, sr25519) and GRANDPA
 (finality votes, Ed25519). AURA's schedule is public, so it needs no VRF: replacing sr25519 with
 ML-DSA-44 or the hash KES is the main block-production change, and Tesseract's iVRF would add
-optional private leader selection. GRANDPA finality is the harder part, with the same
-certificate-size problem as Peras; the ALBA route of section 4.9 applies. None of this is
-implemented. Midnight's ledger proof system is also curve-based and needs its own plan.
+optional private leader selection.
+
+GRANDPA is where this draft moves furthest. Its votes are now hash-KES votes with one-vote-per-round
+built into the key, its certificates are Telescope proofs of about 134 KB for a 500-seat committee
+(section 8.4), and a GRANDPA-style finality rule over those votes keeps finality safety in the
+simulator up to the stake threshold its network split predicts (section 8.5). What is still missing
+for Midnight: GRANDPA's two-phase rounds and catch-up, the authority-set handover, and an
+integration with Substrate itself. Midnight's ledger proof system is also curve-based and needs its
+own plan.
 
 ## 12. Roadmap to a proven protocol
 
 In order:
 
-1. Land PR #14's two remaining VERIFY-2 must-fixes (a post-genesis pool entering the current
-   and next epochs' stake snapshots; the small test parameters' stability window sitting below
-   the simulator's $k$), then re-verify and close issue #6. PRs #10, #11, #13 and #16 from the
-   original review list have merged.
-2. Write the full proof of Conjecture 9 (section 6.3, items 1 to 3), first as a game-based proof in
+1. Write the full proof of Conjecture 9 (section 6.3, items 1 to 3), first as a game-based proof in
    the classical ROM.
-3. Replace or prove the hash KES (item 4), and persist `last_signed`.
-4. Lift Lemma 2 to the QROM (section 7) and settle quantum composition.
-5. Get outside review: submit the proof to cryptographers who work on Ouroboros, and to a venue.
+2. Replace or prove the hash KES (item 4); the durable one-time-key state it needs is done.
+3. Lift Lemma 2 and Proposition 10 to the QROM (section 7) and settle quantum composition.
+4. Get outside review: submit the proof to cryptographers who work on Ouroboros, and to a venue.
    Until then, every "Proven" in this paper means "proved here, not yet peer reviewed".
-6. Measure $\Delta$ with realistic header sizes, run the benchmarks on phones, and implement the
-   ALBA vote certificate.
+5. Complete the finality protocol: prevote and precommit, catch-up, Telescope certificates inside
+   the simulator, and committee sampling.
+6. Measure $\Delta$ with realistic header sizes and run the benchmarks on phones.
 
 ## 13. Claim register
 
 | # | Claim | Label |
 |---|---|---|
 | 1 | Shor breaks every elliptic-curve component of Praos | Cited |
-| 2 | iVRF openings are unique (adversarial keys) | Cited (2022/993 Thm 5.1); Proven for Tesseract's encoding |
+| 2 | iVRF openings are unique (adversarial keys) | Proven for Tesseract's encoding; Cited (2022/993 Thm 5.1) |
 | 3 | Adversarial leader events are fresh coins given commitment and stake fixed before the nonce | Proven (classical ROM) |
 | 4 | Honest leaders stay private until they publish | Proven (ROM); Cited (standard model) |
 | 5 | Hash KES is forward secure | Conjectured |
@@ -710,10 +873,12 @@ In order:
 | 12 | Same against quantum adversaries | Conjectured |
 | 13 | Header sizes 2,281 B / 2,345 B (hash KES) | Measured |
 | 14 | Timings in section 8.2 | Measured (noisy VM) |
-| 15 | ALBA certificates of about 110 to 230 kB | Estimate |
-| 16 | Simulator: common prefix holds under withholding, equivocation and nonce-grinding adversaries at 30% stake, with no amplification above stake share | Measured, but the simulator is still too weak to count as evidence of security |
+| 15 | A Telescope certificate over short hash-KES votes is 134 KB and verifies in 10 ms (500 seats, proving more than 300 of 450) | Measured |
+| 16 | Simulator: common prefix holds at 30% stake against private-chain, equivocating and grinding adversaries, and breaks against a partition-capable one | Measured, but the simulator is too weak to count as evidence of security |
 | 17 | Hardware choice does not affect security | Proven (by definition of the model) |
 | 18 | AI-driven attackers are covered by the model; AI's real impact is on implementations | Proven (by definition) / not a cryptographic claim |
+| 19 | A certificate cannot be accepted for a block that at most $n_f$ seats signed, except with probability below $2^{-128}$ per query | Proven (Proposition 10, classical ROM) |
+| 20 | Finality with PQ votes stays safe below the stake threshold and breaks above it, in the simulator | Measured, weak evidence |
 
 ## References
 
@@ -721,6 +886,8 @@ In order:
   Elliptic Curve Cryptocurrencies against Quantum Vulnerabilities: Resource Estimates and
   Mitigations.* arXiv:2603.28846, 2026.
 - Ambainis, Hamburg, Unruh. *Quantum Security Proofs Using Semi-classical Oracles.* Crypto 2019.
+- Badertscher, Gaži, Kiayias, Russell, Zikas. *Ouroboros Genesis: Composable Proof-of-Stake
+  Blockchains with Dynamic Availability.* CCS 2018; ePrint 2018/378.
 - Bellare, Yee. *Forward-Security in Private-Key Cryptography.* CT-RSA 2003.
 - Bindel, Herath, McKague, Stebila. *Transitioning to a Quantum-Resistant Public Key
   Infrastructure.* PQCrypto 2017.
@@ -735,6 +902,9 @@ In order:
   Election: Simple, Efficient, Sustainable and Post-Quantum.* AsiaCCS 2023; ePrint 2022/993.
 - Kiltz, Lyubashevsky, Schaffner. *A Concrete Treatment of Fiat-Shamir Signatures in the Quantum
   Random-Oracle Model.* Eurocrypt 2018.
+- Lemur: preview writeup v0.2, submitted to the NIST multi-party threshold call (lattice
+  multisignature; figures as reported there).
+- Stewart, Kokoris-Kogias. *GRANDPA: a Byzantine Finality Gadget.* arXiv:2007.01560, 2020.
 - Hülsing. *W-OTS+: Shorter Signatures for Hash-Based Signature Schemes.* AFRICACRYPT 2013.
 - Hülsing, Kudinov. *Recovering the Tight Security Proof of SPHINCS+.* Asiacrypt 2022.
 - NIST FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), SP 800-208 (stateful hash-based signatures).
@@ -744,5 +914,5 @@ In order:
 - Zhandry. *A Note on the Quantum Collision and Set Equality Problems.* Quantum Information and
   Computation, 2015.
 - Repository documents: `docs/SPEC.md`, `docs/threat-model.md`, `docs/ouroboros-pq.md`,
-  `docs/signature-choice.md`, `docs/HARDWARE.md`, `docs/vote-aggregation.md` (PR #15); independent
-  reviews VERIFY-1 and VERIFY-2 on issue #6.
+  `docs/signature-choice.md`, `docs/HARDWARE.md`, `docs/vote-aggregation.md`,
+  `bench/results/vote-cert.md`; independent reviews VERIFY-1 and VERIFY-2 on issue #6.

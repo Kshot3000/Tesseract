@@ -1,0 +1,1224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight</title>
+<meta name="description" content="Draft 0.3 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. Every claim is labelled Proven, Cited, Measured, Estimate, Conjectured or Gap, and the central proof is still open.">
+<meta name="claude:search" content="The Tesseract white paper as its own website: a long-form research paper on post-quantum Ouroboros consensus with animated figures (a turning tesseract, iVRF leader election, hash KES forward security, the migration checkpoint, an ALBA Telescope certificate and an interactive finality split), labelled claims and a printable PDF.">
+<link rel="canonical" href="https://kshot3000.github.io/Tesseract/paper/">
+<meta name="theme-color" content="#1d2bd8">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Tesseract">
+<meta property="og:title" content="Tesseract white paper: post-quantum Ouroboros for Cardano and Midnight">
+<meta property="og:description" content="Draft 0.3 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. Every claim is labelled Proven, Cited, Measured, Estimate, Conjectured or Gap, and the central proof is still open.">
+<meta property="og:url" content="https://kshot3000.github.io/Tesseract/paper/">
+<meta property="og:image" content="https://kshot3000.github.io/Tesseract/paper/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Tesseract white paper, draft 0.3: a fine-line tesseract beside the title, with the paper's key figures.">
+<meta property="article:published_time" content="2026-12-09">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Tesseract white paper: post-quantum Ouroboros for Cardano and Midnight">
+<meta name="twitter:description" content="Draft 0.3 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. Every claim is labelled Proven, Cited, Measured, Estimate, Conjectured or Gap, and the central proof is still open.">
+<meta name="twitter:image" content="https://kshot3000.github.io/Tesseract/paper/card.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke='%231d2bd8' stroke-width='2'%3E%3Crect x='3' y='3' width='26' height='26' rx='2'/%3E%3Crect x='10' y='10' width='12' height='12' rx='1'/%3E%3Cpath d='M3 3l7 7M29 3l-7 7M3 29l7-7M29 29l-7-7'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Spectral:ital,wght@0,300;0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="paper.css?v=3">
+<script>try{var t=localStorage.getItem('tesseract-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": "Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight", "version": "0.3", "datePublished": "2026-12-09", "description": "Draft 0.3 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. Every claim is labelled Proven, Cited, Measured, Estimate, Conjectured or Gap, and the central proof is still open.", "url": "https://kshot3000.github.io/Tesseract/paper/", "image": "https://kshot3000.github.io/Tesseract/paper/card.png", "isPartOf": {"@type": "WebSite", "name": "Tesseract", "url": "https://kshot3000.github.io/Tesseract/"}, "codeRepository": "https://github.com/Kshot3000/Tesseract", "author": {"@type": "Organization", "name": "Tesseract contributors", "url": "https://github.com/Kshot3000/Tesseract"}}</script>
+</head>
+<body>
+<a class="skip" href="#paper">Skip to the paper</a>
+<div class="progress" aria-hidden="true"><span></span></div>
+<header class="bar">
+  <div class="bar-in">
+    <a class="brand" href="../" aria-label="Tesseract project site">
+      <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="26" height="26" rx="2"/><rect x="10" y="10" width="12" height="12" rx="1" class="bi"/><path d="M3 3l7 7M29 3l-7 7M3 29l7-7M29 29l-7-7" class="bi"/></svg>
+      <span>Tesseract</span>
+    </a>
+    <span class="bar-title" aria-hidden="true">White paper <em>draft 0.3</em></span>
+    <span class="bar-sec" aria-live="off"></span>
+    <nav class="bar-links" aria-label="Paper">
+      <button type="button" class="toc-btn" aria-expanded="false" aria-controls="toc">Contents</button>
+      <a href="tesseract-whitepaper-draft-0.3.pdf">PDF</a>
+      <a href="https://github.com/Kshot3000/Tesseract">Code</a>
+      <a href="../" class="nl-x">Project site</a>
+      <button type="button" class="theme" aria-label="Switch colour theme" title="Theme"><span aria-hidden="true"></span></button>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+<section class="cover">
+  <figure class="cover-fig"><canvas id="hero" role="img" aria-label="A tesseract, the four-dimensional cube, turning slowly. Drag to turn it."></canvas>
+    <figcaption><b>Fig. 1.</b> A tesseract turning in four dimensions. Drag to turn it.</figcaption></figure>
+  <div class="cover-text">
+    <p class="kicker"><span>White paper</span><span>Draft 0.3</span><span>9 December 2026</span></p>
+    <h1>Tesseract:<br>Post&#8209;Quantum Ouroboros Consensus for Cardano and Midnight</h1>
+    <p class="dek">Ouroboros Praos keeps its structure. Its elliptic-curve VRF, block signatures, cold keys and committee votes are replaced by constructions whose security rests on hash functions alone.</p>
+    <p class="status"><b>Research prototype, not audited.</b> The building blocks are proven or cited; the central composition is a conjecture with a stated proof strategy.</p>
+    <div class="cover-cta">
+      <a class="btn primary" href="#abstract">Read the paper <span aria-hidden="true">&darr;</span></a>
+      <a class="btn" href="tesseract-whitepaper-draft-0.3.pdf">Download PDF</a>
+      <a class="btn ghost" href="../">Project site</a>
+    </div>
+    <p class="meta">About 43 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
+  </div>
+  <div class="stats"><a class="stat" href="#81-headers-measured"><b>2,281 B</b><span>post-quantum block header, hash KES</span></a><a class="stat" href="#84-votes-and-certificates-measured"><b>134 KB</b><span>vote certificate for a 500-seat committee</span></a><a class="stat" href="#13-claim-register"><b>20</b><span>claims, each with its evidence label</span></a><a class="stat" href="#62-the-claim"><b>1</b><span>open proof: Praos with the iVRF</span></a></div>
+</section>
+
+<div class="layout">
+  <aside class="toc" id="toc" aria-label="Contents">
+    <p class="toc-h">Contents</p>
+    <nav><ol><li><a href="#1-how-to-read-this-paper"><span class="toc-n">1</span>How to read this paper</a></li><li><a href="#2-background-and-threat"><span class="toc-n">2</span>Background and threat</a><ol><li><a href="#21-ouroboros-praos">2.1 Ouroboros Praos</a></li><li><a href="#22-what-a-quantum-computer-breaks">2.2 What a quantum computer breaks</a></li><li><a href="#23-adversary-model">2.3 Adversary model</a></li></ol></li><li><a href="#3-the-protocol"><span class="toc-n">3</span>The protocol</a><ol><li><a href="#31-primitives">3.1 Primitives</a></li><li><a href="#32-keys">3.2 Keys</a></li><li><a href="#33-leader-election-with-the-ivrf-spec-5">3.3 Leader election with the iVRF</a></li><li><a href="#34-the-timing-rules-that-make-the-ivrf-safe-spec-7-pr-14">3.4 The timing rules that make the iVRF safe</a></li><li><a href="#35-block-signing-spec-4-4b">3.5 Block signing</a></li><li><a href="#36-header-and-validity-rules">3.6 Header and validity rules</a></li><li><a href="#37-epoch-randomness-spec-8">3.7 Epoch randomness</a></li><li><a href="#38-chain-selection-spec-8a-pr-13">3.8 Chain selection</a></li></ol></li><li><a href="#4-security-of-the-building-blocks"><span class="toc-n">4</span>Security of the building blocks</a><ol><li><a href="#41-hash-assumptions">4.1 Hash assumptions</a></li><li><a href="#42-ivrf-uniqueness">4.2 iVRF uniqueness</a></li><li><a href="#43-ivrf-leader-election-under-adversarial-keys">4.3 iVRF leader election under adversarial keys</a></li><li><a href="#44-forward-secure-block-signing">4.4 Forward-secure block signing</a></li><li><a href="#45-cold-keys">4.5 Cold keys</a></li><li><a href="#46-the-hybrid-era">4.6 The hybrid era</a></li><li><a href="#47-scheme-binding-and-no-downgrade">4.7 Scheme binding and no downgrade</a></li><li><a href="#48-the-checkpoint">4.8 The checkpoint</a></li><li><a href="#49-vote-certificates">4.9 Vote certificates</a></li></ol></li><li><a href="#5-migration-classical-hybrid-post-quantum-only"><span class="toc-n">5</span>Migration: classical, hybrid, post-quantum-only</a></li><li><a href="#6-main-security-claim-and-the-open-proof"><span class="toc-n">6</span>Main security claim and the open proof</a><ol><li><a href="#61-what-praos-proves">6.1 What Praos proves</a></li><li><a href="#62-the-claim">6.2 The claim</a></li><li><a href="#63-proof-strategy">6.3 Proof strategy</a></li></ol></li><li><a href="#7-quantum-adversaries-what-changes-in-the-proofs"><span class="toc-n">7</span>Quantum adversaries: what changes in the proofs</a></li><li><a href="#8-performance"><span class="toc-n">8</span>Performance</a><ol><li><a href="#81-headers-measured">8.1 Headers</a></li><li><a href="#82-computation-measured">8.2 Computation</a></li><li><a href="#83-simulation-measured-weak-evidence">8.3 Simulation</a></li><li><a href="#84-votes-and-certificates-measured">8.4 Votes and certificates</a></li><li><a href="#85-finality-with-post-quantum-votes-measured-weak-evidence">8.5 Finality with post-quantum votes</a></li></ol></li><li><a href="#9-hardware-and-ai-attacks"><span class="toc-n">9</span>Hardware and &quot;AI attacks&quot;</a></li><li><a href="#10-known-gaps"><span class="toc-n">10</span>Known gaps</a></li><li><a href="#11-midnight"><span class="toc-n">11</span>Midnight</a></li><li><a href="#12-roadmap-to-a-proven-protocol"><span class="toc-n">12</span>Roadmap to a proven protocol</a></li><li><a href="#13-claim-register"><span class="toc-n">13</span>Claim register</a></li><li><a href="#references"><span class="toc-n"></span>References</a></li></ol></nav>
+    <p class="toc-foot"><a href="tesseract-whitepaper-draft-0.3.pdf">PDF</a> &middot; <a href="../">Project site</a></p>
+  </aside>
+  <article class="paper" id="paper">
+    <section class="abstract" id="abstract" aria-labelledby="abstract-h">
+      <h2 id="abstract-h">Abstract</h2>
+      <p>Ouroboros Praos, the consensus protocol behind Cardano, depends on elliptic-curve cryptography
+in three places: the verifiable random function (VRF) that privately elects slot leaders, the
+key-evolving signature (KES) that signs block headers, and the cold key that authorises a pool's
+hot keys. Shor's algorithm breaks all three. Tesseract keeps the structure of Praos and replaces
+each of these with a post-quantum primitive whose security rests on hash functions alone: a
+Merkle-committed indexed VRF (iVRF, Esgin et al., ePrint 2022/993) for leader election, a
+WOTS+/XMSS^MT-style KES for block signing, and SLH-DSA (FIPS 205) for cold keys. It moves
+operational certificates on chain, which brings a post-quantum header to about 2.3 KB.
+It adds a migration path with scheme-tagged headers, a hybrid era in which both classical and
+post-quantum signatures must verify, and a checkpointed post-quantum-only cutover. For committee
+votes (Peras on Cardano, GRANDPA on Midnight) it uses hash-KES votes compressed with
+Approximate Lower Bound Arguments (ALBA): measured at 134 KB per certificate for a 500-seat
+committee, below the best published lattice multisignature we found (about 190 KB), with hash
+functions as the only assumption.</p>
+<p>This paper says exactly how much of that is proven. The properties of the individual building
+blocks are either proven here or cited from peer-reviewed work. The central claim, that Praos
+keeps its guarantees when its VRF is replaced by the iVRF under Tesseract's commitment-timing
+rules, is <strong>not yet proven</strong>. We state it as a conjecture, prove the key lemma it rests on in the
+classical random-oracle model, and list exactly what a full proof still needs.</p>
+    </section>
+    <aside class="news" aria-label="What changed in this draft">
+      <p class="news-h">New in draft 0.3</p>
+      <p>Vote certificates are now implemented and measured (section 4.9, section 8.4):
+a Telescope certificate over short hash-KES votes is 134 KB for a 500-seat committee, against
+634 KB for the raw votes. A GRANDPA-style finality gadget with post-quantum votes runs in the
+network simulator (section 8.5). The VERIFY-2 must-fixes, registrations in blocks, the operational
+certificate activation delay and durable <code>last_signed</code> state have all merged, so their gaps are
+closed (sections 3.4, 3.2, 4.4). Chain selection now breaks slot ties by leader output and has
+Ouroboros Genesis's density rule for bootstrap (section 3.8). The simulator has a real
+private-chain attacker and a coordinating equivocator that does break common prefix (section 8.3).
+The claim register grows from 18 to 20 claims.</p>
+    </aside>
+    <div class="legend" aria-label="Claim labels used in this paper">
+      <p>Every claim carries a label:</p><ul><li><span class="lbl proven">Proven</span></li><li><span class="lbl cited">Cited</span></li><li><span class="lbl measured">Measured</span></li><li><span class="lbl estimate">Estimate</span></li><li><span class="lbl conjectured">Conjectured</span></li><li><span class="lbl gap">Gap</span></li></ul>
+    </div>
+    <h2 id="1-how-to-read-this-paper">1. How to read this paper</h2>
+<p>"Provable" in cryptography means: a precise statement, a precise model, and a proof that
+reduces the statement to well-studied assumptions. Most of a consensus protocol's security
+case is a chain of such statements, and a chain is only as strong as its weakest link. So every
+claim below carries one of these labels:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Label</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="claim"><span class="lbl proven">Proven</span></span></td>
+<td>Proved in this paper. The proof is written out here, and is short enough to check by hand. It has not been peer reviewed.</td>
+</tr>
+<tr>
+<td><span class="claim"><span class="lbl cited">Cited</span></span></td>
+<td>Proved in a peer-reviewed paper or fixed by a standard. We give the reference and the exact conditions under which it applies.</td>
+</tr>
+<tr>
+<td><span class="claim"><span class="lbl measured">Measured</span></span></td>
+<td>Produced by code in the repository, with the file that holds the raw result.</td>
+</tr>
+<tr>
+<td><span class="claim"><span class="lbl estimate">Estimate</span></span></td>
+<td>Arithmetic from published figures. Not measured.</td>
+</tr>
+<tr>
+<td><span class="claim"><span class="lbl conjectured">Conjectured</span></span></td>
+<td>We believe it and give a proof sketch or an argument, but no complete proof exists.</td>
+</tr>
+<tr>
+<td><span class="claim"><span class="lbl gap">Gap</span></span></td>
+<td>A known missing piece in the design or code, with where it is tracked.</td>
+</tr>
+</tbody>
+</table></div>
+<p>"The prototype" means the Rust code at github.com/Kshot3000/Tesseract. Where a result depends on
+code in a pull request, the PR number is given. Every PR this draft cites (up to #43) has merged
+to <code>main</code>.</p>
+<p><strong>Short answer to "is Tesseract provably secure?"</strong> Not yet. Its building blocks are, under
+standard hash assumptions (with one exception, the hand-written hash KES, whose proof is
+by analogy to XMSS and SPHINCS+). The composition, "Praos with the iVRF", is a conjecture
+with a clear proof strategy (section 6). The protocol is also not yet proven against quantum
+adversaries in the formal sense, because the Praos proof and our key lemma are in the classical
+random-oracle model (section 7).</p>
+<h2 id="2-background-and-threat">2. Background and threat</h2>
+<h3 id="21-ouroboros-praos">2.1 Ouroboros Praos</h3>
+<p>Praos (David, Gaži, Kiayias and Russell, Eurocrypt 2018, ePrint 2017/573) divides time into slots
+grouped into epochs. A stake pool with relative stake <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi></mrow></math> leads a slot if its VRF output on
+(epoch nonce, slot) falls below <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003D5;</mi><mi>f</mi></msub><mo stretchy="false">&#x00028;</mo><mi>&#x003C3;</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>1</mn><mo>&#x02212;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>f</mi><msup><mo stretchy="false">&#x00029;</mo><mi>&#x003C3;</mi></msup></mrow></math>, where <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>f</mi></mrow></math> is the active-slot
+coefficient (1/20 on Cardano). Leaders sign headers with a KES key whose old periods are erased,
+so a pool corrupted later cannot re-sign the past. VRF outputs from the first part of each epoch
+feed the next epoch's nonce. Nodes follow the longest valid chain and never roll back more than
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math> blocks.</p>
+<p>Praos's security theorems, which Tesseract aims to inherit, are stated in section 6.1.</p>
+<h3 id="22-what-a-quantum-computer-breaks">2.2 What a quantum computer breaks</h3>
+<p><span class="claim"><span class="lbl cited">Cited</span></span> A cryptographically relevant quantum computer running Shor's algorithm recovers an
+elliptic-curve secret key from its public key. Babbush, Zalcman, Gidney et al. (arXiv
+2603.28846, 2026) estimate fewer than 1,200 logical qubits and under 90M Toffoli gates for
+256-bit ECDLP, which is under 500,000 physical qubits at a <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>3</mn></mrow></msup></mrow></math> error rate, running in
+minutes. Independent review of this citation (issue #6, VERIFY-1) confirmed these figures.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Praos component</th>
+<th>Primitive today</th>
+<th>Effect of Shor</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Leader election</td>
+<td>ECVRF over Ed25519</td>
+<td>Learn every pool's private schedule; produce valid proofs for victims' slots</td>
+</tr>
+<tr>
+<td>Block signing (KES)</td>
+<td>Sum6KES over Ed25519</td>
+<td>Recover past leaf keys from public leaf keys, so forward security fails and long-range forks return</td>
+</tr>
+<tr>
+<td>Cold key, operational certificate</td>
+<td>Ed25519</td>
+<td>Impersonate any pool</td>
+</tr>
+<tr>
+<td>Committee votes (Mithril, Peras, Leios)</td>
+<td>BLS12-381</td>
+<td>Forge stake certificates</td>
+</tr>
+<tr>
+<td>Hashes</td>
+<td>Blake2b-256</td>
+<td>Not broken. Grover gives at most a square-root speed-up on preimage search</td>
+</tr>
+</tbody>
+</table></div>
+<p>Every item above needs only public data, so historical blocks are as exposed as future ones.
+That is why the migration (section 5) ends with a checkpoint.</p>
+<h3 id="23-adversary-model">2.3 Adversary model</h3>
+<p>Tesseract targets the following adversary, which is Praos's adversary with quantum power added:</p>
+<ol>
+<li>It controls less than half of the active stake (more precisely, the honest-stake condition of
+   Praos's theorem in section 6.1 must hold).</li>
+<li>It can delay messages by up to <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math> slots (the semi-synchronous model) and corrupt parties
+   adaptively.</li>
+<li>It runs in quantum polynomial time (QPT): it can run Shor and Grover, and may query hash
+   functions in superposition.</li>
+<li>It may use any strategy. In particular, machine-learning-driven strategies are covered by
+   this definition (section 9).</li>
+</ol>
+<p>Out of scope: wallet and transaction signatures (ledger layer; ML-DSA is the intended choice),
+the network layer (eclipse attacks, peer selection), and Midnight's zero-knowledge proof system.</p>
+<h2 id="3-the-protocol">3. The protocol</h2>
+<p>This section summarises <code>docs/SPEC.md</code>. Section numbers in brackets refer to the SPEC.</p>
+<h3 id="31-primitives">3.1 Primitives</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Instantiation</th>
+<th>Assumption</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hash <code>H</code></td>
+<td>Blake2b-256, domain-separated, length-prefixed inputs</td>
+<td>Collision and preimage resistance; random oracle in proofs</td>
+</tr>
+<tr>
+<td>Leader election</td>
+<td>iVRF: Merkle commitment to per-slot secrets (ePrint 2022/993)</td>
+<td>Hash only</td>
+</tr>
+<tr>
+<td>Block signing, default</td>
+<td>Hash KES: WOTS+ one-time key per slot, two-layer tree (XMSS^MT profile, n = 16 B, w = 16)</td>
+<td>Hash only (tweakable hash)</td>
+</tr>
+<tr>
+<td>Block signing, option</td>
+<td>Merkle tree of 64 ML-DSA-44 period keys (FIPS 204)</td>
+<td>Module-LWE/SIS</td>
+</tr>
+<tr>
+<td>Cold key</td>
+<td>SLH-DSA-SHA2-128s (FIPS 205)</td>
+<td>Hash only</td>
+</tr>
+<tr>
+<td>Committee votes</td>
+<td>Hash-KES votes with an ALBA Telescope certificate (ePrint 2023/1655)</td>
+<td>Hash only (random oracle)</td>
+</tr>
+<tr>
+<td>Classical leg in the hybrid era</td>
+<td>Ed25519</td>
+<td>Discrete log (not post-quantum)</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="32-keys">3.2 Keys</h3>
+<p>Each pool holds an SLH-DSA cold key (pool id = <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext>cvk</mtext><mo stretchy="false">&#x00029;</mo></mrow></math>), a KES key covering 64 periods of
+36 hours, and an iVRF master seed from which one iVRF key per epoch is derived. The cold key
+signs an operational certificate <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mtext>kes\_pk</mtext><mo>&#x0002C;</mo><mtext>counter</mtext><mo>&#x0002C;</mo><mtext>start\_period</mtext><mo>&#x0002C;</mo><mtext>scheme\_id</mtext><mo stretchy="false">&#x00029;</mo></mrow></math>, which is <strong>registered on chain</strong> rather than carried in every header [SPEC
+§7a]. A new certificate with a higher counter becomes current a fixed activation delay after the
+slot its registration landed in (equal to the stability window), so every node agrees on which
+certificate was current at every slot, even across rollbacks (PR #24). The price: revoking a
+compromised hot key also takes that delay.</p>
+<h3 id="33-leader-election-with-the-ivrf-spec-5">3.3 Leader election with the iVRF <span class="ref">SPEC §5</span></h3>
+<p>For pool <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi></mrow></math> and epoch <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>e</mi></mrow></math> with <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi></mrow></math> slots:</p>
+<div class="math-display"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>v</mi><mi>i</mi></msub><mo>&#x0003D;</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext mathvariant="monospace">ivrf/value</mtext><mo>&#x0002C;</mo><msub><mtext>seed</mtext><mi>e</mi></msub><mo>&#x0002C;</mo><mi>e</mi><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002C;</mo><mspace width="2em" /><msub><mi>C</mi><mrow><mi>P</mi><mo>&#x0002C;</mo><mi>e</mi></mrow></msub><mo>&#x0003D;</mo><mrow><mi mathvariant="normal">M</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">k</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">R</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">t</mi></mrow><mo minsize="1.2em" maxsize="1.2em">(</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext mathvariant="monospace">ivrf/leaf</mtext><mo>&#x0002C;</mo><msub><mi>v</mi><mi>i</mi></msub><mo stretchy="false">&#x00029;</mo><msub><mo minsize="1.2em" maxsize="1.2em">)</mo><mrow><mi>i</mi><mo>&#x0003C;</mo><mi>N</mi></mrow></msub><mo>&#x0002E;</mo></mrow></math></div>
+<p>The pool registers <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>C</mi><mrow><mi>P</mi><mo>&#x0002C;</mo><mi>e</mi></mrow></msub></mrow></math> on chain. To claim slot index <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math> under epoch nonce <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B7;</mi><mi>e</mi></msub></mrow></math> it reveals
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C0;</mi><mo>&#x0003D;</mo><mo stretchy="false">&#x00028;</mo><msub><mi>v</mi><mi>i</mi></msub><mo>&#x0002C;</mo><msub><mtext>path</mtext><mi>i</mi></msub><mo stretchy="false">&#x00029;</mo></mrow></math>, and everyone computes</p>
+<div class="math-display"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msup><mi>y</mi><mrow><mtext>lead</mtext></mrow></msup><mo>&#x0003D;</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext mathvariant="monospace">ivrf/leader</mtext><mo>&#x0002C;</mo><mi>C</mi><mo>&#x0002C;</mo><msub><mi>v</mi><mi>i</mi></msub><mo>&#x0002C;</mo><msub><mi>&#x003B7;</mi><mi>e</mi></msub><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002C;</mo><mspace width="2em" /><msup><mi>y</mi><mrow><mtext>nonce</mtext></mrow></msup><mo>&#x0003D;</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext mathvariant="monospace">ivrf/nonce</mtext><mo>&#x0002C;</mo><mi>C</mi><mo>&#x0002C;</mo><msub><mi>v</mi><mi>i</mi></msub><mo>&#x0002C;</mo><msub><mi>&#x003B7;</mi><mi>e</mi></msub><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002E;</mo></mrow></math></div>
+<p><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi></mrow></math> leads slot <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math> iff <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>y</mi><mrow><mtext>lead</mtext></mrow></msup><mo>&#x0002F;</mo><msup><mn>2</mn><mrow><mn>256</mn></mrow></msup><mo>&#x0003C;</mo><msub><mi>&#x003D5;</mi><mi>f</mi></msub><mo stretchy="false">&#x00028;</mo><msub><mi>&#x003C3;</mi><mi>P</mi></msub><mo stretchy="false">&#x00029;</mo></mrow></math>. The comparison is exact, with
+big-integer fixed-point arithmetic in the style of Cardano's <code>checkLeaderValue</code> (PR #10). (Independent review: PASS, issue #6 VERIFY-2.)</p>
+<p>The proof is <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>32</mn><mo>&#x0002B;</mo><mn>32</mn><mi>&#x02308;</mi><msub><mi>log</mi><mn>2</mn></msub><mi>N</mi><mi>&#x02309;</mi></mrow></math> bytes, 640 bytes at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi><mo>&#x0003D;</mo><mn>432</mn><mrow><mo>&#x0002C;</mo></mrow><mn>000</mn></mrow></math>.</p>
+<figure class="fig" data-fig="ivrf" id="fig-ivrf"><div class="fig-stage"><canvas role="img" aria-label="Animation: sixteen slot secrets are hashed up a Merkle tree into a commitment. A nonce arrives, each slot gets a leader value shown as a bar, the bars under a threshold line light up as leader slots, and one of them reveals its Merkle path to the root."></canvas><button type="button" class="fig-play" aria-label="Pause animation" title="Pause"><span aria-hidden="true"></span></button></div><figcaption><b>Fig. 2.</b> <span class="fig-title">Leader election with the indexed VRF.</span> A pool commits to one secret per slot with a Merkle root <i>C</i>, registered on chain before the epoch nonce &eta; exists. When &eta; arrives, each slot's leader value is a hash of <i>C</i>, the slot's secret and &eta;. Slots under the stake threshold win, and a winner proves it by opening one leaf and its path. Each loop draws a new nonce, so a new set of slots wins.</figcaption></figure>
+
+<h3 id="34-the-timing-rules-that-make-the-ivrf-safe-spec-7-pr-14">3.4 The timing rules that make the iVRF safe <span class="ref">SPEC §7, PR #14</span></h3>
+<p>The iVRF's outputs are fixed the moment <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>C</mi><mrow><mi>P</mi><mo>&#x0002C;</mo><mi>e</mi></mrow></msub></mrow></math> is fixed. So the commitment, and the stake it is
+weighted by, must both be fixed before anything that influences <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B7;</mi><mi>e</mi></msub></mrow></math> exists. <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B7;</mi><mi>e</mi></msub></mrow></math> is built
+from blocks in epoch <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>e</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math>. Two rules enforce this:</p>
+<ul>
+<li><strong>Rule 7.0 (stake snapshot).</strong> <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003C3;</mi><mi>P</mi></msub></mrow></math> for epoch <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>e</mi></mrow></math> is the stake at the first slot of
+  epoch <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>e</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math>.</li>
+<li><strong>Rule 7.1 (settled commitments).</strong> <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>C</mi><mrow><mi>P</mi><mo>&#x0002C;</mo><mi>e</mi></mrow></msub></mrow></math> must be registered at a slot <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi></mrow></math> with
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi><mo>&#x0002B;</mo><mtext>stability\_window</mtext><mo>&#x02264;</mo></mrow></math> the first slot of epoch <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>e</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math>. The stability window
+  (<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mi>k</mi><mo>&#x0002F;</mo><mi>f</mi></mrow></math> = 129,600 slots on mainnet) is deeper than any rollback, so a fork cannot swap a
+  commitment. The first registration for an epoch is final.</li>
+</ul>
+<p>Both rules are implemented (PR #14), including the two fixes independent review (VERIFY-2)
+asked for (PR #28): a pool registered after genesis now waits for the next snapshot instead of
+entering the current one, and the test parameters' stability window (1,200 slots, about 60
+blocks) now sits well above the simulator's <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>20</mn></mrow></math>. Registrations ride inside block bodies
+(PR #23), so they exist only on the branch that carries them and are re-submitted from a mempool if
+that branch rolls back (PR #26). The security argument in section 6 assumes both rules hold as
+stated above.</p>
+<h3 id="35-block-signing-spec-4-4b">3.5 Block signing <span class="ref">SPEC §4, §4b</span></h3>
+<p>The default KES is a two-layer hash-based tree. The top layer has one WOTS+ key per KES period.
+Each period's bottom layer has one WOTS+ key per slot, and the period's top key signs the bottom
+root once. A header signature is (period, slot offset, pub_seed, WOTS+ signature on the header
+digest, bottom path, top WOTS+ signature on the bottom root, top path): 1,516 bytes at mainnet
+parameters. All hashing inside the KES is a tweakable hash keyed by a per-key public seed and a
+structured address (layer, period, key index, chain, step), as in SPHINCS+.</p>
+<p>Each WOTS+ key may sign only once. The signer refuses to sign at or below the last slot offset it
+signed in a period. Forward security comes from a seed chain <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>s</mi><mrow><mi>t</mi><mo>&#x0002B;</mo><mn>1</mn></mrow></msub><mo>&#x0003D;</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><msub><mi>s</mi><mi>t</mi></msub><mo stretchy="false">&#x00029;</mo></mrow></math> whose old values are
+erased.</p>
+<figure class="fig" data-fig="kes" id="fig-kes"><div class="fig-stage"><canvas role="img" aria-label="Animation: a row of period seeds linked by hash arrows. Within the current period a cursor signs one slot after another; at each period change the old seed is erased. Then an attacker steals the current key and tries to sign an old slot, which fails because its seed is gone."></canvas><button type="button" class="fig-play" aria-label="Pause animation" title="Pause"><span aria-hidden="true"></span></button></div><figcaption><b>Fig. 3.</b> <span class="fig-title">Forward-secure block signing with the hash KES.</span> Each slot has its own one-time WOTS+ key, signed into a period tree. Moving to the next period replaces the seed with its hash and erases the old one, so a thief who takes the key today cannot sign for a slot that has passed.</figcaption></figure>
+
+<h3 id="36-header-and-validity-rules">3.6 Header and validity rules</h3>
+<p>A header is <code>scheme_id ‖ HeaderBody ‖ credentials</code>, where every signature covers
+<code>"tesseract-header-v1" ‖ HeaderBody</code> and <code>HeaderBody</code> contains the scheme id (PR #16). A header at
+slot <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi></mrow></math> from pool <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi></mrow></math> is valid iff [SPEC §7 on PR #16]: the stake and commitment rules above
+hold; the slot, parent hash and block number extend the tip; the iVRF proof verifies against
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>C</mi><mrow><mi>P</mi><mo>&#x0002C;</mo><mi>e</mi></mrow></msub></mrow></math>; the leader check passes; <code>scheme_id</code> equals the id the era schedule assigns to slot <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi></mrow></math>
+and the header carries exactly that id's credentials (checked before any cryptography); the pool's
+registered certificate for that id matches; each required signature verifies; and, at the
+checkpoint height, the block matches the checkpoint.</p>
+<h3 id="37-epoch-randomness-spec-8">3.7 Epoch randomness <span class="ref">SPEC §8</span></h3>
+<p><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B7;</mi><mn>0</mn></msub></mrow></math> is fixed at genesis and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B7;</mi><mn>1</mn></msub><mo>&#x0003D;</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><msub><mi>&#x003B7;</mi><mn>0</mn></msub><mo stretchy="false">&#x00029;</mo></mrow></math>. During epoch <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>e</mi></mrow></math>, each valid block in the first
+<code>nonce_cutoff</code> slots (288,000 of 432,000 on mainnet) updates <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mtext>acc</mtext><mo>&#x02190;</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext>acc</mtext><mo>&#x0002C;</mo><msup><mi>y</mi><mrow><mtext>nonce</mtext></mrow></msup><mo stretchy="false">&#x00029;</mo></mrow></math>, and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B7;</mi><mrow><mi>e</mi><mo>&#x0002B;</mo><mn>1</mn></mrow></msub><mo>&#x0003D;</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><msub><mi>&#x003B7;</mi><mi>e</mi></msub><mo>&#x0002C;</mo><mtext>acc</mtext><mo stretchy="false">&#x00029;</mo></mrow></math>. This is Praos's construction with the
+iVRF's nonce output.</p>
+<h3 id="38-chain-selection-spec-8a-pr-13">3.8 Chain selection <span class="ref">SPEC §8a, PR #13</span></h3>
+<p>Longest valid chain, with no rollback deeper than <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math> (2,160 on mainnet). Two blocks for the same
+slot on the same parent are ordered by leader output, smaller wins, so the winner does not depend on
+arrival order (PR #40); other equal-length forks keep the current chain. A node bootstrapping from
+scratch instead compares candidate chains by Ouroboros Genesis's density rule: more blocks in the
+stability window after the fork point wins (PR #42). An optional finality gadget (section 8.5)
+pins the chain at a block that more than two thirds of stake voted for; the node never leaves a
+finalized block.</p>
+<h2 id="4-security-of-the-building-blocks">4. Security of the building blocks</h2>
+<p>Throughout, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi></mrow></math> is the security parameter, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi></mrow></math> is modelled as a random oracle with
+256-bit output where stated, and "negligible" means smaller than any inverse polynomial in
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi></mrow></math>.</p>
+<h3 id="41-hash-assumptions">4.1 Hash assumptions</h3>
+<p><span class="claim"><span class="lbl cited">Cited</span></span> For a 256-bit hash, the best known classical attacks need about <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mn>256</mn></mrow></msup></mrow></math> work for
+preimages and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mn>128</mn></mrow></msup></mrow></math> for collisions. Grover's algorithm reduces preimage search to about
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mn>128</mn></mrow></msup></mrow></math> quantum queries. The Brassard-Høyer-Tapp collision algorithm needs about <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mn>85</mn></mrow></msup></mrow></math> queries
+but also <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mn>85</mn></mrow></msup></mrow></math> qubits of quantum-accessible memory, so in practice quantum collision search on
+256-bit outputs is not believed to beat <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mn>128</mn></mrow></msup></mrow></math>. Zhandry (QIC 2015) proved that <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00398;</mi><mo stretchy="false">&#x00028;</mo><msup><mn>2</mn><mrow><mi>n</mi><mo>&#x0002F;</mo><mn>3</mn></mrow></msup><mo stretchy="false">&#x00029;</mo></mrow></math>
+queries are necessary and sufficient to find a collision in a random function with <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math>-bit output.</p>
+<p>The hash KES uses 16-byte (<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mo>&#x0003D;</mo><mn>128</mn></mrow></math>-bit) chain values with tweakable hashing, the same setting as
+SLH-DSA-128, which NIST places in security category 1. Its security rests on (multi-target)
+second-preimage resistance and one-wayness of the tweakable hash, not on collision resistance.</p>
+<h3 id="42-ivrf-uniqueness">4.2 iVRF uniqueness</h3>
+<p class="thm"><strong>Lemma 1 (uniqueness)</strong><span class="claim"><span class="lbl cited">Cited</span><span class="lbl-note">and Proven for Tesseract&#x27;s encoding</span></span> For any commitment <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>C</mi></mrow></math>,
+any index <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math> and any adversary that outputs two valid openings <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>v</mi><mo>&#x0002C;</mo><mtext>path</mtext><mo stretchy="false">&#x00029;</mo><mo>&#x02260;</mo><mo stretchy="false">&#x00028;</mo><msup><mi>v</mi><mi>&#x02032;</mi></msup><mo>&#x0002C;</mo><msup><mtext>path</mtext><mi>&#x02032;</mi></msup><mo stretchy="false">&#x00029;</mo></mrow></math> for <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>C</mi><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></math>, one can extract a collision in <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi></mrow></math>.</p>
+<p><em>Source.</em> Esgin et al., ePrint 2022/993 (AsiaCCS 2023), Theorem 5.1: computational full
+uniqueness from collision resistance, for an <strong>adversarially generated</strong> public key.</p>
+<p class="proof"><em>Proof for Tesseract's encoding.</em> The verifier requires a path of exactly
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x02308;</mi><msub><mi>log</mi><mn>2</mn></msub><mi>N</mi><mi>&#x02309;</mi></mrow></math> nodes and uses the bits of <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math> to decide left or right at each level, so two
+valid openings for the same <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math> recompute the root along the same tree positions. Leaf and inner
+nodes use distinct domain tags (<code>ivrf/leaf</code>, <code>merkle/node</code>). If <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>v</mi><mo>&#x02260;</mo><msup><mi>v</mi><mi>&#x02032;</mi></msup></mrow></math>, the two leaf hashes
+either differ, in which case the first level at which the two recomputed values agree gives a
+collision of <code>merkle/node</code>, or they are equal, which is a collision of <code>ivrf/leaf</code>. If <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>v</mi><mo>&#x0003D;</mo><msup><mi>v</mi><mi>&#x02032;</mi></msup></mrow></math>
+but the paths differ, the first differing sibling gives a collision by the same argument. <span class="qed" aria-label="end of proof">∎</span></p>
+<p>Consequence: for each <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>C</mi><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></math> there is at most one <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>v</mi></mrow></math> an efficient adversary can open, so at most
+one <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msup><mi>y</mi><mrow><mtext>lead</mtext></mrow></msup><mo>&#x0002C;</mo><msup><mi>y</mi><mrow><mtext>nonce</mtext></mrow></msup><mo stretchy="false">&#x00029;</mo></mrow></math> pair per pool per slot.</p>
+<h3 id="43-ivrf-leader-election-under-adversarial-keys">4.3 iVRF leader election under adversarial keys</h3>
+<p>Praos needs more than uniqueness. It needs leader outputs that are <strong>unpredictable even when the
+adversary generates its own keys</strong> (Praos's <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x02131;</mi><mrow><mtext>VRF</mtext></mrow></msub></mrow></math> guarantees this). The iVRF
+paper proves pseudorandomness only for honestly generated keys (Theorem 5.2 there), so we cannot
+cite it for this. Tesseract instead relies on the timing rule: the commitment is fixed before the
+nonce exists, and the nonce is hashed into the output. The following lemma makes that precise.</p>
+<p class="thm"><strong>Lemma 2 (leader outputs are fresh coins)</strong><span class="claim"><span class="lbl proven">Proven</span><span class="lbl-note">classical random-oracle model</span></span> Model <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi></mrow></math>
+as a random oracle with 256-bit output. Consider an adversary <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x1D49C;</mi></mrow></math> making at most <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math>
+oracle queries, in the following game:</p>
+<ol>
+<li><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x1D49C;</mi></mrow></math> outputs a set of commitments <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>C</mi><mn>1</mn></msub><mo>&#x0002C;</mo><mi>&#x02026;</mi><mo>&#x0002C;</mo><msub><mi>C</mi><mi>m</mi></msub></mrow></math> (its pools for the epoch).</li>
+<li>A nonce <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B7;</mi></mrow></math> is sampled uniformly from <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x0007B;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>1</mn><msup><mo stretchy="false">&#x0007D;</mo><mrow><mn>256</mn></mrow></msup></mrow></math>, independently of <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x1D49C;</mi></mrow></math>'s view,
+   and given to <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x1D49C;</mi></mrow></math>.</li>
+<li><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x1D49C;</mi></mrow></math> outputs openings for any set of pairs <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></math>.</li>
+</ol>
+<p>For each <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></math>, let <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>L</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow></msub></mrow></math> be the event that <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x1D49C;</mi></mrow></math> outputs a valid opening <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>v</mi></mrow></math> for
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msub><mi>C</mi><mi>j</mi></msub><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></math> with <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext mathvariant="monospace">ivrf/leader</mtext><mo>&#x0002C;</mo><msub><mi>C</mi><mi>j</mi></msub><mo>&#x0002C;</mo><mi>v</mi><mo>&#x0002C;</mo><mi>&#x003B7;</mi><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003C;</mo><msub><mi>T</mi><mi>j</mi></msub></mrow></math>, for thresholds <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>T</mi><mi>j</mi></msub></mrow></math> fixed in step 1.
+Then there are independent events <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>L</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow><mo>&#x0002A;</mo></msubsup></mrow></math> with <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo movablelimits="true">Pr</mo><mo stretchy="false">[</mo><msubsup><mi>L</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow><mo>&#x0002A;</mo></msubsup><mo stretchy="false">]</mo><mo>&#x0003D;</mo><msub><mi>T</mi><mi>j</mi></msub><mo>&#x0002F;</mo><msup><mn>2</mn><mrow><mn>256</mn></mrow></msup></mrow></math> such that</p>
+<div class="math-display"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mo movablelimits="true">Pr</mo><mo minsize="1.2em" maxsize="1.2em">[</mo><mo>&#x02203;</mo><mo stretchy="false">&#x00028;</mo><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo><mi>:</mi><msub><mi>L</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow></msub><mo>&#x02227;</mo><mi>&#x000AC;</mi><msubsup><mi>L</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow><mo>&#x0002A;</mo></msubsup><mo minsize="1.2em" maxsize="1.2em">]</mo><mspace width="0.278em" /><mo>&#x02264;</mo><mspace width="0.278em" /><mfrac><mrow><mn>2</mn><msup><mi>q</mi><mn>2</mn></msup><mo>&#x0002B;</mo><mi>q</mi></mrow><mrow><msup><mn>2</mn><mrow><mn>256</mn></mrow></msup></mrow></mfrac><mo>&#x0002E;</mo></mrow></math></div>
+<p>In words: up to a negligible error, each adversarial pool's leader events are independent coins
+with the honest probability, exactly as with an ideal VRF.</p>
+<p class="proof"><em>Proof.</em> Call the oracle queries <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x1D49C;</mi></mrow></math> makes before <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B7;</mi></mrow></math> is sampled <em>early</em>, and the rest
+<em>late</em>. For each <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></math>, let <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>v</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow><mo>&#x0002A;</mo></msubsup></mrow></math> be the value, if any, for which the early queries
+already contain a valid opening for <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msub><mi>C</mi><mi>j</mi></msub><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></math>: a query <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext mathvariant="monospace">ivrf/leaf</mtext><mo>&#x0002C;</mo><msup><mi>v</mi><mo>&#x0002A;</mo></msup><mo stretchy="false">&#x00029;</mo></mrow></math> and node
+queries that recompute <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>C</mi><mi>j</mi></msub></mrow></math> along the path for <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math>. If there is none, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>v</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow><mo>&#x0002A;</mo></msubsup><mo>&#x0003D;</mo><mo>&#x022A5;</mo></mrow></math>. Note that
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>v</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow><mo>&#x0002A;</mo></msubsup></mrow></math> is fixed before <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B7;</mi></mrow></math> exists. Consider three bad events:</p>
+<ul>
+<li><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mrow><mi mathvariant="sans-serif">C</mi><mi mathvariant="sans-serif">o</mi><mi mathvariant="sans-serif">l</mi><mi mathvariant="sans-serif">l</mi></mrow></mrow></math>: two queries (early or late) collide. <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo movablelimits="true">Pr</mo><mo>&#x02264;</mo><msup><mi>q</mi><mn>2</mn></msup><mo>&#x0002F;</mo><msup><mn>2</mn><mrow><mn>257</mn></mrow></msup></mrow></math>. Outside it,
+  Lemma 1 says at most one opening exists among the queries for each <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msub><mi>C</mi><mi>j</mi></msub><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></math>.</li>
+<li><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mrow><mi mathvariant="sans-serif">L</mi><mi mathvariant="sans-serif">a</mi><mi mathvariant="sans-serif">t</mi><mi mathvariant="sans-serif">e</mi></mrow></mrow></math>: some late query returns a value equal to the output of an earlier query or to a
+  commitment <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>C</mi><mi>j</mi></msub></mrow></math>. This is how <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x1D49C;</mi></mrow></math> would open a <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msub><mi>C</mi><mi>j</mi></msub><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></math> whose leaf it did not compute
+  early (it put an arbitrary value in its tree and later found a preimage). Each late answer is
+  uniform, and there are at most <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math> values to hit, so <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo movablelimits="true">Pr</mo><mo>&#x02264;</mo><msup><mi>q</mi><mn>2</mn></msup><mo>&#x0002F;</mo><msup><mn>2</mn><mrow><mn>256</mn></mrow></msup></mrow></math>.</li>
+<li><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mrow><mi mathvariant="sans-serif">P</mi><mi mathvariant="sans-serif">r</mi><mi mathvariant="sans-serif">e</mi></mrow></mrow></math>: some early query has <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B7;</mi></mrow></math> in the nonce position of an <code>ivrf/leader</code> input. Since
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B7;</mi></mrow></math> is uniform and independent of the early queries, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo movablelimits="true">Pr</mo><mo>&#x02264;</mo><mi>q</mi><mo>&#x0002F;</mo><msup><mn>2</mn><mrow><mn>256</mn></mrow></msup></mrow></math>.</li>
+</ul>
+<p>Outside these events, any valid opening <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x1D49C;</mi></mrow></math> outputs for <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msub><mi>C</mi><mi>j</mi></msub><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></math> uses exactly
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>v</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow><mo>&#x0002A;</mo></msubsup></mrow></math>. The points <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>x</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow></msub><mo>&#x0003D;</mo><mo stretchy="false">&#x00028;</mo><mtext mathvariant="monospace">ivrf/leader</mtext><mo>&#x0002C;</mo><msub><mi>C</mi><mi>j</mi></msub><mo>&#x0002C;</mo><msubsup><mi>v</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow><mo>&#x0002A;</mo></msubsup><mo>&#x0002C;</mo><mi>&#x003B7;</mi><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></math> were not queried
+early, and they are distinct for distinct <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></math> when the commitments are distinct. So the oracle
+answers at these points are independent and uniform. Define <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>L</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow><mo>&#x0002A;</mo></msubsup></mrow></math> as "the answer at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>x</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow></msub></mrow></math>
+is below <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>T</mi><mi>j</mi></msub></mrow></math>" (and choose it as an independent coin of the same bias when
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>v</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow><mo>&#x0002A;</mo></msubsup><mo>&#x0003D;</mo><mo>&#x022A5;</mo></mrow></math>). Then <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>L</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow></msub><mo>&#x021D2;</mo><msubsup><mi>L</mi><mrow><mi>j</mi><mo>&#x0002C;</mo><mi>i</mi></mrow><mo>&#x0002A;</mo></msubsup></mrow></math> outside the bad events, and the sum of
+their probabilities is at most <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>2</mn><msup><mi>q</mi><mn>2</mn></msup><mo>&#x0002B;</mo><mi>q</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><msup><mn>2</mn><mrow><mn>256</mn></mrow></msup></mrow></math>. <span class="qed" aria-label="end of proof">∎</span></p>
+<p><em>Duplicate commitments.</em> If two adversarial pools register the same commitment, their coins for a
+slot coincide, and the chance that either leads is <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>max</mo><mo stretchy="false">&#x00028;</mo><msub><mi>&#x003D5;</mi><mi>f</mi></msub><mo stretchy="false">&#x00028;</mo><msub><mi>&#x003C3;</mi><mn>1</mn></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0002C;</mo><msub><mi>&#x003D5;</mi><mi>f</mi></msub><mo stretchy="false">&#x00028;</mo><msub><mi>&#x003C3;</mi><mn>2</mn></msub><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00029;</mo><mo>&#x02264;</mo><msub><mi>&#x003D5;</mi><mi>f</mi></msub><mo stretchy="false">&#x00028;</mo><msub><mi>&#x003C3;</mi><mn>1</mn></msub><mo>&#x0002B;</mo><msub><mi>&#x003C3;</mi><mn>2</mn></msub><mo stretchy="false">&#x00029;</mo></mrow></math>. So sharing commitments never helps the adversary lead more often,
+and the node could simply reject a duplicate commitment.</p>
+<p><em>Notes on the lemma.</em></p>
+<ul>
+<li><strong>Where the timing rules enter.</strong> Step 2 requires <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B7;</mi></mrow></math> to be independent of <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x1D49C;</mi></mrow></math>'s
+  view when the commitments <strong>and thresholds</strong> are fixed. Rule 7.1 fixes the commitments and rule
+  7.0 fixes the stake, hence the thresholds <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>T</mi><mi>j</mi></msub></mrow></math>, before any block feeding <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B7;</mi><mi>e</mi></msub></mrow></math> exists. Without
+  rule 7.0 an adversary could register many zero-stake pools, wait, and move stake to the pool with
+  the best schedule. That was the grinding path VERIFY-1 found.</li>
+<li><strong>The nonce is not uniform in reality.</strong> The adversary influences <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B7;</mi><mi>e</mi></msub></mrow></math> by choosing which of
+  its blocks to publish before the cutoff. Praos models this with a <em>resettable leaky beacon</em>
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x02131;</mi><mrow><mtext>RLB</mtext></mrow><mrow><mi>&#x003C4;</mi><mo>&#x0002C;</mo><mi>r</mi></mrow></msubsup></mrow></math>: the adversary may see the next nonce early and resample it up
+  to <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math> times. Lemma 2 applies to each of the <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math> candidate nonces, so the adversary is choosing
+  among at most <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math> independent draws of the whole leader schedule, which is exactly what
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x02131;</mi><mrow><mtext>RLB</mtext></mrow></msub></mrow></math> grants it in Praos. Section 6 relies on this.</li>
+<li><strong>Honest pools.</strong> For an honestly generated key, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>v</mi><mi>i</mi></msub><mo>&#x0003D;</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext mathvariant="monospace">ivrf/value</mtext><mo>&#x0002C;</mo><msub><mtext>seed</mtext><mi>e</mi></msub><mo>&#x0002C;</mo><mi>e</mi><mo>&#x0002C;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></math>
+  with a secret seed, so in the random-oracle model each unrevealed <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>v</mi><mi>i</mi></msub></mrow></math> is uniform and independent
+  of everything the adversary sees until the pool reveals it or is corrupted. Hence honest
+  leaders stay private until they publish, which is what Praos's adaptive-corruption argument uses.
+  <span class="claim"><span class="lbl proven">Proven</span><span class="lbl-note">ROM</span></span> by the same freshness argument. In the standard model, the iVRF paper's Theorem
+  5.2 gives the analogous property from PRG and PRF security <span class="claim"><span class="lbl cited">Cited</span></span>.</li>
+<li><strong>Range extension.</strong> <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>y</mi><mrow><mtext>lead</mtext></mrow></msup></mrow></math> and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>y</mi><mrow><mtext>nonce</mtext></mrow></msup></mrow></math> are oracle answers on inputs with
+  different tags, so they are independent, as with Praos's range-extended VRF since Babbage.</li>
+</ul>
+<h3 id="44-forward-secure-block-signing">4.4 Forward-secure block signing</h3>
+<p class="thm"><strong>Proposition 3 (hash KES is forward secure)</strong><span class="claim"><span class="lbl conjectured">Conjectured</span><span class="lbl-note">proof sketch</span></span> If the tweakable hash
+is a multi-target second-preimage-resistant, one-way function family (or a random oracle), and
+the signer never uses a WOTS+ key twice, then an adversary that corrupts the signer at slot <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi></mrow></math>
+cannot forge a signature for any slot before <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi></mrow></math> that the signer did not already sign, except with
+negligible probability.</p>
+<p class="proof"><em>Sketch.</em> This is the forward-security argument for XMSS (Buchmann, Dahmen and Hülsing, PQCrypto
+2011) applied to Tesseract's two-layer profile. (1) Seeds for periods before <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math> are erased, and
+recovering <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>s</mi><mrow><msup><mi>t</mi><mi>&#x02032;</mi></msup></mrow></msub></mrow></math> for <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>t</mi><mi>&#x02032;</mi></msup><mo>&#x0003C;</mo><mi>t</mi></mrow></math> from <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>s</mi><mi>t</mi></msub></mrow></math> inverts a hash chain (a forward-secure PRG in the
+sense of Bellare and Yee, CT-RSA 2003). (2) Without those seeds, the WOTS+ secret keys for earlier
+slots are pseudorandom to the adversary. (3) A forgery then yields either a WOTS+ forgery under an
+unused or once-used key, which breaks WOTS+ one-time unforgeability (Hülsing, AFRICACRYPT 2013), or
+a second Merkle opening of an existing root, which breaks second-preimage resistance of the
+tweakable hash. Tesseract's tweakable hash and addressing follow SPHINCS+, whose tight
+random-oracle proof was given by Hülsing and Kudinov (Asiacrypt 2022).</p>
+<p><em>Why only conjectured.</em> The code is hand-written, and its exact derivation of secrets
+(<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi><mo stretchy="false">&#x00028;</mo><msub><mi>s</mi><mi>t</mi></msub><mo>&#x0002C;</mo><mtext mathvariant="monospace">top</mtext><mo stretchy="false">&#x00029;</mo></mrow></math>, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi><mo stretchy="false">&#x00028;</mo><msub><mi>s</mi><mi>t</mi></msub><mo>&#x0002C;</mo><mtext mathvariant="monospace">bottom</mtext><mo stretchy="false">&#x00029;</mo></mrow></math>) and its address layout have not been checked
+against a written proof or by an outside reviewer. Independent review found the size arithmetic
+and the forward-security reasoning sound (VERIFY-1), but that is not a proof.</p>
+<p><strong>Remark (message digest).</strong> The WOTS+ key signs a 128-bit tweakable-hash digest of the header. A
+malicious pool can find two headers with the same digest with about <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mn>64</mn></mrow></msup></mrow></math> classical work and use
+one signature for both. This lets a pool equivocate without burning its one-time key, but it does
+not affect Praos's properties, which already allow adversarial pools to equivocate. It does matter
+if equivocation evidence is ever used for slashing; a 256-bit randomised digest would remove it.</p>
+<p>The one-time property depends on remembering the last signed slot across restarts, which
+VERIFY-1 rated the most important implementation item. It is now persisted write-ahead: the forger
+writes a checkpoint atomically to disk <em>before</em> releasing each signature, refuses to sign if the
+write fails, and restores from it on startup (PRs #30, #31). Tests pin that a restarted forger
+refuses to re-sign a released slot.</p>
+<p class="thm"><strong>Proposition 4 (ML-DSA KES)</strong><span class="claim"><span class="lbl cited">Cited</span><span class="lbl-note">components, Proven composition by standard argument</span></span> The
+optional KES is a Merkle tree over 64 ML-DSA-44 public keys with a hash-chain seed. Its forward
+security follows from EUF-CMA of ML-DSA (FIPS 204; security proofs in the quantum random-oracle
+model are given by Kiltz, Lyubashevsky and Schaffner, Eurocrypt 2018, for the Fiat-Shamir-with-aborts framework ML-DSA follows) plus the same seed-chain and Merkle-binding
+arguments as above. The composition is standard and short; we do not reproduce it.</p>
+<h3 id="45-cold-keys">4.5 Cold keys</h3>
+<p><span class="claim"><span class="lbl cited">Cited</span></span> SLH-DSA-SHA2-128s (FIPS 205) is EUF-CMA secure at NIST category 1 under hash
+assumptions only. It signs an operational certificate a few times a year, so its 7,856-byte
+signature never appears in a header.</p>
+<h3 id="46-the-hybrid-era">4.6 The hybrid era</h3>
+<p>In the hybrid era a header carries an Ed25519 signature <strong>and</strong> a post-quantum KES signature over
+the same bytes, and both must verify.</p>
+<p class="thm"><strong>Theorem 5 (AND-combiner)</strong><span class="claim"><span class="lbl proven">Proven</span></span> Let <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003A3;</mi><mn>1</mn></msub><mo>&#x0002C;</mo><msub><mi>&#x003A3;</mi><mn>2</mn></msub></mrow></math> be signature schemes and let
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003A3;</mi><mo>&#x02227;</mo></msub></mrow></math> sign <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi></mrow></math> with both and accept iff both verify. If either <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003A3;</mi><mn>1</mn></msub></mrow></math> or <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003A3;</mi><mn>2</mn></msub></mrow></math> is
+EUF-CMA secure, so is <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003A3;</mi><mo>&#x02227;</mo></msub></mrow></math>.</p>
+<p class="proof"><em>Proof.</em> Suppose <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003A3;</mi><mn>1</mn></msub></mrow></math> is secure (the other case is symmetric) and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x1D49C;</mi></mrow></math> forges for
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003A3;</mi><mo>&#x02227;</mo></msub></mrow></math> with probability <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003F5;</mi></mrow></math>. Build <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x0212C;</mi></mrow></math> against <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003A3;</mi><mn>1</mn></msub></mrow></math>: it receives
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><msub><mi>k</mi><mn>1</mn></msub></mrow></math>, generates <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>p</mi><msub><mi>k</mi><mn>2</mn></msub><mo>&#x0002C;</mo><mi>s</mi><msub><mi>k</mi><mn>2</mn></msub><mo stretchy="false">&#x00029;</mo></mrow></math> itself, answers each signing query <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi></mrow></math> with
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msub><mtext>Sign</mtext><mn>1</mn></msub><mtext>-oracle</mtext><mo stretchy="false">&#x00028;</mo><mi>m</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002C;</mo><msub><mtext>Sign</mtext><mn>2</mn></msub><mo stretchy="false">&#x00028;</mo><mi>s</mi><msub><mi>k</mi><mn>2</mn></msub><mo>&#x0002C;</mo><mi>m</mi><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00029;</mo></mrow></math>, and when <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x1D49C;</mi></mrow></math> outputs a forgery
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msup><mi>m</mi><mo>&#x0002A;</mo></msup><mo>&#x0002C;</mo><msubsup><mi>&#x003C3;</mi><mn>1</mn><mo>&#x0002A;</mo></msubsup><mo>&#x0002C;</mo><msubsup><mi>&#x003C3;</mi><mn>2</mn><mo>&#x0002A;</mo></msubsup><mo stretchy="false">&#x00029;</mo></mrow></math> on a fresh <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>m</mi><mo>&#x0002A;</mo></msup></mrow></math>, outputs <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msup><mi>m</mi><mo>&#x0002A;</mo></msup><mo>&#x0002C;</mo><msubsup><mi>&#x003C3;</mi><mn>1</mn><mo>&#x0002A;</mo></msubsup><mo stretchy="false">&#x00029;</mo></mrow></math>. Since <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003A3;</mi><mo>&#x02227;</mo></msub></mrow></math>
+accepts only if <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003C3;</mi><mn>1</mn><mo>&#x0002A;</mo></msubsup></mrow></math> verifies, and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>m</mi><mo>&#x0002A;</mo></msup></mrow></math> was never queried, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x0212C;</mi></mrow></math> wins with
+probability <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003F5;</mi></mrow></math>. <span class="qed" aria-label="end of proof">∎</span></p>
+<p>This is the "concatenation" combiner analysed by Bindel, Herath, McKague and Stebila (PQCrypto
+2017). The point for migration: the hybrid era is secure against a quantum attacker as long as the
+PQ scheme holds, and against a flaw in a young PQ scheme or in Tesseract's own hash-KES code as
+long as Ed25519 holds. An OR-combiner would only be as strong as the weaker scheme.</p>
+<h3 id="47-scheme-binding-and-no-downgrade">4.7 Scheme binding and no downgrade</h3>
+<p class="thm"><strong>Proposition 6 (no cross-era reuse)</strong><span class="claim"><span class="lbl proven">Proven</span></span> Assume each component signature scheme is
+EUF-CMA. Then no efficient adversary can produce a header that validates under scheme id <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>a</mi></mrow></math> from a
+signature the honest pool produced under scheme id <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>b</mi><mo>&#x02260;</mo><mi>a</mi></mrow></math>, and no header is accepted with a
+scheme id other than the one the era schedule assigns to its slot.</p>
+<p class="proof"><em>Proof.</em> The second claim is a rule check: validation looks the expected id up in the era
+schedule (rule 5) and rejects any other value before any signature is checked; the header cannot
+influence the lookup. For the first, the signed bytes are
+<code>"tesseract-header-v1" ‖ HeaderBody</code> and <code>HeaderBody</code> contains the scheme id, so a header with id
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>a</mi></mrow></math> has different signed bytes from every honest header with id <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>b</mi></mrow></math>. Accepting it needs a valid
+signature on a message the honest pool never signed, which is a forgery. In particular, stripping
+the Ed25519 signature off a hybrid header and relabelling it PQ-only fails twice: the schedule
+rejects the label, and the PQ signature does not cover the new bytes. <span class="qed" aria-label="end of proof">∎</span></p>
+<h3 id="48-the-checkpoint">4.8 The checkpoint</h3>
+<p class="thm"><strong>Proposition 7 (checkpoint pins history)</strong><span class="claim"><span class="lbl proven">Proven</span><span class="lbl-note">under collision resistance</span></span> If a node is
+configured with checkpoint <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x0002C;</mo><mi>c</mi><mo stretchy="false">&#x00029;</mo></mrow></math> with <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi><mo>&#x0003D;</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext mathvariant="monospace">checkpoint</mtext><mo>&#x0002C;</mo><mtext>hash</mtext><mo stretchy="false">&#x00028;</mo><msub><mi>B</mi><mi>n</mi></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0002C;</mo><mtext>hash</mtext><mo stretchy="false">&#x00028;</mo><mtext>schedule</mtext><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00029;</mo></mrow></math>, then every chain the node accepts contains <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>B</mi><mi>n</mi></msub></mrow></math> at height <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math>, and
+hence (by the hash chain of <code>prev</code> pointers) the exact history before it, unless the adversary
+finds a collision in <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi></mrow></math>.</p>
+<p class="proof"><em>Proof.</em> Rule 9 rejects any block at height <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math> whose checkpoint value differs from <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math>. Two
+different blocks (or schedules) giving the same value is a collision. Each block names its
+parent's hash, so equal blocks at height <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math> imply equal histories below <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math>, again up to
+collision. <span class="qed" aria-label="end of proof">∎</span></p>
+<p>What this does <strong>not</strong> prove: that the checkpoint value nodes are configured with is the right
+one. That is a social and release-engineering assumption, as with Cardano's hard-fork
+combinator and Genesis bootstrap. Section 6 of <code>docs/ouroboros-pq.md</code> proposes attesting it with a
+PQ Mithril-style certificate.</p>
+<h3 id="49-vote-certificates">4.9 Vote certificates</h3>
+<p>Fast settlement on Cardano (Peras) and finality on Midnight (GRANDPA) need a committee to vote on
+blocks, and a compact certificate that enough of it did. Today both use BLS12-381 aggregate
+signatures, which Shor breaks. Hash-based signatures do not aggregate, so a quorum of 450 raw
+1.4 KB votes is 634 KB. Tesseract replaces aggregation with an <em>argument of knowledge of many
+votes</em> that reveals only a small, hash-selected sample.</p>
+<p><strong>Votes [SPEC §12, <code>src/vote.rs</code>].</strong> A seat signs <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext mathvariant="monospace">tesseract/vote/v1</mtext><mo>&#x0002C;</mo><mtext>scheme\_id</mtext><mo>&#x0002C;</mo><mi>r</mi><mo>&#x0002C;</mo><mi>B</mi><mo stretchy="false">&#x00029;</mo></mrow></math> for round <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math> and block <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi></mrow></math> with its hash-KES key, using KES slot <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math>. Each WOTS+ key signs
+once, so the signer's one-time-key guard also refuses a second vote in the same round: an honest
+seat cannot equivocate by accident.</p>
+<p><span class="claim"><span class="lbl cited">Cited</span></span> Chaidos, Kiayias, Reyzin and Zinovyev (Eurocrypt 2024, ePrint 2023/1655) define
+Approximate Lower Bound Arguments (ALBA): a prover holding at least <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mi>p</mi></msub></mrow></math> valid elements convinces a
+verifier that more than <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mi>f</mi></msub><mo>&#x0003C;</mo><msub><mi>n</mi><mi>p</mi></msub></mrow></math> exist, by revealing a small subset chosen by the random oracle.
+No trusted setup, no new assumption.</p>
+<figure class="fig" data-fig="telescope" id="fig-telescope"><div class="fig-stage"><canvas role="img" aria-label="Animation: dots for committee seats sit in bins around a ring. A glowing chain hops from bin to bin until a check mark appears. In alternate loops most seats are missing, and the chain reaches an empty bin and fails."></canvas><button type="button" class="fig-play" aria-label="Pause animation" title="Pause"><span aria-hidden="true"></span></button></div><figcaption><b>Fig. 4.</b> <span class="fig-title">An ALBA Telescope certificate.</span> Seats fall into hash bins on a ring. A proof is a chain: each hash points to a bin, a seat from that bin extends the chain, and after <i>u</i> hops a final filter must pass. With many honest votes a chain is easy to find; with at most <i>n<sub>f</sub></i> it dead-ends.</figcaption></figure>
+
+<p><strong>Telescope, as implemented.</strong> Each seat falls in a bin <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>b</mi><mo stretchy="false">&#x00028;</mo><mi>s</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext mathvariant="monospace">bin</mtext><mo>&#x0002C;</mo><mi>r</mi><mo>&#x0002C;</mo><mi>B</mi><mo>&#x0002C;</mo><mi>s</mi><mo stretchy="false">&#x00029;</mo><mo>mod</mo><msub><mi>n</mi><mi>p</mi></msub></mrow></math>. A
+proof is a start index <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>j</mi><mo>&#x0003C;</mo><mtext>starts</mtext></mrow></math> and a chain of seats <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>s</mi><mn>1</mn></msub><mo>&#x0002C;</mo><mi>&#x02026;</mi><mo>&#x0002C;</mo><msub><mi>s</mi><mi>u</mi></msub></mrow></math> such that, with
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>c</mi><mn>0</mn></msub><mo>&#x0003D;</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext mathvariant="monospace">start</mtext><mo>&#x0002C;</mo><mi>r</mi><mo>&#x0002C;</mo><mi>B</mi><mo>&#x0002C;</mo><mi>j</mi><mo stretchy="false">&#x00029;</mo></mrow></math> and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>c</mi><mi>i</mi></msub><mo>&#x0003D;</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><msub><mi>c</mi><mrow><mi>i</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x0002C;</mo><msub><mi>s</mi><mi>i</mi></msub><mo stretchy="false">&#x00029;</mo></mrow></math>, every step lands in the bin the
+chain so far points to, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>b</mi><mo stretchy="false">&#x00028;</mo><msub><mi>s</mi><mrow><mi>i</mi></mrow></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><msub><mi>c</mi><mrow><mi>i</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>mod</mo><msub><mi>n</mi><mi>p</mi></msub></mrow></math>, and a final filter passes,
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi><mo stretchy="false">&#x00028;</mo><mtext mathvariant="monospace">final</mtext><mo>&#x0002C;</mo><msub><mi>c</mi><mi>u</mi></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0003C;</mo><mi>q</mi><mo>&#x000B7;</mo><msup><mn>2</mn><mrow><mn>64</mn></mrow></msup></mrow></math>. Seats may repeat; each distinct vote is sent once. The
+prover finds a chain by depth-first search over its votes; the verifier recomputes about <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mi>u</mi></mrow></math>
+hashes and checks each distinct vote.</p>
+<p class="thm"><strong>Proposition 10 (certificate soundness)</strong><span class="claim"><span class="lbl proven">Proven</span><span class="lbl-note">classical ROM, for the parameters used</span></span> Fix a
+round <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math> and block <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi></mrow></math>, and let <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>S</mi></mrow></math> be the set of seats holding a valid vote for <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>r</mi><mo>&#x0002C;</mo><mi>B</mi><mo stretchy="false">&#x00029;</mo></mrow></math>: every
+corrupted seat, and every honest seat that voted for <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi></mrow></math>. Unless the adversary forges a hash-KES
+signature, every seat in an accepted certificate lies in <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>S</mi></mrow></math>. If <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x0007C;</mo><mi>S</mi><mo stretchy="false">&#x0007C;</mo><mo>&#x02264;</mo><msub><mi>n</mi><mi>f</mi></msub></mrow></math>, the probability
+over the random oracle that any accepting certificate for <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>r</mi><mo>&#x0002C;</mo><mi>B</mi><mo stretchy="false">&#x00029;</mo></mrow></math> exists is at most</p>
+<div class="math-display"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mtext>starts</mtext><mo>&#x000B7;</mo><mi>q</mi><mo>&#x000B7;</mo><msup><mrow><mo stretchy="true" fence="true" form="prefix">&#x00028;</mo><mfrac><mrow><msub><mi>n</mi><mi>f</mi></msub></mrow><mrow><msub><mi>n</mi><mi>p</mi></msub></mrow></mfrac><mo stretchy="true" fence="true" form="postfix">&#x00029;</mo></mrow><mrow><mi>u</mi></mrow></msup><mo>&#x0002B;</mo><mfrac><mrow><msup><mi>Q</mi><mn>2</mn></msup></mrow><mrow><msup><mn>2</mn><mrow><mn>256</mn></mrow></msup></mrow></mfrac><mo>&#x0002C;</mo></mrow></math></div>
+<p>where <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi></mrow></math> counts oracle queries. The parameters in use push the first term below <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mo>&#x02212;</mo><mn>128</mn></mrow></msup></mrow></math>.</p>
+<p class="proof"><em>Proof.</em> Every hash in the certificate is computed from <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>r</mi><mo>&#x0002C;</mo><mi>B</mi><mo>&#x0002C;</mo><mi>j</mi><mo stretchy="false">&#x00029;</mo></mrow></math> and seat indices, never from
+signature bytes, so the set of candidate chains is fixed by <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>S</mi></mrow></math>. Outside an oracle collision (the
+second term), each <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>c</mi><mi>i</mi></msub></mrow></math> is a fresh uniform answer on a distinct input, independent of the bins,
+which use a different domain tag. A
+fixed sequence of <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi></mrow></math> seats from <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>S</mi></mrow></math> therefore passes step <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math> with probability <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><msub><mi>n</mi><mi>p</mi></msub></mrow></math>, and the
+filter with probability <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math>. Summing over the <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mtext>starts</mtext><mo>&#x000B7;</mo><mo stretchy="false">&#x0007C;</mo><mi>S</mi><msup><mo stretchy="false">&#x0007C;</mo><mi>u</mi></msup></mrow></math> sequences bounds the
+expected number of accepting chains by <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mtext>starts</mtext><mo>&#x000B7;</mo><mi>q</mi><mo>&#x000B7;</mo><mo stretchy="false">&#x00028;</mo><msub><mi>n</mi><mi>f</mi></msub><mo>&#x0002F;</mo><msub><mi>n</mi><mi>p</mi></msub><msup><mo stretchy="false">&#x00029;</mo><mi>u</mi></msup></mrow></math>, and Markov's
+inequality bounds the chance that one exists. <span class="qed" aria-label="end of proof">∎</span></p>
+<p>Three remarks on the proposition:</p>
+<ul>
+<li><strong>Why seats, not signatures.</strong> A malicious seat can reuse its own one-time keys to produce many
+  distinct valid signatures for one vote. If those bytes fed the hash, it could keep whichever
+  variant wins and so buy extra tickets. The first prototype had that flaw; a test now pins the
+  fix (<code>lottery_ignores_signature_bytes</code>).</li>
+<li><strong>What a certificate proves.</strong> More than <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mi>f</mi></msub></mrow></math> seats signed <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi></mrow></math>, not that <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mi>p</mi></msub></mrow></math> did, and not
+  that they are honest. To assure <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi></mrow></math> honest votes against <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>a</mi></mrow></math> corrupted seats, set
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mi>f</mi></msub><mo>&#x0003D;</mo><mi>h</mi><mo>&#x0002B;</mo><mi>a</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math>. That narrows the gap <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mi>p</mi></msub><mo>&#x02212;</mo><msub><mi>n</mi><mi>f</mi></msub></mrow></math>, and size grows quickly as it narrows.</li>
+<li><strong>Grinding over blocks.</strong> An adversary may try many candidate blocks. Each try costs at least one
+  oracle query and succeeds with probability below <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mo>&#x02212;</mo><mn>128</mn></mrow></msup></mrow></math>, so 128-bit soundness is per query,
+  as in ALBA.</li>
+</ul>
+<p><strong>Completeness</strong><span class="claim"><span class="lbl measured">Measured</span></span> An honest prover with <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mi>p</mi></msub></mrow></math> votes fails only if no start yields a
+chain. We bound this by a branching process with <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mtext>Binomial</mtext><mo stretchy="false">&#x00028;</mo><msub><mi>n</mi><mi>p</mi></msub><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002F;</mo><msub><mi>n</mi><mi>p</mi></msub><mo stretchy="false">&#x00029;</mo></mrow></math> offspring and pick
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mtext>starts</mtext></mrow></math> for failure below <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mo>&#x02212;</mo><mn>40</mn></mrow></msup></mrow></math>. A test checks the model against the real search over
+4,000 rounds (<code>telescope_model_matches</code>).</p>
+<p><strong>Short votes</strong><span class="claim"><span class="lbl measured">Measured</span></span> About half of every vote is the same for all votes a seat casts in one
+KES period: the top WOTS+ signature on the period's bottom root, and its path. Tesseract registers
+that half once per seat per period as a <em>period anchor</em> (694 B; the first valid anchor wins), and
+a <em>short vote</em> carries only the per-slot half (726 B instead of 1,408 B). Checking a short vote
+against its anchor checks exactly what full verification checks; a test pins the equivalence.</p>
+<p><span class="claim"><span class="lbl cited">Cited</span></span> The nearest lattice alternative we found, the Lemur multisignature submitted to NIST's
+threshold call, reports 190.3 KB at 1,024 signers for 128-bit security under Module-LWE/SIS
+(research code). Section 8.4 has the measured Telescope figures: 134 KB, on hash functions alone.</p>
+<p><span class="claim"><span class="lbl conjectured">Conjectured</span></span> Composed with the finality rule, a certificate gives the same guarantee as the
+votes it samples. The proposition covers one certificate; a protocol proof also needs how the
+committee is sampled, and the finality protocol's own analysis (section 8.5).</p>
+<h2 id="5-migration-classical-hybrid-post-quantum-only">5. Migration: classical, hybrid, post-quantum-only</h2>
+<p>PR #16 implements the route chosen for the project:</p>
+<ol>
+<li><strong>Classical era (today).</strong> Scheme id 0x01: Ed25519 only.</li>
+<li><strong>Hybrid era.</strong> Ids 0x02 (hash KES) or 0x04 (ML-DSA KES): both credentials required, both
+   verified (Theorem 5). Cost: 64 bytes per header.</li>
+<li><strong>Post-quantum-only era.</strong> Ids 0x03 or 0x05: Ed25519 forbidden.</li>
+<li><strong>Checkpoint at cutover.</strong> Classical-era history can be forged by a quantum adversary, so the
+   hard fork that ends the hybrid era names a checkpoint at or after the last classical-only
+   block (Proposition 7). Hybrid-era blocks stay safe without it, because their PQ signatures
+   still bind them.</li>
+</ol>
+<p>The scheme-id registry is append-only: an id's meaning never changes, unknown ids are rejected,
+and the expected id comes only from the era schedule, so there is no negotiation to downgrade
+(Proposition 6). Operational certificates are bound to one id, so a hybrid-era certificate is
+useless after cutover.</p>
+<figure class="fig" data-fig="migration" id="fig-migration"><div class="fig-stage"><canvas role="img" aria-label="Animation: a chain of blocks crosses three coloured eras. A checkpoint flag stands at the cutover. A forged branch splits off in the classical era and is rejected at the checkpoint."></canvas><button type="button" class="fig-play" aria-label="Pause animation" title="Pause"><span aria-hidden="true"></span></button></div><figcaption><b>Fig. 5.</b> <span class="fig-title">Migration and the checkpoint.</span> Blocks move from the classical era (Ed25519) through the hybrid era (Ed25519 and a post-quantum signature, both required) to post-quantum only. A quantum adversary can forge classical-era history, so the cutover names a checkpoint; a rewritten history cannot match it.</figcaption></figure>
+
+<p><span class="claim"><span class="lbl conjectured">Conjectured</span></span> The protocol stays secure across the era boundaries. The per-era argument is
+Praos's, and Propositions 6 and 7 cover the boundary-specific attacks we know of (relabelling,
+cross-era signature reuse, history replacement). A full argument needs the hard-fork combinator's
+own analysis, which Cardano has not published as a formal proof either.</p>
+<p><span class="claim"><span class="lbl gap">Gap</span></span> The prototype's classical leg is a plain Ed25519 key per certificate, not Sum6 KES, and
+it uses the iVRF in every era. On Cardano the ECVRF would be replaced by the iVRF at the start of
+the hybrid era, with its own registration lead time (rule 7.1).</p>
+<h2 id="6-main-security-claim-and-the-open-proof">6. Main security claim and the open proof</h2>
+<h3 id="61-what-praos-proves">6.1 What Praos proves</h3>
+<p class="thm"><strong>Theorem 8 (Praos, dynamic stake)</strong><span class="claim"><span class="lbl cited">Cited</span></span> David, Gaži, Kiayias and Russell, <em>Ouroboros Praos</em>,
+Eurocrypt 2018, Theorem 9 (numbering as in the author manuscript of the Eurocrypt version). Let <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>R</mi><mo>&#x02265;</mo><mn>16</mn><mi>k</mi><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>&#x003F5;</mi><mo stretchy="false">&#x00029;</mo></mrow></math> be the epoch
+length and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi></mrow></math> the system's lifetime in slots. If the honest stake fraction <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B1;</mi><mi>H</mi></msub></mrow></math> satisfies</p>
+<div class="math-display"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>&#x003B1;</mi><mi>H</mi></msub><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>f</mi><msup><mo stretchy="false">&#x00029;</mo><mrow><mi>&#x00394;</mi></mrow></msup><mspace width="0.278em" /><mo>&#x02265;</mo><mspace width="0.278em" /><mfrac><mrow><mn>1</mn><mo>&#x0002B;</mo><mi>&#x003F5;</mi></mrow><mrow><mn>2</mn></mrow></mfrac><mo>&#x0002B;</mo><mi>&#x003C3;</mi><mo>&#x0002C;</mo></mrow></math></div>
+<p>where <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi></mrow></math> is the maximum stake shift over <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>R</mi></mrow></math> slots, then the protocol with access to the
+resettable leaky beacon <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x02131;</mi><mrow><mtext>RLB</mtext></mrow><mrow><mi>&#x003C4;</mi><mo>&#x0002C;</mo><mi>r</mi></mrow></msubsup></mrow></math> (<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C4;</mi><mo>&#x02264;</mo><mn>8</mn><mi>k</mi><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>&#x003F5;</mi><mo stretchy="false">&#x00029;</mo></mrow></math>) achieves
+persistence with parameter <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math> and liveness with parameter <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi><mo>&#x0003D;</mo><mn>8</mn><mi>k</mi><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>&#x003F5;</mi><mo stretchy="false">&#x00029;</mo></mrow></math> throughout <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi></mrow></math>
+slots of <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math>-semi-synchronous execution, with probability
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><mi>exp</mi><mo stretchy="false">&#x00028;</mo><mi>ln</mi><mi>L</mi><mo>&#x0002B;</mo><mi>&#x00394;</mi><mo>&#x0002B;</mo><mi>log</mi><mi>r</mi><mo>&#x02212;</mo><mi>&#x003A9;</mi><mo stretchy="false">&#x00028;</mo><mi>k</mi><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00029;</mo></mrow></math>. Instantiating the beacon from the chain's own VRF
+outputs (Corollary 3 there) sets <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi><mo>&#x02248;</mo><mn>8</mn><mi>t</mi><mi>k</mi><mi>q</mi><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>&#x003F5;</mi><mo stretchy="false">&#x00029;</mo></mrow></math> for <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math> adversarial parties making
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math> queries per slot, with error <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>exp</mi><mo stretchy="false">&#x00028;</mo><mi>ln</mi><mi>L</mi><mo>&#x0002B;</mo><mi>&#x00394;</mi><mo>&#x02212;</mo><mi>&#x003A9;</mi><mo stretchy="false">&#x00028;</mo><mi>k</mi><mo>&#x02212;</mo><mi>log</mi><mi>t</mi><mi>k</mi><mi>q</mi><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00029;</mo></mrow></math>.</p>
+<p>The protocol in that theorem is proven in a hybrid model with ideal functionalities for the
+VRF (<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x02131;</mi><mrow><mtext>VRF</mtext></mrow></msub></mrow></math>, which stays unpredictable under malicious key generation), the KES
+(<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x02131;</mi><mrow><mtext>KES</mtext></mrow></msub></mrow></math>), and genesis (<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x02131;</mi><mrow><mtext>INIT</mtext></mrow></msub></mrow></math>). The real protocol replaces
+those with concrete constructions proven to realise them in the UC framework. The adversary is
+classical PPT.</p>
+<h3 id="62-the-claim">6.2 The claim</h3>
+<p class="thm"><strong>Conjecture 9 (Tesseract inherits Praos)</strong><span class="claim"><span class="lbl conjectured">Conjectured</span></span> Under the conditions of Theorem 8,
+against classical PPT adversaries, and with <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi></mrow></math> modelled as a random oracle, Tesseract's PQ-only
+era achieves persistence with parameter <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math> and liveness with parameter <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi></mrow></math>, with error at most
+the Praos bound plus <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>2</mn><msup><mi>q</mi><mn>2</mn></msup><mo>&#x0002B;</mo><mi>q</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><msup><mn>2</mn><mrow><mn>256</mn></mrow></msup></mrow></math> times the number of epochs and beacon resets, plus the forgery advantage
+against the KES, provided rules 7.0 and 7.1 hold with the stability window at least the rollback
+bound, and registrations are carried on chain.</p>
+<h3 id="63-proof-strategy">6.3 Proof strategy</h3>
+<p>The Praos proof uses its VRF functionality for three things. If the iVRF, under the timing rules,
+supplies each of them, the Praos combinatorial analysis (the characteristic-string and fork
+arguments) applies unchanged, because that analysis only sees the induced distribution of
+slot leaders.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>What Praos needs from <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x02131;</mi><mrow><mtext>VRF</mtext></mrow></msub></mrow></math></th>
+<th>iVRF under rules 7.0 and 7.1</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>(a) One output per party per slot</td>
+<td>Lemma 1</td>
+<td><strong>Proven</strong> (collision resistance)</td>
+</tr>
+<tr>
+<td>(b) Adversarial parties' leader events are independent coins with probability <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003D5;</mi><mi>f</mi></msub><mo stretchy="false">&#x00028;</mo><mi>&#x003C3;</mi><mo stretchy="false">&#x00029;</mo></mrow></math>, even for keys they generate, given the beacon value</td>
+<td>Lemma 2, per beacon value</td>
+<td><strong>Proven</strong> (classical ROM)</td>
+</tr>
+<tr>
+<td>(c) Honest parties' outputs hidden until published, so adaptive corruption cannot target future leaders</td>
+<td>Note to Lemma 2; iVRF Thm 5.2</td>
+<td><strong>Proven</strong> (ROM) / <strong>Cited</strong> (standard model)</td>
+</tr>
+<tr>
+<td>(d) Beacon resets: the adversary's power to bias <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B7;</mi></mrow></math> is no more than Praos's <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math></td>
+<td>Same nonce construction as Praos; Lemma 2 applies to each candidate</td>
+<td><strong>Conjectured</strong></td>
+</tr>
+<tr>
+<td>(e) Per-epoch keys and registration fit Praos's dynamic-stake model</td>
+<td>Rules 7.0, 7.1</td>
+<td><strong>Conjectured</strong>; implemented (PRs #14, #28)</td>
+</tr>
+<tr>
+<td>(f) KES realises <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x02131;</mi><mrow><mtext>KES</mtext></mrow></msub></mrow></math></td>
+<td>Proposition 3 / 4</td>
+<td><strong>Conjectured</strong> (hash KES) / standard (ML-DSA KES)</td>
+</tr>
+</tbody>
+</table></div>
+<p>The remaining work, item by item:</p>
+<ol>
+<li><strong>(d) Grinding bound.</strong> Show that the number of distinct <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B7;</mi><mi>e</mi></msub></mrow></math> values the adversary can
+   induce is bounded as in Praos's Corollary 3. The iVRF's nonce outputs enter <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B7;</mi></mrow></math> exactly as
+   ECVRF outputs do in Praos, so we expect the same counting argument to work, but it must be redone
+   with the iVRF's output definition and with the fact that the adversary's per-slot options are
+   fixed by its commitment.</li>
+<li><strong>(e) Key lifecycle.</strong> Praos assumes long-lived VRF keys registered with the stake. Tesseract
+   registers a fresh commitment per pool per epoch. The proof must show that the registration
+   schedule (rule 7.1), the stake snapshot (rule 7.0) and the stability window together give the
+   "commitment and threshold fixed before the beacon" condition of Lemma 2 on every chain an honest
+   node might adopt, including across rollbacks of up to <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math> blocks. <code>docs/ouroboros-pq.md</code>
+   section 7 lists this as open problem 2.</li>
+<li><strong>Simulation.</strong> Write a UC simulator (or a direct game-hopping proof) showing that an execution
+   with the iVRF is indistinguishable from one with <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x02131;</mi><mrow><mtext>VRF</mtext></mrow></msub></mrow></math> to the Praos
+   analysis. An alternative that may be simpler: define an "indexed VRF functionality" capturing
+   (a) to (c), prove Praos secure in that hybrid by re-checking each place Praos uses
+   <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x02131;</mi><mrow><mtext>VRF</mtext></mrow></msub></mrow></math>, and prove the iVRF realises it.</li>
+<li><strong>(f) Hash KES.</strong> Turn Proposition 3's sketch into a proof for the exact construction in
+   <code>src/hashkes.rs</code>, or replace the code with a vetted XMSS/LMS implementation and cite its proof.</li>
+</ol>
+<p>This is the open proof that makes Tesseract's security a conjecture rather than a theorem. It
+overlaps with the IOG/IOR 2026 research programme's deliverables on a post-quantum VRF and an
+end-to-end proof for an improved Ouroboros, so external work may close part of it.</p>
+<h2 id="7-quantum-adversaries-what-changes-in-the-proofs">7. Quantum adversaries: what changes in the proofs</h2>
+<p>Everything in section 6 is against classical adversaries. Extending it to QPT adversaries raises
+three issues, none of which is resolved here.</p>
+<ol>
+<li><strong>Quantum random oracles.</strong> A quantum adversary can query <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi></mrow></math> in superposition. Lemma 2's
+   "never queried before <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B7;</mi></mrow></math>" step does not transfer directly. <span class="claim"><span class="lbl conjectured">Conjectured</span></span> The one-way to
+   hiding lemma (Unruh, JACM 2015; Ambainis, Hamburg and Unruh, Crypto 2019) bounds the chance a
+   quantum adversary's queries touch inputs containing a high-min-entropy value it had not seen,
+   which should give a version of Lemma 2 with error about <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><msqrt><mrow><mi>q</mi><mo>&#x0002F;</mo><msup><mn>2</mn><mrow><mn>256</mn></mrow></msup></mrow></msqrt></mrow></math> in place of <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><mo>&#x0002F;</mo><msup><mn>2</mn><mrow><mn>256</mn></mrow></msup></mrow></math>.
+   Uniqueness (Lemma 1) holds against quantum adversaries because collision resistance of a random
+   function does (Zhandry 2015).</li>
+<li><strong>Composition.</strong> Praos's modular proof uses UC composition. Classical UC composition does not
+   automatically hold against quantum adversaries. Unruh (Eurocrypt 2010) gives a quantum UC
+   framework in which classical protocols built from quantum-secure components can be analysed.
+   <span class="claim"><span class="lbl conjectured">Conjectured</span></span> Praos's combinatorial analysis is statistical once the functionalities are in
+   place, so it should carry over, but nobody has checked this.</li>
+<li><strong>Component assumptions.</strong> ML-DSA and SLH-DSA have security arguments in the quantum
+   random-oracle model <span class="claim"><span class="lbl cited">Cited</span></span>. The hash KES's argument would need the QROM version of the
+   SPHINCS+-style tweakable-hash analysis <span class="claim"><span class="lbl conjectured">Conjectured</span></span>.</li>
+</ol>
+<p>Ed25519 and the ECVRF are, of course, broken by a QPT adversary. That is why the post-quantum-only
+era and the checkpoint exist.</p>
+<h2 id="8-performance">8. Performance</h2>
+<p>All timings are from a shared cloud Xeon VM (4 vCPU, 2.1 to 2.3 GHz) and are noisy; treat
+differences under about 20% as noise. There is no measurement on a real phone yet.</p>
+<h3 id="81-headers-measured">8.1 Headers <span class="claim"><span class="lbl measured">Measured</span></span></h3>
+<p>Header sizes are deterministic (byte counts at mainnet parameters, <code>examples/bench.rs</code>).</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Configuration</th>
+<th>Header bytes</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PQ-only, hash KES</td>
+<td>2,281</td>
+<td>bench on merged main</td>
+</tr>
+<tr>
+<td>Hybrid, hash KES (+ Ed25519)</td>
+<td>2,345</td>
+<td>bench on merged main</td>
+</tr>
+<tr>
+<td>PQ-only, ML-DSA-44 KES</td>
+<td>4,694</td>
+<td>bench on merged main</td>
+</tr>
+<tr>
+<td>Hybrid, ML-DSA-44 KES</td>
+<td>4,758</td>
+<td>bench on merged main</td>
+</tr>
+<tr>
+<td>Praos today (not PQ)</td>
+<td>~0.9 KB</td>
+<td><code>docs/ouroboros-pq.md</code></td>
+</tr>
+<tr>
+<td>Cardano CIPs PR #1341 draft (ML-DSA-44 KES leaf, opcert in header)</td>
+<td>~6 KB</td>
+<td><span class="claim"><span class="lbl cited">Cited</span></span>, the draft's own estimate</td>
+</tr>
+</tbody>
+</table></div>
+<p>Breakdown (PQ-only, hash KES): header body 120 B, iVRF proof 640 B plus a 1-byte depth, KES
+signature 1,516 B, scheme tag and length bytes.</p>
+<p>Cardano mainnet's <code>maxBlockHeaderSize</code> is 1,100 bytes; 5,000 bytes is the ceiling in the
+constitution's guardrail MBHS-01. So a 2.3 KB header needs a parameter change but not a guardrail
+change. <span class="claim"><span class="lbl gap">Gap</span></span> Praos's security depends on <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math>, and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math> grows with header size. The
+effect of 2.3 KB headers on propagation over the real stake-pool network has not been measured.</p>
+<h3 id="82-computation-measured">8.2 Computation <span class="claim"><span class="lbl measured">Measured</span></span></h3>
+<p>From the README (<code>cargo run --release --example bench</code>) and <code>bench/results/xeon-4core.md</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Time</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Build an epoch's iVRF commitment (432,000 slots, once per 5 days)</td>
+<td>~230 ms</td>
+</tr>
+<tr>
+<td>iVRF verify</td>
+<td>~4 µs</td>
+</tr>
+<tr>
+<td>Hash KES sign / verify</td>
+<td>~0.06 ms / ~0.11 ms</td>
+</tr>
+<tr>
+<td>Hash KES: build one period's 2^17-leaf tree (once per 36 h, ahead of time)</td>
+<td>~15 s</td>
+</tr>
+<tr>
+<td>ML-DSA-44 KES sign / verify</td>
+<td>~0.4 ms / ~0.09 ms</td>
+</tr>
+<tr>
+<td>Full header validation in the simulator</td>
+<td>~0.1 ms</td>
+</tr>
+<tr>
+<td>ML-DSA-44 verify (liboqs)</td>
+<td>39.5 µs</td>
+</tr>
+<tr>
+<td>SLH-DSA-128s sign (cold key, a few times a year)</td>
+<td>~213 ms</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>scripts/check_evidence.py</code> (PR #15) checks every row of the published benchmark tables against
+the raw JSON in CI, so the numbers in the docs cannot drift from the measurements.</p>
+<p><span class="claim"><span class="lbl cited">Cited</span></span> Published measurements on an Apple M4 core put ML-DSA-44 verification at 0.04 ms, and
+a Cortex-A72 (low-end phone class) about 19 times slower (arXiv 2505.02239). By that estimate, a
+low-end phone validates a Tesseract header in a few milliseconds <span class="claim"><span class="lbl estimate">Estimate</span></span>.</p>
+<h3 id="83-simulation-measured-weak-evidence">8.3 Simulation <span class="claim"><span class="lbl measured">Measured</span><span class="lbl-note">weak evidence</span></span></h3>
+<p>The network simulator (<code>src/bin/netsim.rs</code>: 10 pools, 3 epochs of 2,400 slots, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>f</mi><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>20</mn></mrow></math>,
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>20</mn></mrow></math>, 2-slot delivery delay) runs real Tesseract nodes: every block is forged with real iVRF
+proofs and hash-KES signatures, carried with its registrations, and validated by every node. Common
+prefix is checked on every slot at depth 20.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Adversary, 30% stake</th>
+<th>Common prefix at depth 20</th>
+<th>Adversary share of honest chain</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>None (all honest)</td>
+<td>held</td>
+<td>n/a</td>
+</tr>
+<tr>
+<td>Private chain: forks, extends in secret, releases once it forces a deep reorg</td>
+<td>held</td>
+<td>0%</td>
+</tr>
+<tr>
+<td>Equivocating: two blocks for every slot it leads</td>
+<td>held</td>
+<td>3.0%</td>
+</tr>
+<tr>
+<td>Nonce grinding: drops blocks whose nonce contribution is unfavourable</td>
+<td>held</td>
+<td>29.1%</td>
+</tr>
+<tr>
+<td>Coordinating equivocation: one block on each half's tip, the other half sees it 200 slots late</td>
+<td><strong>violated</strong></td>
+<td>47.3%</td>
+</tr>
+</tbody>
+</table></div>
+<p>The harness detects failures. With nodes allowed to roll back 40 blocks, a 45% private-chain
+attacker breaks common prefix at depth 20 in all four seeds tried, and takes up to 59% of the
+chain, above its stake. A 20% attacker breaks depth 6 in two of four seeds, and depth 20 in none. Settlement depth has to grow
+with adversarial stake and delay, as Praos's analysis says; that is why mainnet uses <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>2</mn><mrow><mo>&#x0002C;</mo></mrow><mn>160</mn></mrow></math>.</p>
+<p>The coordinating equivocator breaks common prefix at 30% because it is given a network capability:
+it delivers each block to one half of the network 200 slots before the other. That is outside
+Praos's <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math>-synchrony assumption for <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi><mo>&#x0003D;</mo><mn>2</mn></mrow></math>, so it is not a counterexample to Praos; it
+shows what a partition-capable adversary does to a longest-chain protocol, and why finality
+(section 8.5) needs a vote threshold rather than chain length. With a 20- or 50-slot window the fork
+heals, at the cost of hundreds of rollbacks.</p>
+<p><strong>This is not evidence of security.</strong> It is one network, one parameter set and a handful of
+adversary shapes, in a simulator written by the same authors as the protocol.</p>
+<h3 id="84-votes-and-certificates-measured">8.4 Votes and certificates <span class="claim"><span class="lbl measured">Measured</span></span></h3>
+<p>A 500-seat committee with 450 honest votes, certificates proving more than 300
+(<code>examples/certs.rs</code>, raw output in <code>bench/results/vote-cert.md</code>, one shared Xeon core). Hash-KES
+vote keys have 1,024 rounds per period and 64 periods.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Certificate</th>
+<th>Votes revealed</th>
+<th>Bytes</th>
+<th>Verify</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Every vote of the quorum</td>
+<td>450</td>
+<td>633,600</td>
+<td>not timed (375 votes: 41 ms)</td>
+</tr>
+<tr>
+<td>ALBA lottery with retries</td>
+<td>267</td>
+<td>375,940</td>
+<td>29 ms</td>
+</tr>
+<tr>
+<td>ALBA Telescope</td>
+<td>184 distinct (228 links)</td>
+<td>259,532</td>
+<td>20 ms</td>
+</tr>
+<tr>
+<td>Telescope over short votes</td>
+<td>184 distinct</td>
+<td><strong>134,044</strong></td>
+<td><strong>10 ms</strong></td>
+</tr>
+</tbody>
+</table></div>
+<figure class="fig" data-fig="sizes" id="fig-sizes"><div class="fig-stage"><canvas role="img" aria-label="Bar chart: every vote 634 KB, ALBA lottery 376 KB, Telescope 260 KB, Telescope over short votes 134 KB; a dashed reference at 190 KB for Lemur."></canvas><button type="button" class="fig-play" aria-label="Pause animation" title="Pause"><span aria-hidden="true"></span></button></div><figcaption><b>Fig. 6.</b> <span class="fig-title">Certificate size for a 500-seat committee.</span> Measured bytes for one certificate proving more than 300 of 450 honest votes. The dashed line is the cited size of the Lemur lattice multisignature at 1,024 signers.</figcaption></figure>
+
+<p>Short votes need each seat's period anchor (694 B) registered once per KES period, 347 KB for the
+whole committee. A certificate over short votes saves about 125 KB, so the anchors pay for
+themselves once a verifier checks about three certificates per period; a node following every
+round checks up to 1,024. Proving takes about 9 ms. Across the other committee settings measured,
+Telescope over short votes ranges from 55 KB (375 honest, proving more than 125) to 184 KB (450
+honest, proving more than 350).</p>
+<p>For comparison <span class="claim"><span class="lbl cited">Cited</span></span>: BLS aggregate certificates are a few hundred bytes but are broken by
+Shor; the Lemur lattice multisignature reports 190.3 KB at 1,024 signers.</p>
+<h3 id="85-finality-with-post-quantum-votes-measured-weak-evidence">8.5 Finality with post-quantum votes <span class="claim"><span class="lbl measured">Measured</span><span class="lbl-note">weak evidence</span></span></h3>
+<p>A GRANDPA-style gadget runs on top of chain selection in the simulator (<code>netsim fin=1</code>). Every 20
+slots each pool signs a real hash-KES vote for the block two behind its tip; every node verifies
+every vote. A node finalizes the highest block whose voters hold more than two thirds of stake
+among the last three rounds' votes (a vote counts for all ancestors), and then never leaves it.
+Finality safety, that no two honest nodes finalize conflicting blocks, is checked on every slot.</p>
+<figure class="fig" data-fig="finality" id="fig-finality"><div class="fig-stage"><canvas role="img" aria-label="Interactive animation: a chain forks into two branches. Vote particles fly from two groups of honest pools and from a red adversary to each branch. Two meters show each branch&#x27;s support against a two-thirds line. A slider sets the adversary&#x27;s stake."></canvas><button type="button" class="fig-play" aria-label="Pause animation" title="Pause"><span aria-hidden="true"></span></button></div><div class="fig-controls"><label for="adv">Adversary stake</label><input id="adv" type="range" min="0" max="50" step="1" value="30" aria-describedby="adv-out"><output id="adv-out" for="adv">30%</output></div><figcaption><b>Fig. 7.</b> <span class="fig-title">Finality under a network split.</span> The adversary splits honest stake 4 to 5 and votes for both branches. A branch is finalized when its votes pass two thirds of stake. Drag the slider: below 40% adversarial stake only one branch can finalize; above it both do, which is the safety violation measured in section 8.5.</figcaption></figure>
+
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Run (coordinating equivocator, which also equivocates its votes)</th>
+<th>Finality safety</th>
+<th>Finalized height, honest nodes (min / max)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No adversary</td>
+<td>held</td>
+<td>319 / 319</td>
+</tr>
+<tr>
+<td>30%</td>
+<td>held</td>
+<td>3 / 243</td>
+</tr>
+<tr>
+<td>33% to 39%, two seeds</td>
+<td>held</td>
+<td>0–5 / 250–268</td>
+</tr>
+<tr>
+<td>41% and 45%, two seeds</td>
+<td><strong>violated</strong></td>
+<td>224–247 / 266–276</td>
+</tr>
+</tbody>
+</table></div>
+<p>The threshold is the stake arithmetic. The nine honest pools split 4 against 5; the smaller half
+finalizes its own branch once its honest stake plus the adversary's passes two thirds,
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mstyle displaystyle="false" scriptlevel="0"><mfrac><mrow><mn>4</mn></mrow><mrow><mn>9</mn></mrow></mfrac></mstyle><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>a</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mi>a</mi><mo>&#x0003E;</mo><mstyle displaystyle="false" scriptlevel="0"><mfrac><mrow><mn>2</mn></mrow><mrow><mn>3</mn></mrow></mfrac></mstyle></mrow></math>, which needs <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>a</mi><mo>&#x0003E;</mo><mn>0.40</mn></mrow></math>, and violations start exactly
+there. Below it, the larger half finalizes and the smaller half stalls: a loss of liveness, never
+of safety. GRANDPA's bound is one third for an adversary that splits honest stake evenly; this
+network's uneven split moves the edge to 40%, so these runs do not test the one-third edge itself.
+Without an adversary, finality trails the tip by about 5 blocks.</p>
+<p><span class="claim"><span class="lbl gap">Gap</span></span> Votes are not yet aggregated into certificates in the simulator (10 pools are too few
+for ALBA at 128 bits), GRANDPA's prevote and precommit phases and catch-up messages are not
+modelled, so a stalled half never recovers, and recorded equivocations are not slashed.</p>
+<h2 id="9-hardware-and-ai-attacks">9. Hardware and "AI attacks"</h2>
+<p><strong>Hardware adds no cryptographic security</strong><span class="claim"><span class="lbl proven">Proven</span><span class="lbl-note">by definition</span></span> The theorems and
+conjectures above quantify over all adversaries of bounded running time. Which device the honest
+parties run on does not appear in any of them. A signature verified on a GPU is exactly as hard to
+forge as one verified on a phone. GPUs are useful for throughput (batch verification at relays,
+STARK proving if certificates are ever compressed) but not for security. Tesseract is designed to
+be hardware-neutral: phones verify (about 20 hashes and one KES verification per header), any
+CPU produces blocks, and no part of security depends on owning specialised hardware. Making
+security depend on GPU work would turn the protocol into proof of work, which is a different
+security model and gains nothing against quantum attackers.</p>
+<p><strong>AI adversaries are inside the model</strong><span class="claim"><span class="lbl proven">Proven</span><span class="lbl-note">by definition</span></span> A machine-learning system that
+searches for attack strategies is a particular PPT (or QPT) algorithm. If Conjecture 9 holds, it
+holds against that algorithm too. No known learning method gives a speed-up against hash
+functions or lattice problems, and we make no claim of "AI resistance" beyond that.</p>
+<p><strong>Where AI does matter [not a cryptographic claim].</strong> AI makes attackers cheaper and faster at
+finding the gaps <em>between</em> the model and the deployed system:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>Status in Tesseract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Implementation bugs found by automated audit and fuzzing</td>
+<td>Small, spec-first code, one written rule per check, a test per rejection path. Fuzzing and an external audit are not done yet.</td>
+</tr>
+<tr>
+<td>Side channels on PQ signing, especially on phones</td>
+<td>ML-DSA signing is constant time per attempt in the crate used; not reviewed end to end. FN-DSA excluded as default partly for this reason.</td>
+</tr>
+<tr>
+<td>Learned strategies that push parameters to the edge of the assumptions</td>
+<td>Keep margins on <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math> and the stake condition; the simulator's private-chain and coordinating adversaries (section 8.3) are a start, not a search.</td>
+</tr>
+<tr>
+<td>Targeted DoS on predicted leaders</td>
+<td>Private leader election (Lemma 2, note on honest pools).</td>
+</tr>
+<tr>
+<td>Social engineering of key holders</td>
+<td>Out of scope for consensus.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="10-known-gaps">10. Known gaps</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Gap</th>
+<th>Where tracked</th>
+<th>Affects</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Praos-with-iVRF proof (Conjecture 9)</td>
+<td>Section 6.3; SPEC §12; issue #35</td>
+<td>The main security claim</td>
+</tr>
+<tr>
+<td>QROM and quantum composition</td>
+<td>Section 7</td>
+<td>Security against quantum adversaries, formally</td>
+</tr>
+<tr>
+<td>Hash KES proof and audit</td>
+<td>Proposition 3; SPEC §12</td>
+<td>Forward security</td>
+</tr>
+<tr>
+<td>Finality protocol: prevote/precommit, catch-up, slashing; certificates not yet used in the simulator</td>
+<td>Section 8.5; SPEC §8b</td>
+<td>Peras and GRANDPA finality</td>
+</tr>
+<tr>
+<td>Committee sampling for vote certificates</td>
+<td>Section 4.9</td>
+<td>Certificate soundness inside a protocol</td>
+</tr>
+<tr>
+<td>Who carries period anchors (chain state or gossip)</td>
+<td>Section 4.9; <code>docs/vote-aggregation.md</code></td>
+<td>Short-vote bandwidth</td>
+</tr>
+<tr>
+<td><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math> under 2.3 KB headers not measured</td>
+<td>Section 8.1</td>
+<td>Praos's honest-stake condition</td>
+</tr>
+<tr>
+<td>No phone measurement</td>
+<td><code>docs/signature-choice.md</code></td>
+<td>Light-client claims</td>
+</tr>
+<tr>
+<td>Simulator: one network model, partition capability assumed, no adaptive corruption</td>
+<td>Section 8.3</td>
+<td>Empirical evidence only</td>
+</tr>
+<tr>
+<td>Anti-grinding (Phalanx) uses class-group VDFs, which a quantum computer can shortcut</td>
+<td><code>docs/threat-model.md</code> Q5</td>
+<td>Grinding cost if Phalanx is adopted</td>
+</tr>
+<tr>
+<td>Shared top WOTS+ signature per period for headers (about 2.3 KB to 1.5 KB)</td>
+<td>Issue #33</td>
+<td>Header size</td>
+</tr>
+</tbody>
+</table></div>
+<p>Closed since draft 0.2: the VERIFY-2 must-fixes (PR #28), registrations in block bodies (PR #23)
+with mempool re-submission (PR #26), the operational-certificate activation delay (PR #24), durable
+<code>last_signed</code> state for the hash KES (PRs #30, #31), a real private-chain attacker (PR #28), and an
+implemented vote certificate (PRs #39, #41).</p>
+<h2 id="11-midnight">11. Midnight</h2>
+<p>Midnight is a Substrate partner chain with AURA (round-robin authorship, sr25519) and GRANDPA
+(finality votes, Ed25519). AURA's schedule is public, so it needs no VRF: replacing sr25519 with
+ML-DSA-44 or the hash KES is the main block-production change, and Tesseract's iVRF would add
+optional private leader selection.</p>
+<p>GRANDPA is where this draft moves furthest. Its votes are now hash-KES votes with one-vote-per-round
+built into the key, its certificates are Telescope proofs of about 134 KB for a 500-seat committee
+(section 8.4), and a GRANDPA-style finality rule over those votes keeps finality safety in the
+simulator up to the stake threshold its network split predicts (section 8.5). What is still missing
+for Midnight: GRANDPA's two-phase rounds and catch-up, the authority-set handover, and an
+integration with Substrate itself. Midnight's ledger proof system is also curve-based and needs its
+own plan.</p>
+<h2 id="12-roadmap-to-a-proven-protocol">12. Roadmap to a proven protocol</h2>
+<p>In order:</p>
+<ol>
+<li>Write the full proof of Conjecture 9 (section 6.3, items 1 to 3), first as a game-based proof in
+   the classical ROM.</li>
+<li>Replace or prove the hash KES (item 4); the durable one-time-key state it needs is done.</li>
+<li>Lift Lemma 2 and Proposition 10 to the QROM (section 7) and settle quantum composition.</li>
+<li>Get outside review: submit the proof to cryptographers who work on Ouroboros, and to a venue.
+   Until then, every "Proven" in this paper means "proved here, not yet peer reviewed".</li>
+<li>Complete the finality protocol: prevote and precommit, catch-up, Telescope certificates inside
+   the simulator, and committee sampling.</li>
+<li>Measure <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math> with realistic header sizes and run the benchmarks on phones.</li>
+</ol>
+<h2 id="13-claim-register">13. Claim register</h2>
+<div class="tally" role="img" aria-label="9 proven, 3 cited, 5 measured, 3 conjectured"><span class="t-proven" style="flex:9" title="Proven: 9"></span><span class="t-cited" style="flex:3" title="Cited: 3"></span><span class="t-measured" style="flex:5" title="Measured: 5"></span><span class="t-conjectured" style="flex:3" title="Conjectured: 3"></span></div><div class="filters" role="group" aria-label="Filter claims by label"><button type="button" class="chip on" data-f="all" aria-pressed="true">All <span>20</span></button><button type="button" class="chip" data-f="proven" aria-pressed="false">Proven <span>9</span></button><button type="button" class="chip" data-f="cited" aria-pressed="false">Cited <span>3</span></button><button type="button" class="chip" data-f="measured" aria-pressed="false">Measured <span>5</span></button><button type="button" class="chip" data-f="conjectured" aria-pressed="false">Conjectured <span>3</span></button></div><div class="table-wrap"><table class="register" id="register">
+<thead>
+<tr>
+<th>#</th>
+<th>Claim</th>
+<th>Label</th>
+</tr>
+</thead>
+<tbody>
+<tr data-k="cited"><td class="num">1</td><td>Shor breaks every elliptic-curve component of Praos</td><td><span class="lbl cited">Cited</span></td></tr>
+<tr data-k="proven"><td class="num">2</td><td>iVRF openings are unique (adversarial keys)</td><td><span class="lbl proven">Proven</span><span class="lbl-note">for Tesseract's encoding; Cited (2022/993 Thm 5.1)</span></td></tr>
+<tr data-k="proven"><td class="num">3</td><td>Adversarial leader events are fresh coins given commitment and stake fixed before the nonce</td><td><span class="lbl proven">Proven</span><span class="lbl-note">(classical ROM)</span></td></tr>
+<tr data-k="proven"><td class="num">4</td><td>Honest leaders stay private until they publish</td><td><span class="lbl proven">Proven</span><span class="lbl-note">(ROM); Cited (standard model)</span></td></tr>
+<tr data-k="conjectured"><td class="num">5</td><td>Hash KES is forward secure</td><td><span class="lbl conjectured">Conjectured</span></td></tr>
+<tr data-k="cited"><td class="num">6</td><td>ML-DSA KES is forward secure</td><td><span class="lbl cited">Cited</span><span class="lbl-note">components, standard composition</span></td></tr>
+<tr data-k="proven"><td class="num">7</td><td>Hybrid AND is unforgeable if either scheme is</td><td><span class="lbl proven">Proven</span></td></tr>
+<tr data-k="proven"><td class="num">8</td><td>No cross-era signature reuse or downgrade</td><td><span class="lbl proven">Proven</span></td></tr>
+<tr data-k="proven"><td class="num">9</td><td>The checkpoint pins pre-cutover history</td><td><span class="lbl proven">Proven</span><span class="lbl-note">(given the right checkpoint value)</span></td></tr>
+<tr data-k="cited"><td class="num">10</td><td>Praos's persistence and liveness theorem</td><td><span class="lbl cited">Cited</span></td></tr>
+<tr data-k="conjectured" class="key"><td class="num">11</td><td>Tesseract inherits Praos's guarantees</td><td><span class="lbl conjectured">Conjectured</span><span class="lbl-note">(the open proof)</span></td></tr>
+<tr data-k="conjectured"><td class="num">12</td><td>Same against quantum adversaries</td><td><span class="lbl conjectured">Conjectured</span></td></tr>
+<tr data-k="measured"><td class="num">13</td><td>Header sizes 2,281 B / 2,345 B (hash KES)</td><td><span class="lbl measured">Measured</span></td></tr>
+<tr data-k="measured"><td class="num">14</td><td>Timings in section 8.2</td><td><span class="lbl measured">Measured</span><span class="lbl-note">(noisy VM)</span></td></tr>
+<tr data-k="measured"><td class="num">15</td><td>A Telescope certificate over short hash-KES votes is 134 KB and verifies in 10 ms (500 seats, proving more than 300 of 450)</td><td><span class="lbl measured">Measured</span></td></tr>
+<tr data-k="measured"><td class="num">16</td><td>Simulator: common prefix holds at 30% stake against private-chain, equivocating and grinding adversaries, and breaks against a partition-capable one</td><td><span class="lbl measured">Measured</span><span class="lbl-note">but the simulator is too weak to count as evidence of security</span></td></tr>
+<tr data-k="proven"><td class="num">17</td><td>Hardware choice does not affect security</td><td><span class="lbl proven">Proven</span><span class="lbl-note">(by definition of the model)</span></td></tr>
+<tr data-k="proven"><td class="num">18</td><td>AI-driven attackers are covered by the model; AI's real impact is on implementations</td><td><span class="lbl proven">Proven</span><span class="lbl-note">(by definition) / not a cryptographic claim</span></td></tr>
+<tr data-k="proven"><td class="num">19</td><td>A certificate cannot be accepted for a block that at most <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mi>f</mi></msub></mrow></math> seats signed, except with probability below <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>2</mn><mrow><mo>&#x02212;</mo><mn>128</mn></mrow></msup></mrow></math> per query</td><td><span class="lbl proven">Proven</span><span class="lbl-note">(Proposition 10, classical ROM)</span></td></tr>
+<tr data-k="measured"><td class="num">20</td><td>Finality with PQ votes stays safe below the stake threshold and breaks above it, in the simulator</td><td><span class="lbl measured">Measured</span><span class="lbl-note">weak evidence</span></td></tr>
+</tbody>
+</table></div>
+<h2 id="references">References</h2>
+<ul>
+<li>Babbush, Zalcman, Gidney, Broughton, Khattar, Neven, Bergamaschi, Drake, Boneh. <em>Securing
+  Elliptic Curve Cryptocurrencies against Quantum Vulnerabilities: Resource Estimates and
+  Mitigations.</em> arXiv:2603.28846, 2026.</li>
+<li>Ambainis, Hamburg, Unruh. <em>Quantum Security Proofs Using Semi-classical Oracles.</em> Crypto 2019.</li>
+<li>Badertscher, Gaži, Kiayias, Russell, Zikas. <em>Ouroboros Genesis: Composable Proof-of-Stake
+  Blockchains with Dynamic Availability.</em> CCS 2018; ePrint 2018/378.</li>
+<li>Bellare, Yee. <em>Forward-Security in Private-Key Cryptography.</em> CT-RSA 2003.</li>
+<li>Bindel, Herath, McKague, Stebila. <em>Transitioning to a Quantum-Resistant Public Key
+  Infrastructure.</em> PQCrypto 2017.</li>
+<li>Brassard, Høyer, Tapp. <em>Quantum Cryptanalysis of Hash and Claw-Free Functions.</em> LATIN 1998.</li>
+<li>Buchmann, Dahmen, Hülsing. <em>XMSS: A Practical Forward Secure Signature Scheme Based on Minimal
+  Security Assumptions.</em> PQCrypto 2011.</li>
+<li>Chaidos, Kiayias, Reyzin, Zinovyev. <em>Approximate Lower Bound Arguments.</em> Eurocrypt 2024; ePrint
+  2023/1655.</li>
+<li>David, Gaži, Kiayias, Russell. <em>Ouroboros Praos: An Adaptively-Secure, Semi-synchronous
+  Proof-of-Stake Blockchain.</em> Eurocrypt 2018; ePrint 2017/573.</li>
+<li>Esgin, Ersoy, Kuchta, Loss, Sakzad, Steinfeld, Yang, Zhao. <em>A New Look at Blockchain Leader
+  Election: Simple, Efficient, Sustainable and Post-Quantum.</em> AsiaCCS 2023; ePrint 2022/993.</li>
+<li>Kiltz, Lyubashevsky, Schaffner. <em>A Concrete Treatment of Fiat-Shamir Signatures in the Quantum
+  Random-Oracle Model.</em> Eurocrypt 2018.</li>
+<li>Lemur: preview writeup v0.2, submitted to the NIST multi-party threshold call (lattice
+  multisignature; figures as reported there).</li>
+<li>Stewart, Kokoris-Kogias. <em>GRANDPA: a Byzantine Finality Gadget.</em> arXiv:2007.01560, 2020.</li>
+<li>Hülsing. <em>W-OTS+: Shorter Signatures for Hash-Based Signature Schemes.</em> AFRICACRYPT 2013.</li>
+<li>Hülsing, Kudinov. <em>Recovering the Tight Security Proof of SPHINCS+.</em> Asiacrypt 2022.</li>
+<li>NIST FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), SP 800-208 (stateful hash-based signatures).</li>
+<li>Unruh. <em>Universally Composable Quantum Multi-Party Computation.</em> Eurocrypt 2010.</li>
+<li>Unruh. <em>Revocable Quantum Timed-Release Encryption.</em> Journal of the ACM, 2015 (one-way to hiding
+  lemma).</li>
+<li>Zhandry. <em>A Note on the Quantum Collision and Set Equality Problems.</em> Quantum Information and
+  Computation, 2015.</li>
+<li>Repository documents: <code>docs/SPEC.md</code>, <code>docs/threat-model.md</code>, <code>docs/ouroboros-pq.md</code>,
+  <code>docs/signature-choice.md</code>, <code>docs/HARDWARE.md</code>, <code>docs/vote-aggregation.md</code>,
+  <code>bench/results/vote-cert.md</code>; independent reviews VERIFY-1 and VERIFY-2 on issue #6.</li>
+</ul>
+    <section class="cite" id="cite" aria-labelledby="cite-h">
+      <h2 id="cite-h">Cite this draft</h2>
+      <pre><code>@misc{tesseract2026,
+  title  = {Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight},
+  author = {{Tesseract contributors}},
+  note   = {White paper, draft 0.3. Research prototype, not audited},
+  year   = {2026},
+  url    = {https://kshot3000.github.io/Tesseract/paper/}
+}</code></pre>
+      <button type="button" class="btn copy" data-copy="#cite pre">Copy BibTeX</button>
+    </section>
+  </article>
+</div>
+</main>
+
+<footer class="foot">
+  <div class="foot-in">
+    <p><b>Tesseract</b> is a research prototype. Not audited, not for production, and not a proposal from Cardano or Midnight. Every number on this page comes from the repository.</p>
+    <p><a href="../">Project site</a> &middot; <a href="https://github.com/Kshot3000/Tesseract">Repository</a> &middot; <a href="tesseract-whitepaper-draft-0.3.pdf">PDF</a> &middot; <a href="#top">Back to top</a></p>
+  </div>
+</footer>
+<script src="paper.js?v=3" defer></script>
+</body>
+</html>

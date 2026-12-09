@@ -285,6 +285,7 @@ use tesseract::chain::{ChainStore, FinalizeError};
 use tesseract::forge::Forger;
 use tesseract::hash::{h, Hash};
 use tesseract::justification::Justification;
+use tesseract::kes::KesSig;
 use tesseract::ledger::Ledger;
 use tesseract::mempool::Mempool;
 use tesseract::params::{KesScheme, Params};
@@ -2124,6 +2125,19 @@ fn main() {
         header_bytes / all_blocks.len().max(1),
         all_blocks.len()
     );
+    if kes == KesScheme::HashAnchored {
+        // SPEC §7b: a header whose period anchor is not yet on its
+        // branch carries the full signature and registers the anchor
+        // itself; every later header in that period is the short form.
+        let self_anchored = all_blocks
+            .values()
+            .filter(|b| matches!(b.header.kes_sig, Some(KesSig::Hash(_))))
+            .count();
+        println!(
+            "  self-anchoring headers (full signature, anchor not yet on the branch): {self_anchored} of {}",
+            all_blocks.len()
+        );
+    }
     println!("blocks forged: {produced}; slots with more than one leader: {battles}");
     println!("registrations re-submitted after rollbacks: {resubmitted}");
     println!("re-submissions recovered by the submitting pool's own node: {own_recoveries}");

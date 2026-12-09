@@ -343,6 +343,28 @@ pub fn verify_any(
     }
 }
 
+/// Verify a full hash-KES signature in an anchored-scheme header whose
+/// period has no anchor on the branch yet, and return the anchor it proves
+/// (SPEC §7b, self-anchoring headers). None if the signature is invalid.
+pub fn verify_self_anchored(
+    params: &crate::params::Params,
+    pk: &Hash,
+    period: u32,
+    offset: u64,
+    msg: &[u8],
+    sig: &HashKesSignature,
+) -> Option<PeriodAnchor> {
+    hashkes::verify_and_anchor(
+        pk,
+        params.max_kes_periods,
+        params.slots_per_kes_period,
+        period,
+        offset,
+        msg,
+        sig,
+    )
+}
+
 /// Verify an anchored header signature against the pool's registered
 /// anchor for the period. The anchor was checked against the pool's KES
 /// public key when it was registered (`hashkes::verify_anchor`).

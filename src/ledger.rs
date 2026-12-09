@@ -62,6 +62,12 @@ pub enum Error {
     BadAnchor,
     /// A different anchor is already registered for this key and period.
     AnchorConflict,
+    /// A self-anchoring header (full hash-KES signature in an anchored
+    /// era) whose period already has an anchor on this branch: it must use
+    /// the short form, so each header has exactly one valid encoding.
+    AnchorAlreadyOnChain {
+        period: u32,
+    },
 }
 
 impl fmt::Display for Error {
@@ -335,6 +341,14 @@ impl Ledger {
         }
     }
 
+    /// True if `pool` has an anchor on this branch for KES key `kes_pk` and
+    /// relative period `period`.
+    pub fn has_period_anchor(&self, pool: &Hash, kes_pk: &Hash, period: u32) -> bool {
+        self.pools
+            .get(pool)
+            .is_some_and(|p| p.anchors.contains_key(&(*kes_pk, period)))
+    }
+
     /// True if exactly this anchor is registered for `pool` on this branch.
     pub fn has_anchor(&self, pool: &Hash, anchor: &PeriodAnchor) -> bool {
         self.pools
@@ -474,6 +488,9 @@ impl Ledger {
                 | (Some(KesScheme::MlDsa44), Some(KesSig::MlDsa(_)))
                 | (Some(KesScheme::HashWots), Some(KesSig::Hash(_)))
                 | (Some(KesScheme::HashAnchored), Some(KesSig::Slot(_)))
+                // Self-anchoring: the full signature, only while the
+                // period has no anchor on this branch (checked below).
+                | (Some(KesScheme::HashAnchored), Some(KesSig::Hash(_)))
         );
         if !kes_ok || def.classical != header.classical_sig.is_some() {
             return Err(Error::CredentialMismatch);
@@ -501,8 +518,21 @@ impl Ledger {
                         .ok_or(Error::NoAnchor { period: rel })?,
                 )
             }
+            Some(KesSig::Hash(_)) if def.kes == Some(KesScheme::HashAnchored) => {
+                let rel = kes_period
+                    .checked_sub(oc.start_period)
+                    .filter(|&r| r < max_kes)
+                    .ok_or(Error::KesPeriodOutOfRange)?;
+                if pool.anchors.contains_key(&(oc.kes_pk, rel)) {
+                    return Err(Error::AnchorAlreadyOnChain { period: rel });
+                }
+                None
+            }
             _ => None,
         };
+        // The anchor a self-anchoring header proves, registered below once
+        // every check has passed.
+        let mut self_anchor = None;
         let cutoff = self.params.nonce_cutoff;
 
         // Leader election.
@@ -545,6 +575,17 @@ impl Ledger {
                 (KesSig::Slot(s), Some(a)) => {
                     kes::verify_anchored(&self.params, a, rel, offset, &signed, s)
                 }
+                (KesSig::Hash(s), None) if def.kes == Some(KesScheme::HashAnchored) => {
+                    self_anchor = kes::verify_self_anchored(
+                        &self.params,
+                        &oc.kes_pk,
+                        rel,
+                        offset,
+                        &signed,
+                        s,
+                    );
+                    self_anchor.is_some()
+                }
                 _ => kes::verify_any(&self.params, &oc.kes_pk, rel, offset, &signed, sig),
             };
             if !ok {
@@ -552,7 +593,15 @@ impl Ledger {
             }
         }
 
-        // All checks passed: update state.
+        // All checks passed: update state. A self-anchoring header
+        // registers the anchor it proved, so the pool's later headers in
+        // the period on this branch use the short form.
+        if let Some(a) = self_anchor {
+            let kes_pk = oc.kes_pk;
+            if let Some(p) = self.pools.get_mut(&b.pool_id) {
+                p.anchors.insert((kes_pk, a.period), a);
+            }
+        }
         if index < cutoff {
             self.acc = h("tesseract/nonce/acc", &[&self.acc, &out.nonce]);
         }

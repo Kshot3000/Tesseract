@@ -436,20 +436,18 @@ fn anchor_relay_control_matches_the_global_anchor_model() {
 }
 
 #[test]
-fn anchor_eclipse_starves_the_pool_it_cuts() {
+fn anchor_eclipse_no_longer_starves_the_pool_it_cuts() {
     // Issue #87 eclipse direction: `aeclipse=1` cuts pool 1's period
-    // anchors from leaving its own node. Observed on the honest
-    // baseline (bench/results/anchor-eclipse.md): 0 anchor gossip
-    // deliveries, 0 re-queues by anyone, 0 headers rejected on delivery
-    // (the invalid blocks are caught by the forger's own pre-publication
-    // validity check and never published), pool 1 starved to [2, 0, 0]
-    // honest-chain blocks per epoch (control: [9, 18, 10]), 36 invalid
-    // forgeries, common prefix at depth 20 still held. The lockout is
-    // structural: a header is validated against the state before the
-    // carrying block's own registrations apply, so once the pool's only
-    // anchor carriers strand on a rollback, every header it forges is
-    // invalid for want of its own anchor and no block can ever carry it
-    // again.
+    // anchors from leaving its own node. Before self-anchoring headers
+    // (bench/results/anchor-eclipse.md) this starved pool 1 to [2, 0, 0]
+    // honest-chain blocks per epoch with 36 invalid forgeries: a header
+    // is validated against the state before its block's registrations
+    // apply, so once the only carriers of the pool's anchor stranded on
+    // a rollback no block could ever carry it again. SPEC §7b now lets a
+    // header whose anchor is not on its branch carry the full signature
+    // and register the anchor itself (bench/results/anchor-eclipse-fix.md):
+    // the eclipsed pool keeps its control output, no forgery is invalid,
+    // and only a handful of headers pay for the full form.
     let out = run(&["pools=10", "epochs=3", "kes=anchored", "aeclipse=1"]);
     assert!(out.contains("common prefix at depth 20: held"), "{out}");
     let line = out
@@ -460,42 +458,33 @@ fn anchor_eclipse_starves_the_pool_it_cuts() {
         line.contains("period anchors never leave its own node via gossip"),
         "{out}"
     );
-    let parse = |marker: &str| -> u64 {
-        line.split(marker)
-            .nth(1)
-            .unwrap()
-            .split([',', ';', ' '])
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap()
-    };
-    assert_eq!(
-        parse("gossip deliveries of pool 1 period anchors to peers: "),
-        0,
+    assert!(
+        line.contains("gossip deliveries of pool 1 period anchors to peers: 0;"),
         "an eclipsed pool's anchors must reach no peer by gossip: {out}"
     );
-    assert_eq!(
-        parse("headers rejected for a missing anchor on delivery: "),
-        0,
-        "the invalid blocks are never published, so no peer rejects one: {out}"
-    );
-    let epochs_line = line.split("by epoch: [").nth(1).unwrap();
-    let per_epoch: Vec<u64> = epochs_line
-        .split(']')
-        .next()
-        .unwrap()
-        .split(", ")
-        .map(|v| v.parse().unwrap())
-        .collect();
-    assert_eq!(
-        per_epoch,
-        vec![2, 0, 0],
-        "the eclipsed pool must be starved as measured: {out}"
+    assert!(
+        line.contains("pool 1 blocks on the honest chain by epoch: [9, 18, 10]"),
+        "the eclipsed pool must keep its control output: {out}"
     );
     assert!(
-        out.contains("blocks forged on a branch missing one of the pool's registrations (invalid, never published): 36"),
-        "the stranded-anchor forgeries must be counted invalid: {out}"
+        !out.contains("(invalid, never published)"),
+        "no forgery may be invalid for want of its own anchor: {out}"
+    );
+    assert!(
+        out.contains(
+            "self-anchoring headers (full signature, anchor not yet on the branch): 3 of 361"
+        ),
+        "the recovery must come from self-anchoring headers, and few of them: {out}"
+    );
+    assert!(out.contains("honest chain length: 323 blocks"), "{out}");
+
+    // The control run (anchors gossiped) never needs the full form.
+    let control = run(&["pools=10", "epochs=3", "kes=anchored", "anchors=relay"]);
+    assert!(
+        control.contains(
+            "self-anchoring headers (full signature, anchor not yet on the branch): 0 of 361"
+        ),
+        "{control}"
     );
 }
 
@@ -843,7 +832,7 @@ fn anchored_kes_runs_the_same_chain_with_smaller_headers() {
     assert!(!anchored.contains("invalid, never published"), "{anchored}");
     let strip = |o: &str| -> Vec<String> {
         o.lines()
-            .filter(|l| !l.contains("KES:"))
+            .filter(|l| !l.contains("KES:") && !l.contains("self-anchoring headers"))
             .map(String::from)
             .collect()
     };

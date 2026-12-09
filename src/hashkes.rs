@@ -485,27 +485,46 @@ pub fn verify(
     msg: &[u8],
     s: &HashKesSignature,
 ) -> bool {
+    verify_and_anchor(pk, max_periods, slots_per_period, period, offset, msg, s).is_some()
+}
+
+/// Verify a full hash-KES signature and return the period anchor it
+/// proves: the bottom root its slot signature hangs from, certified by the
+/// top one-time key under `pk`. A full signature carries everything an
+/// anchor does (SPEC §7b), so a header that has no anchor on chain can bring
+/// its own (`ledger.rs`, self-anchoring headers).
+pub fn verify_and_anchor(
+    pk: &Hash,
+    max_periods: u32,
+    slots_per_period: u64,
+    period: u32,
+    offset: u64,
+    msg: &[u8],
+    s: &HashKesSignature,
+) -> Option<PeriodAnchor> {
     if s.period != period
         || s.offset != offset
         || offset >= slots_per_period
         || s.top_path.len() != depth(max_periods as u64)
         || s.bottom_path.len() != depth(slots_per_period)
     {
-        return false;
+        return None;
     }
     let ps = &s.pub_seed;
     let t = period as u64;
     let d = header_digest(ps, period, offset, msg);
-    let Some(leaf) = wots_pk_from_sig(&s.wots, ps, &[1, t, offset], &d) else {
-        return false;
-    };
+    let leaf = wots_pk_from_sig(&s.wots, ps, &[1, t, offset], &d)?;
     let bottom_root = root_from_path(ps, 1, t, leaf, offset as usize, &s.bottom_path);
     let rd = root_digest(ps, period, &bottom_root);
-    let Some(top_leaf) = wots_pk_from_sig(&s.top_wots, ps, &[0, t, 0], &rd) else {
-        return false;
-    };
+    let top_leaf = wots_pk_from_sig(&s.top_wots, ps, &[0, t, 0], &rd)?;
     let top_root = root_from_path(ps, 0, 0, top_leaf, period as usize, &s.top_path);
-    &public_key(ps, &top_root) == pk
+    (&public_key(ps, &top_root) == pk).then(|| PeriodAnchor {
+        period,
+        pub_seed: s.pub_seed,
+        bottom_root,
+        top_wots: s.top_wots.clone(),
+        top_path: s.top_path.clone(),
+    })
 }
 
 /// The per-signature verification primitive of a hash-KES header: the

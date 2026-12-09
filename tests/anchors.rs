@@ -58,6 +58,15 @@ fn block_in(
     pools[i].forge_block(&mut view, s, regs).unwrap()
 }
 
+/// A second forger with pool 0's keys, for signing a slot pool 0 already
+/// signed (the hash KES refuses to sign a slot twice).
+fn twin(genesis: &Ledger) -> Forger {
+    let mut t = Forger::new(&[60; 32], &genesis.params);
+    t.commit(&mut genesis.clone(), 0, None).unwrap();
+    t.commit(&mut genesis.clone(), 1, None).unwrap();
+    t
+}
+
 fn after(state: &Ledger, h: &Header) -> Ledger {
     let mut s = state.clone();
     s.apply(h).unwrap();
@@ -86,15 +95,48 @@ fn anchored_header_validates_and_is_smaller() {
 }
 
 #[test]
-fn header_without_a_registered_anchor_is_rejected() {
+fn short_header_without_a_registered_anchor_is_rejected() {
     let (ledger, mut pools) = setup(1);
-    // Genesis registered period 0's anchor only.
-    let h = forge_in(&ledger, &mut pools, 0, P, 2 * P);
-    assert_eq!(ledger.clone().apply(&h), Err(Error::NoAnchor { period: 1 }));
-    // Registered (here directly; on chain it rides in a block), it validates.
+    // Genesis registered period 0's anchor only. Forged where period 1's
+    // anchor is registered, the header is short, and it needs that anchor.
     let mut with = ledger.clone();
     pools[0].register_anchor(&mut with, 1).unwrap();
+    let h = forge_in(&with, &mut pools, 0, P, 2 * P);
+    assert!(matches!(h.kes_sig, Some(KesSig::Slot(_))));
+    assert_eq!(ledger.clone().apply(&h), Err(Error::NoAnchor { period: 1 }));
     with.apply(&h).unwrap();
+}
+
+#[test]
+fn header_without_a_registered_anchor_carries_its_own() {
+    // The anchor-eclipse fix (issue #87): a pool whose period anchor never
+    // reached the chain signs its header in full. The full signature proves
+    // the anchor, the header registers it, and the pool's later headers in
+    // the period are short again, with no anchor gossip at all.
+    let (ledger, mut pools) = setup(1);
+    let h = forge_in(&ledger, &mut pools, 0, P, 2 * P);
+    assert!(matches!(h.kes_sig, Some(KesSig::Hash(_))));
+    let state = after(&ledger, &h);
+    let Some(Registration::Anchor { anchor, .. }) = pools[0].anchor(1) else {
+        panic!("anchored scheme has anchors")
+    };
+    assert!(state.has_anchor(&pools[0].pool_id(), &anchor));
+    let next = forge_in(&state, &mut pools, 0, h.body.slot + 1, 2 * P);
+    assert!(matches!(next.kes_sig, Some(KesSig::Slot(_))));
+    assert!(
+        next.size() + 600 < h.size(),
+        "{} vs {}",
+        next.size(),
+        h.size()
+    );
+    after(&state, &next);
+
+    // A tampered full signature proves nothing and registers nothing.
+    let mut bad = forge_in(&ledger, &mut [twin(&ledger)], 0, P, 2 * P);
+    if let Some(KesSig::Hash(sig)) = bad.kes_sig.as_mut() {
+        sig.top_wots[0][0] ^= 1;
+    }
+    assert_eq!(ledger.clone().apply(&bad), Err(Error::BadKesSignature));
 }
 
 #[test]
@@ -112,31 +154,39 @@ fn anchor_registration_is_branch_local() {
     let b1 = forge_in(&genesis, &mut pools, 1, a1.header.body.slot + 1, P + 1);
     let b_state = after(&genesis, &b1);
 
-    // Pool 0's first period-1 header is valid on A only. (The hash KES
-    // is deterministic, so forging it on either parent signs the same
-    // slot; forge on A, then re-forge on B from a fresh key copy.)
+    // Pool 0's first period-1 header is short on A, where the anchor is.
     let s = leader_slot(&a_state, &pools[0], P.max(b1.body.slot + 1), 2 * P);
     let on_a = {
         let mut v = a_state.clone();
         pools[0].forge(&mut v, s, b"txs").unwrap()
     };
+    assert!(matches!(on_a.kes_sig, Some(KesSig::Slot(_))));
     a_state.clone().apply(&on_a).unwrap();
-    let mut twin = Forger::new(&[60; 32], &genesis.params);
-    twin.commit(&mut genesis.clone(), 0, None).unwrap();
-    twin.commit(&mut genesis.clone(), 1, None).unwrap();
-    let on_b = {
-        let mut v = b_state.clone();
-        twin.forge(&mut v, s, b"txs").unwrap()
-    };
+
+    // On B, which never carried it, the same slot's header brings its own
+    // anchor and validates.
+    let mut t1 = twin(&genesis);
+    let on_b = t1.forge(&mut b_state.clone(), s, b"txs").unwrap();
+    assert!(matches!(on_b.kes_sig, Some(KesSig::Hash(_))));
+    b_state.clone().apply(&on_b).unwrap();
+
+    // Where B has the anchor registered, only the short form is valid, so a
+    // header has one valid encoding on a given parent.
+    let mut b_with = b_state.clone();
+    t1.register_anchor(&mut b_with, 1).unwrap();
     assert_eq!(
-        b_state.clone().apply(&on_b),
+        b_with.clone().apply(&on_b),
+        Err(Error::AnchorAlreadyOnChain { period: 1 })
+    );
+    let short = twin(&genesis)
+        .forge(&mut b_with.clone(), s, b"txs")
+        .unwrap();
+    assert!(matches!(short.kes_sig, Some(KesSig::Slot(_))));
+    assert_eq!(
+        b_state.clone().apply(&short),
         Err(Error::NoAnchor { period: 1 })
     );
-
-    // Registered on B as well, the same header validates there.
-    let mut b_with = b_state.clone();
-    twin.register_anchor(&mut b_with, 1).unwrap();
-    b_with.apply(&on_b).unwrap();
+    b_with.apply(&short).unwrap();
 }
 
 #[test]
@@ -194,16 +244,20 @@ fn anchors_must_verify_under_the_pools_own_key() {
 
 #[test]
 fn signature_form_must_match_the_scheme() {
-    // An anchored header's slot signature under the plain hash scheme, and
-    // a full signature under the anchored scheme: both refused before any
-    // cryptography.
+    // An anchored header's slot signature under the plain hash scheme is
+    // refused before any cryptography. A full signature under the anchored
+    // scheme is the self-anchoring form, refused here because period 0's
+    // anchor is already on chain (one valid encoding per parent).
     let (anch, mut ap) = setup(1);
     let (plain, mut pp) = setup_with(params(KesScheme::HashWots), 1);
     let ha = forge_in(&anch, &mut ap, 0, 0, P);
     let hp = forge_in(&plain, &mut pp, 0, 0, P);
     let mut x = ha.clone();
     x.kes_sig = hp.kes_sig.clone();
-    assert_eq!(anch.clone().apply(&x), Err(Error::CredentialMismatch));
+    assert_eq!(
+        anch.clone().apply(&x),
+        Err(Error::AnchorAlreadyOnChain { period: 0 })
+    );
     let mut y = hp.clone();
     y.kes_sig = ha.kes_sig.clone();
     assert_eq!(plain.clone().apply(&y), Err(Error::CredentialMismatch));
@@ -215,13 +269,25 @@ fn a_rotated_key_needs_anchors_of_its_own() {
     // Rotate at genesis: the new certificate is current at once.
     let mut pool = pools.remove(0);
     pool.rotate_kes(&mut ledger, &[9; 32], 0, None).unwrap();
-    let mut view = ledger.clone();
+    // The old key's period-0 anchor does not cover the new key: a short
+    // header (forged where the new key's anchor is registered) fails
+    // without it.
+    let mut with = ledger.clone();
+    pool.register_anchor(&mut with, 0).unwrap();
     let s = leader_slot(&ledger, &pool, 0, P);
-    let h = pool.forge(&mut view, s, b"txs").unwrap();
-    // The old key's period-0 anchor does not cover the new key.
-    assert_eq!(ledger.clone().apply(&h), Err(Error::NoAnchor { period: 0 }));
-    pool.register_anchor(&mut ledger, 0).unwrap();
-    ledger.apply(&h).unwrap();
+    let short = pool.forge(&mut with.clone(), s, b"txs").unwrap();
+    assert!(matches!(short.kes_sig, Some(KesSig::Slot(_))));
+    assert_eq!(
+        ledger.clone().apply(&short),
+        Err(Error::NoAnchor { period: 0 })
+    );
+    with.apply(&short).unwrap();
+    // Forged where it is missing, the next header carries the new key's
+    // anchor itself.
+    let s2 = leader_slot(&ledger, &pool, s + 1, P);
+    let full = pool.forge(&mut ledger.clone(), s2, b"txs").unwrap();
+    assert!(matches!(full.kes_sig, Some(KesSig::Hash(_))));
+    ledger.apply(&full).unwrap();
 }
 
 #[test]

@@ -319,9 +319,27 @@ already send the anchor once per period (`vote::AnchorBook`). Schemes 0x06
   period: `NoAnchor` if there is none, then `hashkes::verify_slot`. Together
   the two checks are exactly what `hashkes::verify` checks for a full
   signature.
+- **Self-anchoring header.** If the parent's branch has no anchor for that
+  key and period, the header may carry the full signature instead (tag `1`,
+  as under 0x05). It is checked with `hashkes::verify`, which also yields
+  the anchor the signature proves (`kes::verify_self_anchored`), and that
+  anchor is registered on the branch as the header is applied, exactly as
+  if a registration had carried it. If the branch already has the anchor
+  the full form is refused (`AnchorAlreadyOnChain`), so a header has exactly
+  one valid encoding on a given parent: the KES field is covered by the
+  header hash, and two encodings would let anyone re-wrap a pool's header
+  under a second hash. A forger therefore picks the form from its own
+  branch (`Ledger::has_period_anchor`). Without this rule a header is
+  validated before its block's registrations apply, so a pool whose only
+  anchor carriers were rolled back could never publish again: its block
+  bodies can carry the anchor, but its headers cannot use it
+  (bench/results/anchor-eclipse.md, issue #87). With it the pool pays the
+  full signature's 682 B once per branch and period
+  (bench/results/anchor-eclipse-fix.md).
 - Branch-local like every registration (§12): a rollback past the carrying
   block removes the anchor, and a branch that never carried it rejects the
-  pool's headers for that period. A rotated KES key needs anchors of its own.
+  pool's short-form headers for that period (the pool's next header there
+  self-anchors). A rotated KES key needs anchors of its own.
 - No timing rule. The anchor feeds neither leader election nor the nonce, so
   registering it late only costs the pool its own blocks. Anchors for later
   periods can be computed ahead (`HashKesSecret::anchor_at`, one bottom-tree
@@ -348,7 +366,9 @@ the registration path instead, and a forger carries only the anchors its
 own node holds. Every adversary mode then produces exactly the same chains
 as plain hash KES, with mean header size 1,246 B against 1,928 B at the
 simulator's parameters, and no block is lost to a missing anchor. Tests:
-`tests/anchors.rs` (a header for a period without an anchor is rejected,
+`tests/anchors.rs` (a short-form header for a period without an anchor is
+rejected and a full-form one registers it, the full form is refused once the
+anchor is on the branch,
 registration is branch-local and abandoned by rollback, anchors must verify
 under the pool's own anchored-scheme key, a rotated key needs its own, eras
 migrate under 0x01, 0x06, 0x07) and `tests/adversarial.rs` (decoding, bit-flip
@@ -710,14 +730,19 @@ equivocate recovery scenario and the late scenario — the honest run
 byte-identical, the other two identical in chain length, rollbacks,
 common prefix and settlement, with intermediate counters differing
 (the delayed per-node delivery changes which blocks carry which
-anchors). The eclipse starves the eclipsed pool in the honest and
-equivocate scenarios — a header is validated against the state before
-the carrying block's own registrations apply, so once the pool's only
-anchor carriers strand on a rollback every header it forges is invalid
-for want of its own anchor and is never published — while the late
-scenario's chain outcome is unchanged: the pool's own blocks keep
-carrying its anchors inside their bodies, and peers' rollback
-re-queues of them are not cut.
+anchors). As first measured, the eclipse starved the eclipsed pool in
+the honest and equivocate scenarios — a header is validated against the
+state before the carrying block's own registrations apply, so once the
+pool's only anchor carriers strand on a rollback every header it forges
+is invalid for want of its own anchor and is never published — while the
+late scenario's chain outcome was unchanged: the pool's own blocks keep
+carrying its anchors inside their bodies, and peers' rollback re-queues
+of them are not cut. Self-anchoring headers (§7b) remove the lockout:
+with them the eclipsed pool keeps its control output in all three
+scenarios ([9, 18, 10], [6, 9, 6], [42, 48, 0]), no forgery is invalid
+for want of an anchor, and the honest chain, rollbacks, settlement and
+adversary share match the relay control
+(bench/results/anchor-eclipse-fix.md).
 
 The grinding adversary (`mode=grind`) prices each block it leads before the
 nonce cutoff: its next-epoch iVRF key is already committed (rule 7.1) and
@@ -999,15 +1024,17 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   gossip untouched). Measured (bench/results/anchor-eclipse.md): the
   relay control reproduces the global model's chain outcomes in an
   honest run, the equivocate recovery scenario and the late scenario;
-  the eclipse starves the eclipsed pool in the honest and equivocate
-  scenarios ([2, 0, 0] and [1, 0, 0] honest-chain blocks per epoch
-  instead of [9, 18, 10] and [6, 9, 6], 0 anchor gossip deliveries, 36
-  and 30 invalid forgeries never published) — a header is validated
-  before the carrying block's registrations apply, so once the pool's
-  only anchor carriers strand on a rollback its headers can never
-  validate again — while the late scenario's chain outcome is unchanged
-  (the pool's own blocks keep carrying its anchors, and peers'
-  rollback re-queues of them are not cut). Still idealised: peer
+  before self-anchoring headers the eclipse starved the eclipsed pool in
+  the honest and equivocate scenarios ([2, 0, 0] and [1, 0, 0]
+  honest-chain blocks per epoch instead of [9, 18, 10] and [6, 9, 6], 0
+  anchor gossip deliveries, 36 and 30 invalid forgeries never published)
+  — a header is validated before the carrying block's registrations
+  apply, so once the pool's only anchor carriers strand on a rollback
+  its headers could never validate again — while the late scenario's
+  chain outcome was unchanged. With self-anchoring headers (§7b;
+  bench/results/anchor-eclipse-fix.md) the eclipsed pool keeps its
+  control output in all three scenarios and the chain outcomes match the
+  relay control. Still idealised: peer
   selection itself (among non-eclipsed nodes every peer still receives
   every registration and every anchor after the same delay), one pool
   eclipsed at a time, and the relay model's uniform-delay delivery of

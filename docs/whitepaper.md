@@ -19,7 +19,9 @@ Draft 0.7 fits the post-quantum finality evidence to each chain:
   which finds no secret-dependent control flow and one gap, no erasure of secrets from memory
   (PR #84, section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or
   56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in
-  the simulator, which changes no chain outcome (PR #85, section 8.3).
+  the simulator, which changes no chain outcome (PR #85, section 8.3). An eclipse of a pool's
+  KES period anchors did lock that pool out (PR #92); headers that carry their own anchor when
+  their branch lacks it now remove the lockout (section 8.3).
 
 ## Abstract
 
@@ -209,7 +211,8 @@ root once. A header signature is (period, slot offset, pub_seed, WOTS+ signature
 digest, bottom path, top WOTS+ signature on the bottom root, top path): 1,516 bytes at mainnet
 parameters. Everything after the bottom path is the same for a whole period, so the anchored
 schemes (ids 0x06 and 0x07, SPEC §7b) register that half once per pool per period, as a 727-byte
-registration, and a header carries only the 834-byte slot half. All hashing inside the KES is a tweakable hash keyed by a per-key public seed and a
+registration, and a header carries only the 834-byte slot half (or, if its branch lacks the
+anchor, the full signature, which registers it; section 8.1). All hashing inside the KES is a tweakable hash keyed by a per-key public seed and a
 structured address (layer, period, key index, chain, step), as in SPHINCS+.
 
 Each WOTS+ key may sign only once. The signer refuses to sign at or below the last slot offset it
@@ -726,7 +729,10 @@ The anchored scheme moves bytes off the latency-critical path rather than deleti
 period has about 6,480 blocks, so headers shrink by about 4.4 MB per period, while anchors cost
 727 B per pool per period in block bodies, about 2.2 MB if 3,000 pools each registered one. A pool
 knows its leader slots once the epoch nonce is fixed, so it needs anchors only for periods in which
-it leads.
+it leads. A header whose period anchor is not on its branch carries the full 1,516 B signature
+instead and registers the anchor itself, so a pool never depends on another block to publish; the
+full form is refused once the anchor is on the branch, so each header has exactly one valid
+encoding (SPEC §7b).
 
 Cardano mainnet's `maxBlockHeaderSize` is 1,100 bytes; 5,000 bytes is the ceiling in the
 constitution's guardrail MBHS-01. So a 1.6 to 2.3 KB header needs a parameter change but not a
@@ -1007,6 +1013,18 @@ pool's block (a commitment submitted 10 slots before its deadline), the eclipsed
 never lands and its 50 blocks that epoch are invalid, the same outcome as never submitting. The
 network layer stays out of scope (section 2.3): this shows what one eclipse costs, not that eclipse
 is prevented or detected.
+
+**Period-anchor eclipse [Measured, weak evidence].** `netsim aeclipse=<pool>` (PR #92,
+`bench/results/anchor-eclipse.md`) gossips period anchors per node and stops one pool's from
+leaving its own node. As first built, this locked the pool out. A header is checked before its own
+block's registrations apply, so once the blocks that carried the pool's anchor were rolled back, no
+header the pool forged could validate: 2, 0 and 0 blocks per epoch instead of 9, 18 and 10, and
+with an equivocating adversary 1, 0 and 0, which raised the adversary's share of the chain from
+33.3% to 38.9%. The fix is a self-anchoring header (section 8.1, SPEC §7b): when the anchor is
+missing from the branch, the header carries the full signature and registers it. With that rule
+the eclipsed pool keeps its control output in all three scenarios, the adversary's share is back
+to 33.3%, and only 3 to 11 of 334 to 485 headers pay for the full form
+(`bench/results/anchor-eclipse-fix.md`).
 
 Other simulator changes since draft 0.5, which move no result in this paper beyond the 10-seat
 certificate figure in section 8.5: each node now has

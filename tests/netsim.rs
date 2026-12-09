@@ -109,6 +109,39 @@ fn peras_certificates_settle_blocks_before_depth() {
 }
 
 #[test]
+fn finality_settles_blocks_before_depth() {
+    // The gadget's claimed regime is the same converging network as
+    // Peras's: finalization must actually settle final-chain blocks
+    // before they are `settle` deep, and the reported finality mean
+    // latency must beat the depth-only mean in the same run. If a
+    // refactor stalls finalization, this fails instead of the gadget
+    // silently reverting to plain Praos timing.
+    let out = run(&["epochs=1", "fin=1"]);
+    assert!(out.contains("finality safety: held"), "{out}");
+    assert!(
+        !out.contains("finalized before depth-20 settlement: 0"),
+        "finalization must settle some blocks early: {out}"
+    );
+    let parse_mean = |marker: &str| -> f64 {
+        let line = out.lines().find(|l| l.contains(marker)).expect("line");
+        line.split("mean ")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let depth_mean = parse_mean("settlement latency at depth 20:");
+    let fin_mean = parse_mean("finality latency");
+    assert!(
+        fin_mean < depth_mean,
+        "finality mean {fin_mean} must beat depth-only mean {depth_mean}: {out}"
+    );
+}
+
+#[test]
 fn equivocating_voter_below_the_bound_cannot_break_finality() {
     // 30% stake, equivocating both blocks and votes across the two halves.
     // The larger half plus the adversary passes 2/3 and finalizes; the

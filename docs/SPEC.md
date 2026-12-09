@@ -387,6 +387,43 @@ definition (depth-or-boost in every honest view), not a proof that a
 certified block can never be displaced — chain selection still bounds
 every switch by `k`.
 
+**Finality latency (the gadget's regime).** The same metric now runs
+under `fin=1`: a block is *fin-settled* at the first slot where every
+honest node's finalized block is that block or a descendant of it.
+In the converging regime the gadget pays far more than Peras's
+certificates, because a 2/3 vote needs only a few rounds (20 slots
+each, vote depth 2) where depth-20 settlement needs ~450 slots of
+chain growth (3 epochs, depth 20): all-honest, depth-only mean
+latency 450.2 slots (median 455) falls to 60.3 (median 52) under
+finalization, and every one of the 319 fin-settled final-chain blocks
+was finalized before reaching depth (seeds 1–2: 412.7→55.6 and
+434.7→58.5, 353 and 331 blocks, all early). Finalization also settles
+blocks depth cannot reach by run end (319 of 323 fin-settled against
+303 depth-settled, seed 0). Against a 20% private-chain adversary the
+gain holds: 551.7 (median 552) → 70.6 (median 61), 257 blocks early
+(seeds 1–2: 555.7→70.4 and 524.9→66.7); against a 30% plain
+equivocator, 621.2 → 77.3, 230 early. Finality safety held in every
+run in this sweep (no two honest nodes ever finalized conflicting
+blocks). The partition boundary differs from Peras's in kind, not
+just degree: a 20% *coordinating* equivocator leaves each half short
+of the gadget's 2/3 as well (the larger half plus the adversary's
+equivocated vote sums to ~64%), so neither half can finalize its own
+branch — finalization stalls at the fork (only the pre-split prefix
+fin-settles for every honest node: 82, 8 and 125 of ~250 final-chain
+blocks across seeds 0–2, means 211.6 / 53.8 / 316.6) and finality
+safety still holds, but common prefix at depth 20 is violated anyway
+on the unfinalized suffix (4,001 disagreeing slots, seed 0): the
+gadget pins what it finalizes, it does not make the two halves
+converge. At 30% coordinating, only 3 pre-split blocks fin-settle
+(seed 0) and safety still holds; the known safety break remains the
+45% case in the test suite, where both halves pass 2/3 with the
+adversary's help and finalize conflicting branches. Labelled:
+"fin-settled" is this simulator's operational definition (every
+honest node has finalized a descendant), the latency gain is measured
+for converging networks, and under partition the gadget trades
+Peras's silent fast-path shutdown for an explicit stall — safety
+kept, liveness lost — while the underlying Praos split is untouched.
+
 **Network simulation** (`src/bin/netsim.rs`, `Params::small()`: 10 pools,
 3 epochs of 2,400 slots, f = 1/20, k = 20, stability window 3k/f = 1,200
 slots; blocks arrive 2 slots after they're forged). Common prefix is checked

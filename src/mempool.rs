@@ -78,7 +78,7 @@ pub const MAX_PENDING: usize = 1024;
 /// the same identity are interchangeable as far as landing is concerned:
 /// the first one on a branch wins.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Identity {
+pub enum Identity {
     Commitment {
         pool: Hash,
         epoch: u64,
@@ -95,7 +95,10 @@ enum Identity {
     },
 }
 
-fn identity(reg: &Registration) -> Identity {
+/// The registration identity the mempool dedupes on. Exposed so the
+/// network simulator's gossip relay (issue #95) can key its
+/// forward-once bookkeeping on exactly the same identity.
+pub fn identity(reg: &Registration) -> Identity {
     match reg {
         Registration::Commitment { pool, epoch, .. } => Identity::Commitment {
             pool: *pool,

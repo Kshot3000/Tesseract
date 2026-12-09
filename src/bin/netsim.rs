@@ -308,8 +308,31 @@
 //! unbounded, so any node's queue can still be pressured by any
 //! submission: the pending bound is the only defence this simulator
 //! models.
+//!
+//! `hops=<h>` replaces the single-hop registration gossip with a relay
+//! model (issue #95): the originating send — an epoch-boundary
+//! submission or a rollback re-gossip — is hop 1, reaching each
+//! recipient `delay` slots after the send; a recipient of a hop-k
+//! delivery with k < h re-sends the registration to its own peers,
+//! arriving `delay` slots later (hop k+1), so a registration advances
+//! one hop per delay step and dies after h send events. A node re-sends
+//! a registration it did not originate at most once per propagation —
+//! the first time it receives a copy in flight (keyed on the mempool's
+//! registration identity) — and a rollback re-gossip starts a fresh
+//! propagation with a fresh hop budget. Relay sends take the same
+//! recipient rule as originating sends, so `fanout=<f>` bounds relay
+//! sends too, and `eclipse=<pool>` still cuts both directions: the
+//! eclipsed node is never a recipient and never relays. With `hops`
+//! absent, or `h` = 1, no re-send ever fires and the run is unchanged
+//! (pinned by a regression test); with `fanout` absent the fully
+//! connected mesh already reaches every node from the originating send,
+//! so relay copies are duplicates the mempool dedupes and chain
+//! outcomes are unchanged at any h — what changes is the delivery
+//! count (printed only when `hops` is set) and, under `fanout=<f>`,
+//! the reachability of nodes the direct send missed, which now learn
+//! by relay instead of waiting for a block body to carry them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tesseract::block::{Block, Registration};
 use tesseract::chain::{ChainStore, FinalizeError};
@@ -318,7 +341,7 @@ use tesseract::hash::{h, Hash};
 use tesseract::justification::Justification;
 use tesseract::kes::KesSig;
 use tesseract::ledger::Ledger;
-use tesseract::mempool::{Mempool, MAX_PENDING};
+use tesseract::mempool::{self, Mempool, MAX_PENDING};
 use tesseract::params::{KesScheme, Params};
 use tesseract::vote::{self, Committee, ShortVote, Support, Vote};
 
@@ -585,12 +608,20 @@ fn gossip_recipients(
 }
 
 /// Registration gossip in flight, plus the state its delivery rules
-/// need: the seeded stream fanout selection draws from (issue #90)
-/// and the count of deliveries scheduled, for the report.
+/// need: the seeded stream fanout selection draws from (issue #90),
+/// the count of deliveries scheduled for the report, and — for the
+/// relay model (issue #95) — the (forwarding node, identity,
+/// propagation) triples already re-sent (a node forwards a
+/// registration at most once per propagation) plus the propagation
+/// counter that mints fresh ids. Queue events are (arrival slot,
+/// recipient node, registration, hop number, propagation id); the
+/// originating send is hop 1.
 struct Gossip {
-    queue: Vec<(u64, usize, Registration)>,
+    queue: Vec<(u64, usize, Registration, u64, u64)>,
     rng: u64,
     deliveries: u64,
+    forwarded: HashSet<(usize, mempool::Identity, u64)>,
+    next_prop: u64,
 }
 
 /// The delivery rules for registration gossip: the gossip-layer
@@ -622,6 +653,12 @@ fn submit_reg(
     if Some(from) == policy.eclipse {
         return;
     }
+    // One propagation id per originating send: relay re-sends (issue
+    // #95) carry it so each node forwards this registration at most
+    // once for this propagation, and a rollback re-gossip — which
+    // calls this function again — starts a fresh propagation.
+    let prop = gossip.next_prop;
+    gossip.next_prop += 1;
     let recipients = gossip_recipients(
         mempools.len(),
         from,
@@ -631,7 +668,7 @@ fn submit_reg(
     );
     gossip.deliveries += recipients.len() as u64;
     for to in recipients {
-        gossip.queue.push((slot + delay, to, reg.clone()));
+        gossip.queue.push((slot + delay, to, reg.clone(), 1, prop));
     }
 }
 
@@ -808,6 +845,13 @@ fn main() {
     let fanout: Option<usize> = args
         .get("fanout")
         .map(|v| v.parse().expect("fanout=<peer count>"));
+    // hops=<h> — the relay model (issue #95): a registration advances
+    // one hop per delay step and dies after h send events. Absent, or
+    // h = 1, no re-send ever fires: the single-hop model, unchanged.
+    let hops: Option<usize> = args
+        .get("hops")
+        .map(|v| v.parse().expect("hops=<limit>"));
+    let hop_limit: u64 = hops.unwrap_or(1).max(1) as u64;
     let late_deadline =
         late.map(|(_, e)| e.saturating_sub(1) * params.slots_per_epoch - params.stability_window);
     let late_submit_slot = late_deadline.map(|d| d.saturating_sub(10));
@@ -897,6 +941,8 @@ fn main() {
         queue: Vec::new(),
         rng: u64::from_le_bytes(nonce[..8].try_into().unwrap()),
         deliveries: 0,
+        forwarded: HashSet::new(),
+        next_prop: 0,
     };
     let gossip_policy = GossipPolicy { eclipse, fanout };
     // Rollback re-queues that restored a registration to the mempool of
@@ -1181,10 +1227,16 @@ fn main() {
 
         // Registration gossip arrives: a submission (or a rollback
         // re-broadcast) reaches a peer's mempool `delay` slots after it
-        // was sent.
+        // was sent. Under the relay model (issue #95) a recipient of a
+        // hop-k delivery with k < hop_limit also re-sends the
+        // registration once per propagation — the first time it
+        // receives a copy in flight — arriving `delay` slots later at
+        // its own peers (hop k+1). Duplicates from other paths are
+        // deduped by the mempool identity rule and never trigger a
+        // re-send; the hop limit bounds in-flight forwarding only.
         {
             let mut keep = Vec::new();
-            for (at, to, reg) in gossip.queue.drain(..) {
+            for (at, to, reg, hop, prop) in gossip.queue.drain(..) {
                 if at <= slot {
                     if let Some(w) = watch {
                         if reg_pool(&reg) == pools[w].pool_id() {
@@ -1198,9 +1250,26 @@ fn main() {
                             watch_anchor_arrivals += 1;
                         }
                     }
-                    mempools[to].submit(reg);
+                    mempools[to].submit(reg.clone());
+                    if hop < hop_limit
+                        && gossip
+                            .forwarded
+                            .insert((to, mempool::identity(&reg), prop))
+                    {
+                        let recipients = gossip_recipients(
+                            n,
+                            to,
+                            gossip_policy.eclipse,
+                            gossip_policy.fanout,
+                            &mut gossip.rng,
+                        );
+                        gossip.deliveries += recipients.len() as u64;
+                        for to2 in recipients {
+                            keep.push((slot + delay, to2, reg.clone(), hop + 1, prop));
+                        }
+                    }
                 } else {
-                    keep.push((at, to, reg));
+                    keep.push((at, to, reg, hop, prop));
                 }
             }
             gossip.queue = keep;
@@ -1731,6 +1800,10 @@ fn main() {
                             Registration::Anchor { pool, .. }
                                 if Some(*pool) == aeclipse.map(|a| pools[a].pool_id())
                         );
+                    // A rollback re-gossip is a fresh propagation (issue
+                    // #95): fresh hop budget, fresh forward-once budget.
+                    let prop = gossip.next_prop;
+                    gossip.next_prop += 1;
                     let recipients = if own_anchor {
                         Vec::new()
                     } else {
@@ -1744,7 +1817,7 @@ fn main() {
                     };
                     gossip.deliveries += recipients.len() as u64;
                     for to in recipients {
-                        gossip.queue.push((slot + delay, to, reg.clone()));
+                        gossip.queue.push((slot + delay, to, reg.clone(), 1, prop));
                     }
                 }
             }
@@ -2400,6 +2473,12 @@ fn main() {
     if let Some(f) = fanout {
         println!(
             "gossip fanout: at most {f} peers per registration-gossip send (deterministic, seed-derived); registration gossip deliveries scheduled: {}",
+            gossip.deliveries
+        );
+    }
+    if let Some(h) = hops {
+        println!(
+            "gossip relay: at most {hop_limit} send events per registration propagation (one hop per delay step; a node re-sends a registration it received at most once per propagation; relay sends take the same recipient rule as originating sends; hops={h}); registration gossip deliveries scheduled: {}",
             gossip.deliveries
         );
     }

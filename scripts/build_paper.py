@@ -29,7 +29,7 @@ SITE = "https://kshot3000.github.io/Tesseract/"
 REPO = "https://github.com/Kshot3000/Tesseract"
 
 # Bump when paper.css or paper.js change, so browsers fetch the new files.
-ASSET_VERSION = "3"
+ASSET_VERSION = "4"
 
 LABELS = {
     "proven": "Proven",
@@ -287,7 +287,7 @@ def main():
     title = re.search(r"^# (.+)$", src, re.M).group(1).strip()
     meta = re.search(r"^White paper, draft ([\d.]+), ([^.]+)\. (.+)$", src, re.M)
     version, date, status = meta.group(1), meta.group(2), meta.group(3)
-    changes = re.search(r"^Draft [\d.]+ changes: (.+?)\n\n", src, re.M | re.S).group(1)
+    changes = re.search(r"^(Draft [\d.]+ .+?)\n\n", src, re.M | re.S).group(1)
     abstract = re.search(r"^## Abstract\n\n(.+?)\n## ", src, re.M | re.S).group(1)
 
     # The body starts at section 1; title page and abstract are laid out by the template.
@@ -308,7 +308,13 @@ def main():
         return restore_math(markdown.markdown(t), st)
 
     abstract_html = inline(abstract)
-    changes_html = inline(changes[0].upper() + changes[1:])
+    # "Draft x solves ...:" then "- " items: a lead line and a checked list.
+    lead, *items = re.split(r"\n- ", changes)
+    changes_html = inline(lead)
+    if items:
+        lis = "".join(f"<li>{inline(' '.join(i.split()))[3:-4]}</li>" for i in items)
+        changes_html += f'<ul class="solved">{lis}</ul>'
+
     words = len(re.sub(r"<[^>]+>", " ", body).split()) + len(abstract.split())
     minutes = round(words / 230)
     total = sum(counts.values())
@@ -316,8 +322,9 @@ def main():
 
     desc = (
         f"Draft {version} of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader "
-        "election, block signing, cold keys and 134 KB vote certificates. Every claim is labelled Proven, "
-        "Cited, Measured, Estimate, Conjectured or Gap, and the central proof is still open."
+        "election, block signing, cold keys and 134 KB vote certificates. New: 1,598-byte post-quantum "
+        "headers, 30% smaller, and strict decoders fuzzed in CI against automated bug hunting. Every claim "
+        "is labelled, and the central proof is still open."
     )
     short_title = "Tesseract white paper: post-quantum Ouroboros for Cardano and Midnight"
     ld = {
@@ -335,7 +342,7 @@ def main():
     }
 
     stats = [
-        ("1,598 B", "post-quantum block header, anchored hash KES", "#81-headers-measured"),
+        ("1,598 B", "post-quantum block header, 30% smaller", "#81-headers-measured"),
         ("134 KB", "vote certificate for a 500-seat committee", "#84-votes-and-certificates-measured"),
         (f"{total}", "claims, each with its evidence label", "#13-claim-register"),
         ("1", "open proof: Praos with the iVRF", "#62-the-claim"),
@@ -469,7 +476,7 @@ TEMPLATE = """<!DOCTYPE html>
       {abstract}
     </section>
     <aside class="news" aria-label="What changed in this draft">
-      <p class="news-h">New in draft {version}</p>
+      <p class="news-h">Solved in draft {version}</p>
       {changes}
     </aside>
     <div class="legend" aria-label="Claim labels used in this paper">

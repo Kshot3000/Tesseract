@@ -4,31 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight</title>
-<meta name="description" content="Draft 0.3 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. Every claim is labelled Proven, Cited, Measured, Estimate, Conjectured or Gap, and the central proof is still open.">
+<meta name="description" content="Draft 0.4 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. New: 1,598-byte post-quantum headers, 30% smaller, and strict decoders fuzzed in CI against automated bug hunting. Every claim is labelled, and the central proof is still open.">
 <meta name="claude:search" content="The Tesseract white paper as its own website: a long-form research paper on post-quantum Ouroboros consensus with animated figures (a turning tesseract, iVRF leader election, hash KES forward security, the migration checkpoint, an ALBA Telescope certificate and an interactive finality split), labelled claims and a printable PDF.">
 <link rel="canonical" href="https://kshot3000.github.io/Tesseract/paper/">
 <meta name="theme-color" content="#1d2bd8">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Tesseract">
 <meta property="og:title" content="Tesseract white paper: post-quantum Ouroboros for Cardano and Midnight">
-<meta property="og:description" content="Draft 0.3 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. Every claim is labelled Proven, Cited, Measured, Estimate, Conjectured or Gap, and the central proof is still open.">
+<meta property="og:description" content="Draft 0.4 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. New: 1,598-byte post-quantum headers, 30% smaller, and strict decoders fuzzed in CI against automated bug hunting. Every claim is labelled, and the central proof is still open.">
 <meta property="og:url" content="https://kshot3000.github.io/Tesseract/paper/">
 <meta property="og:image" content="https://kshot3000.github.io/Tesseract/paper/card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Tesseract white paper, draft 0.3: a fine-line tesseract beside the title, with the paper's key figures.">
+<meta property="og:image:alt" content="Tesseract white paper, draft 0.4: a fine-line tesseract beside the title, with the paper's key figures.">
 <meta property="article:published_time" content="2026-12-09">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Tesseract white paper: post-quantum Ouroboros for Cardano and Midnight">
-<meta name="twitter:description" content="Draft 0.3 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. Every claim is labelled Proven, Cited, Measured, Estimate, Conjectured or Gap, and the central proof is still open.">
+<meta name="twitter:description" content="Draft 0.4 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. New: 1,598-byte post-quantum headers, 30% smaller, and strict decoders fuzzed in CI against automated bug hunting. Every claim is labelled, and the central proof is still open.">
 <meta name="twitter:image" content="https://kshot3000.github.io/Tesseract/paper/card.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke='%231d2bd8' stroke-width='2'%3E%3Crect x='3' y='3' width='26' height='26' rx='2'/%3E%3Crect x='10' y='10' width='12' height='12' rx='1'/%3E%3Cpath d='M3 3l7 7M29 3l-7 7M3 29l7-7M29 29l-7-7'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Spectral:ital,wght@0,300;0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="paper.css?v=3">
+<link rel="stylesheet" href="paper.css?v=4">
 <script>try{var t=localStorage.getItem('tesseract-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": "Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight", "version": "0.3", "datePublished": "2026-12-09", "description": "Draft 0.3 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. Every claim is labelled Proven, Cited, Measured, Estimate, Conjectured or Gap, and the central proof is still open.", "url": "https://kshot3000.github.io/Tesseract/paper/", "image": "https://kshot3000.github.io/Tesseract/paper/card.png", "isPartOf": {"@type": "WebSite", "name": "Tesseract", "url": "https://kshot3000.github.io/Tesseract/"}, "codeRepository": "https://github.com/Kshot3000/Tesseract", "author": {"@type": "Organization", "name": "Tesseract contributors", "url": "https://github.com/Kshot3000/Tesseract"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": "Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight", "version": "0.4", "datePublished": "2026-12-09", "description": "Draft 0.4 of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader election, block signing, cold keys and 134 KB vote certificates. New: 1,598-byte post-quantum headers, 30% smaller, and strict decoders fuzzed in CI against automated bug hunting. Every claim is labelled, and the central proof is still open.", "url": "https://kshot3000.github.io/Tesseract/paper/", "image": "https://kshot3000.github.io/Tesseract/paper/card.png", "isPartOf": {"@type": "WebSite", "name": "Tesseract", "url": "https://kshot3000.github.io/Tesseract/"}, "codeRepository": "https://github.com/Kshot3000/Tesseract", "author": {"@type": "Organization", "name": "Tesseract contributors", "url": "https://github.com/Kshot3000/Tesseract"}}</script>
 </head>
 <body>
 <a class="skip" href="#paper">Skip to the paper</a>
@@ -39,11 +39,11 @@
       <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="26" height="26" rx="2"/><rect x="10" y="10" width="12" height="12" rx="1" class="bi"/><path d="M3 3l7 7M29 3l-7 7M3 29l7-7M29 29l-7-7" class="bi"/></svg>
       <span>Tesseract</span>
     </a>
-    <span class="bar-title" aria-hidden="true">White paper <em>draft 0.3</em></span>
+    <span class="bar-title" aria-hidden="true">White paper <em>draft 0.4</em></span>
     <span class="bar-sec" aria-live="off"></span>
     <nav class="bar-links" aria-label="Paper">
       <button type="button" class="toc-btn" aria-expanded="false" aria-controls="toc">Contents</button>
-      <a href="tesseract-whitepaper-draft-0.3.pdf">PDF</a>
+      <a href="tesseract-whitepaper-draft-0.4.pdf">PDF</a>
       <a href="https://github.com/Kshot3000/Tesseract">Code</a>
       <a href="../" class="nl-x">Project site</a>
       <button type="button" class="theme" aria-label="Switch colour theme" title="Theme"><span aria-hidden="true"></span></button>
@@ -56,25 +56,25 @@
   <figure class="cover-fig"><canvas id="hero" role="img" aria-label="A tesseract, the four-dimensional cube, turning slowly. Drag to turn it."></canvas>
     <figcaption><b>Fig. 1.</b> A tesseract turning in four dimensions. Drag to turn it.</figcaption></figure>
   <div class="cover-text">
-    <p class="kicker"><span>White paper</span><span>Draft 0.3</span><span>9 December 2026</span></p>
+    <p class="kicker"><span>White paper</span><span>Draft 0.4</span><span>9 December 2026</span></p>
     <h1>Tesseract:<br>Post&#8209;Quantum Ouroboros Consensus for Cardano and Midnight</h1>
     <p class="dek">Ouroboros Praos keeps its structure. Its elliptic-curve VRF, block signatures, cold keys and committee votes are replaced by constructions whose security rests on hash functions alone.</p>
     <p class="status"><b>Research prototype, not audited.</b> The building blocks are proven or cited; the central composition is a conjecture with a stated proof strategy.</p>
     <div class="cover-cta">
       <a class="btn primary" href="#abstract">Read the paper <span aria-hidden="true">&darr;</span></a>
-      <a class="btn" href="tesseract-whitepaper-draft-0.3.pdf">Download PDF</a>
+      <a class="btn" href="tesseract-whitepaper-draft-0.4.pdf">Download PDF</a>
       <a class="btn ghost" href="../">Project site</a>
     </div>
     <p class="meta">About 45 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
   </div>
-  <div class="stats"><a class="stat" href="#81-headers-measured"><b>1,598 B</b><span>post-quantum block header, anchored hash KES</span></a><a class="stat" href="#84-votes-and-certificates-measured"><b>134 KB</b><span>vote certificate for a 500-seat committee</span></a><a class="stat" href="#13-claim-register"><b>20</b><span>claims, each with its evidence label</span></a><a class="stat" href="#62-the-claim"><b>1</b><span>open proof: Praos with the iVRF</span></a></div>
+  <div class="stats"><a class="stat" href="#81-headers-measured"><b>1,598 B</b><span>post-quantum block header, 30% smaller</span></a><a class="stat" href="#84-votes-and-certificates-measured"><b>134 KB</b><span>vote certificate for a 500-seat committee</span></a><a class="stat" href="#13-claim-register"><b>20</b><span>claims, each with its evidence label</span></a><a class="stat" href="#62-the-claim"><b>1</b><span>open proof: Praos with the iVRF</span></a></div>
 </section>
 
 <div class="layout">
   <aside class="toc" id="toc" aria-label="Contents">
     <p class="toc-h">Contents</p>
     <nav><ol><li><a href="#1-how-to-read-this-paper"><span class="toc-n">1</span>How to read this paper</a></li><li><a href="#2-background-and-threat"><span class="toc-n">2</span>Background and threat</a><ol><li><a href="#21-ouroboros-praos">2.1 Ouroboros Praos</a></li><li><a href="#22-what-a-quantum-computer-breaks">2.2 What a quantum computer breaks</a></li><li><a href="#23-adversary-model">2.3 Adversary model</a></li></ol></li><li><a href="#3-the-protocol"><span class="toc-n">3</span>The protocol</a><ol><li><a href="#31-primitives">3.1 Primitives</a></li><li><a href="#32-keys">3.2 Keys</a></li><li><a href="#33-leader-election-with-the-ivrf-spec-5">3.3 Leader election with the iVRF</a></li><li><a href="#34-the-timing-rules-that-make-the-ivrf-safe-spec-7-pr-14">3.4 The timing rules that make the iVRF safe</a></li><li><a href="#35-block-signing-spec-4-4b">3.5 Block signing</a></li><li><a href="#36-header-and-validity-rules">3.6 Header and validity rules</a></li><li><a href="#37-epoch-randomness-spec-8">3.7 Epoch randomness</a></li><li><a href="#38-chain-selection-spec-8a-pr-13">3.8 Chain selection</a></li></ol></li><li><a href="#4-security-of-the-building-blocks"><span class="toc-n">4</span>Security of the building blocks</a><ol><li><a href="#41-hash-assumptions">4.1 Hash assumptions</a></li><li><a href="#42-ivrf-uniqueness">4.2 iVRF uniqueness</a></li><li><a href="#43-ivrf-leader-election-under-adversarial-keys">4.3 iVRF leader election under adversarial keys</a></li><li><a href="#44-forward-secure-block-signing">4.4 Forward-secure block signing</a></li><li><a href="#45-cold-keys">4.5 Cold keys</a></li><li><a href="#46-the-hybrid-era">4.6 The hybrid era</a></li><li><a href="#47-scheme-binding-and-no-downgrade">4.7 Scheme binding and no downgrade</a></li><li><a href="#48-the-checkpoint">4.8 The checkpoint</a></li><li><a href="#49-vote-certificates">4.9 Vote certificates</a></li></ol></li><li><a href="#5-migration-classical-hybrid-post-quantum-only"><span class="toc-n">5</span>Migration: classical, hybrid, post-quantum-only</a></li><li><a href="#6-main-security-claim-and-the-open-proof"><span class="toc-n">6</span>Main security claim and the open proof</a><ol><li><a href="#61-what-praos-proves">6.1 What Praos proves</a></li><li><a href="#62-the-claim">6.2 The claim</a></li><li><a href="#63-proof-strategy">6.3 Proof strategy</a></li></ol></li><li><a href="#7-quantum-adversaries-what-changes-in-the-proofs"><span class="toc-n">7</span>Quantum adversaries: what changes in the proofs</a></li><li><a href="#8-performance"><span class="toc-n">8</span>Performance</a><ol><li><a href="#81-headers-measured">8.1 Headers</a></li><li><a href="#82-computation-measured">8.2 Computation</a></li><li><a href="#83-simulation-measured-weak-evidence">8.3 Simulation</a></li><li><a href="#84-votes-and-certificates-measured">8.4 Votes and certificates</a></li><li><a href="#85-finality-with-post-quantum-votes-measured-weak-evidence">8.5 Finality with post-quantum votes</a></li></ol></li><li><a href="#9-hardware-and-ai-attacks"><span class="toc-n">9</span>Hardware and &quot;AI attacks&quot;</a></li><li><a href="#10-known-gaps"><span class="toc-n">10</span>Known gaps</a></li><li><a href="#11-midnight"><span class="toc-n">11</span>Midnight</a></li><li><a href="#12-roadmap-to-a-proven-protocol"><span class="toc-n">12</span>Roadmap to a proven protocol</a></li><li><a href="#13-claim-register"><span class="toc-n">13</span>Claim register</a></li><li><a href="#references"><span class="toc-n"></span>References</a></li></ol></nav>
-    <p class="toc-foot"><a href="tesseract-whitepaper-draft-0.3.pdf">PDF</a> &middot; <a href="../">Project site</a></p>
+    <p class="toc-foot"><a href="tesseract-whitepaper-draft-0.4.pdf">PDF</a> &middot; <a href="../">Project site</a></p>
   </aside>
   <article class="paper" id="paper">
     <section class="abstract" id="abstract" aria-labelledby="abstract-h">
@@ -102,16 +102,8 @@ rules, is <strong>not yet proven</strong>. We state it as a conjecture, prove th
 classical random-oracle model, and list exactly what a full proof still needs.</p>
     </section>
     <aside class="news" aria-label="What changed in this draft">
-      <p class="news-h">New in draft 0.3</p>
-      <p>Vote certificates are now implemented and measured (section 4.9, section 8.4):
-a Telescope certificate over short hash-KES votes is 134 KB for a 500-seat committee, against
-634 KB for the raw votes. A GRANDPA-style finality gadget with post-quantum votes runs in the
-network simulator (section 8.5). The VERIFY-2 must-fixes, registrations in blocks, the operational
-certificate activation delay and durable <code>last_signed</code> state have all merged, so their gaps are
-closed (sections 3.4, 3.2, 4.4). Chain selection now breaks slot ties by leader output and has
-Ouroboros Genesis's density rule for bootstrap (section 3.8). The simulator has a real
-private-chain attacker and a coordinating equivocator that does break common prefix (section 8.3).
-The claim register grows from 18 to 20 claims.</p>
+      <p class="news-h">Solved in draft 0.4</p>
+      <p>Draft 0.4 solves three problems left open in draft 0.3:</p><ul class="solved"><li><strong>Post-quantum headers are 30% smaller: 1,598 bytes, down from 2,280.</strong> The per-period half of each pool's hash-KES signatures is registered on chain once per 36-hour period instead of riding in every header (section 3.5, section 8.1; issue #33).</li><li><strong>Nodes are hardened against automated bug hunting, which AI makes cheap.</strong> Every message a node receives is decoded strictly: no input can crash it, make it allocate more than it received, or be accepted in two encodings. CI flips bits at every byte of valid headers, votes and certificates and fuzzes every decoder; 3 million cases per decoder ran clean (section 9).</li><li><strong>A simulator result is corrected.</strong> A bug crippled the equivocating attacker; fixed, it takes about its stake (32.5% of the chain at 30%) and common prefix still holds (section 8.3). Header sizes, previously 1 byte high, are now measured from forged headers and checked in CI.</li></ul>
     </aside>
     <div class="legend" aria-label="Claim labels used in this paper">
       <p>Every claim carries a label:</p><ul><li><span class="lbl proven">Proven</span></li><li><span class="lbl cited">Cited</span></li><li><span class="lbl measured">Measured</span></li><li><span class="lbl estimate">Estimate</span></li><li><span class="lbl conjectured">Conjectured</span></li><li><span class="lbl gap">Gap</span></li></ul>
@@ -1127,9 +1119,9 @@ finding the gaps <em>between</em> the model and the deployed system:</p>
 <p>Closed since draft 0.2: the VERIFY-2 must-fixes (PR #28), registrations in block bodies (PR #23)
 with mempool re-submission (PR #26), the operational-certificate activation delay (PR #24), durable
 <code>last_signed</code> state for the hash KES (PRs #30, #31), a real private-chain attacker (PR #28), and an
-implemented vote certificate (PRs #39, #41). Since draft 0.3's first release: strict wire
-decoding with an adversarial test harness (PR #69), and anchored hash KES, which takes headers from
-2,280 to 1,598 bytes (issue #33).</p>
+implemented vote certificate (PRs #39, #41). Closed in draft 0.4: strict wire decoding with an
+adversarial test harness (PR #69), and anchored hash KES, which takes headers from 2,280 to 1,598
+bytes (issue #33, PR #71).</p>
 <h2 id="11-midnight">11. Midnight</h2>
 <p>Midnight is a Substrate partner chain with AURA (round-robin authorship, sr25519) and GRANDPA
 (finality votes, Ed25519). AURA's schedule is public, so it needs no VRF: replacing sr25519 with
@@ -1229,7 +1221,7 @@ own plan.</p>
       <pre><code>@misc{tesseract2026,
   title  = {Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight},
   author = {{Tesseract contributors}},
-  note   = {White paper, draft 0.3. Research prototype, not audited},
+  note   = {White paper, draft 0.4. Research prototype, not audited},
   year   = {2026},
   url    = {https://kshot3000.github.io/Tesseract/paper/}
 }</code></pre>
@@ -1242,9 +1234,9 @@ own plan.</p>
 <footer class="foot">
   <div class="foot-in">
     <p><b>Tesseract</b> is a research prototype. Not audited, not for production, and not a proposal from Cardano or Midnight. Every number on this page comes from the repository.</p>
-    <p><a href="../">Project site</a> &middot; <a href="https://github.com/Kshot3000/Tesseract">Repository</a> &middot; <a href="tesseract-whitepaper-draft-0.3.pdf">PDF</a> &middot; <a href="#top">Back to top</a></p>
+    <p><a href="../">Project site</a> &middot; <a href="https://github.com/Kshot3000/Tesseract">Repository</a> &middot; <a href="tesseract-whitepaper-draft-0.4.pdf">PDF</a> &middot; <a href="#top">Back to top</a></p>
   </div>
 </footer>
-<script src="paper.js?v=3" defer></script>
+<script src="paper.js?v=4" defer></script>
 </body>
 </html>

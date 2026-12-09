@@ -1,7 +1,7 @@
 # Tesseract website
 
 Static site for https://kshot3000.github.io/Tesseract/ — landing page plus the
-white paper's own site at `paper/` (draft 0.3), with a PDF download.
+white paper's own site at `paper/` (draft 0.4), with a PDF download.
 
 The landing page (`index.html` + `styles.css` + `app.js`) was redesigned on
 2026-12-08 as a journal-style front page: Spectral and Inter, white ground with
@@ -9,7 +9,7 @@ ultramarine and a night variant via `prefers-color-scheme`. It replaces the
 earlier Gemini design. Fig. 1 is a canvas tesseract (drag to rotate, static under
 reduced motion); the hash demo runs real Blake2b-256 (RFC 7693) in the browser,
 checked against Python's hashlib. Every number on the page comes from
-`docs/whitepaper.md` (draft 0.3): update both together. The exception is the
+`docs/whitepaper.md` (draft 0.4): update both together. The exception is the
 Votes section (added 2026-12-09), whose sizes come from
 `bench/results/vote-cert.md` and `docs/vote-aggregation.md`; its data table
 sits at the top of the vote block in `app.js`.

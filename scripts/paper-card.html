@@ -20,8 +20,11 @@
   h1{margin:0;font:400 60px/1.04 Spectral,serif;letter-spacing:-.022em;color:#14110f}
   h1 em{font-style:italic;color:#1d2bd8}
   .sub{margin:20px 0 0;font:400 22px/1.42 Spectral,serif;color:#2b2a33;max-width:560px}
-  .labels{display:flex;gap:8px;margin-top:26px}
-  .labels .lbl{font-size:14px;padding:6px 11px 6px 10px}
+  .solved{list-style:none;margin:26px 0 0;padding:0;display:flex;flex-direction:column;gap:11px}
+  .solved li{display:flex;align-items:center;gap:12px;font:500 19px/1.2 Inter,sans-serif;color:#14110f}
+  .solved li b{font-weight:600;color:#1d2bd8}
+  .solved i{flex:none;width:24px;height:24px;border-radius:50%;background:#1d2bd8 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.4l2.6 2.6L12 5.6' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/18px no-repeat}
+  .kick .new{color:#14110f}
   .stats{position:absolute;left:64px;right:64px;bottom:0;height:92px;display:grid;grid-template-columns:repeat(4,1fr);border-top:1.5px solid #14110f;background:rgba(255,255,255,.85)}
   .stats div{padding:16px 0 0;display:flex;flex-direction:column;gap:3px}
   .stats div+div{padding-left:22px;border-left:1px solid #dfe1e8}
@@ -36,18 +39,21 @@
 <div class="card">
   <div class="left">
     <div class="brand"><svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="26" height="26" rx="2"/><rect x="10" y="10" width="12" height="12" rx="1" class="bi"/><path d="M3 3l7 7M29 3l-7 7M3 29l7-7M29 29l-7-7" class="bi"/></svg>Tesseract</div>
-    <p class="kick"><span>White paper</span><span>Draft 0.3</span></p>
+    <p class="kick"><span>White paper</span><span>Draft 0.4</span><span class="new">Solved in this draft</span></p>
     <h1>Post&#8209;quantum Ouroboros for <em>Cardano</em> and <em>Midnight</em></h1>
-    <p class="sub">Hash-only leader election, block signing, cold keys and vote certificates. Every claim labelled; the central proof still open.</p>
-    <div class="labels"><span class="lbl proven">Proven</span><span class="lbl cited">Cited</span><span class="lbl measured">Measured</span><span class="lbl conjectured">Conjectured</span></div>
+    <ul class="solved">
+      <li><i></i><span>Post-quantum headers cut <b>30%</b>, to 1,598 bytes</span></li>
+      <li><i></i><span>Nodes hardened against <b>AI-driven bug hunting</b></span></li>
+      <li><i></i><span>Equivocation result corrected: <b>consensus holds</b></span></li>
+    </ul>
   </div>
   <div class="fig"><canvas id="hero"></canvas></div>
   <div class="url">kshot3000.github.io/Tesseract/paper</div>
   <div class="stats">
-    <div><b>1,598 B</b><span>post-quantum block header</span></div>
+    <div><b>1,598 B</b><span>post-quantum header, was 2,280</span></div>
+    <div><b>3M</b><span>fuzz cases per decoder, all clean</span></div>
     <div><b>134 KB</b><span>vote certificate, 500 seats</span></div>
-    <div><b>20</b><span>labelled claims</span></div>
-    <div><b>1</b><span>open proof</span></div>
+    <div><b>1</b><span>open proof, labelled as such</span></div>
   </div>
 </div>
 <script src="/site/paper/paper.js"></script>

@@ -299,6 +299,35 @@ and hardware-isolated cold keys; multi-party authorization (threshold PQ signatu
 available, otherwise k-of-n ML-DSA) for protocol upgrades; independent review windows for
 governance actions; signed, reproducible node builds.
 
+### A7. Lookahead-aware withholding (a pool's own schedule is not private from itself)
+
+Leader privacy (SPEC, and docs/ouroboros-pq.md §4.6) is a statement about *other* pools: a pool's
+`v_i` is secret until it reveals it, so nobody else learns its future slots. It says nothing about
+the pool itself. Once the epoch nonce η_e is fixed, a pool holds everything needed to evaluate
+its own iVRF outputs for every remaining slot of the epoch — its commitment was fixed before η_e
+existed (rule 7.1), and the key material is its own. Own-schedule lookahead is therefore inherent
+to epoch-based election, in Praos exactly as here; it is not a leak in the construction.
+
+Cai (ePrint 2025/1428, Cited, checked 2026-12-09) formalises this as the *Lookahead Property* and
+gives Lookahead-Aware Mining (LAM): the exact optimal withholding strategy, computed in O(T log T)
+by mapping the mining process to weighted interval scheduling on the difference of prefix sums.
+His simulations report miners with as little as 5% stake outperforming honest mining, versus >30%
+stake required in earlier probabilistic MDP models. Those are simulation results in his model,
+not measurements of this prototype.
+
+What this means here, labelled: the Praos-style safety argument bounds the advantage of *any* PPT
+strategy (see A2), so lookahead does not break a stated safety claim. What is unmeasured —
+**Gap** — is the profitability edge at this prototype's parameters: every netsim adversary
+shipped so far (private-chain, equivocator, coordinating equivocator) releases on a fixed
+heuristic, and none computes its withholding from its own known epoch schedule. Until a LAM-style
+adversary is run against the private-chain baseline at equal stake, the repo has no number for
+how much own-lookahead is worth here. Packet: issue #65.
+
+Mitigations: none adopted. Shorter epochs shrink the lookahead window but raise nonce and
+registration churn; per-slot or short-horizon randomness would remove the property at the cost
+of the beacon latency the epoch design exists to amortise. Recorded as an open measurement
+question, not a parameter change.
+
 ---
 
 ## 6. Hardware: phones, CPUs and GPUs
@@ -488,6 +517,8 @@ Review log:
   post-quantum signature verification builtins for Plutus, open).
 - Esgin, Ersoy, Kuchta, Loss, Sakzad, Steinfeld, Yang, Zhao, *A New Look at Blockchain Leader
   Election: Simple, Efficient, Sustainable and Post-Quantum*, ePrint 2022/993 (AsiaCCS 2023).
+- Cai, *Strategic Mining in Proof-of-Stake with Practical Random Election* (Lookahead-Aware
+  Mining), Cryptology ePrint Archive 2025/1428.
 - Cardano constitution, Appendix I guardrails MBHS-01 to MBHS-05 (`maxBlockHeaderSize`).
 - David, Gaži, Kiayias, Russell, *Ouroboros Praos* (2018); Badertscher et al., *Ouroboros Genesis*
   (2018).

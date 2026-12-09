@@ -173,17 +173,21 @@
 //!
 //! Registrations travel in block bodies, not out of band: at each epoch
 //! boundary every pool's iVRF commitment for two epochs ahead is submitted
-//! to a shared mempool, and a block forged while a pending registration can
+//! to its own node's mempool and gossiped to every peer, arriving after
+//! `delay` slots. Each node has its own mempool (issue #76): a block
+//! forged while a registration pending in the forger's own mempool can
 //! still settle (rule 7.1: a stability window before the target's previous
-//! epoch starts) carries the whole pending set. Inclusion drains the
-//! mempool: a registration therefore lands only on branches that include a
-//! carrying block, and if that block is rolled back the mempool
-//! re-broadcasts the registration (see `tesseract::mempool`) — unless it
-//! also landed on the chain that replaced the block. A registration
+//! epoch starts) carries that node's whole pending set. A node's mempool
+//! records a block's registrations as in-flight when the block enters
+//! that node's chain store — the forger at forge time, every other node
+//! on delivery — so inclusion drains only the mempools of nodes that
+//! have seen the block. A registration therefore lands only on branches
+//! that include a carrying block, and if that block rolls back in a
+//! node's chain, only that node's mempool re-broadcasts the registration
+//! (see `tesseract::mempool`), re-gossiping it to peers — unless it also
+//! landed on the chain that replaced the block. A registration
 //! re-submitted after its settlement window has closed is lost, and the
-//! pool does not lead in that epoch. The mempool is one shared gossip
-//! layer for all nodes — any node's rollback re-broadcasts for everyone —
-//! which idealises each pool re-submitting its own registrations. The
+//! pool does not lead in that epoch. The
 //! equivocating adversary's rival block carries the same registrations in
 //! reverse order plus a payload the original does not have, so the two
 //! bodies differ in every slot it leads — with no registration in flight
@@ -258,8 +262,8 @@ fn global_ancestor(all: &HashMap<Hash, Block>, a: &Hash, b: &Hash) -> bool {
     }
 }
 
-/// What a forger on `view` puts in its block: the shared pending set,
-/// plus every known KES period anchor that has not landed on this branch.
+/// What a forger on `view` puts in its block: its own node's pending
+/// set, plus every known KES period anchor that has not landed on this branch.
 /// Anchors are tracked per branch, the way a node's mempool re-checks its
 /// transactions against its own tip: a fork or partition that leaves an
 /// anchor on one side only would otherwise stop the pool forging on the
@@ -420,6 +424,41 @@ fn arg(args: &HashMap<String, String>, key: &str, default: f64) -> f64 {
     args.get(key)
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
+}
+
+/// Submit `reg` to node `from`'s own mempool at once and gossip it to
+/// every peer, arriving after `delay` slots (block messages take
+/// 1 + delay; registration gossip takes delay).
+fn submit_reg(
+    mempools: &mut [Mempool],
+    gossip: &mut Vec<(u64, usize, Registration)>,
+    from: usize,
+    reg: Registration,
+    slot: u64,
+    delay: u64,
+) {
+    mempools[from].submit(reg.clone());
+    for to in 0..mempools.len() {
+        if to != from {
+            gossip.push((slot + delay, to, reg.clone()));
+        }
+    }
+}
+
+/// The pending registrations of one node's mempool that can still land
+/// in a block forged at `slot`: a commitment only while rule 7.1's
+/// settlement window is open for its epoch.
+fn carrying_for(mp: &Mempool, slot: u64, params: &Params) -> Vec<Registration> {
+    mp.pending()
+        .iter()
+        .filter(|r| match r {
+            Registration::Commitment { epoch, .. } => {
+                slot + params.stability_window <= epoch.saturating_sub(1) * params.slots_per_epoch
+            }
+            Registration::OpCert { .. } | Registration::Anchor { .. } => true,
+        })
+        .cloned()
+        .collect()
 }
 
 fn deliver(inbox: &mut Vec<Msg>, at: u64, to: usize, block: &Block) {
@@ -596,9 +635,17 @@ fn main() {
     let mut invalid = 0u64;
     let (mut equivocations, mut ground) = (0u64, 0u64);
     // Registrations waiting to land in a block, and the bookkeeping the
-    // mempool's re-submission path needs: every forged block by hash, and
-    // each node's chain as of the last rollback scan.
-    let mut mempool = Mempool::new();
+    // mempools' re-submission path needs: every forged block by hash, and
+    // each node's chain as of the last rollback scan. One mempool per
+    // node (issue #76), plus the registration gossip in flight between
+    // them: (arrival slot, recipient node, registration).
+    let mut mempools: Vec<Mempool> = (0..n).map(|_| Mempool::new()).collect();
+    let mut gossip: Vec<(u64, usize, Registration)> = Vec::new();
+    // Rollback re-queues that restored a registration to the mempool of
+    // the node belonging to the pool that submitted it, and — for the
+    // `late` scenario — the nodes that re-broadcast the late commitment.
+    let mut own_recoveries = 0u64;
+    let mut late_rebroadcast_nodes: Vec<usize> = Vec::new();
     // KES period anchors in circulation (kes=anchored), offered per branch.
     let mut known_anchors: Vec<Registration> = Vec::new();
     let mut all_blocks: HashMap<Hash, Block> = HashMap::new();
@@ -730,11 +777,18 @@ fn main() {
                     });
                     continue;
                 }
-                mempool.submit(Registration::Commitment {
-                    pool: p.pool_id(),
-                    epoch: e,
-                    commitment: c,
-                });
+                submit_reg(
+                    &mut mempools,
+                    &mut gossip,
+                    i,
+                    Registration::Commitment {
+                        pool: p.pool_id(),
+                        epoch: e,
+                        commitment: c,
+                    },
+                    slot,
+                    delay,
+                );
             }
             if let Some(t) = twin.as_mut() {
                 t.prepare_commitment(e, params.slots_per_epoch);
@@ -769,10 +823,33 @@ fn main() {
             }
         }
 
-        // The deferred `late` submission enters the mempool at its slot.
+        // The deferred `late` submission enters the submitting pool's
+        // own mempool at its slot (and gossips to peers from there).
         if late_stash.is_some() && Some(slot) == late_submit_slot {
             let reg = late_stash.take().unwrap();
-            mempool.submit(reg);
+            submit_reg(
+                &mut mempools,
+                &mut gossip,
+                late.unwrap().0,
+                reg,
+                slot,
+                delay,
+            );
+        }
+
+        // Registration gossip arrives: a submission (or a rollback
+        // re-broadcast) reaches a peer's mempool `delay` slots after it
+        // was sent.
+        {
+            let mut keep = Vec::new();
+            for (at, to, reg) in gossip.drain(..) {
+                if at <= slot {
+                    mempools[to].submit(reg);
+                } else {
+                    keep.push((at, to, reg));
+                }
+            }
+            gossip = keep;
         }
 
         // Anchored KES (SPEC §7b): at the start of each KES period every
@@ -795,6 +872,9 @@ fn main() {
                     nodes[m.to]
                         .add_block(&m.block)
                         .expect("valid block rejected");
+                    // The recipient's mempool records the block's
+                    // registrations as in-flight from this moment.
+                    mempools[m.to].include_block(&m.block);
                     progressed = true;
                 } else {
                     keep.push(m);
@@ -1060,10 +1140,12 @@ fn main() {
         }
 
         // Rollback scan: a registration whose carrying block just left a
-        // node's chain returns to the mempool, unless it also landed on
-        // the chain that replaced the block. The first node to report a
-        // block's rollback consumes its record; other nodes reporting the
-        // same block find the registration already re-queued.
+        // node's chain returns to THAT node's mempool, unless it also
+        // landed on the chain that replaced the block. Each node's
+        // mempool holds its own in-flight record for the block, so every
+        // node that observed the rollback re-broadcasts independently —
+        // and a node whose chain never contained the block re-broadcasts
+        // nothing. A re-queued registration is gossiped to peers.
         for i in 0..n {
             let now = nodes[i].chain();
             if now == prev_chains[i] {
@@ -1083,8 +1165,38 @@ fn main() {
                         .unwrap_or_default()
                 })
                 .collect();
+            let before: Vec<Registration> = mempools[i].pending().to_vec();
             for h in &prev_chains[i][common..] {
-                resubmitted += mempool.rolled_back(h, &surviving) as u64;
+                resubmitted += mempools[i].rolled_back(h, &surviving) as u64;
+            }
+            // What this node's scan just re-queued: count recoveries by
+            // the submitting pool's own node, note the `late` scenario's
+            // re-broadcasters, and gossip each re-queued registration.
+            for reg in mempools[i].pending().to_vec() {
+                if before.contains(&reg) {
+                    continue;
+                }
+                if let Registration::Commitment { pool, .. } = &reg {
+                    if *pool == pools[i].pool_id() {
+                        own_recoveries += 1;
+                    }
+                }
+                if let (Some((ch, _)), Some((lp, le))) = (late_carrying, late) {
+                    if matches!(&reg, Registration::Commitment { pool, epoch, .. }
+                        if *pool == pools[lp].pool_id() && *epoch == le)
+                        && prev_chains[i][common..].contains(&ch)
+                    {
+                        if !late_rebroadcast_nodes.contains(&i) {
+                            late_rebroadcast_nodes.push(i);
+                        }
+                        late_resubmitted = true;
+                    }
+                }
+                for to in 0..n {
+                    if to != i {
+                        gossip.push((slot + delay, to, reg.clone()));
+                    }
+                }
             }
             // The `late` scenario's event: the carrying block leaves a
             // chain after rule 7.1's window has closed.
@@ -1098,36 +1210,6 @@ fn main() {
             }
             prev_chains[i] = now;
         }
-        // If that rollback just happened, the scan above has already
-        // run `rolled_back` for the block: record whether the
-        // commitment is back in the pending set (re-broadcast).
-        if late_rolled_back_at == Some(slot) && !late_resubmitted {
-            if let Some((lp, le)) = late {
-                let pid = pools[lp].pool_id();
-                late_resubmitted = mempool.pending().iter().any(|r| {
-                    matches!(r, Registration::Commitment { pool, epoch, .. }
-                        if *pool == pid && *epoch == le)
-                });
-            }
-        }
-
-        // The pending set rides in a block only while it can still settle:
-        // rule 7.1 needs the landing slot a stability window before the
-        // target's previous epoch starts. After that the pool has missed
-        // this epoch's registration window; carrying it would invalidate
-        // the block.
-        let carrying: Vec<Registration> = mempool
-            .pending()
-            .iter()
-            .filter(|r| match r {
-                Registration::Commitment { epoch, .. } => {
-                    slot + params.stability_window
-                        <= epoch.saturating_sub(1) * params.slots_per_epoch
-                }
-                Registration::OpCert { .. } | Registration::Anchor { .. } => true,
-            })
-            .cloned()
-            .collect();
 
         // LAM: start the next planned segment when its first slot
         // arrives. The plan was computed against an earlier fork base;
@@ -1197,7 +1279,11 @@ fn main() {
                     let Some(rep) = *rep else { continue };
                     let base = nodes[rep].tip_hash();
                     let mut view = nodes[rep].state_at(&base).unwrap().clone();
-                    let regs = branch_regs(&view, &carrying, &known_anchors);
+                    let regs = branch_regs(
+                        &view,
+                        &carrying_for(&mempools[rep], slot, &params),
+                        &known_anchors,
+                    );
                     let forged = if half == 0 {
                         if pools[i].check_leader(&mut view, slot).is_none() {
                             None
@@ -1238,7 +1324,7 @@ fn main() {
                         // when it can (the parent may not have reached it).
                         let _ = nodes[i].add_block(&block);
                     }
-                    mempool.include_block(&block);
+                    mempools[i].include_block(&block);
                     all_blocks.insert(block.header.hash(), block.clone());
                     for to in (0..n).filter(|&t| t != i) {
                         let at = if to % 2 == half {
@@ -1275,7 +1361,11 @@ fn main() {
                 ground += 1;
                 continue;
             }
-            let regs = branch_regs(&view, &carrying, &known_anchors);
+            let regs = branch_regs(
+                &view,
+                &carrying_for(&mempools[i], slot, &params),
+                &known_anchors,
+            );
             let Some(block) = pools[i].forge_block(&mut view, slot, regs.clone()) else {
                 continue;
             };
@@ -1292,15 +1382,14 @@ fn main() {
                 continue;
             }
             produced += 1;
-            // A withheld block's registrations leave the mempool only when
-            // it is released: until then no honest node has seen it, so
-            // their mempools still hold them (an abandoned private chain
+            // The forger's own mempool records the block at once — its
+            // node's chain store holds it, withheld or not. Every other
+            // node's mempool records it only on delivery, so a withheld
+            // block drains just the adversary's own mempool: honest
+            // mempools still hold its registrations pending and can
+            // carry them in their own blocks (an abandoned private chain
             // must not swallow other pools' registrations).
-            let withheld = Some(i) == adv
-                && (mode == Mode::Withhold || (mode == Mode::Lam && lam_active.is_some()));
-            if !withheld {
-                mempool.include_block(&block);
-            }
+            mempools[i].include_block(&block);
             // The `late` scenario: remember the block that currently
             // carries the deferred commitment, and the slot it lands.
             // (An in-window rollback re-queues the commitment and a
@@ -1376,7 +1465,7 @@ fn main() {
                             // The adversary knows both its blocks, so its
                             // own node can follow whichever branch wins.
                             let _ = nodes[i].add_block(&rival);
-                            mempool.include_block(&rival);
+                            mempools[i].include_block(&rival);
                             all_blocks.insert(rival.header.hash(), rival.clone());
                             // Each half sees one version first; gossip shows
                             // it the other a few slots later.
@@ -1412,7 +1501,8 @@ fn main() {
             if !private.is_empty() && priv_h > honest_best && past_fork >= target {
                 releases += 1;
                 for b in private.drain(..) {
-                    mempool.include_block(&b);
+                    // Recipients' mempools record the block on delivery;
+                    // the forger's own recorded it at forge time.
                     for to in (0..n).filter(|&t| t != a) {
                         deliver(&mut inbox, slot + 1, to, &b);
                     }
@@ -1442,7 +1532,9 @@ fn main() {
                 let past_fork = honest_best.saturating_sub(fork_h);
                 let done = if slot >= seg_end {
                     for b in private.drain(..) {
-                        mempool.include_block(&b);
+                        // Recipients' mempools record the block on
+                        // delivery; the forger's own recorded it at
+                        // forge time.
                         for to in (0..n).filter(|&t| t != a) {
                             deliver(&mut inbox, slot + 1, to, &b);
                         }
@@ -1600,6 +1692,7 @@ fn main() {
     );
     println!("blocks forged: {produced}; slots with more than one leader: {battles}");
     println!("registrations re-submitted after rollbacks: {resubmitted}");
+    println!("re-submissions recovered by the submitting pool's own node: {own_recoveries}");
     if let Some((mp, me)) = miss {
         let store = &nodes[honest[0]];
         let mid = pools[mp].pool_id();
@@ -1639,7 +1732,7 @@ fn main() {
         let deadline = late_deadline.unwrap();
         match (late_carrying, late_rolled_back_at) {
             (Some((_, landed)), Some(rb)) => println!(
-                "late re-submission: pool {lp} commitment for epoch {le} landed at slot {landed} in a block forged by pool {}; its carrying block rolled back at slot {rb}, after rule 7.1's window closed (last on-time landing slot {deadline}); re-submitted by the mempool: {late_resubmitted}; pool {lp} blocks in epoch {le} invalid for want of the commitment: {late_invalid}; blocks in epoch {le} on the honest chain: pool {lp} {late_blocks}, all other pools {other_blocks}",
+                "late re-submission: pool {lp} commitment for epoch {le} landed at slot {landed} in a block forged by pool {}; its carrying block rolled back at slot {rb}, after rule 7.1's window closed (last on-time landing slot {deadline}); re-submitted by the mempool: {late_resubmitted}; re-broadcast by nodes: {late_rebroadcast_nodes:?}; pool {lp} blocks in epoch {le} invalid for want of the commitment: {late_invalid}; blocks in epoch {le} on the honest chain: pool {lp} {late_blocks}, all other pools {other_blocks}",
                 late_carrier_pool.unwrap()
             ),
             _ => {

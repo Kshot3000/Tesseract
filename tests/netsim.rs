@@ -176,6 +176,19 @@ fn commitment_resubmitted_after_window_closes_is_still_lost() {
         line.contains("re-submitted by the mempool: true"),
         "the rollback must re-queue the commitment: {out}"
     );
+    // Issue #76, per-node mempools: the carrying block was withheld on
+    // pool 0's private fork and never released, so only node 0's chain
+    // ever contained it — only node 0's mempool may re-broadcast the
+    // commitment. Nodes 1 and 2 never saw the block and must not
+    // appear as re-broadcasters.
+    assert!(
+        line.contains("re-broadcast by nodes: [0]"),
+        "only the node that held the carrying block re-broadcasts: {out}"
+    );
+    assert!(
+        out.contains("registrations re-submitted after rollbacks: 1"),
+        "exactly one genuine re-queue happens in this scenario: {out}"
+    );
     assert!(
         parse("invalid for want of the commitment: ") > 0,
         "pool 1 must lead epoch-2 slots and have its blocks rejected: {out}"
@@ -190,6 +203,45 @@ fn commitment_resubmitted_after_window_closes_is_still_lost() {
         "the surviving pools must forge in epoch 2: {out}"
     );
     assert!(out.contains("common prefix at depth 20: held"), "{out}");
+}
+
+#[test]
+fn submitting_pools_own_node_recovers_its_registration() {
+    // Issue #76, per-node mempools: in this scenario rollback re-queues
+    // actually fire (18 re-submissions), and some of them land in the
+    // mempool of the node belonging to the pool that submitted the
+    // registration — that node observed its own carrying block roll
+    // back and recovered its pool's commitment itself, rather than
+    // relying on another node's re-broadcast. Observed on seed 1:
+    // 18 re-submissions, 2 recovered by the submitting pool's own
+    // node, common prefix at depth 20 held. (Seed 0 of the same
+    // scenario exercises no re-queue at all — the path is
+    // configuration-sensitive, like every other adversary result here.)
+    let out = run(&[
+        "epochs=3",
+        "adv=0.3",
+        "mode=equivocate",
+        "delay=6",
+        "seed=1",
+    ]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    let line = out
+        .lines()
+        .find(|l| l.contains("recovered by the submitting pool's own node: "))
+        .expect("own-recovery report line");
+    let own: u64 = line
+        .split("own node: ")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        own > 0,
+        "the submitting pool's own node must recover a registration: {out}"
+    );
 }
 
 #[test]

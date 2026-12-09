@@ -15,6 +15,11 @@ Draft 0.7 fits the post-quantum finality evidence to each chain:
   simulator runs: 0 of 32,350 proofs failed, at about 0.1 headers per finalization (section 8.5).
 - **Operators who vote on both chains get separate keys,** so no one-time key ever signs twice
   (section 11).
+- **Also new since draft 0.6:** a code-level side-channel review of every path that holds keys,
+  which finds no secret-dependent control flow and one gap, no erasure of secrets from memory
+  (PR #84, section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or
+  56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in
+  the simulator, which changes no chain outcome (PR #85, section 8.3).
 
 ## Abstract
 
@@ -743,6 +748,14 @@ From the README (`cargo run --release --example bench`) and `bench/results/xeon-
 | ML-DSA-44 verify (liboqs) | 39.5 µs |
 | SLH-DSA-128s sign (cold key, a few times a year) | ~213 ms |
 
+**A second machine [Measured].** On an Intel Core i9-11900KF, single-threaded (PR #86,
+`bench/results/wots-verify.md`, two runs): a full hash-KES header verify takes 0.11 to 0.13 ms
+(7,680 to 9,045 per second), the same order as on the Xeon; with the period anchor cached, the
+steady-state per-header check is 56 to 60 µs, because the anchor is verified once per pool per
+period instead of in every header; and 1,000 verifies back to back keep the single-verify rate.
+The crate has no parallel or batched verify path, so a node catching up verifies one core's worth
+of about 7,700 to 18,000 headers a second **[Gap]** if sync needs more.
+
 `scripts/check_evidence.py` (PR #15) checks every row of the published benchmark tables against
 the raw JSON in CI, so the numbers in the docs cannot drift from the measurements.
 
@@ -985,6 +998,16 @@ Peras's safety argument can work at $n_f$ = 250 or 300 instead of 375 is a proto
 this paper does not settle **[Gap]**; until it is, the exact 272 KB short-vote certificate is the
 safe choice.
 
+**Gossip-layer eclipse [Measured, weak evidence].** `netsim eclipse=<pool>` (PR #85,
+`bench/results/gossip-eclipse.md`) cuts one pool off from registration gossip in both directions;
+blocks still propagate. Honest and equivocating-adversary runs end with the same chain as their
+uneclipsed controls, because a pool that leads regularly carries its own registrations in its own
+blocks, and its own node re-queues them after a rollback. Where the only timely carrier was another
+pool's block (a commitment submitted 10 slots before its deadline), the eclipsed pool's commitment
+never lands and its 50 blocks that epoch are invalid, the same outcome as never submitting. The
+network layer stays out of scope (section 2.3): this shows what one eclipse costs, not that eclipse
+is prevented or detected.
+
 Other simulator changes since draft 0.5, which move no result in this paper beyond the 10-seat
 certificate figure in section 8.5: each node now has
 its own mempool, with registrations gossiped and re-broadcast only by nodes that saw the rollback
@@ -1014,7 +1037,7 @@ finding the gaps *between* the model and the deployed system:
 | Risk | Status in Tesseract |
 |---|---|
 | Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Every peer message goes through a total, bounded, canonical decoder (SPEC §6a). CI flips bits at every byte of valid headers, votes and certificates and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings **[Measured]**. No coverage-guided fuzzing or external audit yet. |
-| Side channels on PQ signing, especially on phones | ML-DSA signing is constant time per attempt in the crate used; not reviewed end to end. FN-DSA excluded as default partly for this reason. |
+| Side channels on PQ signing, especially on phones | ML-DSA signing is constant time per attempt in the crate used. Every path in this repository that touches key material has had a code-level review (PR #84, `docs/side-channel-review.md`): signing branches only on public values, verification holds no secrets, and the checkpoint store holds no keys. One **[Gap]**: nothing erases secrets from memory, so a rotated-out KES key stays readable until the process exits; the fix (zeroize on drop) is recommended and awaits a decision. No timing, cache or power measurements were taken. FN-DSA excluded as default partly for this reason. |
 | Learned strategies that push parameters to the edge of the assumptions | Keep margins on $\Delta$ and the stake condition. The simulator now runs an optimising adversary as well as fixed heuristics: LAM plans its withholding from its own schedule and gains 1 to 4 points at 30% stake without breaking settlement (section 8.3) **[Measured]**. It is a planner, not a search over all strategies. |
 | Targeted DoS on predicted leaders | Private leader election (Lemma 2, note on honest pools). |
 | Social engineering of key holders | Out of scope for consensus. |
@@ -1029,6 +1052,8 @@ finding the gaps *between* the model and the deployed system:
 | Finality protocol: prevote/precommit, catch-up, slashing, authority-set handover | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
 | The vote threshold $n_f$ a compressed Peras certificate may prove | Section 8.6; SPEC §8a | Peras certificate size |
 | Substrate encoding not checked against a running Midnight node | Section 11; `bench/results/chains.md` | Midnight integration |
+| No erasure of secret key material from memory (zeroize recommended, awaiting decision) | Section 9; `docs/side-channel-review.md` F3 | Forward security after a memory compromise |
+| No parallel or batched header verification | Section 8.2; `bench/results/wots-verify.md` | Sync speed |
 | Own-schedule lookahead: LAM gains above its stake at 20% to 30%; no mitigation adopted | Section 8.3; `docs/threat-model.md` A7 | Chain quality and rewards |
 | Funds and pools whose owners never migrate | Section 5; `docs/threat-model.md` §8 | Cutover policy |
 | Committee sampling for vote certificates | Section 4.9 | Certificate soundness inside a protocol |
@@ -1051,7 +1076,8 @@ tests for missed and late registrations (PRs #52, #56), the $w = 256$ vote-signa
 survive a partition (descendant support with stake-proportional seats), and the Peras and
 finality latency measurements (PRs #47 to #49). Closed in draft 0.7: shipping the ancestry headers
 with descendant certificates (issue #88), and post-quantum finality evidence in each chain's own
-format, GRANDPA justifications for Midnight and Peras certificates for Cardano (PR #91).
+format, GRANDPA justifications for Midnight and Peras certificates for Cardano (PR #91), and the
+end-to-end side-channel review at code level (PR #84).
 
 ## 11. Midnight
 
@@ -1138,7 +1164,7 @@ In order:
 | 11 | Tesseract inherits Praos's guarantees | **Conjectured (the open proof)** |
 | 12 | Same against quantum adversaries | Conjectured |
 | 13 | Header sizes 1,598 B / 1,662 B (anchored hash KES) and 2,280 B / 2,344 B (hash KES) | Measured |
-| 14 | Timings in section 8.2 | Measured (noisy VM) |
+| 14 | Timings in section 8.2, on two machines | Measured (noisy VM; single-threaded desktop) |
 | 15 | A Telescope certificate over short hash-KES votes is 134 KB and verifies in 10 ms (500 seats, proving more than 300 of 450) | Measured |
 | 16 | Simulator: common prefix holds at 30% stake against private-chain, equivocating, grinding and lookahead-aware adversaries, and breaks against a partition-capable one | Measured, but the simulator is too weak to count as evidence of security |
 | 17 | Hardware choice does not affect security | Proven (by definition of the model) |

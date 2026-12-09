@@ -308,6 +308,21 @@
 //! Mutually exclusive with `fanout`; the report line is printed only
 //! when the flag is set.
 //!
+//! `fanoutknow=<f>` strengthens that adversary (issue #124): the same
+//! bound, but the recipient preference ranks every eligible peer by
+//! everything the sender's local view knows about the registration —
+//! settled holders first (a block on the peer's own chain already
+//! carries the registration), then peers with a copy already in
+//! flight to them, then pending-set holders (the `fanoutadv=` class),
+//! then fresh peers; index order inside each class, no random draws.
+//! At the relay re-send decision point the in-flight set is the
+//! snapshot of the gossip queue at the start of the slot's delivery
+//! phase, so copies being delivered in the same slot count as in
+//! flight (the adversary-favouring reading). Mutually exclusive with
+//! both `fanout` and `fanoutadv`; with `f` at least the peer count
+//! the send is unbounded and the run is unchanged, as with the other
+//! two flags.
+//!
 //! `pending=<n>` puts every node's mempool under a non-default pending-set
 //! bound (`Mempool::with_capacity`), so SPEC §12's eviction policy — an
 //! implementation choice, not a security proof — can be measured at scale
@@ -594,6 +609,50 @@ fn splitmix64(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// The simulator state adversarial recipient selection reads: the
+/// mempools (pending-set membership), the gossip copies not yet
+/// delivered (in-flight knowledge), and every node's own chain plus
+/// the block store (settled knowledge). Only built at a call site
+/// when an adversarial flag is set.
+struct SelectState<'a> {
+    mempools: &'a [Mempool],
+    id: mempool::Identity,
+    /// (recipient, identity) of each gossip copy not yet delivered.
+    inflight: &'a [(usize, mempool::Identity)],
+    nodes: &'a [ChainStore],
+    all_blocks: &'a HashMap<Hash, Block>,
+}
+
+/// How much node `to` already knows about the registration `st.id`,
+/// as a preference class for the full-knowledge adversary (issue
+/// #124): 0 settled (a block on its own chain carries it), 1 in
+/// flight (an undelivered gossip copy is already addressed to it),
+/// 2 pending (its mempool holds it — the issue #113 class),
+/// 3 fresh. Lower is better for the adversary: the delivery adds
+/// less new coverage.
+fn knowledge_class(st: &SelectState, to: usize) -> u8 {
+    let settled = st.nodes[to].chain().iter().any(|h| {
+        st.all_blocks
+            .get(h)
+            .map(|b| {
+                b.registrations
+                    .iter()
+                    .any(|r| mempool::identity(r) == st.id)
+            })
+            .unwrap_or(false)
+    });
+    if settled {
+        return 0;
+    }
+    if st.inflight.iter().any(|&(t, id)| t == to && id == st.id) {
+        return 1;
+    }
+    if st.mempools[to].holds(&st.id) {
+        return 2;
+    }
+    3
+}
+
 /// The recipients of one gossip send from node `from`: every peer
 /// except the sender and the eclipsed node, in index order — or, with
 /// `fanout=<f>` set and `f` below the peer count, `f` of those peers.
@@ -604,38 +663,44 @@ fn splitmix64(state: &mut u64) -> u64 {
 /// picked by the seeded splitmix64 stream (partial Fisher–Yates).
 /// Adversarial selection (issue #113, `fanoutadv=<f>`): the `f`
 /// recipients are the ones that minimise distinct new holders of the
-/// gossiped registration — the peers in `holders.0` whose pending set
-/// already contains `holders.1` come first (index order), remaining
-/// slots go to non-holders (index order). The adversarial path
-/// consumes no draws; `holders` is only read when `adversarial` is
-/// set, and every call site has the mempools and the registration
-/// identity at hand.
+/// gossiped registration — the peers whose pending set already
+/// contains the identity come first (index order), remaining slots
+/// go to non-holders (index order). Full-knowledge selection (issue
+/// #124, `fanoutknow=<f>`) ranks by `knowledge_class` instead — a
+/// stable sort, so index order is preserved inside each class and
+/// the pending-only rule is exactly classes 2-then-3 of it. The
+/// adversarial paths consume no draws; the selection state is only
+/// read when an adversarial flag is set, and every call site has the
+/// mempools, the queue and the chains at hand.
 fn gossip_recipients(
     n: usize,
     from: usize,
-    eclipse: u64,
-    fanout: Option<usize>,
-    adversarial: bool,
-    holders: Option<(&[Mempool], mempool::Identity)>,
+    policy: GossipPolicy,
+    holders: Option<SelectState>,
     rng: &mut u64,
 ) -> Vec<usize> {
     let mut peers: Vec<usize> = (0..n)
-        .filter(|&to| to != from && !mask_has(eclipse, to))
+        .filter(|&to| to != from && !mask_has(policy.eclipse, to))
         .collect();
-    if let Some(f) = fanout {
+    if let Some(f) = policy.fanout {
         if f < peers.len() {
-            if adversarial {
-                let (mempools, id) = holders.expect("adversarial selection needs the holder state");
-                let (mut held, mut fresh): (Vec<usize>, Vec<usize>) =
-                    peers.into_iter().partition(|&to| {
-                        mempools[to]
-                            .pending()
-                            .iter()
-                            .any(|r| mempool::identity(r) == id)
-                    });
-                held.append(&mut fresh);
-                held.truncate(f);
-                peers = held;
+            if policy.adversarial {
+                let st = holders.expect("adversarial selection needs the holder state");
+                if policy.knowledge {
+                    let mut ranked: Vec<(u8, usize)> = peers
+                        .iter()
+                        .map(|&to| (knowledge_class(&st, to), to))
+                        .collect();
+                    ranked.sort_by_key(|&(class, _)| class);
+                    peers = ranked.into_iter().map(|(_, to)| to).collect();
+                } else {
+                    let (mut held, mut fresh): (Vec<usize>, Vec<usize>) = peers
+                        .into_iter()
+                        .partition(|&to| st.mempools[to].holds(&st.id));
+                    held.append(&mut fresh);
+                    peers = held;
+                }
+                peers.truncate(f);
             } else {
                 for i in 0..f {
                     let j = i + (splitmix64(rng) % (peers.len() - i) as u64) as usize;
@@ -666,6 +731,8 @@ struct Gossip {
     forwarded: HashSet<(usize, mempool::Identity, u64)>,
     next_prop: u64,
     regoss_props: HashSet<u64>,
+    /// The delivery rules every send through this queue follows.
+    policy: GossipPolicy,
 }
 
 /// The delivery rules for registration gossip: the gossip-layer
@@ -680,6 +747,11 @@ struct GossipPolicy {
     /// that minimise distinct new holders of the gossiped registration
     /// (see `gossip_recipients`).
     adversarial: bool,
+    /// Full-knowledge adversarial selection (issue #124): `true` when
+    /// the flag is `fanoutknow=<f>` — the preference also sees
+    /// in-flight and settled knowledge (see `knowledge_class`).
+    /// Implies `adversarial`.
+    knowledge: bool,
 }
 
 /// A set of pool indices as a bitmask (issue #100: an eclipse can
@@ -721,8 +793,9 @@ fn submit_reg(
     reg: Registration,
     slot: u64,
     delay: u64,
-    policy: GossipPolicy,
+    chains: Option<(&[ChainStore], &HashMap<Hash, Block>)>,
 ) {
+    let policy = gossip.policy;
     mempools[from].submit(reg.clone());
     if mask_has(policy.eclipse, from) {
         return;
@@ -733,15 +806,31 @@ fn submit_reg(
     // calls this function again — starts a fresh propagation.
     let prop = gossip.next_prop;
     gossip.next_prop += 1;
+    // Full-knowledge selection (issue #124) reads the in-flight set
+    // off the queue as it stands before this send is queued.
+    let inflight: Vec<(usize, mempool::Identity)> = if policy.knowledge {
+        gossip
+            .queue
+            .iter()
+            .map(|(_, to, r, _, _)| (*to, mempool::identity(r)))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let recipients = gossip_recipients(
         mempools.len(),
         from,
-        policy.eclipse,
-        policy.fanout,
-        policy.adversarial,
-        policy
-            .adversarial
-            .then_some((&*mempools, mempool::identity(&reg))),
+        policy,
+        policy.adversarial.then(|| {
+            let (nodes, all_blocks) = chains.expect("adversarial selection needs the chain state");
+            SelectState {
+                mempools: &*mempools,
+                id: mempool::identity(&reg),
+                inflight: &inflight,
+                nodes,
+                all_blocks,
+            }
+        }),
         &mut gossip.rng,
     );
     gossip.deliveries += recipients.len() as u64;
@@ -932,12 +1021,24 @@ fn main() {
     let fanoutadv: Option<usize> = args
         .get("fanoutadv")
         .map(|v| v.parse().expect("fanoutadv=<peer count>"));
+    // fanoutknow=<f> — the same bound with the full-knowledge
+    // adversarial selection (issue #124): the preference also sees
+    // in-flight and settled knowledge (see `knowledge_class`).
+    // Mutually exclusive with `fanout` and `fanoutadv`.
+    let fanoutknow: Option<usize> = args
+        .get("fanoutknow")
+        .map(|v| v.parse().expect("fanoutknow=<peer count>"));
     assert!(
         fanout.is_none() || fanoutadv.is_none(),
         "fanout=<f> and fanoutadv=<f> are mutually exclusive"
     );
+    assert!(
+        fanoutknow.is_none() || (fanout.is_none() && fanoutadv.is_none()),
+        "fanoutknow=<f> is mutually exclusive with fanout=<f> and fanoutadv=<f>"
+    );
     let adv_select = fanoutadv.is_some();
-    let fanout = fanout.or(fanoutadv);
+    let know_select = fanoutknow.is_some();
+    let fanout = fanout.or(fanoutadv).or(fanoutknow);
     // hops=<h> — the relay model (issue #95): a registration advances
     // one hop per delay step and dies after h send events. Absent, or
     // h = 1, no re-send ever fires: the single-hop model, unchanged.
@@ -1035,11 +1136,12 @@ fn main() {
         forwarded: HashSet::new(),
         next_prop: 0,
         regoss_props: HashSet::new(),
-    };
-    let gossip_policy = GossipPolicy {
-        eclipse,
-        fanout,
-        adversarial: adv_select,
+        policy: GossipPolicy {
+            eclipse,
+            fanout,
+            adversarial: adv_select || know_select,
+            knowledge: know_select,
+        },
     };
     // Rollback re-queues that restored a registration to the mempool of
     // the node belonging to the pool that submitted it, and — for the
@@ -1285,7 +1387,7 @@ fn main() {
                     },
                     slot,
                     delay,
-                    gossip_policy,
+                    Some((&nodes, &all_blocks)),
                 );
             }
             if let Some(t) = twin.as_mut() {
@@ -1332,7 +1434,7 @@ fn main() {
                 reg,
                 slot,
                 delay,
-                gossip_policy,
+                Some((&nodes, &all_blocks)),
             );
         }
 
@@ -1347,6 +1449,19 @@ fn main() {
         // re-send; the hop limit bounds in-flight forwarding only.
         {
             let mut keep = Vec::new();
+            // Issue #124: the full-knowledge adversary's in-flight set
+            // for this slot's relay decisions is the queue as it stood
+            // when the delivery phase began — copies delivered in this
+            // same phase still count as in flight.
+            let inflight_snap: Vec<(usize, mempool::Identity)> = if gossip.policy.knowledge {
+                gossip
+                    .queue
+                    .iter()
+                    .map(|(_, to, r, _, _)| (*to, mempool::identity(r)))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             for (at, to, reg, hop, prop) in gossip.queue.drain(..) {
                 if at <= slot {
                     for &w in &watch {
@@ -1367,12 +1482,14 @@ fn main() {
                             let recipients = gossip_recipients(
                                 n,
                                 to,
-                                gossip_policy.eclipse,
-                                gossip_policy.fanout,
-                                gossip_policy.adversarial,
-                                gossip_policy
-                                    .adversarial
-                                    .then_some((&*mempools, mempool::identity(&reg))),
+                                gossip.policy,
+                                gossip.policy.adversarial.then(|| SelectState {
+                                    mempools: &mempools,
+                                    id: mempool::identity(&reg),
+                                    inflight: &inflight_snap,
+                                    nodes: &nodes,
+                                    all_blocks: &all_blocks,
+                                }),
                                 &mut gossip.rng,
                             );
                             gossip.deliveries += recipients.len() as u64;
@@ -1422,7 +1539,7 @@ fn main() {
                         reg,
                         slot,
                         delay,
-                        gossip_policy,
+                        Some((&nodes, &all_blocks)),
                     );
                 }
             } else {
@@ -1935,18 +2052,31 @@ fn main() {
                     // id so forward-once suppressions inside it can be
                     // attributed in the drain loop.
                     gossip.regoss_props.insert(prop);
+                    // Issue #124: the in-flight set is the queue as it
+                    // stands before this re-gossip is queued.
+                    let inflight: Vec<(usize, mempool::Identity)> = if gossip.policy.knowledge {
+                        gossip
+                            .queue
+                            .iter()
+                            .map(|(_, to, r, _, _)| (*to, mempool::identity(r)))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                     let recipients = if own_anchor {
                         Vec::new()
                     } else {
                         gossip_recipients(
                             n,
                             i,
-                            gossip_policy.eclipse,
-                            gossip_policy.fanout,
-                            gossip_policy.adversarial,
-                            gossip_policy
-                                .adversarial
-                                .then_some((&*mempools, mempool::identity(&reg))),
+                            gossip.policy,
+                            gossip.policy.adversarial.then(|| SelectState {
+                                mempools: &mempools,
+                                id: mempool::identity(&reg),
+                                inflight: &inflight,
+                                nodes: &nodes,
+                                all_blocks: &all_blocks,
+                            }),
                             &mut gossip.rng,
                         )
                     };
@@ -2638,7 +2768,9 @@ fn main() {
         );
     }
     if let Some(f) = fanout {
-        let rule = if adv_select {
+        let rule = if know_select {
+            "adversarial selection with full local knowledge: the recipients are the f eligible peers that minimise distinct new holders of the gossiped registration — settled holders (a block on the peer's own chain already carries it) first, then peers with a copy already in flight, then pending-set holders, then index order; no random draws"
+        } else if adv_select {
             "adversarial selection: the recipients are the f eligible peers that minimise distinct new holders of the gossiped registration — pending-set holders first, then index order; no random draws"
         } else {
             "deterministic, seed-derived"

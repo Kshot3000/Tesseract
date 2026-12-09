@@ -1136,7 +1136,17 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   the only pool starved (the late pool, 0 blocks in its missed epoch)
   was already starved by the single-pool cut; what changes is
   recovery traffic (total re-submissions 18 → 10 in the equivocate
-  registration run, 40 → 44 in the anchor run), not outcomes. The pending set is bounded
+  registration run, 40 → 44 in the anchor run), not outcomes. The two
+  gossip cuts combined are measured too (issue #105;
+  bench/results/eclipse-fanout-combined.md): with `eclipse=1` and
+  `fanout=2` together, the eclipsed pool's own figures equal its
+  eclipse-only figures exactly in the honest, equivocate-recovery and
+  late scenarios and every chain outcome is unchanged — the cuts
+  overlap on the eclipsed pool's deliveries rather than compounding;
+  the only non-additivity is recovery traffic (the equivocate
+  scenario's all-pool re-submission total is 41 under both, vs 18
+  eclipse-only and 22 fanout-only, a feedback through the re-gossip
+  path). The pending set is bounded
   (`MAX_PENDING` = 1,024) with a stated eviction policy: on overflow
   the oldest pending registration that is not a rollback re-broadcast
   is evicted first, a fresh submission is refused when every pending

@@ -1,19 +1,22 @@
 
 # Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight
 
-White paper, draft 0.4, 9 December 2026. Research prototype, not audited.
+White paper, draft 0.5, 9 December 2026. Research prototype, not audited.
 
-Draft 0.4 solves three problems left open in draft 0.3:
-- **Post-quantum headers are 30% smaller: 1,598 bytes, down from 2,280.** The per-period half of
-  each pool's hash-KES signatures is registered on chain once per 36-hour period instead of riding
-  in every header (section 3.5, section 8.1; issue #33).
-- **Nodes are hardened against automated bug hunting, which AI makes cheap.** Every message a node
-  receives is decoded strictly: no input can crash it, make it allocate more than it received, or
-  be accepted in two encodings. CI flips bits at every byte of valid headers, votes and
-  certificates and fuzzes every decoder; 3 million cases per decoder ran clean (section 9).
-- **A simulator result is corrected.** A bug crippled the equivocating attacker; fixed, it takes
-  about its stake (32.5% of the chain at 30%) and common prefix still holds (section 8.3). Header
-  sizes, previously 1 byte high, are now measured from forged headers and checked in CI.
+Draft 0.5 adds five results the paper had not yet reported:
+- **An attacker that plans from its own leader schedule gains a little, and settlement holds.** A
+  lookahead-aware withholding adversary, after Cai's LAM, takes 1 to 4 points more than its stake at
+  30%, and common prefix held in all 18 runs; honest nodes pay in rollbacks (section 8.3).
+- **Finality runs on post-quantum certificates in the simulator.** With no partition, Telescope
+  certificates finalize exactly what vote tallies do, and none of 8,837 proofs failed. Under a
+  partition they stall where tallies do not: a new finding (section 8.5).
+- **Smaller votes have a measured price.** Winternitz $w = 256$ cuts a vote's one-time signature
+  from 560 to 288 bytes, for 9 times the hashing (section 8.4).
+- **The open proof is mapped.** Of the nine assumptions the iVRF argument makes, five are proven or
+  cited for Praos and four are open (section 6.3).
+- **Registrations and migration are pinned down.** A pool that misses or loses its epoch
+  registration forges nothing that epoch, the registration mempool is bounded, and the paper tracks
+  the external deadlines and Cardano's draft plans for owners who never migrate (sections 3.4, 5).
 
 ## Abstract
 
@@ -32,7 +35,9 @@ post-quantum signatures must verify, and a checkpointed post-quantum-only cutove
 votes (Peras on Cardano, GRANDPA on Midnight) it uses hash-KES votes compressed with
 Approximate Lower Bound Arguments (ALBA): measured at 134 KB per certificate for a 500-seat
 committee, below the best published lattice multisignature we found (about 190 KB), with hash
-functions as the only assumption.
+functions as the only assumption. In a simulator that runs real nodes, finality runs on these
+certificates, and the strongest withholding attacker tried, one that plans from its own leader
+schedule, gains a few points of chain share without breaking settlement.
 
 This paper says exactly how much of that is proven. The properties of the individual building
 blocks are either proven here or cited from peer-reviewed work. The central claim, that Praos
@@ -57,7 +62,7 @@ claim below carries one of these labels:
 | **[Gap]** | A known missing piece in the design or code, with where it is tracked. |
 
 "The prototype" means the Rust code at github.com/Kshot3000/Tesseract. Where a result depends on
-code in a pull request, the PR number is given. Every PR this draft cites (up to #43) has merged
+code in a pull request, the PR number is given. Every PR this draft cites (up to #72) has merged
 to `main`.
 
 **Short answer to "is Tesseract provably secure?"** Not yet. Its building blocks are, under
@@ -181,6 +186,15 @@ blocks) now sits well above the simulator's $k = 20$. Registrations ride inside 
 (PR #23), so they exist only on the branch that carries them and are re-submitted from a mempool if
 that branch rolls back (PR #26). The security argument in section 6 assumes both rules hold as
 stated above.
+
+Two simulator tests pin what happens when a registration goes wrong (PRs #52, #56). A pool that
+never submits its commitment for an epoch, or whose commitment is rolled back after rule 7.1's
+window closes and re-submitted too late, forges no valid block in that epoch, while every other
+pool forges normally. A missed registration costs the pool one epoch and cannot be repaired late:
+the rule working as intended. The mempool that carries registrations is bounded at 1,024 pending
+entries (PR #58). On overflow it evicts the oldest fresh submission first and keeps re-broadcasts
+after a rollback, so a pool's only recovery path is the last thing dropped. That is an
+implementation choice, not a security proof, and fees are out of scope.
 
 ### 3.5 Block signing [SPEC §4, §4b]
 
@@ -553,6 +567,24 @@ own analysis, which Cardano has not published as a formal proof either.
 it uses the iVRF in every era. On Cardano the ECVRF would be replaced by the iVRF at the start of
 the hybrid era, with its own registration lead time (rule 7.1).
 
+**Deadlines [Cited, checked 9 December 2026].** NIST IR 8547 (final, October 2026) deprecates
+quantum-vulnerable public-key algorithms after 2030 and disallows them after 2035. Neither
+ecosystem has chosen a scheme. Cardano's CPS-0030 (consensus) and CPS-0027 (Plutus) are problem
+statements with empty lists of proposed solutions; Midnight's MPS-0050 (post-quantum confidentiality
+for shielded notes, accepted November 2026) and MPS-0051 (post-quantum authorisation for unshielded
+spending) are open. So Tesseract's choices conflict with no adopted direction. That is a statement
+about the public record, not a security claim (`docs/threat-model.md`).
+
+**Owners who never migrate [Cited; Gap].** The cutover says when classical keys stop counting, not
+what happens to the funds and pools of owners who never move. Three Cardano CIP drafts opened on
+7 December 2026 (cardano-foundation/CIPs PRs #1346 to #1348; proposed, not adopted) give the most
+complete public answer we found. First, a post-quantum key is attached to an existing credential,
+so nothing is forced to move. Then governance and new inflows to legacy addresses are cut off,
+then staking rewards. Only years later, and by a fresh governance decision, are legacy signatures
+retired, with a quantum-safe recovery proof (knowledge of a parent key above a hardened derivation
+step) that stays available until the final stage. Tesseract records that ordering as a candidate
+pattern and adopts none of it; the question stays open.
+
 ## 6. Main security claim and the open proof
 
 ### 6.1 What Praos proves
@@ -601,6 +633,14 @@ slot leaders.
 | (d) Beacon resets: the adversary's power to bias $\eta$ is no more than Praos's $r$ | Same nonce construction as Praos; Lemma 2 applies to each candidate | **Conjectured** |
 | (e) Per-epoch keys and registration fit Praos's dynamic-stake model | Rules 7.0, 7.1 | **Conjectured**; implemented (PRs #14, #28) |
 | (f) KES realises $\mathcal{F}_{\text{KES}}$ | Proposition 3 / 4 | **Conjectured** (hash KES) / standard (ML-DSA KES) |
+
+`docs/ouroboros-pq.md` section 4.6 (PR #54) checks the same question from the other side. It lists
+the nine assumptions the iVRF paper's own argument makes in Algorand's setting and labels each for
+Praos. Five hold: uniqueness (Proven), honest-key pseudorandomness (Cited), adversarial-key
+unpredictability (Proven, classical ROM, Lemma 2), and leader privacy and independent leader and
+nonce outputs (Proven, ROM). Four are open: Lemma 2 against a quantum adversary, the nonce-grinding
+bound redone for iVRF outputs, and whether rule 7.0's stake snapshot and rule 7.1's per-epoch keys
+fit Praos's dynamic-stake model. They are items 1 and 2 below, and section 7.
 
 The remaining work, item by item:
 
@@ -723,6 +763,7 @@ prefix is checked on every slot at depth 20.
 | Private chain: forks, extends in secret, releases once it forces a deep reorg | held | 0% |
 | Equivocating: two blocks for every slot it leads | held | 32.5% |
 | Nonce grinding: drops blocks whose nonce contribution is unfavourable | held | 29.1% |
+| Lookahead-aware withholding: plans from its own known leader schedule | held | 31.0% |
 | Coordinating equivocation: one block on each half's tip, the other half sees it 200 slots late | **violated** | 47.3% |
 
 The equivocating row was 3.0% in earlier drafts. That number was a simulator bug: the
@@ -732,6 +773,31 @@ three seeds, about its stake, and forces 549 to 668 honest rollbacks (at most 3 
 against 75 without it: churn, not a safety failure, at this stake. Every row gives identical chains
 with anchored hash KES (`netsim kes=anchored`), at a mean header size of 1,246 B against 1,928 B
 at the simulator's parameters.
+
+The lookahead row is the strongest strategy the simulator has run (PR #70; raw runs in
+`bench/results/lam-withholding.md`). Once the epoch nonce is fixed, a pool can compute its own leader
+slots for the whole epoch. Leader privacy hides a pool's schedule from other pools, not from itself,
+in Praos as here. Cai (ePrint 2025/1428) turns that knowledge into an optimal withholding plan,
+Lookahead-Aware Mining (LAM), and reports miners with 5% of stake beating honest mining in his
+model. Our adversary adapts his mapping: weighted interval scheduling over its own slots picks the
+withholding segments expected to displace the most honest blocks, and outside them it publishes
+honestly. Over three seeds at each stake:
+
+| Adversary stake | LAM share of honest chain | Private-chain baseline | Common prefix at depth 20 |
+|---|---|---|---|
+| 5% | 4.3% to 6.5% | 0% | held (6 of 6 runs) |
+| 20% | 19.3% to 25.2% | 0% | held (6 of 6 runs) |
+| 30% | 31.0% to 34.0% | 0% to 18.5% | held (6 of 6 runs) |
+
+<!-- fig:lam -->
+
+At 30% LAM beats its stake in every seed, by 1 to 4 points; at 20% in two seeds of three; at 5% it
+is within noise, so Cai's 5% result does not reproduce at these parameters. Common prefix held in
+all 18 runs, so the edge is a chain-quality effect, not a settlement break. Honest nodes pay for it
+in rollbacks: 121 to 187 at 20% and 30% stake, against 75 without an adversary. The plan prices
+honest blocks at their expected rate, so it adapts Cai's strategy rather than reproducing his exact
+optimum. No mitigation is adopted: shorter epochs would shrink the lookahead window, at the cost of
+more nonce and registration churn (`docs/threat-model.md` A7).
 
 The harness detects failures. With nodes allowed to roll back 40 blocks, a 45% private-chain
 attacker breaks common prefix at depth 20 in all four seeds tried, and takes up to 59% of the
@@ -770,6 +836,13 @@ round checks up to 1,024. Proving takes about 9 ms. Across the other committee s
 Telescope over short votes ranges from 55 KB (375 honest, proving more than 125) to 184 KB (450
 honest, proving more than 350).
 
+**Smaller one-time signatures [Measured].** A vote's WOTS+ signature uses Winternitz parameter
+$w = 16$: 35 chains of 16 bytes, 560 B. A vote-only key with $w = 256$ needs 18 chains, 288 B, and
+saves 272 B per vote, but each chain is 16 times longer. Verification takes 9.0 times the hashes
+(2,365 against 264) and signing 8.6 times: about 0.75 ms each against 0.09 ms, on a shared AMD EPYC
+VM (`bench/results/wots-w256.md`, PR #60). Production stays at $w = 16$. Whether 272 B per vote is
+worth that hashing is a protocol decision, not taken here.
+
 For comparison **[Cited]**: BLS aggregate certificates are a few hundred bytes but are broken by
 Shor; the Lemur lattice multisignature reports 190.3 KB at 1,024 signers.
 
@@ -798,9 +871,33 @@ of safety. GRANDPA's bound is one third for an adversary that splits honest stak
 network's uneven split moves the edge to 40%, so these runs do not test the one-third edge itself.
 Without an adversary, finality trails the tip by about 5 blocks.
 
-**[Gap]** Votes are not yet aggregated into certificates in the simulator (10 pools are too few
-for ALBA at 128 bits), GRANDPA's prevote and precommit phases and catch-up messages are not
-modelled, so a stalled half never recovers, and recorded equivocations are not slashed.
+**Certificates inside the finality rule [Measured, weak evidence].** With `netsim fincert=1`
+(PR #64, raw runs in `bench/results/finality-cert.md`), a block finalizes only when a Telescope
+certificate built from one round's votes for exactly that block verifies; votes for descendants
+no longer count for ancestors. Ten seats are far too few for 128-bit ALBA, so the certificate
+parameters are a toy (model soundness about $2^{-64}$). These runs test the wiring and the
+behaviour, not the soundness.
+
+| Run | Path | Finalized height, honest nodes | Mean finality latency (slots) | Failed proofs |
+|---|---|---|---|---|
+| No adversary, seeds 0 to 2 | tally | 319, 353, 331 | 60.3, 55.6, 58.5 | n/a |
+| No adversary, seeds 0 to 2 | certificate | 319, 353, 331 | 60.3, 55.6, 58.5 | 0 of 7,100 |
+| 20% private chain | tally | 257 | 70.6 | n/a |
+| 20% private chain | certificate | 257 | 70.8 | 0 of 1,737 |
+| 30% coordinating equivocator | tally | 3 to 243 | 112.3 | n/a |
+| 30% coordinating equivocator | certificate | 2 to 6 | 131.0 | 1,655 of 1,678 |
+
+Without a partition the two paths finalize the same blocks, and the certificate is about 3%
+smaller than the round's votes; the large saving of section 8.4 needs a large committee. Under the
+partition the certificate path stalls at the prefix before the split: each half's branch gets only
+its own half's votes for that exact block, fewer than the certificate needs. The tally path instead
+finalizes the larger half's branch by counting votes for descendants. Finality safety held on both
+paths. At this committee size, certificates for an exact block are strictly more fragile under
+partition than tallies. Whether certificates in which a vote for a descendant also certifies its
+ancestors close that gap is not modelled.
+
+**[Gap]** GRANDPA's prevote and precommit phases and catch-up messages are not modelled, so a
+stalled half never recovers, and recorded equivocations are not slashed.
 
 ## 9. Hardware and "AI attacks"
 
@@ -826,7 +923,7 @@ finding the gaps *between* the model and the deployed system:
 |---|---|
 | Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Every peer message goes through a total, bounded, canonical decoder (SPEC §6a). CI flips bits at every byte of valid headers, votes and certificates and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings **[Measured]**. No coverage-guided fuzzing or external audit yet. |
 | Side channels on PQ signing, especially on phones | ML-DSA signing is constant time per attempt in the crate used; not reviewed end to end. FN-DSA excluded as default partly for this reason. |
-| Learned strategies that push parameters to the edge of the assumptions | Keep margins on $\Delta$ and the stake condition; the simulator's private-chain and coordinating adversaries (section 8.3) are a start, not a search. |
+| Learned strategies that push parameters to the edge of the assumptions | Keep margins on $\Delta$ and the stake condition. The simulator now runs an optimising adversary as well as fixed heuristics: LAM plans its withholding from its own schedule and gains 1 to 4 points at 30% stake without breaking settlement (section 8.3) **[Measured]**. It is a planner, not a search over all strategies. |
 | Targeted DoS on predicted leaders | Private leader election (Lemma 2, note on honest pools). |
 | Social engineering of key holders | Out of scope for consensus. |
 
@@ -834,10 +931,12 @@ finding the gaps *between* the model and the deployed system:
 
 | Gap | Where tracked | Affects |
 |---|---|---|
-| Praos-with-iVRF proof (Conjecture 9) | Section 6.3; SPEC §12; issue #35 | The main security claim |
+| Praos-with-iVRF proof (Conjecture 9): four of nine assumptions open | Section 6.3; SPEC §12; `docs/ouroboros-pq.md` §4.6 | The main security claim |
 | QROM and quantum composition | Section 7 | Security against quantum adversaries, formally |
 | Hash KES proof and audit | Proposition 3; SPEC §12 | Forward security |
-| Finality protocol: prevote/precommit, catch-up, slashing; certificates not yet used in the simulator | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
+| Finality protocol: prevote/precommit, catch-up, slashing; exact-block certificates stall under partition | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
+| Own-schedule lookahead: LAM gains above its stake at 20% to 30%; no mitigation adopted | Section 8.3; `docs/threat-model.md` A7 | Chain quality and rewards |
+| Funds and pools whose owners never migrate | Section 5; `docs/threat-model.md` §8 | Cutover policy |
 | Committee sampling for vote certificates | Section 4.9 | Certificate soundness inside a protocol |
 | Who carries period anchors (chain state or gossip) | Section 4.9; `docs/vote-aggregation.md` | Short-vote bandwidth |
 | $\Delta$ under 1.6 to 2.3 KB headers not measured | Section 8.1 | Praos's honest-stake condition |
@@ -850,7 +949,10 @@ with mempool re-submission (PR #26), the operational-certificate activation dela
 `last_signed` state for the hash KES (PRs #30, #31), a real private-chain attacker (PR #28), and an
 implemented vote certificate (PRs #39, #41). Closed in draft 0.4: strict wire decoding with an
 adversarial test harness (PR #69), and anchored hash KES, which takes headers from 2,280 to 1,598
-bytes (issue #33, PR #71).
+bytes (issue #33, PR #71). Closed in draft 0.5: finality by Telescope certificate in the simulator
+(PR #64), a lookahead-aware attacker (PR #70), a bounded registration mempool (PR #58), simulator
+tests for missed and late registrations (PRs #52, #56), the $w = 256$ vote-signature measurement
+(PR #60), and the iVRF assumption map (PR #54).
 
 ## 11. Midnight
 
@@ -862,10 +964,14 @@ optional private leader selection.
 GRANDPA is where this draft moves furthest. Its votes are now hash-KES votes with one-vote-per-round
 built into the key, its certificates are Telescope proofs of about 134 KB for a 500-seat committee
 (section 8.4), and a GRANDPA-style finality rule over those votes keeps finality safety in the
-simulator up to the stake threshold its network split predicts (section 8.5). What is still missing
+simulator up to the stake threshold its network split predicts (section 8.5). Finality in the
+simulator now runs on those certificates; under a partition, certificates for an exact block stall
+where vote tallies do not, which a GRANDPA design has to account for. What is still missing
 for Midnight: GRANDPA's two-phase rounds and catch-up, the authority-set handover, and an
 integration with Substrate itself. Midnight's ledger proof system is also curve-based and needs its
-own plan.
+own plan. Midnight has opened two problem statements on the ledger side, MPS-0050 (post-quantum
+confidentiality for shielded notes, the harvest-now, decrypt-later risk) and MPS-0051 (post-quantum
+authorisation for unshielded spending); both are outside consensus and outside Tesseract's scope.
 
 ## 12. Roadmap to a proven protocol
 
@@ -877,9 +983,10 @@ In order:
 3. Lift Lemma 2 and Proposition 10 to the QROM (section 7) and settle quantum composition.
 4. Get outside review: submit the proof to cryptographers who work on Ouroboros, and to a venue.
    Until then, every "Proven" in this paper means "proved here, not yet peer reviewed".
-5. Complete the finality protocol: prevote and precommit, catch-up, Telescope certificates inside
-   the simulator, and committee sampling.
+5. Complete the finality protocol: prevote and precommit, catch-up, certificates that survive a
+   partition (votes for descendants certifying ancestors), and committee sampling.
 6. Measure $\Delta$ with realistic header sizes and run the benchmarks on phones.
+7. Decide the never-migrate policy, and whether own-schedule lookahead needs a mitigation.
 
 ## 13. Claim register
 
@@ -900,11 +1007,14 @@ In order:
 | 13 | Header sizes 1,598 B / 1,662 B (anchored hash KES) and 2,280 B / 2,344 B (hash KES) | Measured |
 | 14 | Timings in section 8.2 | Measured (noisy VM) |
 | 15 | A Telescope certificate over short hash-KES votes is 134 KB and verifies in 10 ms (500 seats, proving more than 300 of 450) | Measured |
-| 16 | Simulator: common prefix holds at 30% stake against private-chain, equivocating and grinding adversaries, and breaks against a partition-capable one | Measured, but the simulator is too weak to count as evidence of security |
+| 16 | Simulator: common prefix holds at 30% stake against private-chain, equivocating, grinding and lookahead-aware adversaries, and breaks against a partition-capable one | Measured, but the simulator is too weak to count as evidence of security |
 | 17 | Hardware choice does not affect security | Proven (by definition of the model) |
 | 18 | AI-driven attackers are covered by the model; AI's real impact is on implementations | Proven (by definition) / not a cryptographic claim |
 | 19 | A certificate cannot be accepted for a block that at most $n_f$ seats signed, except with probability below $2^{-128}$ per query | Proven (Proposition 10, classical ROM) |
 | 20 | Finality with PQ votes stays safe below the stake threshold and breaks above it, in the simulator | Measured, weak evidence |
+| 21 | A lookahead-aware withholding adversary takes 1 to 4 points more than its 30% stake, without breaking common prefix, in the simulator | Measured, weak evidence |
+| 22 | Finality by Telescope certificate matches vote tallies without a partition and stalls under one, in the simulator | Measured, weak evidence |
+| 23 | A $w = 256$ vote signature is 288 B and costs 9.0 times the verification hashes of $w = 16$ | Measured |
 
 ## References
 
@@ -920,6 +1030,12 @@ In order:
 - Brassard, Høyer, Tapp. *Quantum Cryptanalysis of Hash and Claw-Free Functions.* LATIN 1998.
 - Buchmann, Dahmen, Hülsing. *XMSS: A Practical Forward Secure Signature Scheme Based on Minimal
   Security Assumptions.* PQCrypto 2011.
+- Cai. *Strategic Mining in Proof-of-Stake with Practical Random Election* (Lookahead-Aware
+  Mining). Cryptology ePrint Archive 2025/1428.
+- Cardano Problem Statements CPS-0030 (*Quantum-secure settlement layer*) and CPS-0027 (Plutus
+  scope); Rusch, Wiley, Leathers, Dean, *Post-Quantum Credential Migration*, *Legacy Signature
+  Retirement* and *Unclaimed Property for Unrecovered Legacy Value*, CIP drafts,
+  cardano-foundation/CIPs PRs #1346 to #1348 (December 2026, proposed).
 - Chaidos, Kiayias, Reyzin, Zinovyev. *Approximate Lower Bound Arguments.* Eurocrypt 2024; ePrint
   2023/1655.
 - David, Gaži, Kiayias, Russell. *Ouroboros Praos: An Adaptively-Secure, Semi-synchronous
@@ -933,7 +1049,10 @@ In order:
 - Stewart, Kokoris-Kogias. *GRANDPA: a Byzantine Finality Gadget.* arXiv:2007.01560, 2020.
 - Hülsing. *W-OTS+: Shorter Signatures for Hash-Based Signature Schemes.* AFRICACRYPT 2013.
 - Hülsing, Kudinov. *Recovering the Tight Security Proof of SPHINCS+.* Asiacrypt 2022.
+- Midnight Proposals MPS-0050 (post-quantum confidentiality for shielded note delivery) and
+  MPS-0051 (post-quantum authorisation for unshielded spending).
 - NIST FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), SP 800-208 (stateful hash-based signatures).
+- NIST IR 8547, *Transition to Post-Quantum Cryptography Standards* (final, October 2026).
 - Unruh. *Universally Composable Quantum Multi-Party Computation.* Eurocrypt 2010.
 - Unruh. *Revocable Quantum Timed-Release Encryption.* Journal of the ACM, 2015 (one-way to hiding
   lemma).
@@ -941,4 +1060,5 @@ In order:
   Computation, 2015.
 - Repository documents: `docs/SPEC.md`, `docs/threat-model.md`, `docs/ouroboros-pq.md`,
   `docs/signature-choice.md`, `docs/HARDWARE.md`, `docs/vote-aggregation.md`,
-  `bench/results/vote-cert.md`; independent reviews VERIFY-1 and VERIFY-2 on issue #6.
+  `bench/results/vote-cert.md`, `bench/results/lam-withholding.md`, `bench/results/finality-cert.md`,
+  `bench/results/wots-w256.md`; independent reviews VERIFY-1 and VERIFY-2 on issue #6.

@@ -1,17 +1,19 @@
 
 # Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight
 
-White paper, draft 0.3, 9 December 2026. Research prototype, not audited.
+White paper, draft 0.4, 9 December 2026. Research prototype, not audited.
 
-Draft 0.3 changes: vote certificates are now implemented and measured (section 4.9, section 8.4):
-a Telescope certificate over short hash-KES votes is 134 KB for a 500-seat committee, against
-634 KB for the raw votes. A GRANDPA-style finality gadget with post-quantum votes runs in the
-network simulator (section 8.5). The VERIFY-2 must-fixes, registrations in blocks, the operational
-certificate activation delay and durable `last_signed` state have all merged, so their gaps are
-closed (sections 3.4, 3.2, 4.4). Chain selection now breaks slot ties by leader output and has
-Ouroboros Genesis's density rule for bootstrap (section 3.8). The simulator has a real
-private-chain attacker and a coordinating equivocator that does break common prefix (section 8.3).
-The claim register grows from 18 to 20 claims.
+Draft 0.4 solves three problems left open in draft 0.3:
+- **Post-quantum headers are 30% smaller: 1,598 bytes, down from 2,280.** The per-period half of
+  each pool's hash-KES signatures is registered on chain once per 36-hour period instead of riding
+  in every header (section 3.5, section 8.1; issue #33).
+- **Nodes are hardened against automated bug hunting, which AI makes cheap.** Every message a node
+  receives is decoded strictly: no input can crash it, make it allocate more than it received, or
+  be accepted in two encodings. CI flips bits at every byte of valid headers, votes and
+  certificates and fuzzes every decoder; 3 million cases per decoder ran clean (section 9).
+- **A simulator result is corrected.** A bug crippled the equivocating attacker; fixed, it takes
+  about its stake (32.5% of the chain at 30%) and common prefix still holds (section 8.3). Header
+  sizes, previously 1 byte high, are now measured from forged headers and checked in CI.
 
 ## Abstract
 
@@ -846,9 +848,9 @@ finding the gaps *between* the model and the deployed system:
 Closed since draft 0.2: the VERIFY-2 must-fixes (PR #28), registrations in block bodies (PR #23)
 with mempool re-submission (PR #26), the operational-certificate activation delay (PR #24), durable
 `last_signed` state for the hash KES (PRs #30, #31), a real private-chain attacker (PR #28), and an
-implemented vote certificate (PRs #39, #41). Since draft 0.3's first release: strict wire
-decoding with an adversarial test harness (PR #69), and anchored hash KES, which takes headers from
-2,280 to 1,598 bytes (issue #33).
+implemented vote certificate (PRs #39, #41). Closed in draft 0.4: strict wire decoding with an
+adversarial test harness (PR #69), and anchored hash KES, which takes headers from 2,280 to 1,598
+bytes (issue #33, PR #71).
 
 ## 11. Midnight
 

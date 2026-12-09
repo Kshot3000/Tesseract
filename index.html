@@ -18,7 +18,7 @@
   <meta name="twitter:title" content="Tesseract: Post-Quantum Ouroboros Consensus">
   <meta name="twitter:description" content="Ouroboros Praos rebuilt for the quantum era: hash-only iVRF, hash KES and SLH-DSA cold keys. Not yet proven, not audited, and every claim is labelled.">
   <meta name="twitter:image" content="https://kshot3000.github.io/Tesseract/share-card.png">
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="stylesheet" href="styles.css?v=5" />
 </head>
 <body>
   <header class="nav">
@@ -253,8 +253,8 @@
     <!-- 5. Vote certificates -->
     <section class="band" id="votes">
       <div class="sec-head">
-        <h2>A post-quantum finality certificate is about 250 KB. Today's is 96 bytes</h2>
-        <p>Peras on Cardano and GRANDPA on Midnight finalise blocks with committee votes. BLS squeezes a whole committee into one 96-byte signature, and no post-quantum scheme does that. Tesseract's votes are hash-KES signatures, and an ALBA Telescope certificate sends only a hash-chosen chain of them. Sizes are measured with <code>examples/certs.rs</code> at 500 seats and 128-bit soundness.</p>
+        <h2>A post-quantum finality certificate is about 130 KB. Today's is 96 bytes</h2>
+        <p>Peras on Cardano and GRANDPA on Midnight finalise blocks with committee votes. BLS squeezes a whole committee into one 96-byte signature, and no post-quantum scheme does that. Tesseract's votes are hash-KES signatures. An ALBA Telescope certificate sends only a hash-chosen chain of them, and each seat registers the half of its signature that repeats all period once, so every vote it casts is half the size. Sizes are measured with <code>examples/certs.rs</code> at 500 seats and 128-bit soundness.</p>
       </div>
       <div class="measure-grid">
         <figure class="chart" aria-label="Vote certificate size by method, in kilobytes">
@@ -269,12 +269,13 @@
           <div class="bars vbars" id="vbars">
             <div class="bar-row"><span class="bar-name" id="vb-all-name">All 450 votes</span><span class="bar-track"><span class="bar" data-k="all"></span></span><span class="bar-val" data-v="all"></span></div>
             <div class="bar-row"><span class="bar-name">ALBA lottery</span><span class="bar-track"><span class="bar" data-k="lot"></span></span><span class="bar-val" data-v="lot"></span></div>
-            <div class="bar-row lead"><span class="bar-name">ALBA Telescope</span><span class="bar-track"><span class="bar" data-k="tel"></span></span><span class="bar-val" data-v="tel"></span></div>
+            <div class="bar-row"><span class="bar-name">ALBA Telescope</span><span class="bar-track"><span class="bar" data-k="tel"></span></span><span class="bar-val" data-v="tel"></span></div>
+            <div class="bar-row lead"><span class="bar-name">Telescope, short votes</span><span class="bar-track"><span class="bar" data-k="sho"></span></span><span class="bar-val" data-v="sho"></span></div>
             <div class="bar-row ref"><span class="bar-name">Lemur, lattice, 1,024 seats</span><span class="bar-track"><span class="bar" style="width:27.1%"></span></span><span class="bar-val">~190</span></div>
             <div class="bar-row ref"><span class="bar-name">BLS today, not post-quantum</span><span class="bar-track"><span class="bar bar-tiny"></span></span><span class="bar-val">0.1</span></div>
           </div>
           <p class="readout" id="vreadout" aria-live="polite"></p>
-          <figcaption>Kilobytes, scale 0 to 700. Lemur's figure is from its authors' NIST threshold-call writeup (2026) and was not measured here. BLS is today's classical aggregate. Telescope sizes are means over 20 rounds of the real search.</figcaption>
+          <figcaption>Kilobytes, scale 0 to 700. Lemur's figure is from its authors' NIST threshold-call writeup (2026) and was not measured here. BLS is today's classical aggregate. Telescope sizes are means over 20 rounds of the real search. Short votes assume each seat's period anchor is already registered.</figcaption>
         </figure>
 
         <div class="side">
@@ -287,15 +288,17 @@
           <h3>Real 500-seat run</h3>
           <table class="timings">
             <tbody>
-              <tr><td>One vote, hash KES</td><td>1,408 B</td></tr>
-              <tr><td>Telescope: prove / verify</td><td>9 / 20 ms</td></tr>
+              <tr><td>One vote: full / short</td><td>1,408 / 726 B</td></tr>
+              <tr><td>Period anchor, once per seat per 1,024 rounds</td><td>694 B</td></tr>
+              <tr><td>Telescope, short votes: verify</td><td>10 ms</td></tr>
+              <tr><td>Telescope, full votes: prove / verify</td><td>9 / 20 ms</td></tr>
               <tr><td>All-votes certificate: verify</td><td>42 ms</td></tr>
               <tr><td>Soundness</td><td>2<sup>&minus;128</sup></td></tr>
             </tbody>
           </table>
         </div>
       </div>
-      <p class="note gap"><b>Gap.</b> A certificate proves that <em>more than</em> the chosen number of valid votes existed, not that the whole quorum signed, so the committee and its margin must be sized together. Soundness rests on a written union-bound argument, not a machine-checked proof, and the certificate is not yet wired into a finality round. Details: <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/vote-aggregation.md">docs/vote-aggregation.md</a>.</p>
+      <p class="note gap"><b>Gap.</b> A certificate proves that <em>more than</em> the chosen number of valid votes existed, not that the whole quorum signed, so the committee and its margin must be sized together. Short votes cost 347 KB of anchors per 500 seats per period, which pays off once a verifier checks about three certificates a period. Soundness rests on a written union-bound argument, not a machine-checked proof, and the certificate is not yet wired into a finality round. Details: <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/vote-aggregation.md">docs/vote-aggregation.md</a>.</p>
     </section>
 
     <!-- 6. Hash -->
@@ -377,7 +380,7 @@
               <tr><td data-l="Gap">Praos-with-iVRF proof (the main claim)</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Quantum random-oracle model and quantum composition</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Hash KES proof and audit</td><td data-l="Status"><span class="st open">Open</span></td></tr>
-              <tr><td data-l="Gap">Vote certificates for Peras and GRANDPA</td><td data-l="Status"><span class="st mid">Prototype, 250 KB</span></td></tr>
+              <tr><td data-l="Gap">Vote certificates for Peras and GRANDPA</td><td data-l="Status"><span class="st mid">Prototype, 130 KB</span></td></tr>
               <tr><td data-l="Gap">Phone measurements; &Delta; under 2.3 KB headers</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Anti-grinding (Phalanx) uses class-group VDFs that a quantum computer can shortcut</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Hash KES last signed slot lost on restart</td><td data-l="Status"><span class="st done">Closed, PRs #30, #31</span></td></tr>
@@ -408,6 +411,6 @@
     <p>Code and paper at <a href="https://github.com/Kshot3000/Tesseract" rel="noopener">github.com/Kshot3000/Tesseract</a>. Built by Kyle Cox and team.</p>
   </footer>
 
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

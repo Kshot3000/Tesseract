@@ -235,12 +235,12 @@
   const vbars = document.getElementById('vbars');
   if (vbars) {
     // honest votes n_p, bound n_f, bytes: all n_p votes, lottery, Telescope (mean of 20),
-    // Telescope chain length u, mean distinct votes.
+    // Telescope over short votes (mean of 20), chain length u, mean distinct votes.
     const SETS = [
-      { np: 450, nf: 350, all: 633600, lot: 481540, tel: 355484, u: 367, d: 252 },
-      { np: 450, nf: 300, all: 633600, lot: 375940, tel: 251577, u: 228, d: 178 },
-      { np: 450, nf: 250, all: 633600, lot: 280196, tel: 185470, u: 157, d: 132 },
-      { np: 375, nf: 125, all: 528000, lot: 133764, tel: 106828, u: 84, d: 76 },
+      { np: 450, nf: 350, all: 633600, lot: 481540, tel: 355484, sho: 183654, u: 367, d: 252 },
+      { np: 450, nf: 300, all: 633600, lot: 375940, tel: 251577, sho: 129942, u: 228, d: 178 },
+      { np: 450, nf: 250, all: 633600, lot: 280196, tel: 185470, sho: 95787, u: 157, d: 132 },
+      { np: 375, nf: 125, all: 528000, lot: 133764, tel: 106828, sho: 55166, u: 84, d: 76 },
     ];
     const SCALE = 700000;
     const kb = b => Math.round(b / 1000).toLocaleString('en-US');
@@ -249,12 +249,12 @@
     const picks = vbars.parentElement.querySelectorAll('.vote-pick .chip');
     function show(i) {
       const d = SETS[i];
-      for (const k of ['all', 'lot', 'tel']) {
+      for (const k of ['all', 'lot', 'tel', 'sho']) {
         vbars.querySelector(`[data-k="${k}"]`).style.width = (100 * d[k] / SCALE).toFixed(1) + '%';
         vbars.querySelector(`[data-v="${k}"]`).textContent = kb(d[k]);
       }
       allName.textContent = `All ${d.np} votes`;
-      readout.innerHTML = `With <b>${d.np}</b> of 500 seats voting, proving that more than <b>${d.nf}</b> valid votes exist takes a chain of ${d.u} links over about ${d.d} distinct votes: <b>${kb(d.tel)} KB</b>, ${(d.all / d.tel).toFixed(1)} times smaller than sending every vote.`;
+      readout.innerHTML = `With <b>${d.np}</b> of 500 seats voting, proving that more than <b>${d.nf}</b> valid votes exist takes a chain of ${d.u} links over about ${d.d} distinct votes: <b>${kb(d.sho)} KB</b> with short votes (${kb(d.tel)} KB with full ones), ${(d.all / d.sho).toFixed(1)} times smaller than sending every vote.`;
       picks.forEach((c, j) => { c.classList.toggle('on', i === j); c.setAttribute('aria-checked', String(i === j)); });
     }
     picks.forEach((c, j) => {

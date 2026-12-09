@@ -48,7 +48,7 @@
     <!-- First screen: the paper's title page -->
     <section class="band hero">
       <div class="hero-text">
-        <p class="kicker">White paper draft 0.6, 9 December 2026. A research prototype for Cardano and Midnight.</p>
+        <p class="kicker">White paper draft 0.7, 9 December 2026. A research prototype for Cardano and Midnight.</p>
         <h1>Ouroboros Praos, rebuilt for the quantum era</h1>
         <p class="abstract">
           Praos depends on elliptic curves in three places: the VRF that privately elects slot leaders,
@@ -64,7 +64,7 @@
         </aside>
         <div class="cta">
           <a class="btn btn-primary" href="paper/">Read the white paper</a>
-          <a class="btn" href="paper/tesseract-whitepaper-draft-0.6.pdf">Download PDF</a>
+          <a class="btn" href="paper/tesseract-whitepaper-draft-0.7.pdf">Download PDF</a>
           <a class="btn" href="https://github.com/Kshot3000/Tesseract" rel="noopener">Code on GitHub</a>
         </div>
       </div>
@@ -171,6 +171,7 @@
             <tbody>
               <tr><td>iVRF verify</td><td>~4 µs</td></tr>
               <tr><td>Hash KES sign / verify</td><td>0.06 / 0.11 ms</td></tr>
+              <tr><td>Header verify with a cached period anchor (second machine)</td><td>56–60 µs</td></tr>
               <tr><td>Epoch iVRF commitment, 432,000 slots</td><td>~230 ms</td></tr>
               <tr><td>Hash KES period tree, every 36 h</td><td>~15 s</td></tr>
               <tr><td>SLH-DSA cold-key sign, a few times a year</td><td>~213 ms</td></tr>
@@ -184,14 +185,14 @@
     <!-- 3. Claims -->
     <section class="band" id="claims">
       <div class="sec-head">
-        <h2>Twenty-five claims, each with its evidence</h2>
+        <h2>Twenty-eight claims, each with its evidence</h2>
         <p>"Proven" here means proved in the paper, short enough to check by hand, and not yet peer reviewed. The building blocks are proven or cited; the composition is not yet.</p>
       </div>
-      <div class="tally" aria-label="9 proven, 3 cited, 10 measured, 3 conjectured">
-        <span class="t-proven" style="flex:9"><span class="w">Proven&nbsp;</span>9</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:10"><span class="w">Measured&nbsp;</span>10</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
+      <div class="tally" aria-label="9 proven, 3 cited, 13 measured, 3 conjectured">
+        <span class="t-proven" style="flex:9"><span class="w">Proven&nbsp;</span>9</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:13"><span class="w">Measured&nbsp;</span>13</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
       </div>
       <div class="filters" role="group" aria-label="Filter claims by label">
-        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 25</button>
+        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 28</button>
         <button type="button" class="chip" data-f="proven" aria-pressed="false">Proven</button>
         <button type="button" class="chip" data-f="cited" aria-pressed="false">Cited</button>
         <button type="button" class="chip" data-f="measured" aria-pressed="false">Measured</button>
@@ -223,6 +224,9 @@
         <li data-k="measured"><span class="c-text">A Winternitz w&nbsp;=&nbsp;256 vote signature is 288 B instead of 560 B, for 9 times the verification hashing</span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">A finality certificate over short votes reproduces the full-vote certificate's outcomes at about half the evidence per finalization <small>Short votes checked against per-seat period anchors; in the simulator, weak evidence</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">Peras certification settles blocks about 40% faster in converging networks and does not rescue a 30% partition <small>In the network simulator; weak evidence</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">Checking finality certificates from the headers they ship, without the chain, changes no decision <small>20 simulator runs, 0 of 32,350 proofs failed; 0.02 to 1.29 headers per finalization</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">A post-quantum GRANDPA justification for Midnight, with Substrate's verification rules, is 54 KB at 100 authorities <small>Short hash-KES precommits; ML-DSA-44 in today's format would be 255 KB</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">A post-quantum Peras certificate for Cardano, with the exact 3/4 quorum, is 272 KB at 500 seats <small>Short hash-KES votes; 128 KB as a Telescope proof of a weaker threshold</small></span><span class="lbl measured">Measured</span></li>
       </ol>
     </section>
 
@@ -306,7 +310,7 @@
           </table>
         </div>
       </div>
-      <p class="note gap"><b>Gap.</b> A certificate proves that <em>more than</em> the chosen number of valid votes existed, not that the whole quorum signed, so the committee and its margin must be sized together. Short votes cost 347 KB of anchors per 500 seats per period, which pays off once a verifier checks about three certificates a period. Soundness rests on a written union-bound argument, not a machine-checked proof. In the simulator, finality now runs on these certificates. When a vote for a block also counts for its ancestors, as in GRANDPA, they finalize exactly what the vote tally does in every measured run, network splits included. Details: <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/vote-aggregation.md">docs/vote-aggregation.md</a>.</p>
+      <p class="note gap"><b>Gap.</b> A certificate proves that <em>more than</em> the chosen number of valid votes existed, not that the whole quorum signed, so the committee and its margin must be sized together. Short votes cost 347 KB of anchors per 500 seats per period, which pays off once a verifier checks about three certificates a period. Soundness rests on a written union-bound argument, not a machine-checked proof. In the simulator, finality now runs on these certificates. When a vote for a block also counts for its ancestors, as in GRANDPA, they finalize exactly what the vote tally does in every measured run, network splits included, and they verify from the block headers they ship, without the chain. Each chain gets its own format: GRANDPA justifications for Midnight, 54 KB at 100 authorities, and Peras certificates for Cardano, 272 KB at 500 seats with the exact 3/4 quorum. Which smaller threshold Peras could accept, for a 128 KB certificate, is open. Details: <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/vote-aggregation.md">docs/vote-aggregation.md</a>.</p>
     </section>
 
     <!-- 6. Hash -->
@@ -357,7 +361,7 @@
             <thead><tr><th>Where AI helps attackers</th><th>Status in Tesseract</th></tr></thead>
             <tbody>
               <tr><td data-l="Risk">Bugs found by automated audit and fuzzing</td><td data-l="Status">Every peer message goes through a strict decoder that cannot panic, over-allocate or accept two encodings of one value. CI flips every byte of valid headers, votes and certificates and checks none gets through, and fuzzes every decoder. No external audit yet.</td></tr>
-              <tr><td data-l="Risk">Side channels on post-quantum signing, especially on phones</td><td data-l="Status">ML-DSA signing is constant time per attempt in the crate used; not reviewed end to end.</td></tr>
+              <tr><td data-l="Risk">Side channels on post-quantum signing, especially on phones</td><td data-l="Status">ML-DSA signing is constant time per attempt in the crate used. Every path that touches keys has had a code-level review: no secret-dependent branching found. Open: nothing erases secrets from memory (fix recommended, awaiting a decision); no timing measurements.</td></tr>
               <tr><td data-l="Risk">Strategies that push parameters to the edge of the assumptions</td><td data-l="Status">Keep margins on &Delta; and the stake condition. The simulator now runs an optimising attacker that plans its withholding from its own leader schedule: at 30% stake it gains 1 to 4 points of chain share, and settlement held in all 18 runs.</td></tr>
               <tr><td data-l="Risk">Targeted denial of service on predicted leaders</td><td data-l="Status">Leaders stay private until they publish (Lemma 2).</td></tr>
             </tbody>
@@ -379,7 +383,7 @@
           <li><b>Replace or prove the hash KES.</b> Each key's last signed slot now persists across restarts.</li>
           <li><b>Lift the key lemma to the quantum random-oracle model</b> and settle quantum composition.</li>
           <li><b>Get outside review</b> from cryptographers who work on Ouroboros, and submit to a venue.</li>
-          <li><b>Measure the network:</b> &Delta; with real header sizes, benchmarks on phones, and shipping the ancestry headers that finality certificates rely on.</li>
+          <li><b>Measure the network:</b> &Delta; with real header sizes, benchmarks on phones, and GRANDPA's two-phase rounds and catch-up.</li>
         </ol>
         <div class="scroll">
           <table class="gaps stack">
@@ -388,13 +392,16 @@
               <tr><td data-l="Gap">Praos-with-iVRF proof (the main claim)</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Quantum random-oracle model and quantum composition</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Hash KES proof and audit</td><td data-l="Status"><span class="st open">Open</span></td></tr>
-              <tr><td data-l="Gap">Vote certificates for Peras and GRANDPA</td><td data-l="Status"><span class="st mid">Prototype, 130 KB</span></td></tr>
+              <tr><td data-l="Gap">Vote certificates for Peras and GRANDPA</td><td data-l="Status"><span class="st mid">Prototype in each chain's format</span></td></tr>
+              <tr><td data-l="Gap">Smallest safe threshold for a compressed Peras certificate</td><td data-l="Status"><span class="st open">Open</span></td></tr>
+              <tr><td data-l="Gap">Erasing secret keys from memory after use</td><td data-l="Status"><span class="st mid">Reviewed, fix awaiting decision</span></td></tr>
               <tr><td data-l="Gap">Phone measurements; &Delta; under 1.6 KB headers</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Anti-grinding (Phalanx) uses class-group VDFs that a quantum computer can shortcut</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Funds and pools whose owners never migrate</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">An attacker that plans from its own leader schedule</td><td data-l="Status"><span class="st mid">Measured, no mitigation</span></td></tr>
               <tr><td data-l="Gap">A finality round that uses the vote certificate</td><td data-l="Status"><span class="st done">Closed, PR #64</span></td></tr>
               <tr><td data-l="Gap">Finality certificates stalled under a network split</td><td data-l="Status"><span class="st done">Closed, draft 0.6</span></td></tr>
+              <tr><td data-l="Gap">Finality certificates needed the verifier's own chain</td><td data-l="Status"><span class="st done">Closed, draft 0.7</span></td></tr>
               <tr><td data-l="Gap">Registration mempool had no size limit</td><td data-l="Status"><span class="st done">Closed, PR #58</span></td></tr>
               <tr><td data-l="Gap">Hash KES last signed slot lost on restart</td><td data-l="Status"><span class="st done">Closed, PRs #30, #31</span></td></tr>
               <tr><td data-l="Gap">Registrations lost when their block rolls back</td><td data-l="Status"><span class="st done">Closed, PR #26</span></td></tr>
@@ -412,7 +419,7 @@
         <p>Every number on this page comes from the white paper and the repository. If you work on Ouroboros or post-quantum signatures, review of Conjecture 9 is the most useful help.</p>
         <div class="cta">
           <a class="btn btn-light" href="paper/">Read the white paper</a>
-          <a class="btn btn-ghost" href="paper/tesseract-whitepaper-draft-0.6.pdf">Download PDF</a>
+          <a class="btn btn-ghost" href="paper/tesseract-whitepaper-draft-0.7.pdf">Download PDF</a>
           <a class="btn btn-ghost" href="https://github.com/Kshot3000/Tesseract/issues" rel="noopener">Open an issue</a>
         </div>
       </div>
@@ -420,7 +427,7 @@
   </main>
 
   <footer class="band footer">
-    <p><b>Tesseract</b>, white paper draft 0.6, 9 December 2026. Research prototype, not audited, not for production use.</p>
+    <p><b>Tesseract</b>, white paper draft 0.7, 9 December 2026. Research prototype, not audited, not for production use.</p>
     <p>Code and paper at <a href="https://github.com/Kshot3000/Tesseract" rel="noopener">github.com/Kshot3000/Tesseract</a>. Built by Kyle Cox and team.</p>
   </footer>
 

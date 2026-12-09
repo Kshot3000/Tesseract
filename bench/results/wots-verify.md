@@ -84,3 +84,50 @@ single-threaded, release build
 ```
 
 Full suite on the same tree (`cargo test --release`): 153 passed, 0 failed.
+
+---
+
+# WOTS+ verify throughput at w=256 — measured (issue #117)
+
+Same protocol as rows (a) and (c) above (packet #57 / PR #86): single WOTS+
+verify (header digest + public-key recovery) at N=10,000 and a sequential
+batch of 1,000 verifies, two runs each, release build, every measured verify
+asserted true — a silently-failing verify cannot produce a fast number.
+
+Difference from the rows above, stated up front: at w=256 the production
+`hashkes` path cannot run (production `W` in `src/hashkes.rs` is 16 and
+unchanged — this packet changes no production parameter), so the measurement
+goes through the bench-only prototype `examples/wots_w256.rs` — the same one
+PR #60 used on the VM — which mirrors the `src/hashkes.rs` chain functions
+with `w` as a parameter: same domain tags, same tweakable hash, same key
+derivation. One fixed key, one fixed 1,500-byte message, addr [1, 0, 0],
+period 0, offset 0 — same shape as the rows above. The batch here is bare
+WOTS+ verifies; row (c) above batched full header verifies (two recoveries
+plus the Merkle path), so the batch ratio against row (c) is indicative —
+row (a) is the clean comparison.
+
+Machine: alien seat (octanode WSL2), 11th Gen Intel Core i9-11900KF
+@ 3.50GHz, 16 cores visible, **single-threaded** timings; x86_64 Linux,
+rustc/cargo 1.100.1, release build. Tree benched: branch
+`hermes/wots256-verify-117`, commit 57f16a0ac20e1a1714381e34bb926f73c9d1ecaa.
+
+Parameters: WOTS+ w=256, n=16 B (LEN1=16, LEN2=2 → 18 chains, 288 B bare
+signature); all other parameters as `Params::cardano_mainnet_like()` —
+432,000 slots/epoch, 64 KES periods, 129,600 slots/period. Production `W`
+in `src/hashkes.rs` is unchanged.
+
+## Measured times
+
+| row | operation | N | run 1 | run 2 |
+|---|---|---|---|---|
+| (a) | single WOTS+ verify (digest + pk recovery), w=256 | 10,000 | PENDING | PENDING |
+| (c) | batch: 1,000 sequential WOTS+ verifies, w=256 | 1,000 | PENDING | PENDING |
+
+Label: Measured (alien hardware, this packet) once rows are filled.
+
+## Ratios against existing figures (separate rows, hardware classes not merged)
+
+PENDING — filled after the runs: ratio vs the w=16 alien rows above
+(PR #86, production path, same machine) and vs PR #60's VM figures
+(`bench/results/wots-w256.md`, ~0.75 ms sign/verify at w=256, AMD EPYC 9D25
+shared VM) as a separate hardware class.

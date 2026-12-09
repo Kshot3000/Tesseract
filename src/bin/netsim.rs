@@ -251,6 +251,7 @@ use tesseract::block::{Block, Registration};
 use tesseract::chain::{ChainStore, FinalizeError};
 use tesseract::forge::Forger;
 use tesseract::hash::{h, Hash};
+use tesseract::justification::Justification;
 use tesseract::ledger::Ledger;
 use tesseract::mempool::Mempool;
 use tesseract::params::{KesScheme, Params};
@@ -868,6 +869,11 @@ fn main() {
     let mut fin_evidence_bytes = 0u64;
     let (mut cert_attempts, mut cert_failed) = (0u64, 0u64);
     let mut cert_tried: Vec<HashMap<(u64, Hash), usize>> = vec![HashMap::new(); n];
+    // Justification accounting for `findesc=1` (see `Justification`).
+    let mut just_headers = 0u64;
+    let mut just_headers_max = 0usize;
+    let mut just_bytes = 0u64;
+    let mut full_support_bytes = 0u64;
     // Peras state: the first round at which each node votes again
     // after a cooldown (it is cooling in round r iff r < cool_until),
     // and the report counters (honest nodes only).
@@ -1084,8 +1090,16 @@ fn main() {
                                 continue;
                             }
                             cert_attempts += 1;
+                            // The verifier sees only the certificate and its
+                            // justification (the headers between the target
+                            // and each ballot's block), never this node's
+                            // store: ancestry is checked from the shipped
+                            // headers alone.
                             let store = &nodes[i];
-                            let descends = |a: &Hash, b: &Hash| store.is_ancestor(a, b);
+                            let justify = |blocks: &mut dyn Iterator<Item = &Hash>| {
+                                Justification::build(store, &best, blocks)
+                            };
+                            let mut just: Option<Justification> = None;
                             let cert_len = if finsv {
                                 let short: Vec<Support<ShortVote>> = support
                                     .iter()
@@ -1096,35 +1110,57 @@ fn main() {
                                     .collect();
                                 vote::prove_telescope(&p, r, &best, &short)
                                     .filter(|c| {
-                                        vote::verify_telescope_support_short(
-                                            &committee,
-                                            anchor_book.as_ref().unwrap(),
-                                            &p,
-                                            r,
-                                            &best,
-                                            c,
-                                            descends,
-                                        )
+                                        just = justify(&mut c.votes.iter().map(|s| &s.block));
+                                        just.as_ref().is_some_and(|j| {
+                                            vote::verify_telescope_support_short(
+                                                &committee,
+                                                anchor_book.as_ref().unwrap(),
+                                                &p,
+                                                r,
+                                                &best,
+                                                c,
+                                                j.oracle(),
+                                            )
+                                        })
                                     })
                                     .map(|c| c.encoded_len())
                             } else {
                                 vote::prove_telescope(&p, r, &best, &support)
                                     .filter(|c| {
-                                        vote::verify_telescope_support(
-                                            &committee, &p, r, &best, c, descends,
-                                        )
+                                        just = justify(&mut c.votes.iter().map(|s| &s.block));
+                                        just.as_ref().is_some_and(|j| {
+                                            vote::verify_telescope_support(
+                                                &committee,
+                                                &p,
+                                                r,
+                                                &best,
+                                                c,
+                                                j.oracle(),
+                                            )
+                                        })
                                     })
                                     .map(|c| c.encoded_len())
                             };
+                            // The full collection of supporting votes would
+                            // need its own (larger or equal) justification.
+                            let full_just = justify(&mut support.iter().map(|s| &s.block))
+                                .map_or(0, |j| j.encoded_len());
+                            let full_votes: usize =
+                                support.iter().map(|s| 32 + s.vote.encoded_len()).sum();
                             let Some(cert_len) = cert_len else {
                                 cert_failed += 1;
                                 cert_tried[i].insert((r, best), support.len());
                                 continue;
                             };
+                            let j = just.expect("a verified certificate has a justification");
                             match nodes[i].finalize(&best) {
                                 Ok(rb) => {
                                     fin_events += 1;
                                     fin_evidence_bytes += cert_len as u64;
+                                    just_headers += j.headers.len() as u64;
+                                    just_headers_max = just_headers_max.max(j.headers.len());
+                                    just_bytes += j.encoded_len() as u64;
+                                    full_support_bytes += (full_votes + full_just) as u64;
                                     if rb > 0 {
                                         fin_rollbacks += 1;
                                     }
@@ -2049,6 +2085,16 @@ fn main() {
                 p.soundness_bits(),
                 p.failure_bits()
             );
+            if findesc {
+                let per = |x: u64| x as f64 / fin_events.max(1) as f64;
+                println!(
+                    "justification (headers shipped with each descendant certificate, verified without the local store): mean {:.2} headers per finalization (max {just_headers_max}), mean {:.0} bytes; certificate + justification mean {:.0} bytes; all supporting votes + their justification mean {:.0} bytes",
+                    per(just_headers),
+                    per(just_bytes),
+                    per(fin_evidence_bytes + just_bytes),
+                    per(full_support_bytes)
+                );
+            }
         } else {
             println!(
                 "finality evidence: full vote collection; mean evidence per finalization {mean_evidence:.0} bytes"

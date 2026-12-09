@@ -25,6 +25,8 @@ Draft 0.7 fits the post-quantum finality evidence to each chain:
   their branch lacks it now remove the lockout (section 8.3). A syncing node now checks headers on
   several cores, 2.3 to 2.7 times faster on four (section 8.2), and a diffusion model puts the
   anchored header's cost at 0.3 to 2% of the time a block takes to reach 95% of relays (section 8.1).
+  Midnight's block seals are now hash-KES signatures with Substrate's header checks: 845 B
+  headers, against 186 B with sr25519 and 2,542 B with ML-DSA-44 (section 11).
 
 ## Abstract
 
@@ -1109,8 +1111,9 @@ finality latency measurements (PRs #47 to #49). Closed in draft 0.7: shipping th
 with descendant certificates (issue #88), and post-quantum finality evidence in each chain's own
 format, GRANDPA justifications for Midnight and Peras certificates for Cardano (PR #91), and the
 end-to-end side-channel review at code level (PR #84), with its one gap fixed: secrets are erased
-from memory when dropped or evolved; the period-anchor lockout under eclipse (PR #98); and
-single-core header sync, now pre-checked in parallel (SPEC §7c).
+from memory when dropped or evolved; the period-anchor lockout under eclipse (PR #98);
+single-core header sync, now pre-checked in parallel (SPEC §7c); and post-quantum AURA block
+seals for Midnight (section 11).
 
 ## 11. Midnight
 
@@ -1118,6 +1121,29 @@ Midnight is a Substrate partner chain with AURA (round-robin authorship, sr25519
 (finality votes, Ed25519). AURA's schedule is public, so it needs no VRF: replacing sr25519 with
 ML-DSA-44 or the hash KES is the main block-production change, and Tesseract's iVRF would add
 optional private leader selection.
+
+**Post-quantum AURA seals [Measured].** A Midnight block's seal is its author's signature over the
+header, and a quantum computer that forges sr25519 can author any slot. `src/aura.rs` makes the
+seal a hash-KES signature bound to Midnight's chain id and an AURA tag, and keeps Substrate's
+header checks: the seal is the last digest item, exactly one slot digest, the slot not ahead of
+the clock and above the parent's, and the slot's author by round robin. The one-time key is chosen
+by the author's turn, not the slot, so a key of 64 periods of 1,024 turns lasts 65,536 of the
+author's blocks at any committee size, and it refuses to seal two blocks for one slot. Seals are
+anchored as in section 3.5: an author's first block of a period on a branch carries the full
+signature and records the period's anchor in the branch's own state, with no registration
+transaction or gossip, and its other blocks carry only the per-turn half
+(`bench/results/aura-seals.md`):
+
+| Header seal | Header size | Check |
+|---|---|---|
+| sr25519 today (arithmetic) | 186 B | |
+| ML-DSA-44 (arithmetic) | 2,542 B | |
+| Hash KES, first block of an author's period (1 in 1,024) | 1,527 B | 0.13 ms |
+| Hash KES, every other block | 845 B | 0.06 ms |
+
+That is a third of ML-DSA-44's header and 4.5 times today's: 9.5 MB a day of extra header bytes at
+6-second slots, against 34 MB for ML-DSA-44. The first seal of each period builds that period's key
+tree (about 0.15 s), which a node can do ahead of its turn because AURA's schedule is public.
 
 GRANDPA is where this draft moves furthest. Its votes are now hash-KES votes with one-vote-per-round
 built into the key, its certificates are Telescope proofs of about 134 KB for a 500-seat committee
@@ -1212,6 +1238,7 @@ In order:
 | 26 | Checking descendant certificates from shipped headers alone, without the chain, changes no simulator decision, at 0.02 to 1.29 headers per finalization | Measured, weak evidence |
 | 27 | A post-quantum GRANDPA justification with Substrate's verification rules is 54 KB with short hash-KES precommits at 100 authorities | Measured |
 | 28 | A post-quantum Peras certificate with the exact 3/4 quorum is 272 KB with short hash-KES votes at 500 seats | Measured |
+| 29 | A Midnight header sealed with hash KES under Substrate's AURA checks is 845 B (1,527 B for an author's first block of a period), against 186 B with sr25519 and 2,542 B with ML-DSA-44 | Measured |
 
 ## References
 

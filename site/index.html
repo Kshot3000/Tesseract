@@ -189,11 +189,11 @@
         <h2>Twenty-eight claims, each with its evidence</h2>
         <p>"Proven" here means proved in the paper, short enough to check by hand, and not yet peer reviewed. The building blocks are proven or cited; the composition is not yet.</p>
       </div>
-      <div class="tally" aria-label="9 proven, 3 cited, 13 measured, 3 conjectured">
-        <span class="t-proven" style="flex:9"><span class="w">Proven&nbsp;</span>9</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:13"><span class="w">Measured&nbsp;</span>13</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
+      <div class="tally" aria-label="9 proven, 3 cited, 14 measured, 3 conjectured">
+        <span class="t-proven" style="flex:9"><span class="w">Proven&nbsp;</span>9</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:14"><span class="w">Measured&nbsp;</span>14</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
       </div>
       <div class="filters" role="group" aria-label="Filter claims by label">
-        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 28</button>
+        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 29</button>
         <button type="button" class="chip" data-f="proven" aria-pressed="false">Proven</button>
         <button type="button" class="chip" data-f="cited" aria-pressed="false">Cited</button>
         <button type="button" class="chip" data-f="measured" aria-pressed="false">Measured</button>
@@ -226,6 +226,7 @@
         <li data-k="measured"><span class="c-text">A finality certificate over short votes reproduces the full-vote certificate's outcomes at about half the evidence per finalization <small>Short votes checked against per-seat period anchors; in the simulator, weak evidence</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">Peras certification settles blocks about 40% faster in converging networks and does not rescue a 30% partition <small>In the network simulator; weak evidence</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">Checking finality certificates from the headers they ship, without the chain, changes no decision <small>20 simulator runs, 0 of 32,350 proofs failed; 0.02 to 1.29 headers per finalization</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">A Midnight block header sealed with hash KES under Substrate's AURA checks is 845 B <small>186 B with sr25519 today, 2,542 B with ML-DSA-44; 56 µs to check</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">A post-quantum GRANDPA justification for Midnight, with Substrate's verification rules, is 54 KB at 100 authorities <small>Short hash-KES precommits; ML-DSA-44 in today's format would be 255 KB</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">A post-quantum Peras certificate for Cardano, with the exact 3/4 quorum, is 272 KB at 500 seats <small>Short hash-KES votes; 128 KB as a Telescope proof of a weaker threshold</small></span><span class="lbl measured">Measured</span></li>
       </ol>

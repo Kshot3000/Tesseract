@@ -37,6 +37,9 @@ pub enum Protocol {
     MidnightPrevote,
     /// Midnight's GRANDPA precommits (the votes a justification carries).
     MidnightPrecommit,
+    /// Midnight's AURA block seals (`aura.rs`): not a vote, but the same
+    /// rule applies, since an AURA author signs with one-time keys too.
+    MidnightAura,
 }
 
 impl Protocol {
@@ -45,6 +48,7 @@ impl Protocol {
             Protocol::CardanoPeras => "tesseract/profile/cardano-peras/v1",
             Protocol::MidnightPrevote => "tesseract/profile/midnight-grandpa-prevote/v1",
             Protocol::MidnightPrecommit => "tesseract/profile/midnight-grandpa-precommit/v1",
+            Protocol::MidnightAura => "tesseract/profile/midnight-aura-seal/v1",
         }
     }
 }
@@ -91,6 +95,7 @@ mod tests {
             Protocol::CardanoPeras,
             Protocol::MidnightPrevote,
             Protocol::MidnightPrecommit,
+            Protocol::MidnightAura,
         ];
         let mut seeds = std::collections::HashSet::new();
         let mut points = std::collections::HashSet::new();

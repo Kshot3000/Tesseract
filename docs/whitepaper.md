@@ -23,7 +23,8 @@ Draft 0.7 fits the post-quantum finality evidence to each chain:
   the simulator, which changes no chain outcome (PR #85, section 8.3). An eclipse of a pool's
   KES period anchors did lock that pool out (PR #92); headers that carry their own anchor when
   their branch lacks it now remove the lockout (section 8.3). A syncing node now checks headers on
-  several cores, 2.3 to 2.7 times faster on four (section 8.2).
+  several cores, 2.3 to 2.7 times faster on four (section 8.2), and a diffusion model puts the
+  anchored header's cost at 0.3 to 2% of the time a block takes to reach 95% of relays (section 8.1).
 
 ## Abstract
 
@@ -738,8 +739,14 @@ encoding (SPEC §7b).
 
 Cardano mainnet's `maxBlockHeaderSize` is 1,100 bytes; 5,000 bytes is the ceiling in the
 constitution's guardrail MBHS-01. So a 1.6 to 2.3 KB header needs a parameter change but not a
-guardrail change. **[Gap]** Praos's security depends on $\Delta$, and $\Delta$ grows with header size.
-The effect of 1.6 to 2.3 KB headers on propagation over the real stake-pool network has not been measured.
+guardrail change. Praos's security depends on $\Delta$, and $\Delta$ grows with header size. A
+header-first diffusion model with 3,000 relays bounds that growth **[Estimate]** (`examples/diffusion.rs`,
+`bench/results/header-diffusion.md`). With empty blocks, which isolate the header's cost, the anchored
+1,598 B header adds 1.5 to 3 ms (0.3 to 0.7%) to the time a block reaches 95% of relays. With half
+the relays on 10 Mbit/s uplinks it adds 10 ms (2.1%). A 6 KB header adds 7 to 13 times as much.
+With full 90 KB blocks, body transfer swamps the header. The model's latencies and bandwidths are
+assumptions, not calibrated to Cardano's blockperf data, so the effect on the real stake-pool
+network is still unmeasured **[Gap]**.
 
 ### 8.2 Computation [Measured]
 
@@ -1082,7 +1089,7 @@ finding the gaps *between* the model and the deployed system:
 | Funds and pools whose owners never migrate | Section 5; `docs/threat-model.md` §8 | Cutover policy |
 | Committee sampling for vote certificates | Section 4.9 | Certificate soundness inside a protocol |
 | Who carries period anchors (chain state or gossip) | Section 4.9; `docs/vote-aggregation.md` | Short-vote bandwidth |
-| $\Delta$ under 1.6 to 2.3 KB headers not measured | Section 8.1 | Praos's honest-stake condition |
+| $\Delta$ under 1.6 to 2.3 KB headers: modelled (+0.3 to 2% at p95), not measured on a real network | Section 8.1; `bench/results/header-diffusion.md` | Praos's honest-stake condition |
 | No phone measurement | `docs/signature-choice.md` | Light-client claims |
 | Simulator: one network model, partition capability assumed, no adaptive corruption | Section 8.3 | Empirical evidence only |
 | Anti-grinding (Phalanx) uses class-group VDFs, which a quantum computer can shortcut | `docs/threat-model.md` Q5 | Grinding cost if Phalanx is adopted |

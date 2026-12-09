@@ -1,0 +1,293 @@
+//! How much do bigger headers slow block diffusion? (white paper §8.1, the
+//! open question on Δ under 1.6 to 2.3 KB headers; `bench/results/header-diffusion.md`)
+//!
+//!     cargo run --release --example diffusion
+//!     cargo run --release --example diffusion -- nodes=3000 peers=20 runs=20
+//!
+//! A model, not a measurement of Cardano's network. A random relay graph
+//! (each node dials `peers` others) over five regions, with assumed one-way
+//! latencies between them and an assumed uplink per node. A block spreads
+//! header-first, as in Ouroboros network diffusion:
+//!
+//! 1. A node that has adopted a block announces its header to every peer;
+//!    the header goes out over the node's uplink, one copy after another.
+//! 2. A peer that receives a header it has not seen validates it, then
+//!    asks the first announcer for the body (one-way request latency).
+//! 3. The announcer sends the body over its uplink; the requester
+//!    validates the body, adopts the block and announces it in turn.
+//!
+//! Every uplink is one FIFO queue shared by headers and bodies. The only
+//! thing that changes between configurations is the header's size and
+//! its validation time, so the differences between rows isolate what
+//! the header costs. Everything else (latencies, bandwidths, body
+//! validation time, the graph) is an assumption, stated in the output.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+    fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// Regions and the share of relays in each (assumed).
+const REGIONS: [(&str, f64); 5] = [
+    ("Europe", 0.40),
+    ("N. America east", 0.25),
+    ("N. America west", 0.10),
+    ("Asia", 0.15),
+    ("Oceania", 0.10),
+];
+/// One-way latency between regions in ms (assumed: about half of typical
+/// public-cloud round trips).
+const LAT_MS: [[f64; 5]; 5] = [
+    [8.0, 40.0, 70.0, 80.0, 130.0],
+    [40.0, 8.0, 35.0, 90.0, 100.0],
+    [70.0, 35.0, 8.0, 55.0, 70.0],
+    [80.0, 90.0, 55.0, 8.0, 60.0],
+    [130.0, 100.0, 70.0, 60.0, 8.0],
+];
+
+struct Config {
+    name: &'static str,
+    header_bytes: f64,
+    header_verify_ms: f64,
+}
+
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+struct T(f64);
+impl Eq for T {}
+#[allow(clippy::derive_ord_xor_partial_ord)]
+impl Ord for T {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        self.0.partial_cmp(&o.0).unwrap()
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Ev {
+    /// Header from `from` arrives at `to`.
+    Header { to: usize, from: usize },
+    /// Body request from `to` arrives at `from`.
+    Request { from: usize, to: usize },
+    /// Body arrives at `to`.
+    Body { to: usize },
+}
+
+struct Net {
+    region: Vec<usize>,
+    uplink_mbps: Vec<f64>,
+    peers: Vec<Vec<usize>>,
+}
+
+fn build(n: usize, dial: usize, slow_share: f64, slow_mbps: f64, rng: &mut Rng) -> Net {
+    let region = (0..n)
+        .map(|_| {
+            let mut x = rng.unit();
+            REGIONS
+                .iter()
+                .position(|(_, w)| {
+                    x -= w;
+                    x < 0.0
+                })
+                .unwrap_or(REGIONS.len() - 1)
+        })
+        .collect();
+    // Uplinks (assumed): `slow_share` of relays at `slow_mbps`, the rest
+    // split between 100 Mbit/s and 1 Gbit/s.
+    let uplink_mbps = (0..n)
+        .map(|_| {
+            let x = rng.unit();
+            if x < slow_share {
+                slow_mbps
+            } else if x < slow_share + (1.0 - slow_share) / 2.0 {
+                100.0
+            } else {
+                1000.0
+            }
+        })
+        .collect();
+    let mut peers = vec![Vec::new(); n];
+    for u in 0..n {
+        let mut k = 0;
+        while k < dial {
+            let v = rng.below(n);
+            if v != u && !peers[u].contains(&v) {
+                peers[u].push(v);
+                peers[v].push(u);
+                k += 1;
+            }
+        }
+    }
+    Net {
+        region,
+        uplink_mbps,
+        peers,
+    }
+}
+
+/// Adoption time (ms after forging) of every node for one block forged
+/// at `origin`.
+fn diffuse(net: &Net, origin: usize, c: &Config, body_bytes: f64, body_verify_ms: f64) -> Vec<f64> {
+    let n = net.peers.len();
+    let lat = |a: usize, b: usize| LAT_MS[net.region[a]][net.region[b]];
+    let tx = |node: usize, bytes: f64| bytes * 8.0 / (net.uplink_mbps[node] * 1000.0);
+    let mut adopted = vec![f64::INFINITY; n];
+    let mut seen = vec![false; n];
+    let mut uplink_free = vec![0.0f64; n];
+    let mut q: BinaryHeap<Reverse<(T, Ev)>> = BinaryHeap::new();
+    let announce = |u: usize, t: f64, up: &mut Vec<f64>, q: &mut BinaryHeap<Reverse<(T, Ev)>>| {
+        for &v in &net.peers[u] {
+            let start = up[u].max(t);
+            up[u] = start + tx(u, c.header_bytes);
+            q.push(Reverse((
+                T(up[u] + lat(u, v)),
+                Ev::Header { to: v, from: u },
+            )));
+        }
+    };
+    adopted[origin] = 0.0;
+    seen[origin] = true;
+    announce(origin, 0.0, &mut uplink_free, &mut q);
+    while let Some(Reverse((T(t), ev))) = q.pop() {
+        match ev {
+            Ev::Header { to, from } => {
+                if seen[to] {
+                    continue;
+                }
+                seen[to] = true;
+                let asked = t + c.header_verify_ms;
+                q.push(Reverse((
+                    T(asked + lat(to, from)),
+                    Ev::Request { from, to },
+                )));
+            }
+            Ev::Request { from, to } => {
+                let start = uplink_free[from].max(t);
+                uplink_free[from] = start + tx(from, body_bytes);
+                q.push(Reverse((
+                    T(uplink_free[from] + lat(from, to)),
+                    Ev::Body { to },
+                )));
+            }
+            Ev::Body { to } => {
+                let at = t + body_verify_ms;
+                adopted[to] = at;
+                announce(to, at, &mut uplink_free, &mut q);
+            }
+        }
+    }
+    adopted
+}
+
+fn centile(sorted: &[f64], p: f64) -> f64 {
+    sorted[((sorted.len() - 1) as f64 * p).round() as usize]
+}
+
+fn arg(name: &str, default: f64, args: &[String]) -> f64 {
+    args.iter()
+        .find_map(|a| a.strip_prefix(&format!("{name}=")))
+        .map_or(default, |v| v.parse().unwrap())
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let n = arg("nodes", 3000.0, &args) as usize;
+    let dial = arg("peers", 10.0, &args) as usize;
+    let runs = arg("runs", 20.0, &args) as usize;
+    let slow = arg("slow", 0.2, &args);
+    let slow_mbps = arg("slowmbps", 20.0, &args);
+    // Header validation times: Tesseract's are measured on one core
+    // (bench/results/parallel-sync.md, in-order apply_block); Praos's is
+    // an assumption of the same order (Ed25519 + ECVRF + KES).
+    let configs = [
+        Config {
+            name: "Praos today (~0.9 KB, assumed 0.3 ms check)",
+            header_bytes: 900.0,
+            header_verify_ms: 0.3,
+        },
+        Config {
+            name: "Tesseract anchored (1,598 B, 0.065 ms)",
+            header_bytes: 1598.0,
+            header_verify_ms: 0.065,
+        },
+        Config {
+            name: "Tesseract hash KES (2,280 B, 0.121 ms)",
+            header_bytes: 2280.0,
+            header_verify_ms: 0.121,
+        },
+        Config {
+            name: "ML-DSA-44 KES (4,693 B, ~0.15 ms)",
+            header_bytes: 4693.0,
+            header_verify_ms: 0.15,
+        },
+        Config {
+            name: "CIP draft estimate (~6 KB, ~0.15 ms)",
+            header_bytes: 6000.0,
+            header_verify_ms: 0.15,
+        },
+    ];
+    println!(
+        "Header-first diffusion model: {n} relays, each dials {dial} peers (about {} links each), \
+         {runs} blocks from random origins, same graph and origins for every row.",
+        2 * dial
+    );
+    println!(
+        "Assumed: regions {:?}; one-way latency 8 ms within a region, 35 to 130 ms between; \
+         uplinks {:.0}% at {slow_mbps} Mbit/s, the rest half 100 Mbit/s, half 1 Gbit/s; \
+         body validation 50 ms (full block), 5 ms (empty).\n",
+        REGIONS.map(|(r, _)| r),
+        slow * 100.0
+    );
+    for (label, body_bytes, body_ms) in [
+        ("full 90 KB blocks", 90_000.0, 50.0),
+        ("empty blocks (header-bound)", 1_000.0, 5.0),
+    ] {
+        println!(
+            "{label}: time until a share of relays has adopted the block, ms (mean over blocks)"
+        );
+        println!(
+            "{:<48} {:>8} {:>8} {:>8} {:>8}  {:>9}",
+            "header", "p50", "p90", "p95", "p99", "Δp95"
+        );
+        let mut rng = Rng(7);
+        let net = build(n, dial, slow, slow_mbps, &mut rng);
+        let origins: Vec<usize> = (0..runs).map(|_| rng.below(n)).collect();
+        let mut base95 = None;
+        for c in &configs {
+            let mut sums = [0.0; 4];
+            for &o in &origins {
+                let mut t = diffuse(&net, o, c, body_bytes, body_ms);
+                t.sort_by(f64::total_cmp);
+                assert!(t.iter().all(|x| x.is_finite()), "graph must be connected");
+                for (s, p) in sums.iter_mut().zip([0.5, 0.9, 0.95, 0.99]) {
+                    *s += centile(&t, p);
+                }
+            }
+            let m: Vec<f64> = sums.iter().map(|s| s / runs as f64).collect();
+            let b = *base95.get_or_insert(m[2]);
+            println!(
+                "{:<48} {:>8.1} {:>8.1} {:>8.1} {:>8.1}  {:>+8.1}%",
+                c.name,
+                m[0],
+                m[1],
+                m[2],
+                m[3],
+                (m[2] - b) / b * 100.0
+            );
+        }
+        println!();
+    }
+}

@@ -15,6 +15,7 @@
 
 use fips204::ml_dsa_44;
 use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::hash::{h, Hash};
 use crate::merkle::{self, MerkleTree};
@@ -23,6 +24,9 @@ pub const VK_LEN: usize = ml_dsa_44::PK_LEN;
 pub const SIG_LEN: usize = ml_dsa_44::SIG_LEN;
 const CTX: &[u8] = b"tesseract/kes";
 
+/// Secret state of an ML-DSA KES key: `chain` is the current period's
+/// chain value, from which this and every later period's ML-DSA key
+/// derives. Zeroed when the key evolves past it and on drop (SPEC §12).
 pub struct KesSecret {
     period: u32,
     max_periods: u32,
@@ -62,18 +66,26 @@ fn vk_leaf(vk: &[u8]) -> Hash {
     h("tesseract/kes/vk", &[vk])
 }
 
+impl Drop for KesSecret {
+    fn drop(&mut self) {
+        self.chain.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for KesSecret {}
+
 impl KesSecret {
     /// Create a key valid for `max_periods` periods (rounded up to a power of
     /// two for the tree). `seed` must be uniformly random and secret.
     pub fn generate(seed: &Hash, max_periods: u32) -> Self {
         assert!(max_periods > 0);
         let start = h("tesseract/kes/chain0", &[seed]);
-        let mut chain = start;
+        let mut chain = Zeroizing::new(start);
         let mut leaves = Vec::with_capacity(max_periods as usize);
         for _ in 0..max_periods {
             let (vk, _) = leaf_keypair(&chain);
             leaves.push(vk_leaf(&vk.into_bytes()));
-            chain = next(&chain);
+            *chain = next(&chain);
         }
         KesSecret {
             period: 0,
@@ -95,13 +107,15 @@ impl KesSecret {
         self.tree.depth()
     }
 
-    /// Move to the next period, erasing the current one's secret.
-    /// Returns false once the key is exhausted.
+    /// Move to the next period, overwriting the current one's chain secret
+    /// with zeros. Returns false once the key is exhausted.
     pub fn evolve(&mut self) -> bool {
         if self.period + 1 >= self.max_periods {
             return false;
         }
-        self.chain = next(&self.chain);
+        let n = Zeroizing::new(next(&self.chain));
+        self.chain.zeroize();
+        self.chain = *n;
         self.period += 1;
         true
     }

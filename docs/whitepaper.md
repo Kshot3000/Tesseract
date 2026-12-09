@@ -16,8 +16,9 @@ Draft 0.7 fits the post-quantum finality evidence to each chain:
 - **Operators who vote on both chains get separate keys,** so no one-time key ever signs twice
   (section 11).
 - **Also new since draft 0.6:** a code-level side-channel review of every path that holds keys,
-  which finds no secret-dependent control flow and one gap, no erasure of secrets from memory
-  (PR #84, section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or
+  which finds no secret-dependent control flow and one gap, no erasure of secrets from memory,
+  now fixed: every type that holds key material zeroes it when dropped or evolved (PR #84,
+  section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or
   56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in
   the simulator, which changes no chain outcome (PR #85, section 8.3).
 
@@ -1037,7 +1038,7 @@ finding the gaps *between* the model and the deployed system:
 | Risk | Status in Tesseract |
 |---|---|
 | Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Every peer message goes through a total, bounded, canonical decoder (SPEC §6a). CI flips bits at every byte of valid headers, votes and certificates and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings **[Measured]**. No coverage-guided fuzzing or external audit yet. |
-| Side channels on PQ signing, especially on phones | ML-DSA signing is constant time per attempt in the crate used. Every path in this repository that touches key material has had a code-level review (PR #84, `docs/side-channel-review.md`): signing branches only on public values, verification holds no secrets, and the checkpoint store holds no keys. One **[Gap]**: nothing erases secrets from memory, so a rotated-out KES key stays readable until the process exits; the fix (zeroize on drop) is recommended and awaits a decision. No timing, cache or power measurements were taken. FN-DSA excluded as default partly for this reason. |
+| Side channels on PQ signing, especially on phones | ML-DSA signing is constant time per attempt in the crate used. Every path in this repository that touches key material has had a code-level review (PR #84, `docs/side-channel-review.md`): signing branches only on public values, verification holds no secrets, and the checkpoint store holds no keys. Its one gap, nothing erasing secrets from memory, is closed: every type that holds key material zeroes it on drop, both KES keys zero the old period's secret when they evolve, so a rotated-out or evolved key no longer stays readable, and a test fails the build if any of them, or a dependency's private key, stops doing so. Copies the compiler or allocator made earlier are out of reach. No timing, cache or power measurements were taken. FN-DSA excluded as default partly for this reason. |
 | Learned strategies that push parameters to the edge of the assumptions | Keep margins on $\Delta$ and the stake condition. The simulator now runs an optimising adversary as well as fixed heuristics: LAM plans its withholding from its own schedule and gains 1 to 4 points at 30% stake without breaking settlement (section 8.3) **[Measured]**. It is a planner, not a search over all strategies. |
 | Targeted DoS on predicted leaders | Private leader election (Lemma 2, note on honest pools). |
 | Social engineering of key holders | Out of scope for consensus. |
@@ -1052,7 +1053,6 @@ finding the gaps *between* the model and the deployed system:
 | Finality protocol: prevote/precommit, catch-up, slashing, authority-set handover | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
 | The vote threshold $n_f$ a compressed Peras certificate may prove | Section 8.6; SPEC §8a | Peras certificate size |
 | Substrate encoding not checked against a running Midnight node | Section 11; `bench/results/chains.md` | Midnight integration |
-| No erasure of secret key material from memory (zeroize recommended, awaiting decision) | Section 9; `docs/side-channel-review.md` F3 | Forward security after a memory compromise |
 | No parallel or batched header verification | Section 8.2; `bench/results/wots-verify.md` | Sync speed |
 | Own-schedule lookahead: LAM gains above its stake at 20% to 30%; no mitigation adopted | Section 8.3; `docs/threat-model.md` A7 | Chain quality and rewards |
 | Funds and pools whose owners never migrate | Section 5; `docs/threat-model.md` §8 | Cutover policy |
@@ -1077,7 +1077,8 @@ survive a partition (descendant support with stake-proportional seats), and the 
 finality latency measurements (PRs #47 to #49). Closed in draft 0.7: shipping the ancestry headers
 with descendant certificates (issue #88), and post-quantum finality evidence in each chain's own
 format, GRANDPA justifications for Midnight and Peras certificates for Cardano (PR #91), and the
-end-to-end side-channel review at code level (PR #84).
+end-to-end side-channel review at code level (PR #84), with its one gap fixed: secrets are erased
+from memory when dropped or evolved.
 
 ## 11. Midnight
 

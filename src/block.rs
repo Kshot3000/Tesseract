@@ -23,9 +23,15 @@ pub struct ColdKey {
     sk: slh::PrivateKey,
 }
 
+// The only secret field, the SLH-DSA private key, zeroizes itself on drop
+// (fips205 derives ZeroizeOnDrop; `tests/zeroize.rs` checks it).
+impl zeroize::ZeroizeOnDrop for ColdKey {}
+
 impl ColdKey {
     pub fn from_seed(seed: &Hash) -> Self {
-        let part = |tag: &str| -> [u8; 16] { h(tag, &[seed])[..16].try_into().unwrap() };
+        let part = |tag: &str| -> zeroize::Zeroizing<[u8; 16]> {
+            zeroize::Zeroizing::new(h(tag, &[seed])[..16].try_into().unwrap())
+        };
         let (vk, sk) = slh::KG::keygen_from_seed(
             &part("tesseract/cold/sk-seed"),
             &part("tesseract/cold/sk-prf"),

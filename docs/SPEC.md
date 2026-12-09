@@ -1009,6 +1009,12 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
 - **Side channels.** The ML-DSA crate signs in constant time per attempt.
   The repo's own secret-handling paths have had a code-level end-to-end
   review — `docs/side-channel-review.md` (issue #83): no secret-dependent
-  control flow found; the absence of secret zeroization is recorded as a Gap
-  with a DECISION NEEDED recommendation. Measurement-based (cache/timing)
+  control flow found; the absence of secret zeroization was recorded as a Gap
+  (F3). Its recommendation is applied: every type holding key material
+  (`HashKesSecret`, `KesSecret`, `IvrfKey`, `ColdKey`, `Forger`) zeroes it on
+  drop, both KES `evolve`s zero the old chain value before replacing it, and
+  per-call period secrets live in `Zeroizing` wrappers; `tests/zeroize.rs`
+  checks each type, and the dependencies' private keys, at compile time.
+  Copies the compiler or allocator made earlier, and anything already in
+  swap or a core dump, are out of reach. Measurement-based (cache/timing)
   analysis remains out of scope.

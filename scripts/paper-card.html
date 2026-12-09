@@ -39,20 +39,20 @@
 <div class="card">
   <div class="left">
     <div class="brand"><svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="26" height="26" rx="2"/><rect x="10" y="10" width="12" height="12" rx="1" class="bi"/><path d="M3 3l7 7M29 3l-7 7M3 29l7-7M29 29l-7-7" class="bi"/></svg>Tesseract</div>
-    <p class="kick"><span>White paper</span><span>Draft 0.6</span><span class="new">New in this draft</span></p>
+    <p class="kick"><span>White paper</span><span>Draft 0.7</span><span class="new">New in this draft</span></p>
     <h1>Post&#8209;quantum Ouroboros for <em>Cardano</em> and <em>Midnight</em></h1>
     <ul class="solved">
-      <li><i></i><span>PQ finality certificates <b>survive a network split</b> in simulation</span></li>
-      <li><i></i><span>Same blocks finalized as the vote tally: <b>9 of 9</b> scenarios</span></li>
-      <li><i></i><span>Finality evidence <b>halved</b> with short votes</span></li>
+      <li><i></i><span>Midnight: <b>PQ GRANDPA justifications</b>, Substrate's rules</span></li>
+      <li><i></i><span>Cardano: <b>PQ Peras certificates</b>, exact 3/4 quorum</span></li>
+      <li><i></i><span>Finality proofs <b>verify without the chain</b></span></li>
     </ul>
   </div>
   <div class="fig"><canvas id="hero"></canvas></div>
   <div class="url">kshot3000.github.io/Tesseract/paper</div>
   <div class="stats">
     <div><b>1,598 B</b><span>post-quantum header, was 2,280</span></div>
-    <div><b>0</b><span>of 24,605 finality proofs failed</span></div>
-    <div><b>60 slots</b><span>to finality, vs 450 by depth</span></div>
+    <div><b>54 KB</b><span>Midnight justification, 100 authorities</span></div>
+    <div><b>0</b><span>of 32,350 finality proofs failed</span></div>
     <div><b>4 of 9</b><span>proof assumptions still open</span></div>
   </div>
 </div>

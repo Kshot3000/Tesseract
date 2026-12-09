@@ -1,21 +1,20 @@
 
 # Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight
 
-White paper, draft 0.6, 9 December 2026. Research prototype, not audited.
+White paper, draft 0.7, 9 December 2026. Research prototype, not audited.
 
-Draft 0.6 closes the finality gap draft 0.5 reported, and adds the settlement results it left out:
-- **Post-quantum finality certificates no longer stall under a network split.** A certificate now
-  counts a vote for a later block toward every block before it, as GRANDPA's votes do. With
-  committee seats in proportion to stake, it finalizes exactly what the vote tally does in all nine
-  scenarios measured, at 128-bit model soundness, and none of 24,605 proofs failed (section 8.5).
-- **A draft 0.5 result is corrected.** The stall it reported came mostly from the simulator giving
-  each pool one seat, so a 30% attacker was a single seat; with stake-proportional seats even the
-  old certificate finalizes, only more slowly (section 8.5).
-- **Finality evidence halves.** Certificates over short votes carry about 20 to 25 KB per
-  finalization against about 50 KB for the full vote collection (section 8.5).
-- **Fast settlement is measured both ways.** The finality gadget settles a block in about 60
-  slots against 450 for depth alone; Peras certificates bring it to about 270, but do not rescue a
-  30% partition, as Peras's own analysis predicts (section 8.6).
+Draft 0.7 fits the post-quantum finality evidence to each chain:
+- **Midnight: post-quantum GRANDPA justifications.** Substrate's justification format and
+  verification rules, with hash-KES precommits: 54 KB at 100 authorities, against 255 KB for
+  ML-DSA-44 dropped into today's format (section 11).
+- **Cardano: post-quantum Peras certificates.** Peras's 3/4 quorum over hash-KES votes: 272 KB at
+  500 seats, or 128 KB as a Telescope proof if Peras's safety can work with a weaker threshold
+  (section 8.6).
+- **Finality proofs carry their own evidence.** Certificates ship the block headers a verifier
+  needs, and checking them from those headers alone, without the chain, changed no decision in 20
+  simulator runs: 0 of 32,350 proofs failed, at about 0.1 headers per finalization (section 8.5).
+- **Operators who vote on both chains get separate keys,** so no one-time key ever signs twice
+  (section 11).
 
 ## Abstract
 
@@ -34,7 +33,9 @@ post-quantum signatures must verify, and a checkpointed post-quantum-only cutove
 votes (Peras on Cardano, GRANDPA on Midnight) it uses hash-KES votes compressed with
 Approximate Lower Bound Arguments (ALBA): measured at 134 KB per certificate for a 500-seat
 committee, below the best published lattice multisignature we found (about 190 KB), with hash
-functions as the only assumption. In a simulator that runs real nodes, finality runs on these
+functions as the only assumption. It builds each chain's finality evidence in that chain's own
+format: GRANDPA justifications with Substrate's verification rules for Midnight (54 KB at 100
+authorities) and Peras certificates for Cardano. In a simulator that runs real nodes, finality runs on these
 certificates, and the strongest withholding attacker tried, one that plans from its own leader
 schedule, gains a few points of chain share without breaking settlement.
 
@@ -923,9 +924,20 @@ seats, and about 20 to 25 KB against about 49 to 52 KB for the round's full vote
 Full-vote certificates save little at 40 seats, because a certificate then reveals most of the
 committee; the 500-seat compression of section 8.4 needs a large committee and is not claimed here.
 
-**[Gap]** The verifier checks ancestry in its own block store. A deployment has to ship the headers
-between the certified block and each voted block, as GRANDPA justifications do; that transport is
-not modelled. The certificate's soundness is still the union-bound argument of Proposition 10.
+**Justifications [Measured, weak evidence].** A descendant certificate is only useful to a verifier
+without the chain, such as a light client, a node catching up or a bridge, if it carries the
+headers between the certified block and each voted block, as GRANDPA's justifications do (issue
+#88, `src/justification.rs`). The verifier hashes each shipped header itself and follows the
+parent links; a forged link needs a hash collision. In the simulator every descendant certificate
+is now checked from its shipped headers alone. In all 20 runs (full and short votes over the nine
+scenarios above, plus two with anchored KES headers) every finalized height, finalization, latency
+and safety verdict is identical to the store-based runs, and 0 of 32,350 proofs failed. The
+justification is almost free because votes are cast two blocks behind the tip and the certified
+block is the highest one a supermajority supports, so nearly every vote is for the certified
+block itself: 0.02 to 0.13 headers per finalization (37 to 261 B), about 1% of a short-vote
+certificate. The exception is the 20% coordinating split, where the larger half's votes spread
+over up to 14 blocks: 1.29 headers on average, 2.5 KB (`bench/results/finality-desc.md`). The
+certificate's soundness is still the union-bound argument of Proposition 10.
 
 **[Gap]** GRANDPA's prevote and precommit phases and catch-up messages are not modelled, so a
 stalled half never recovers, and recorded equivocations are not slashed.
@@ -952,6 +964,26 @@ the 75% quorum on either branch, so the fast path switches off and the protocol 
 plain Praos, exactly as Peras's own analysis predicts above its 25% fast-path bound. The gadget
 settles faster still, and under a split it stalls explicitly instead of falling back: safety kept,
 liveness lost. Neither makes the two halves converge; that is the Praos split underneath.
+
+**Post-quantum Peras certificates [Measured].** A Peras certificate is a quorum of votes for one
+block in one round; unlike GRANDPA, votes for different blocks never combine, so it needs no
+headers. `src/peras.rs` builds it from hash-KES votes bound to Cardano's chain id and the Peras
+round and block point, and checks the 3/4 quorum exactly. For 500 equal-weight seats
+(`bench/results/chains.md`; the preliminary Peras design's BLS certificates are 7 to 10 kB and
+not quantum safe):
+
+| Certificate (500 seats) | What it proves | Size | Verify |
+|---|---|---|---|
+| ML-DSA-44 votes (arithmetic) | 375 of 500 voted | 909 KB | |
+| Hash-KES votes | 375 of 500 voted | 528 KB | 41 to 57 ms |
+| Hash-KES short votes | 375 of 500 voted | 272 KB | 20 to 29 ms |
+| Telescope, short votes | more than 250 of 500 voted | 128 KB | 10 ms |
+| Telescope, short votes | more than 300 of 500 voted | 184 KB | 14 ms |
+
+A Telescope certificate proves less than the quorum: that more than $n_f$ seats voted. Whether
+Peras's safety argument can work at $n_f$ = 250 or 300 instead of 375 is a protocol question
+this paper does not settle **[Gap]**; until it is, the exact 272 KB short-vote certificate is the
+safe choice.
 
 Other simulator changes since draft 0.5, which move no result in this paper beyond the 10-seat
 certificate figure in section 8.5: each node now has
@@ -994,7 +1026,9 @@ finding the gaps *between* the model and the deployed system:
 | Praos-with-iVRF proof (Conjecture 9): four of nine assumptions open | Section 6.3; SPEC §12; `docs/ouroboros-pq.md` §4.6 | The main security claim |
 | QROM and quantum composition | Section 7 | Security against quantum adversaries, formally |
 | Hash KES proof and audit | Proposition 3; SPEC §12 | Forward security |
-| Finality protocol: prevote/precommit, catch-up, slashing; shipping the ancestry headers with descendant certificates | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
+| Finality protocol: prevote/precommit, catch-up, slashing, authority-set handover | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
+| The vote threshold $n_f$ a compressed Peras certificate may prove | Section 8.6; SPEC §8a | Peras certificate size |
+| Substrate encoding not checked against a running Midnight node | Section 11; `bench/results/chains.md` | Midnight integration |
 | Own-schedule lookahead: LAM gains above its stake at 20% to 30%; no mitigation adopted | Section 8.3; `docs/threat-model.md` A7 | Chain quality and rewards |
 | Funds and pools whose owners never migrate | Section 5; `docs/threat-model.md` §8 | Cutover policy |
 | Committee sampling for vote certificates | Section 4.9 | Certificate soundness inside a protocol |
@@ -1015,7 +1049,9 @@ bytes (issue #33, PR #71). Closed in draft 0.5: finality by Telescope certificat
 tests for missed and late registrations (PRs #52, #56), the $w = 256$ vote-signature measurement
 (PR #60), and the iVRF assumption map (PR #54). Closed in draft 0.6: finality certificates that
 survive a partition (descendant support with stake-proportional seats), and the Peras and
-finality latency measurements (PRs #47 to #49).
+finality latency measurements (PRs #47 to #49). Closed in draft 0.7: shipping the ancestry headers
+with descendant certificates (issue #88), and post-quantum finality evidence in each chain's own
+format, GRANDPA justifications for Midnight and Peras certificates for Cardano (PR #91).
 
 ## 11. Midnight
 
@@ -1029,9 +1065,43 @@ built into the key, its certificates are Telescope proofs of about 134 KB for a 
 (section 8.4), and a GRANDPA-style finality rule over those votes keeps finality safety in the
 simulator up to the stake threshold its network split predicts (section 8.5). Finality in the
 simulator now runs on those certificates, and with GRANDPA's own rule, a vote for a block counts for
-its ancestors, they finalize exactly what the vote tally does, partitions included (section 8.5). What is still missing
-for Midnight: GRANDPA's two-phase rounds and catch-up, the authority-set handover, and an
-integration with Substrate itself. Midnight's ledger proof system is also curve-based and needs its
+its ancestors, they finalize exactly what the vote tally does, partitions included (section 8.5).
+
+**Post-quantum GRANDPA justifications [Measured].** A GRANDPA justification is the proof a light
+client, a syncing node or a bridge checks that a Midnight block is final: the round, the target,
+the authorities' signed precommits, and the headers between the target and each precommitted
+block. Today each precommit is an Ed25519 signature, so a quantum computer that forges two thirds
+of them finalizes anything. `src/grandpa.rs` keeps the justification's structure, with the
+headers in Substrate's own format (SCALE-encoded, BLAKE2b-256), and Substrate's verification
+rules: right authority set and target, known authorities at most once, valid signatures, every
+precommitted block descending from the target through the shipped headers with matching heights,
+the $\text{total} - \lfloor(\text{total}-1)/3\rfloor$ threshold, and no unused or duplicate
+headers, so a justification cannot be padded. Each precommit is a hash-KES vote bound to
+Midnight's chain id, the authority set and the round (`bench/results/chains.md`):
+
+| Authorities (threshold) | Ed25519 today (arithmetic) | ML-DSA-44 in Substrate's format (arithmetic) | Hash-KES precommits | Hash-KES short precommits | Verify (short) |
+|---|---|---|---|---|---|
+| 10 (7) | 1.2 KB | 29 KB | 12.7 KB | 7.9 KB | 0.4 ms |
+| 30 (21) | 3.0 KB | 82 KB | 32.9 KB | 18.6 KB | 1.2 ms |
+| 100 (67) | 9.1 KB | 255 KB | 99.4 KB | 53.7 KB | 3.8 ms |
+
+ML-DSA-44 is large here because Substrate's signed precommit carries the authority's public key
+(1,312 B) beside its signature (2,420 B). Post-quantum precommits cost about six times today's
+Ed25519 with short votes. Midnight's authority set is small, so shipping every precommit is
+affordable, and no Telescope compression is needed.
+
+**Operators on both chains.** Midnight's block producers include registered Cardano stake pool
+operators, who would also vote in Peras. Every vote therefore signs a point bound to its chain's
+genesis hash and its protocol, so a Peras vote never verifies as a GRANDPA precommit or on a
+testnet. Binding the message is not enough on its own: a hash-KES vote key is a tree of WOTS+
+one-time keys, one per round, and a one-time key that signs two different messages can be forged.
+So each operator derives a separate vote key for each chain, protocol and key epoch from one
+master secret (`src/profile.rs`), and GRANDPA's prevote and precommit, both cast every round, get
+separate keys too.
+
+What is still missing for Midnight: GRANDPA's two-phase rounds and catch-up, the authority-set
+handover, and an integration with Substrate itself; the Substrate encoding here has not been
+checked against headers from a running Midnight node. Midnight's ledger proof system is also curve-based and needs its
 own plan. Midnight has opened two problem statements on the ledger side, MPS-0050 (post-quantum
 confidentiality for shielded notes, the harvest-now, decrypt-later risk) and MPS-0051 (post-quantum
 authorisation for unshielded spending); both are outside consensus and outside Tesseract's scope.
@@ -1046,8 +1116,8 @@ In order:
 3. Lift Lemma 2 and Proposition 10 to the QROM (section 7) and settle quantum composition.
 4. Get outside review: submit the proof to cryptographers who work on Ouroboros, and to a venue.
    Until then, every "Proven" in this paper means "proved here, not yet peer reviewed".
-5. Complete the finality protocol: prevote and precommit, catch-up, shipping ancestry headers with
-   descendant certificates, and committee sampling.
+5. Complete the finality protocol: prevote and precommit, catch-up, the authority-set handover,
+   committee sampling, and the threshold a compressed Peras certificate may prove.
 6. Measure $\Delta$ with realistic header sizes and run the benchmarks on phones.
 7. Decide the never-migrate policy, and whether own-schedule lookahead needs a mitigation.
 
@@ -1080,6 +1150,9 @@ In order:
 | 23 | A $w = 256$ vote signature is 288 B and costs 9.0 times the verification hashes of $w = 16$ | Measured |
 | 24 | A finality certificate over short votes reproduces the full-vote certificate's simulator outcomes at about half the evidence per finalization | Measured, weak evidence |
 | 25 | Peras certification settles blocks about 40% faster in converging networks and does not rescue a 30% partition, in the simulator | Measured, weak evidence |
+| 26 | Checking descendant certificates from shipped headers alone, without the chain, changes no simulator decision, at 0.02 to 1.29 headers per finalization | Measured, weak evidence |
+| 27 | A post-quantum GRANDPA justification with Substrate's verification rules is 54 KB with short hash-KES precommits at 100 authorities | Measured |
+| 28 | A post-quantum Peras certificate with the exact 3/4 quorum is 272 KB with short hash-KES votes at 500 seats | Measured |
 
 ## References
 

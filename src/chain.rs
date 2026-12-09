@@ -24,6 +24,22 @@
 //! the density rule is a separate decision a syncing node makes when it
 //! adopts a chain wholesale (SPEC §8a).
 //!
+//! On top of length, a chain carries *weight* in the sense of
+//! Ouroboros Peras: a block that a quorum of voters certified (see
+//! `record_boost`) counts for `1 + boost` instead of 1, and selection
+//! follows the *heaviest* chain. With no boosts recorded, weight is
+//! exactly length and every rule above behaves as it always has — the
+//! simulator's pre-Peras numbers are reproduced bit for bit. A boost is
+//! a local observation (this node saw a certificate), recorded after
+//! the block itself arrived, so it never changes a stored block's
+//! validity; it only changes which stored chain the node follows, and
+//! the usual limits still apply: never switch away from the finalized
+//! block, never roll back more than `k`. Boosts are sticky — a
+//! certificate, once seen, is not un-seen — which is what keeps
+//! weight-based switching from flip-flopping the way the unrestricted
+//! leader-output rule did: a rival must earn its own certificates or
+//! outgrow the boost, not merely arrive second (SPEC §8a).
+//!
 //! Storage is bounded by *settlement*, not by chain length:
 //! `prune_settled` drops the ledger state — the expensive part of an
 //! entry — of every ancestor of the tip that is more than `k` blocks
@@ -71,6 +87,11 @@ pub struct ChainStore {
     finalized: Hash,
     /// Ledger states dropped by `prune_settled` so far.
     pub pruned_states: u64,
+    /// Peras boosts this node has recorded, by block hash: a certified
+    /// block counts `1 + boost` toward its chain's weight. Local view
+    /// only — two nodes that saw different certificates disagree about
+    /// weights until the certificates diffuse.
+    boosts: HashMap<Hash, u64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -112,7 +133,93 @@ impl ChainStore {
             rollbacks: 0,
             finalized: GENESIS,
             pruned_states: 0,
+            boosts: HashMap::new(),
         }
+    }
+
+    /// Record a Peras certificate for a stored block: from now on it
+    /// counts `1 + boost` toward the weight of every chain through it
+    /// in this node's view. A block keeps the largest boost recorded
+    /// for it (the protocol fixes one boost value, so re-recording the
+    /// same certificate is a no-op). Returns whether the node's view
+    /// changed. Unknown blocks are ignored — a certificate for a block
+    /// the node does not hold certifies nothing here.
+    pub fn record_boost(&mut self, block: &Hash, boost: u64) -> bool {
+        if !self.blocks.contains_key(block) {
+            return false;
+        }
+        let e = self.boosts.entry(*block).or_default();
+        if boost <= *e {
+            return false;
+        }
+        *e = boost;
+        true
+    }
+
+    /// The boost recorded for a block (0 if none, or the block is
+    /// unknown or genesis).
+    pub fn boost_of(&self, block: &Hash) -> u64 {
+        self.boosts.get(block).copied().unwrap_or(0)
+    }
+
+    /// Weight of the chain ending at `h`: its length plus the boosts
+    /// of all its blocks, in this node's view. `None` for an unknown
+    /// hash. With no boosts recorded anywhere this equals
+    /// `height_of`.
+    pub fn chain_weight(&self, h: &Hash) -> Option<u64> {
+        if h == &GENESIS {
+            return Some(0);
+        }
+        self.blocks.get(h)?;
+        let mut w = 0u64;
+        let mut cur = *h;
+        while cur != GENESIS {
+            let e = &self.blocks[&cur];
+            w += 1 + self.boost_of(&cur);
+            cur = e.parent;
+        }
+        Some(w)
+    }
+
+    /// Re-run selection under current weights: if the heaviest stored
+    /// chain (weight, then length) beats the current tip's chain and
+    /// switching respects the finalized block and the `k` rollback
+    /// limit, follow it. Called when a boost lands — new blocks are
+    /// already weighed by `add` itself — so a certificate can pull the
+    /// tip onto the certified chain without waiting for it to grow.
+    /// Returns whether the tip moved.
+    pub fn adopt_heaviest(&mut self) -> bool {
+        let tip_w = self.chain_weight(&self.tip).unwrap_or(0);
+        let best = self
+            .blocks
+            .keys()
+            .filter(|b| self.is_ancestor(&self.finalized, b))
+            .max_by(|a, b| {
+                let wa = self.chain_weight(a).unwrap_or(0);
+                let wb = self.chain_weight(b).unwrap_or(0);
+                wa.cmp(&wb)
+                    .then(self.height_of(a).cmp(&self.height_of(b)))
+                    .then(b.cmp(a))
+            })
+            .copied();
+        let Some(best) = best else { return false };
+        if best == self.tip || self.chain_weight(&best).unwrap_or(0) <= tip_w {
+            return false;
+        }
+        // Never adopt a chain whose tip state was pruned as settled.
+        if self.state(&best).is_none() {
+            return false;
+        }
+        let rolled_back = self.rollback_depth(&best);
+        if rolled_back > self.k {
+            return false;
+        }
+        if rolled_back > 0 {
+            self.rollbacks += 1;
+            self.max_rollback = self.max_rollback.max(rolled_back);
+        }
+        self.tip = best;
+        true
     }
 
     /// Number of stored blocks, on every branch.
@@ -337,22 +444,29 @@ impl ChainStore {
             },
         );
 
-        let height = self.height();
-        if block_no + 1 < height {
+        // Selection is by weight (length plus recorded boosts). With
+        // no boosts recorded, weight is exactly length and this reduces
+        // to the longest-chain rule with the slot tie-break below.
+        let cand_w = self.chain_weight(&hash).expect("just inserted");
+        let tip_w = self.chain_weight(&self.tip).expect("the tip is stored");
+        if cand_w < tip_w {
             return Ok(Added::SideBranch);
         }
-        if block_no + 1 == height {
-            // Slot tie only: same slot and same parent as the current tip,
-            // and the candidate's leader output strictly smaller. Anything
-            // else at equal length stays a side branch (see module docs).
-            let wins = match self.blocks.get(&self.tip) {
-                Some(tip) => {
-                    tip.header.body.slot == header.body.slot
-                        && tip.parent == parent
-                        && matches!((leader, tip.leader), (Some(c), Some(t)) if c < t)
-                }
-                None => false,
-            };
+        if cand_w == tip_w {
+            // Slot tie only: same slot and same parent as the current
+            // tip, at the same height (equal weight alone does not
+            // imply equal height once boosts exist), and the
+            // candidate's leader output strictly smaller. Anything else
+            // at equal weight stays a side branch (see module docs).
+            let wins = block_no + 1 == self.height()
+                && match self.blocks.get(&self.tip) {
+                    Some(tip) => {
+                        tip.header.body.slot == header.body.slot
+                            && tip.parent == parent
+                            && matches!((leader, tip.leader), (Some(c), Some(t)) if c < t)
+                    }
+                    None => false,
+                };
             if !wins {
                 return Ok(Added::SideBranch);
             }

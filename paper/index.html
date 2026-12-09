@@ -65,7 +65,7 @@
       <a class="btn" href="tesseract-whitepaper-draft-0.7.pdf">Download PDF</a>
       <a class="btn ghost" href="../">Project site</a>
     </div>
-    <p class="meta">About 61 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
+    <p class="meta">About 62 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
   </div>
   <div class="stats"><a class="stat" href="#81-headers-measured"><b>1,598 B</b><span>post-quantum block header, 30% smaller</span></a><a class="stat" href="#84-votes-and-certificates-measured"><b>134 KB</b><span>vote certificate for a 500-seat committee</span></a><a class="stat" href="#13-claim-register"><b>28</b><span>claims, each with its evidence label</span></a><a class="stat" href="#62-the-claim"><b>1</b><span>open proof: Praos with the iVRF</span></a></div>
 </section>
@@ -107,7 +107,7 @@ classical random-oracle model, and list exactly what a full proof still needs.</
     </section>
     <aside class="news" aria-label="What changed in this draft">
       <p class="news-h">New in draft 0.7</p>
-      <p>Draft 0.7 fits the post-quantum finality evidence to each chain:</p><ul class="solved"><li><strong>Midnight: post-quantum GRANDPA justifications.</strong> Substrate's justification format and verification rules, with hash-KES precommits: 54 KB at 100 authorities, against 255 KB for ML-DSA-44 dropped into today's format (section 11).</li><li><strong>Cardano: post-quantum Peras certificates.</strong> Peras's 3/4 quorum over hash-KES votes: 272 KB at 500 seats, or 128 KB as a Telescope proof if Peras's safety can work with a weaker threshold (section 8.6).</li><li><strong>Finality proofs carry their own evidence.</strong> Certificates ship the block headers a verifier needs, and checking them from those headers alone, without the chain, changed no decision in 20 simulator runs: 0 of 32,350 proofs failed, at about 0.1 headers per finalization (section 8.5).</li><li><strong>Operators who vote on both chains get separate keys,</strong> so no one-time key ever signs twice (section 11).</li><li><strong>Also new since draft 0.6:</strong> a code-level side-channel review of every path that holds keys, which finds no secret-dependent control flow and one gap, no erasure of secrets from memory, now fixed: every type that holds key material zeroes it when dropped or evolved (PR #84, section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or 56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in the simulator, which changes no chain outcome (PR #85, section 8.3).</li></ul>
+      <p>Draft 0.7 fits the post-quantum finality evidence to each chain:</p><ul class="solved"><li><strong>Midnight: post-quantum GRANDPA justifications.</strong> Substrate's justification format and verification rules, with hash-KES precommits: 54 KB at 100 authorities, against 255 KB for ML-DSA-44 dropped into today's format (section 11).</li><li><strong>Cardano: post-quantum Peras certificates.</strong> Peras's 3/4 quorum over hash-KES votes: 272 KB at 500 seats, or 128 KB as a Telescope proof if Peras's safety can work with a weaker threshold (section 8.6).</li><li><strong>Finality proofs carry their own evidence.</strong> Certificates ship the block headers a verifier needs, and checking them from those headers alone, without the chain, changed no decision in 20 simulator runs: 0 of 32,350 proofs failed, at about 0.1 headers per finalization (section 8.5).</li><li><strong>Operators who vote on both chains get separate keys,</strong> so no one-time key ever signs twice (section 11).</li><li><strong>Also new since draft 0.6:</strong> a code-level side-channel review of every path that holds keys, which finds no secret-dependent control flow and one gap, no erasure of secrets from memory, now fixed: every type that holds key material zeroes it when dropped or evolved (PR #84, section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or 56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in the simulator, which changes no chain outcome (PR #85, section 8.3). An eclipse of a pool's KES period anchors did lock that pool out (PR #92); headers that carry their own anchor when their branch lacks it now remove the lockout (section 8.3).</li></ul>
     </aside>
     <div class="legend" aria-label="Claim labels used in this paper">
       <p>Every claim carries a label:</p><ul><li><span class="lbl proven">Proven</span></li><li><span class="lbl cited">Cited</span></li><li><span class="lbl measured">Measured</span></li><li><span class="lbl estimate">Estimate</span></li><li><span class="lbl conjectured">Conjectured</span></li><li><span class="lbl gap">Gap</span></li></ul>
@@ -330,7 +330,8 @@ root once. A header signature is (period, slot offset, pub_seed, WOTS+ signature
 digest, bottom path, top WOTS+ signature on the bottom root, top path): 1,516 bytes at mainnet
 parameters. Everything after the bottom path is the same for a whole period, so the anchored
 schemes (ids 0x06 and 0x07, SPEC §7b) register that half once per pool per period, as a 727-byte
-registration, and a header carries only the 834-byte slot half. All hashing inside the KES is a tweakable hash keyed by a per-key public seed and a
+registration, and a header carries only the 834-byte slot half (or, if its branch lacks the
+anchor, the full signature, which registers it; section 8.1). All hashing inside the KES is a tweakable hash keyed by a per-key public seed and a
 structured address (layer, period, key index, chain, step), as in SPHINCS+.</p>
 <p>Each WOTS+ key may sign only once. The signer refuses to sign at or below the last slot offset it
 signed in a period. Forward security comes from a seed chain <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>s</mi><mrow><mi>t</mi><mo>&#x0002B;</mo><mn>1</mn></mrow></msub><mo>&#x0003D;</mo><mi>H</mi><mo stretchy="false">&#x00028;</mo><msub><mi>s</mi><mi>t</mi></msub><mo stretchy="false">&#x00029;</mo></mrow></math> whose old values are
@@ -830,7 +831,10 @@ the bench summed field sizes and counted the iVRF count byte twice.</p>
 period has about 6,480 blocks, so headers shrink by about 4.4 MB per period, while anchors cost
 727 B per pool per period in block bodies, about 2.2 MB if 3,000 pools each registered one. A pool
 knows its leader slots once the epoch nonce is fixed, so it needs anchors only for periods in which
-it leads.</p>
+it leads. A header whose period anchor is not on its branch carries the full 1,516 B signature
+instead and registers the anchor itself, so a pool never depends on another block to publish; the
+full form is refused once the anchor is on the branch, so each header has exactly one valid
+encoding (SPEC §7b).</p>
 <p>Cardano mainnet's <code>maxBlockHeaderSize</code> is 1,100 bytes; 5,000 bytes is the ceiling in the
 constitution's guardrail MBHS-01. So a 1.6 to 2.3 KB header needs a parameter change but not a
 guardrail change. <span class="claim"><span class="lbl gap">Gap</span></span> Praos's security depends on <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math>, and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math> grows with header size.
@@ -1325,6 +1329,17 @@ pool's block (a commitment submitted 10 slots before its deadline), the eclipsed
 never lands and its 50 blocks that epoch are invalid, the same outcome as never submitting. The
 network layer stays out of scope (section 2.3): this shows what one eclipse costs, not that eclipse
 is prevented or detected.</p>
+<p><strong>Period-anchor eclipse</strong><span class="claim"><span class="lbl measured">Measured</span><span class="lbl-note">weak evidence</span></span> <code>netsim aeclipse=&lt;pool&gt;</code> (PR #92,
+<code>bench/results/anchor-eclipse.md</code>) gossips period anchors per node and stops one pool's from
+leaving its own node. As first built, this locked the pool out. A header is checked before its own
+block's registrations apply, so once the blocks that carried the pool's anchor were rolled back, no
+header the pool forged could validate: 2, 0 and 0 blocks per epoch instead of 9, 18 and 10, and
+with an equivocating adversary 1, 0 and 0, which raised the adversary's share of the chain from
+33.3% to 38.9%. The fix is a self-anchoring header (section 8.1, SPEC §7b): when the anchor is
+missing from the branch, the header carries the full signature and registers it. With that rule
+the eclipsed pool keeps its control output in all three scenarios, the adversary's share is back
+to 33.3%, and only 3 to 11 of 334 to 485 headers pay for the full form
+(<code>bench/results/anchor-eclipse-fix.md</code>).</p>
 <p>Other simulator changes since draft 0.5, which move no result in this paper beyond the 10-seat
 certificate figure in section 8.5: each node now has
 its own mempool, with registrations gossiped and re-broadcast only by nodes that saw the rollback

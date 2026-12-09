@@ -206,7 +206,11 @@ Problems that need answers before OTS-VRF can be trusted:
    shows can be weak. Check whether slot-indexing and pre-commitment avoid that issue.
 3. **Uniqueness under adversarial keys.** A malicious pool controls its own Merkle tree. The
    verifier must check the WOTS+ public key recomputes to the committed leaf, so one leaf gives one
-   output. Formalise this.
+   output. Formalise this. **Label: Gap.** As stated above, the uniqueness claim rests on WOTS+
+   determinism for a fixed, honestly generated key — deriving VRF uniqueness from signature
+   uniqueness is exactly the pattern a 2026 analysis reports broken for X-VRF (ESORICS 2022)
+   under adversarial keys. Until an adversarial-key argument exists, OTS-VRF's uniqueness is a
+   Gap, not a property (see also the construction table in 4.6).
 
 ### 4.4 Votes and certificates (Peras, Leios, Mithril)
 
@@ -229,6 +233,100 @@ too much per vote. This is the least settled area.
 - **SPO registration:** switches to the PQ cold key once Cardano has one.
 - **Libp2p identity:** ML-DSA peer IDs. Lower priority because peer identity is not
   consensus-critical, but it affects eclipse resistance.
+
+### 4.6 The iVRF argument in the Praos setting (assumption map)
+
+The iVRF paper (Esgin et al., ePrint 2022/993) proves its properties for Algorand-style
+election: a per-round seed that is assumed truly random, and a stake distribution that is
+fixed for the round. Tesseract runs the construction inside Praos instead — dynamic stake,
+a chain-derived epoch nonce, semi-synchronous delivery. This section lists the assumptions
+the Algorand-setting argument relies on and labels each one for the Praos setting, exactly
+one label per assumption:
+
+- **Cited** — proved in the paper (or another cited source) under conditions that carry
+  over as stated.
+- **Proven** — argued in this repo, in the whitepaper's section 4.2/4.3 lemmas; the
+  random-oracle results there are classical ROM, as labelled.
+- **Gap** — neither the paper nor this repo backs it yet. Do not quote a Gap as a property.
+
+1. **Uniqueness under adversarial keys — Proven.** The paper's Theorem 5.1 gives
+   computational full uniqueness from collision resistance, for an adversarially generated
+   public key (Cited). Whitepaper Lemma 1 redoes the proof for Tesseract's exact encoding
+   (fixed path length, index bits choose the direction at each level, domain-separated leaf
+   and node tags), so for each commitment and slot index there is at most one openable
+   value, hence at most one leader/nonce output pair per pool per slot.
+2. **Pseudorandomness for honestly generated keys — Cited.** Theorem 5.2 of the paper,
+   from PRG and PRF security. The Praos setting changes nothing for an honest pool: it
+   derives its per-slot values from a secret seed exactly as the paper's key generation
+   prescribes, and its outputs are indistinguishable from random to anyone who has not
+   seen the revealed values.
+3. **Unpredictability under adversarial keys — Proven (classical ROM).** Praos's ideal VRF
+   functionality guarantees leader outputs that are unpredictable even when the adversary
+   generates its own keys; the paper does *not* prove this for the iVRF (its
+   pseudorandomness is honest-key only, assumption 2). Tesseract's substitute is the
+   timing rules: the commitment is fixed before the epoch nonce exists (rule 7.1), the
+   stake — hence every pool's leader threshold — is fixed before any input to that nonce
+   exists (rule 7.0), and the nonce is hashed into the output. Whitepaper Lemma 2 makes
+   this precise: up to an error of (2q^2 + q)/2^256, each adversarial pool's leader events
+   are independent coins with the honest probability. This is proven only in the classical
+   random-oracle model.
+4. **Assumption 3 against a quantum adversary — Gap.** Lemma 2 is a classical ROM
+   argument. No QROM version of it exists in the paper or in this repo, and there is no
+   standard-model proof of adversarial-key pseudorandomness for the iVRF either. A quantum
+   adversary's oracle queries change the error terms at minimum; the bound has not been
+   redone.
+5. **A truly random per-round seed — Gap.** The Algorand setting assumes the seed is
+   truly random. Praos derives the epoch nonce from the chain itself, and the adversary
+   can bias it by choosing which of its pre-cutoff blocks to publish (Praos models this as
+   a resettable leaky beacon). Lemma 2 applies to each candidate nonce separately, but the
+   counting bound on how many distinct nonces the adversary can induce — Praos's
+   Corollary 3 — has not been redone with the iVRF's output definition. CPS-0021 (Cited,
+   for ECVRF-based Praos) quantifies nonce-grinding feasibility as escalating beyond a
+   ~20% adversarial stake threshold; whether that quantification carries over to the iVRF
+   is part of this Gap. The iVRF adversary's per-slot options are fixed by its commitment,
+   so its only lever is publish-or-withhold, as in Praos — but "same lever" is an
+   observation, not the redone bound.
+6. **Leader privacy for honest pools — Proven (ROM).** In the random-oracle model an
+   honest pool's unrevealed values are uniform and independent of everything the adversary
+   has seen (whitepaper section 4.3, note to Lemma 2), so honest leaders stay hidden until
+   they publish — the property Praos's adaptive-corruption argument uses. The
+   standard-model analogue is assumption 2 (Cited).
+7. **Independent leader and nonce outputs — Proven (ROM).** The two outputs are oracle
+   answers on domain-separated inputs (SPEC section 5), hence independent, as with Praos's
+   range-extended VRF. This independence is a random-oracle statement; it is not proven
+   separately in the standard model.
+8. **Stake fixed over the election period — Gap.** Algorand's rounds take the stake
+   distribution as given for the round. Praos answers dynamic stake with a snapshot rule;
+   Tesseract implements it as rule 7.0, enforced and pinned by tests (PRs #14, #28). What
+   is missing is the proof that the snapshot plus the stability window deliver Lemma 2's
+   "commitments and thresholds fixed before the beacon" condition on *every* chain an
+   honest node might adopt, including across rollbacks of up to k blocks. Implemented and
+   tested is not proven to fit the model.
+9. **Long-lived VRF keys — Gap.** Both the paper's setting and Praos's analysis assume
+   long-lived VRF keys registered with the stake. Tesseract instead registers a fresh
+   commitment per pool per epoch (rule 7.1; registrations carried in blocks, PR #23;
+   re-submission after rollback modelled, PR #26). That the registration schedule fits
+   Praos's dynamic-stake model is unproven — this is open problem 2 below and item 2 of
+   the whitepaper's section 6.3. (A missed registration costing the pool its epoch is an
+   operational fact, pinned by a simulator test in PR #52 — not a security proof.)
+
+Semi-synchronous delivery (the Delta bound) is *not* an assumption of the VRF argument
+itself: it enters Praos's consensus analysis, and its dependence on header size is open
+problem 4 below.
+
+**Net:** of the nine assumptions, four are Gap (4, 5, 8, 9). The composition "Praos with
+the iVRF" remains a conjecture (whitepaper Conjecture 9), not a theorem, until they close.
+
+**Which object each construction's uniqueness derives from.** A 2026 analysis reports
+X-VRF (ESORICS 2022) broken because it derives VRF uniqueness from signature uniqueness;
+the recommended shape is uniqueness from a commitment over the secret, which is the
+primary construction's shape. Per construction:
+
+| Construction | Uniqueness derives from | Label |
+|---|---|---|
+| iVRF (primary, 4.3) | the Merkle commitment binding each per-slot value (collision resistance), adversarial keys covered | Proven (assumption 1) |
+| LaV (fallback 1) | its own published lattice-VRF proof | Cited |
+| OTS-VRF (fallback 2) | WOTS+ signature determinism for a fixed, honestly generated key | Gap — adversarial-key case open (4.3, problem 3) |
 
 ## 5. Size budget (per Praos header)
 
@@ -284,7 +382,8 @@ prepared in advance and ready to activate on short notice.
 
 1. **A PQ VRF proven secure inside Praos.** iVRF is small and fast but has weaker properties
    than the VRF Praos was proven with; LaV is a full VRF but 12 KB. Proving Praos with iVRF is
-   the critical path, and it overlaps with IOR's D1.2.
+   the critical path, and it overlaps with IOR's D1.2. The assumption-by-assumption map is
+   written down in 4.6: nine assumptions, four still Gap.
 2. **Praos proof with rotating VRF keys.** Praos's analysis assumes long-lived VRF keys. Show
    that rotation with a commitment lag does not enable grinding.
 3. **PQ aggregate certificates** for Peras, Leios and Mithril that are small enough to gossip.

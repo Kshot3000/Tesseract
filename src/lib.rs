@@ -18,3 +18,4 @@ pub mod merkle;
 pub mod params;
 pub mod scheme;
 pub mod vote;
+pub mod wire;

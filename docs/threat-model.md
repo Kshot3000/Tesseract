@@ -253,6 +253,12 @@ testing across implementations; continuous fuzzing of every parser and state mac
 verified or widely reviewed PQ libraries rather than custom code; circuit-constraint checking;
 running the same AI-assisted audit tools ourselves before release; and a bug bounty.
 
+Status: every message a node receives from a peer is decoded by `src/wire.rs`, which is total,
+bounded and canonical (SPEC §6a), and `tests/adversarial.rs` runs a bit-flip sweep over every byte
+of valid headers, votes and certificates plus a seeded structure-aware fuzzer in CI. Coverage-guided
+fuzzing (cargo-fuzz), differential testing against a second implementation and an external audit
+are still to do.
+
 ### A2. Learned adversarial strategies
 
 Reinforcement learning and search can find good selfish-forging, private-chain, withholding and

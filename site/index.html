@@ -349,7 +349,7 @@
           <table class="risks stack">
             <thead><tr><th>Where AI helps attackers</th><th>Status in Tesseract</th></tr></thead>
             <tbody>
-              <tr><td data-l="Risk">Bugs found by automated audit and fuzzing</td><td data-l="Status">Small spec-first code with a test per rejection path. No fuzzing or external audit yet.</td></tr>
+              <tr><td data-l="Risk">Bugs found by automated audit and fuzzing</td><td data-l="Status">Every peer message goes through a strict decoder that cannot panic, over-allocate or accept two encodings of one value. CI flips every byte of valid headers, votes and certificates and checks none gets through, and fuzzes every decoder. No external audit yet.</td></tr>
               <tr><td data-l="Risk">Side channels on post-quantum signing, especially on phones</td><td data-l="Status">ML-DSA signing is constant time per attempt in the crate used; not reviewed end to end.</td></tr>
               <tr><td data-l="Risk">Strategies that push parameters to the edge of the assumptions</td><td data-l="Status">Keep margins on &Delta; and the stake condition; a stronger simulated adversary is planned.</td></tr>
               <tr><td data-l="Risk">Targeted denial of service on predicted leaders</td><td data-l="Status">Leaders stay private until they publish (Lemma 2).</td></tr>

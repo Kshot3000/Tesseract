@@ -80,6 +80,41 @@ which removes that effect. So with full blocks the model shows no header
 cost it can separate from its fetch-peer choice, and the empty-block table
 is the bound to use.
 
+## Sensitivity: does the Δ conclusion survive changing the assumptions? (issue #109)
+
+Run 2026-12-09, same build and host as the tables above (release, rustc
+1.100.0), same graph and origins (Rng(7)), empty-blocks table only — the
+bound to use. The four control columns were re-run and reproduce the tables
+above exactly. One assumption varied at a time; `latmul` scales every
+inter-region one-way latency, the 8 ms within-region value unchanged.
+Δp95 is against the Praos row of the same variant. **Model estimates
+[Estimate], not network measurements.**
+
+| variant (one assumption changed) | Praos p95 | Δ 1,598 B | Δ 2,280 B |
+| --- | --- | --- | --- |
+| control: base | 460.3 ms | +1.5 ms (+0.3%) | +4.4 ms (+0.9%) |
+| slow-uplink share 20% → 40% (20 Mbit/s) | 462.8 ms | +2.5 ms (+0.5%) | +7.1 ms (+1.5%) |
+| slow uplinks 50% at 10 Mbit/s (table above) | 470.1 ms | +9.7 ms (+2.1%) | +20.3 ms (+4.3%) |
+| inter-region latency ×0.5 (17.5–65 ms) | 265.8 ms | +1.3 ms (+0.5%) | +3.8 ms (+1.4%) |
+| inter-region latency ×2 (70–260 ms) | 810.0 ms | +1.9 ms (+0.2%) | +5.9 ms (+0.7%) |
+| peers dialled 10 → 5 | 527.8 ms | +1.8 ms (+0.3%) | +4.5 ms (+0.8%) |
+| peers dialled 10 → 20 | 425.2 ms | +3.1 ms (+0.7%) | +7.3 ms (+1.7%) |
+
+- **The conclusion survives.** The anchored 1,598 B header stays within
+  +0.2 to +0.7% of p95 in every variant except the harshest uplink column
+  (+2.1%); the 2,280 B hash-KES header stays within +0.7 to +4.3%. The size
+  ordering (Praos < anchored < hash KES < ML-DSA-44 < CIP draft) holds in
+  all seven columns. Anchored Δ across all variants is 1.3 to 9.7 ms —
+  milliseconds of a 1,000 ms slot budget.
+- **The uplink mix moves the answer most.** Moving 20 points of relay share
+  onto 20 Mbit/s uplinks roughly doubles Δ (4.4 → 7.1 ms at 2,280 B); half
+  the relays at 10 Mbit/s multiplies it about 4.6× (→ 20.3 ms).
+- **Inter-region latency moves it least.** ×0.5 changes Δ by −0.6 ms
+  (4.4 → 3.8), ×2 by +1.5 ms (→ 5.9): Δ is set by uplink serialisation of
+  header copies, not by path latency. Δ% moves inversely with the baseline
+  (×2: baseline 810 ms, Δ 0.7%).
+- Graph density moves Δ modestly (peers 5/20: 4.5/7.3 ms at 2,280 B).
+
 ## What this changes in the paper
 
 - The open question "does Δ grow under 1.6 to 2.3 KB headers?" now has an
@@ -87,6 +122,9 @@ is the bound to use.
   a block reaches 95% of relays, and about 2% when half the relays have
   10 Mbit/s uplinks. Δ is counted in 1-second slots, so this is a few
   milliseconds of a budget measured in seconds.
+- The sensitivity sweep (issue #109, table above) does not move this
+  conclusion: the uplink mix dominates Δ, inter-region latency moves it
+  least, and the size ordering holds in every variant.
 - It stays an estimate until checked on a real network: Cardano's
   blockperf data or a benchmark cluster with Tesseract headers. The model
   leaves out TCP slow start after idle, packet loss, relay CPU contention,

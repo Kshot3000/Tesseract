@@ -909,9 +909,8 @@ fn hops_absent_or_one_or_large_reproduces_the_single_hop_model() {
     let one = run(&["pools=10", "epochs=2", "hops=1"]);
     let wide = run(&["pools=10", "epochs=2", "hops=99"]);
     let plain_lines: Vec<&str> = plain.lines().collect();
-    let conditional = |l: &&str| {
-        !l.contains("gossip relay:") && !l.starts_with("relay suppression counters")
-    };
+    let conditional =
+        |l: &&str| !l.contains("gossip relay:") && !l.starts_with("relay suppression counters");
     let one_stripped: Vec<&str> = one.lines().filter(&conditional).collect();
     let wide_stripped: Vec<&str> = wide.lines().filter(&conditional).collect();
     assert_eq!(one_stripped, plain_lines, "{one}");

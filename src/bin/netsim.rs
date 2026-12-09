@@ -1297,10 +1297,7 @@ fn main() {
                     }
                     mempools[to].submit(reg.clone());
                     if hop < hop_limit {
-                        if gossip
-                            .forwarded
-                            .insert((to, mempool::identity(&reg), prop))
-                        {
+                        if gossip.forwarded.insert((to, mempool::identity(&reg), prop)) {
                             let recipients = gossip_recipients(
                                 n,
                                 to,

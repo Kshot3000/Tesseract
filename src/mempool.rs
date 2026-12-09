@@ -335,9 +335,7 @@ impl Mempool {
     /// back). Used by the network simulator's re-gossip instrumentation
     /// (issue #102).
     pub fn holds(&self, id: &Identity) -> bool {
-        self.pending
-            .iter()
-            .any(|r| identity(r) == *id)
+        self.pending.iter().any(|r| identity(r) == *id)
             || self
                 .in_flight
                 .values()

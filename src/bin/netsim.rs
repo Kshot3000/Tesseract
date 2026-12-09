@@ -626,9 +626,8 @@ fn gossip_recipients(
         if f < peers.len() {
             if adversarial {
                 let (mempools, id) = holders.expect("adversarial selection needs the holder state");
-                let (mut held, mut fresh): (Vec<usize>, Vec<usize>) = peers
-                    .into_iter()
-                    .partition(|&to| {
+                let (mut held, mut fresh): (Vec<usize>, Vec<usize>) =
+                    peers.into_iter().partition(|&to| {
                         mempools[to]
                             .pending()
                             .iter()

@@ -128,6 +128,15 @@
 //! reverse order plus a payload the original does not have, so the two
 //! bodies differ in every slot it leads — with no registration in flight
 //! the payload alone makes the rival a second, different block.
+//!
+//! `miss=<pool>:<epoch>` models the SPEC §12 key-storage failure: that
+//! pool's commitment for that epoch is never submitted to the mempool
+//! (the pool still prepares its iVRF key locally — what is lost is the
+//! registration). The commitment therefore lands on no branch, every
+//! block the pool forges in that epoch is invalid against its parent
+//! state and never published, and the report counts the pool's blocks
+//! in that epoch on the final honest chain (zero) against the other
+//! pools' (nonzero).
 
 use std::collections::HashMap;
 
@@ -280,6 +289,17 @@ fn main() {
     let cooldown_rounds = arg(&args, "cooldown", 3.0) as u64;
     let round_len = (arg(&args, "round", 20.0) as u64).max(1);
     let vdepth = arg(&args, "vdepth", 2.0) as usize;
+    // miss=<pool>:<epoch> — that pool's commitment for that epoch is
+    // never submitted (SPEC §12 key-storage failure; see module docs).
+    let miss: Option<(usize, u64)> = args.get("miss").map(|v| {
+        let (p, e) = v
+            .split_once(':')
+            .expect("miss=<pool>:<epoch>, e.g. miss=1:2");
+        (
+            p.parse().expect("miss pool index"),
+            e.parse().expect("miss epoch"),
+        )
+    });
     let adv = (alpha > 0.0).then_some(0usize);
     let mode = match args.get("mode").map(String::as_str) {
         None | Some("withhold") => Mode::Withhold,
@@ -397,8 +417,13 @@ fn main() {
         // Commitments for two epochs ahead enter the mempool.
         if params.slot_in_epoch(slot) == 0 {
             let e = params.epoch_of(slot) + 2;
-            for p in pools.iter_mut() {
+            for (i, p) in pools.iter_mut().enumerate() {
                 let c = p.prepare_commitment(e, params.slots_per_epoch);
+                if miss == Some((i, e)) {
+                    // The registration is never submitted: the pool has
+                    // its key but no commitment lands for this epoch.
+                    continue;
+                }
                 mempool.submit(Registration::Commitment {
                     pool: p.pool_id(),
                     epoch: e,
@@ -967,6 +992,26 @@ fn main() {
     }
     println!("blocks forged: {produced}; slots with more than one leader: {battles}");
     println!("registrations re-submitted after rollbacks: {resubmitted}");
+    if let Some((mp, me)) = miss {
+        let store = &nodes[honest[0]];
+        let mid = pools[mp].pool_id();
+        let in_epoch = |h: &Hash| {
+            store
+                .header(h)
+                .is_some_and(|hd| params.epoch_of(hd.body.slot) == me)
+        };
+        let missed_blocks = final_chain
+            .iter()
+            .filter(|h| in_epoch(h) && block_pool(store, h) == Some(mid))
+            .count();
+        let other_blocks = final_chain
+            .iter()
+            .filter(|h| in_epoch(h) && block_pool(store, h) != Some(mid))
+            .count();
+        println!(
+            "missed registration: pool {mp} submitted no commitment for epoch {me}; blocks in epoch {me} on the honest chain: pool {mp} {missed_blocks}, all other pools {other_blocks}"
+        );
+    }
     if invalid > 0 {
         println!("blocks forged on a branch missing the pool's epoch commitment (invalid, never published): {invalid}");
     }

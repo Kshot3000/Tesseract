@@ -758,6 +758,9 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   for Praos's dynamic-stake, semi-synchronous setting is still needed.
 - **Key storage.** Pools must keep the iVRF tree or seed per epoch, and register a
   commitment every epoch. Missing a registration means not producing blocks
-  in that epoch.
+  in that epoch — pinned by a simulator test (netsim `miss=<pool>:<epoch>`
+  never submits that pool's commitment; its blocks that epoch are invalid
+  against the parent state and never published, while a registered pool
+  forges normally).
 - **Side channels.** The ML-DSA crate signs in constant time per attempt, but
   this has not been reviewed end to end.

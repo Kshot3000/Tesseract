@@ -107,7 +107,7 @@ classical random-oracle model, and list exactly what a full proof still needs.</
     </section>
     <aside class="news" aria-label="What changed in this draft">
       <p class="news-h">New in draft 0.7</p>
-      <p>Draft 0.7 fits the post-quantum finality evidence to each chain:</p><ul class="solved"><li><strong>Midnight: post-quantum GRANDPA justifications.</strong> Substrate's justification format and verification rules, with hash-KES precommits: 54 KB at 100 authorities, against 255 KB for ML-DSA-44 dropped into today's format (section 11).</li><li><strong>Cardano: post-quantum Peras certificates.</strong> Peras's 3/4 quorum over hash-KES votes: 272 KB at 500 seats, or 128 KB as a Telescope proof if Peras's safety can work with a weaker threshold (section 8.6).</li><li><strong>Finality proofs carry their own evidence.</strong> Certificates ship the block headers a verifier needs, and checking them from those headers alone, without the chain, changed no decision in 20 simulator runs: 0 of 32,350 proofs failed, at about 0.1 headers per finalization (section 8.5).</li><li><strong>Operators who vote on both chains get separate keys,</strong> so no one-time key ever signs twice (section 11).</li><li><strong>Also new since draft 0.6:</strong> a code-level side-channel review of every path that holds keys, which finds no secret-dependent control flow and one gap, no erasure of secrets from memory, now fixed: every type that holds key material zeroes it when dropped or evolved (PR #84, section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or 56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in the simulator, which changes no chain outcome (PR #85, section 8.3). An eclipse of a pool's KES period anchors did lock that pool out (PR #92); headers that carry their own anchor when their branch lacks it now remove the lockout (section 8.3). A syncing node now checks headers on several cores, 2.3 to 2.7 times faster on four (section 8.2).</li></ul>
+      <p>Draft 0.7 fits the post-quantum finality evidence to each chain:</p><ul class="solved"><li><strong>Midnight: post-quantum GRANDPA justifications.</strong> Substrate's justification format and verification rules, with hash-KES precommits: 54 KB at 100 authorities, against 255 KB for ML-DSA-44 dropped into today's format (section 11).</li><li><strong>Cardano: post-quantum Peras certificates.</strong> Peras's 3/4 quorum over hash-KES votes: 272 KB at 500 seats, or 128 KB as a Telescope proof if Peras's safety can work with a weaker threshold (section 8.6).</li><li><strong>Finality proofs carry their own evidence.</strong> Certificates ship the block headers a verifier needs, and checking them from those headers alone, without the chain, changed no decision in 20 simulator runs: 0 of 32,350 proofs failed, at about 0.1 headers per finalization (section 8.5).</li><li><strong>Operators who vote on both chains get separate keys,</strong> so no one-time key ever signs twice (section 11).</li><li><strong>Also new since draft 0.6:</strong> a code-level side-channel review of every path that holds keys, which finds no secret-dependent control flow and one gap, no erasure of secrets from memory, now fixed: every type that holds key material zeroes it when dropped or evolved (PR #84, section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or 56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in the simulator, which changes no chain outcome (PR #85, section 8.3). An eclipse of a pool's KES period anchors did lock that pool out (PR #92); headers that carry their own anchor when their branch lacks it now remove the lockout (section 8.3). A syncing node now checks headers on several cores, 2.3 to 2.7 times faster on four (section 8.2), and a diffusion model puts the anchored header's cost at 0.3 to 2% of the time a block takes to reach 95% of relays (section 8.1).</li></ul>
     </aside>
     <div class="legend" aria-label="Claim labels used in this paper">
       <p>Every claim carries a label:</p><ul><li><span class="lbl proven">Proven</span></li><li><span class="lbl cited">Cited</span></li><li><span class="lbl measured">Measured</span></li><li><span class="lbl estimate">Estimate</span></li><li><span class="lbl conjectured">Conjectured</span></li><li><span class="lbl gap">Gap</span></li></ul>
@@ -837,8 +837,14 @@ full form is refused once the anchor is on the branch, so each header has exactl
 encoding (SPEC §7b).</p>
 <p>Cardano mainnet's <code>maxBlockHeaderSize</code> is 1,100 bytes; 5,000 bytes is the ceiling in the
 constitution's guardrail MBHS-01. So a 1.6 to 2.3 KB header needs a parameter change but not a
-guardrail change. <span class="claim"><span class="lbl gap">Gap</span></span> Praos's security depends on <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math>, and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math> grows with header size.
-The effect of 1.6 to 2.3 KB headers on propagation over the real stake-pool network has not been measured.</p>
+guardrail change. Praos's security depends on <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math>, and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math> grows with header size. A
+header-first diffusion model with 3,000 relays bounds that growth <span class="claim"><span class="lbl estimate">Estimate</span></span> (<code>examples/diffusion.rs</code>,
+<code>bench/results/header-diffusion.md</code>). With empty blocks, which isolate the header's cost, the anchored
+1,598 B header adds 1.5 to 3 ms (0.3 to 0.7%) to the time a block reaches 95% of relays. With half
+the relays on 10 Mbit/s uplinks it adds 10 ms (2.1%). A 6 KB header adds 7 to 13 times as much.
+With full 90 KB blocks, body transfer swamps the header. The model's latencies and bandwidths are
+assumptions, not calibrated to Cardano's blockperf data, so the effect on the real stake-pool
+network is still unmeasured <span class="claim"><span class="lbl gap">Gap</span></span>.</p>
 <h3 id="82-computation-measured">8.2 Computation <span class="claim"><span class="lbl measured">Measured</span></span></h3>
 <p>From the README (<code>cargo run --release --example bench</code>) and <code>bench/results/xeon-4core.md</code>:</p>
 <div class="table-wrap"><table>
@@ -1458,8 +1464,8 @@ finding the gaps <em>between</em> the model and the deployed system:</p>
 <td>Short-vote bandwidth</td>
 </tr>
 <tr>
-<td><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math> under 1.6 to 2.3 KB headers not measured</td>
-<td>Section 8.1</td>
+<td><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi></mrow></math> under 1.6 to 2.3 KB headers: modelled (+0.3 to 2% at p95), not measured on a real network</td>
+<td>Section 8.1; <code>bench/results/header-diffusion.md</code></td>
 <td>Praos's honest-stake condition</td>
 </tr>
 <tr>

@@ -958,6 +958,25 @@ fn bounded_fanout_keeps_the_equivocate_recovery_outcome() {
 }
 
 #[test]
+fn fanoutadv_at_or_above_peer_count_reproduces_unbounded_gossip() {
+    // Issue #113: `fanoutadv=<f>` with f at least the peer count must
+    // take the unbounded path — the whole report is identical to the
+    // same run without the flag, apart from the fanout report line
+    // itself (the same contract `fanout=<f>` has under issue #90).
+    let plain = run(&["pools=10", "epochs=2", "watch=1"]);
+    let wide = run(&["pools=10", "epochs=2", "watch=1", "fanoutadv=99"]);
+    let stripped: Vec<&str> = wide
+        .lines()
+        .filter(|l| !l.contains("gossip fanout:"))
+        .collect();
+    assert_eq!(plain.lines().collect::<Vec<_>>(), stripped, "{wide}");
+    assert!(
+        wide.contains("gossip fanout: at most 99 peers per registration-gossip send"),
+        "{wide}"
+    );
+}
+
+#[test]
 fn pending_flag_absent_or_at_default_reproduces_the_default_report() {
     // Issue #93: `pending=<n>` must not perturb the default report.
     // With the flag absent the pressure line is not printed at all;

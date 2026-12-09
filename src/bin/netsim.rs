@@ -296,6 +296,18 @@
 //! The report prints the bound and the total number of registration
 //! gossip deliveries scheduled, but only when `fanout` is set.
 //!
+//! `fanoutadv=<f>` keeps that bound but replaces the seeded recipient
+//! choice with adversarial selection (issue #113): each send still
+//! reaches `min(f, eligible)` peers, but the recipients are the ones
+//! that minimise distinct new holders of the gossiped registration —
+//! peers whose pending set already holds the registration's identity
+//! come first (index order), remaining slots go to non-holders (index
+//! order). The choice is a pure function of mempool state and consumes
+//! no random draws, so runs stay reproducible from seed and config;
+//! the uniform path above is untouched and its outputs byte-identical.
+//! Mutually exclusive with `fanout`; the report line is printed only
+//! when the flag is set.
+//!
 //! `pending=<n>` puts every node's mempool under a non-default pending-set
 //! bound (`Mempool::with_capacity`), so SPEC §12's eviction policy — an
 //! implementation choice, not a security proof — can be measured at scale
@@ -584,14 +596,27 @@ fn splitmix64(state: &mut u64) -> u64 {
 
 /// The recipients of one gossip send from node `from`: every peer
 /// except the sender and the eclipsed node, in index order — or, with
-/// `fanout=<f>` set and `f` below the peer count, `f` of those peers
-/// picked by the seeded stream (partial Fisher–Yates). The unbounded
-/// path consumes no draws and preserves the original order exactly.
+/// `fanout=<f>` set and `f` below the peer count, `f` of those peers.
+/// The unbounded path consumes no draws and preserves the original
+/// order exactly.
+///
+/// Uniform selection (issue #90, `fanout=<f>`): the `f` recipients are
+/// picked by the seeded splitmix64 stream (partial Fisher–Yates).
+/// Adversarial selection (issue #113, `fanoutadv=<f>`): the `f`
+/// recipients are the ones that minimise distinct new holders of the
+/// gossiped registration — the peers in `holders.0` whose pending set
+/// already contains `holders.1` come first (index order), remaining
+/// slots go to non-holders (index order). The adversarial path
+/// consumes no draws; `holders` is only read when `adversarial` is
+/// set, and every call site has the mempools and the registration
+/// identity at hand.
 fn gossip_recipients(
     n: usize,
     from: usize,
     eclipse: u64,
     fanout: Option<usize>,
+    adversarial: bool,
+    holders: Option<(&[Mempool], mempool::Identity)>,
     rng: &mut u64,
 ) -> Vec<usize> {
     let mut peers: Vec<usize> = (0..n)
@@ -599,11 +624,26 @@ fn gossip_recipients(
         .collect();
     if let Some(f) = fanout {
         if f < peers.len() {
-            for i in 0..f {
-                let j = i + (splitmix64(rng) % (peers.len() - i) as u64) as usize;
-                peers.swap(i, j);
+            if adversarial {
+                let (mempools, id) = holders.expect("adversarial selection needs the holder state");
+                let (mut held, mut fresh): (Vec<usize>, Vec<usize>) = peers
+                    .into_iter()
+                    .partition(|&to| {
+                        mempools[to]
+                            .pending()
+                            .iter()
+                            .any(|r| mempool::identity(r) == id)
+                    });
+                held.append(&mut fresh);
+                held.truncate(f);
+                peers = held;
+            } else {
+                for i in 0..f {
+                    let j = i + (splitmix64(rng) % (peers.len() - i) as u64) as usize;
+                    peers.swap(i, j);
+                }
+                peers.truncate(f);
             }
-            peers.truncate(f);
         }
     }
     peers
@@ -630,11 +670,17 @@ struct Gossip {
 }
 
 /// The delivery rules for registration gossip: the gossip-layer
-/// eclipse (issue #79) and the bounded fanout (issue #90).
+/// eclipse (issue #79), the bounded fanout (issue #90) and — under
+/// `fanoutadv=<f>` — adversarial recipient selection (issue #113).
 #[derive(Clone, Copy)]
 struct GossipPolicy {
     eclipse: u64,
     fanout: Option<usize>,
+    /// Adversarial recipient selection (issue #113): `true` when the
+    /// flag is `fanoutadv=<f>` — the bounded recipients are the ones
+    /// that minimise distinct new holders of the gossiped registration
+    /// (see `gossip_recipients`).
+    adversarial: bool,
 }
 
 /// A set of pool indices as a bitmask (issue #100: an eclipse can
@@ -693,6 +739,10 @@ fn submit_reg(
         from,
         policy.eclipse,
         policy.fanout,
+        policy.adversarial,
+        policy
+            .adversarial
+            .then_some((&*mempools, mempool::identity(&reg))),
         &mut gossip.rng,
     );
     gossip.deliveries += recipients.len() as u64;
@@ -876,6 +926,19 @@ fn main() {
     let fanout: Option<usize> = args
         .get("fanout")
         .map(|v| v.parse().expect("fanout=<peer count>"));
+    // fanoutadv=<f> — the same bound with adversarial recipient
+    // selection (issue #113): the f recipients minimise distinct new
+    // holders of the gossiped registration (see `gossip_recipients`).
+    // Mutually exclusive with `fanout`; absent = uniform selection.
+    let fanoutadv: Option<usize> = args
+        .get("fanoutadv")
+        .map(|v| v.parse().expect("fanoutadv=<peer count>"));
+    assert!(
+        fanout.is_none() || fanoutadv.is_none(),
+        "fanout=<f> and fanoutadv=<f> are mutually exclusive"
+    );
+    let adv_select = fanoutadv.is_some();
+    let fanout = fanout.or(fanoutadv);
     // hops=<h> — the relay model (issue #95): a registration advances
     // one hop per delay step and dies after h send events. Absent, or
     // h = 1, no re-send ever fires: the single-hop model, unchanged.
@@ -974,7 +1037,11 @@ fn main() {
         next_prop: 0,
         regoss_props: HashSet::new(),
     };
-    let gossip_policy = GossipPolicy { eclipse, fanout };
+    let gossip_policy = GossipPolicy {
+        eclipse,
+        fanout,
+        adversarial: adv_select,
+    };
     // Rollback re-queues that restored a registration to the mempool of
     // the node belonging to the pool that submitted it, and — for the
     // `late` scenario — the nodes that re-broadcast the late commitment.
@@ -1303,6 +1370,10 @@ fn main() {
                                 to,
                                 gossip_policy.eclipse,
                                 gossip_policy.fanout,
+                                gossip_policy.adversarial,
+                                gossip_policy
+                                    .adversarial
+                                    .then_some((&*mempools, mempool::identity(&reg))),
                                 &mut gossip.rng,
                             );
                             gossip.deliveries += recipients.len() as u64;
@@ -1873,6 +1944,10 @@ fn main() {
                             i,
                             gossip_policy.eclipse,
                             gossip_policy.fanout,
+                            gossip_policy.adversarial,
+                            gossip_policy
+                                .adversarial
+                                .then_some((&*mempools, mempool::identity(&reg))),
                             &mut gossip.rng,
                         )
                     };
@@ -2564,8 +2639,13 @@ fn main() {
         );
     }
     if let Some(f) = fanout {
+        let rule = if adv_select {
+            "adversarial selection: the recipients are the f eligible peers that minimise distinct new holders of the gossiped registration — pending-set holders first, then index order; no random draws"
+        } else {
+            "deterministic, seed-derived"
+        };
         println!(
-            "gossip fanout: at most {f} peers per registration-gossip send (deterministic, seed-derived); registration gossip deliveries scheduled: {}",
+            "gossip fanout: at most {f} peers per registration-gossip send ({rule}); registration gossip deliveries scheduled: {}",
             gossip.deliveries
         );
     }

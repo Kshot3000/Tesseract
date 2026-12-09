@@ -754,8 +754,18 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   fee-based eviction, and a commitment re-submitted after rule 7.1's
   window has closed is lost — the pool does not lead in that epoch.
 - **Proof of the iVRF in the Praos model.** The ePrint paper proves its
-  security for Algorand-style election. A careful argument (or a formal proof)
-  for Praos's dynamic-stake, semi-synchronous setting is still needed.
+  security for Algorand-style election. The assumption-by-assumption map to
+  Praos's dynamic-stake, semi-synchronous setting is written in
+  `docs/ouroboros-pq.md` §4.6: of nine assumptions, five are Cited or Proven
+  (uniqueness from the paper, also proven for this encoding; honest-key
+  pseudorandomness Cited; adversarial-key unpredictability and leader privacy
+  Proven in the classical random-oracle model under rules 7.0/7.1; independent
+  leader/nonce outputs Proven in the ROM) and four remain **Gap** — the
+  quantum (QROM) version of adversarial-key unpredictability, the
+  nonce-grinding counting bound redone for iVRF outputs, and the model-fit of
+  the rule 7.0 stake snapshot and the rule 7.1 per-epoch key rotation. A
+  formal proof is still needed; the composition remains a conjecture
+  (whitepaper Conjecture 9).
 - **Key storage.** Pools must keep the iVRF tree or seed per epoch, and register a
   commitment every epoch. Missing a registration means not producing blocks
   in that epoch — pinned by a simulator test (netsim `miss=<pool>:<epoch>`

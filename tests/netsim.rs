@@ -91,6 +91,65 @@ fn pool_that_misses_epoch_registration_forges_nothing_that_epoch() {
 }
 
 #[test]
+fn commitment_resubmitted_after_window_closes_is_still_lost() {
+    // SPEC §12 (forks): a commitment whose carrying block rolls back
+    // only after rule 7.1's window has closed is re-submitted by the
+    // mempool but still lost — the pool does not lead in that epoch.
+    // Pool 1 submits its epoch-2 commitment 10 slots before the
+    // deadline (last on-time landing slot 1200 at these parameters);
+    // the withholder adversary's block carries it on its private fork
+    // at slot 1192, the fork is abandoned, and the block rolls back at
+    // slot 1398 — after the window closed. The mempool re-broadcasts
+    // the commitment, the carrying filter never carries it again, and
+    // every block pool 1 forges in epoch 2 is invalid against the
+    // parent state (no commitment on the branch) and never published,
+    // while the surviving pools forge normally.
+    let out = run(&["pools=3", "epochs=3", "late=1:2", "adv=0.3", "seed=0"]);
+    let line = out
+        .lines()
+        .find(|l| l.contains("late re-submission: pool 1"))
+        .expect("late-re-submission report line");
+    let parse = |marker: &str| -> usize {
+        line.split(marker)
+            .nth(1)
+            .unwrap()
+            .split([';', ',', ' '])
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let landed = parse("landed at slot ");
+    assert!(
+        landed <= 1200,
+        "the commitment must first land inside the window: {out}"
+    );
+    let rolled = parse("rolled back at slot ");
+    assert!(
+        rolled > 1200,
+        "the carrying block must roll back after the window closed: {out}"
+    );
+    assert!(
+        line.contains("re-submitted by the mempool: true"),
+        "the rollback must re-queue the commitment: {out}"
+    );
+    assert!(
+        parse("invalid for want of the commitment: ") > 0,
+        "pool 1 must lead epoch-2 slots and have its blocks rejected: {out}"
+    );
+    assert_eq!(
+        parse("on the honest chain: pool 1 "),
+        0,
+        "pool 1 must forge nothing in epoch 2: {out}"
+    );
+    assert!(
+        parse("all other pools ") > 0,
+        "the surviving pools must forge in epoch 2: {out}"
+    );
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+}
+
+#[test]
 fn honest_network_finalizes_with_pq_votes() {
     let out = run(&["epochs=1", "fin=1"]);
     assert!(out.contains("finality safety: held"), "{out}");

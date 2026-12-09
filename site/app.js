@@ -231,4 +231,69 @@
     input.value = v0.slice(0, -1) + String.fromCharCode(v0.charCodeAt(v0.length - 1) ^ 1);
     update('One input bit flipped.');
   }
+  /* ---------- Vote certificates: measured sizes (bench/results/vote-cert.md) ---------- */
+  const vbars = document.getElementById('vbars');
+  if (vbars) {
+    // honest votes n_p, bound n_f, bytes: all n_p votes, lottery, Telescope (mean of 20),
+    // Telescope chain length u, mean distinct votes.
+    const SETS = [
+      { np: 450, nf: 350, all: 633600, lot: 481540, tel: 355484, u: 367, d: 252 },
+      { np: 450, nf: 300, all: 633600, lot: 375940, tel: 251577, u: 228, d: 178 },
+      { np: 450, nf: 250, all: 633600, lot: 280196, tel: 185470, u: 157, d: 132 },
+      { np: 375, nf: 125, all: 528000, lot: 133764, tel: 106828, u: 84, d: 76 },
+    ];
+    const SCALE = 700000;
+    const kb = b => Math.round(b / 1000).toLocaleString('en-US');
+    const readout = document.getElementById('vreadout');
+    const allName = document.getElementById('vb-all-name');
+    const picks = vbars.parentElement.querySelectorAll('.vote-pick .chip');
+    function show(i) {
+      const d = SETS[i];
+      for (const k of ['all', 'lot', 'tel']) {
+        vbars.querySelector(`[data-k="${k}"]`).style.width = (100 * d[k] / SCALE).toFixed(1) + '%';
+        vbars.querySelector(`[data-v="${k}"]`).textContent = kb(d[k]);
+      }
+      allName.textContent = `All ${d.np} votes`;
+      readout.innerHTML = `With <b>${d.np}</b> of 500 seats voting, proving that more than <b>${d.nf}</b> valid votes exist takes a chain of ${d.u} links over about ${d.d} distinct votes: <b>${kb(d.tel)} KB</b>, ${(d.all / d.tel).toFixed(1)} times smaller than sending every vote.`;
+      picks.forEach((c, j) => { c.classList.toggle('on', i === j); c.setAttribute('aria-checked', String(i === j)); });
+    }
+    picks.forEach((c, j) => {
+      c.addEventListener('click', () => show(j));
+      c.addEventListener('keydown', e => {
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const n = (j + step + picks.length) % picks.length;
+        picks[n].focus(); show(n);
+      });
+    });
+    show(1);
+  }
+
+  /* ---------- Section links: mark the section in view ---------- */
+  const navLinks = [...document.querySelectorAll('.nav-links a[href^="#"]')];
+  const navBox = document.querySelector('.nav-links');
+  const targets = navLinks.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  if (targets.length && 'IntersectionObserver' in window) {
+    const seen = new Map();
+    const spy = new IntersectionObserver(es => {
+      es.forEach(e => seen.set(e.target.id, e.isIntersecting));
+      const cur = targets.find(t => seen.get(t.id));
+      navLinks.forEach(a => {
+        const on = cur && a.getAttribute('href') === '#' + cur.id;
+        if (on) {
+          if (!a.hasAttribute('aria-current')) {
+            a.setAttribute('aria-current', 'true');
+            // Keep the active link visible in the phone strip without moving the page.
+            const l = a.offsetLeft - navBox.offsetLeft, r = l + a.offsetWidth;
+            const w = navBox.clientWidth;
+            if (navBox.scrollWidth > w && (l < navBox.scrollLeft + 0.1 * w || r > navBox.scrollLeft + 0.8 * w)) {
+              navBox.scrollTo({ left: l - (w - a.offsetWidth) / 2, behavior: reduce ? 'auto' : 'smooth' });
+            }
+          }
+        } else a.removeAttribute('aria-current');
+      });
+    }, { rootMargin: '-45% 0px -50% 0px' });
+    targets.forEach(t => spy.observe(t));
+  }
 }

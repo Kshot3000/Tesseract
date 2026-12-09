@@ -657,11 +657,23 @@ block to carry it drains it; if that block is rolled back, the registration
 is re-broadcast, unless the same registration also landed on the chain that
 replaced the block (the equivocating twin case). A re-submitted commitment
 that misses rule 7.1's settlement window is still lost. No default run
-above needed a re-submission; a `mode=equivocate delay=6` run did —
-10 re-submissions, one epoch's full commitment set, across 96 rollbacks
-(deepest 2) — and common prefix still held. The simulator's mempool is a single shared gossip
-layer (any node's rollback re-broadcasts for everyone), which idealises each
-pool re-submitting its own registrations.
+above needed a re-submission. (The equivocate delay=6 figures an earlier
+draft quoted here — 10 re-submissions across 96 rollbacks — no longer
+reproduce on current main under either mempool model: the shared-mempool
+binary at 56a9161 already reports 0 re-submissions and 628 rollbacks in
+that scenario, a drift from the PR #71-era simulator changes. At seed 1
+the same scenario does exercise the path: 18 re-submissions, 2 of them
+recovered by the submitting pool's own node, common prefix held.)
+The simulator's mempools are per node (issue #76): a submission enters
+the submitting pool's own node mempool and gossips to peers after the
+network delay, a node's mempool records a carrying block only when the
+block enters that node's own chain, and only a node whose chain lost
+the block re-broadcasts it. The two recovery scenarios above were
+re-measured side by side against the shared-mempool binary
+(bench/results/per-node-mempools.md): every outcome figure is
+unchanged; the late scenario's re-submission is now a real re-queue by
+the one node that held the carrying block, where the shared mempool's
+was pending-presence only.
 
 The grinding adversary (`mode=grind`) prices each block it leads before the
 nonce cutoff: its next-epoch iVRF key is already committed (rule 7.1) and
@@ -894,9 +906,17 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   is modelled (§8a): a mempool (`src/mempool.rs`) holds each registration
   from submission until a block carries it, and re-broadcasts it when the
   carrying block rolls back, unless it landed on the surviving chain.
-  Still idealised: the mempool is one shared gossip layer for all nodes
-  (a rollback observed by any node re-broadcasts for everyone, standing in
-  for each pool re-submitting its own). The pending set is bounded
+  The simulator's mempools are per node (issue #76): a submission enters
+  the submitting pool's own node mempool and gossips to peers after the
+  network delay; a node's mempool records a carrying block only when the
+  block enters that node's own chain, and only a node whose chain lost
+  the block re-broadcasts it. Measured (bench/results/per-node-mempools.md):
+  the PR #26 and PR #56 recovery scenarios hold under per-node mempools
+  with every outcome figure unchanged — the late scenario's re-submission
+  is now a real re-queue by the one node that held the carrying block,
+  where the shared mempool's was pending-presence only. Still idealised:
+  gossip is uniform (every peer receives every registration after the
+  same delay; no peer selection, no eclipse of the gossip layer). The pending set is bounded
   (`MAX_PENDING` = 1,024) with a stated eviction policy — an
   implementation choice, not a security proof, and with no fee-based
   eviction (fees are out of scope): on overflow the oldest pending

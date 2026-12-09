@@ -345,6 +345,23 @@
 //! count (printed only when `hops` is set) and, under `fanout=<f>`,
 //! the reachability of nodes the direct send missed, which now learn
 //! by relay instead of waiting for a block body to carry them.
+//!
+//! `gossipdelay=<j>` replaces the uniform registration-gossip delay with
+//! a per-link variable delay (issue #120): every directed gossip link
+//! (`from`, `to`) carries a fixed extra delay `d(from, to)` in slots,
+//! derived by hashing the run nonce (never drawn from the shared
+//! splitmix64 stream, so `fanout=` recipient selection and every other
+//! seeded draw stay bit-identical), so a registration gossip sent from
+//! `from` at slot `s` arrives at `s + delay + d(from, to)` instead of
+//! `s + delay`. `d` is uniform over {0..j} per link, fixed for the run:
+//! heterogeneous link latency, not per-message jitter. It applies to all
+//! three registration-gossip send paths — originating sends (including
+//! `anchors=relay` period anchors), relay hop re-sends, and rollback
+//! re-gossips. Block propagation is unchanged (uniform `1 + delay`):
+//! this flag targets the registration/anchor gossip idealisation only.
+//! Absent, or `j` = 0, every link's extra delay is 0 and the run is
+//! byte-identical to the uniform model (the control special case); the
+//! report prints the setting only when `j` > 0.
 
 use std::collections::{HashMap, HashSet};
 
@@ -669,8 +686,9 @@ struct Gossip {
 }
 
 /// The delivery rules for registration gossip: the gossip-layer
-/// eclipse (issue #79), the bounded fanout (issue #90) and — under
-/// `fanoutadv=<f>` — adversarial recipient selection (issue #113).
+/// eclipse (issue #79), the bounded fanout (issue #90) — under
+/// `fanoutadv=<f>` — adversarial recipient selection (issue #113), and
+/// the per-link variable delay of `gossipdelay=<j>` (issue #120).
 #[derive(Clone, Copy)]
 struct GossipPolicy {
     eclipse: u64,
@@ -680,6 +698,14 @@ struct GossipPolicy {
     /// that minimise distinct new holders of the gossiped registration
     /// (see `gossip_recipients`).
     adversarial: bool,
+    /// Per-link extra delay bound `j` of `gossipdelay=<j>` (issue #120):
+    /// every directed link's extra delay is in {0..j}; 0 = the uniform
+    /// model, byte-identical (see `link_delay`).
+    jitter: u64,
+    /// The run nonce the per-link delays are derived from (see
+    /// `link_delay`). Not a delivery rule — it rides along so every
+    /// send path can compute its links' delays without new parameters.
+    nonce: [u8; 32],
 }
 
 /// A set of pool indices as a bitmask (issue #100: an eclipse can
@@ -706,14 +732,40 @@ fn parse_pool_mask(v: &str) -> u64 {
     mask
 }
 
+/// The per-link extra delay of `gossipdelay=<j>` (issue #120): a
+/// deterministic integer in {0..j} for the directed gossip link
+/// (`from`, `to`), fixed per (nonce, link) — heterogeneous link
+/// latency, not per-message jitter. Derived by hashing the run nonce,
+/// never drawn from the shared splitmix64 stream, so `fanout=`
+/// recipient selection and every other seeded draw stay bit-identical
+/// and runs remain reproducible from (seed, config). `jitter` = 0
+/// (the default) returns 0 for every link: the uniform-delay model,
+/// byte-identical.
+fn link_delay(nonce: &[u8; 32], from: usize, to: usize, jitter: u64) -> u64 {
+    if jitter == 0 {
+        return 0;
+    }
+    let d = h(
+        "netsim/gossipdelay",
+        &[
+            &nonce[..],
+            &(from as u64).to_le_bytes(),
+            &(to as u64).to_le_bytes(),
+            &jitter.to_le_bytes(),
+        ],
+    );
+    u64::from_le_bytes(d[..8].try_into().unwrap()) % (jitter + 1)
+}
+
 /// Submit `reg` to node `from`'s own mempool at once and gossip it to
 /// every peer, arriving after `delay` slots (block messages take
-/// 1 + delay; registration gossip takes delay). Under `eclipse=<pool>`
-/// that pool's node gossips nothing out and receives no gossip in —
-/// the cut is applied here, at the send side, so an eclipsed node's
-/// registrations can reach peers only inside block bodies. With
-/// `fanout=<f>` the send reaches at most `f` peers (see
-/// `gossip_recipients`).
+/// 1 + delay; registration gossip takes delay) — plus the directed
+/// link's per-link extra delay under `gossipdelay=<j>` (issue #120).
+/// Under `eclipse=<pool>` that pool's node gossips nothing out and
+/// receives no gossip in — the cut is applied here, at the send side,
+/// so an eclipsed node's registrations can reach peers only inside
+/// block bodies. With `fanout=<f>` the send reaches at most `f` peers
+/// (see `gossip_recipients`).
 fn submit_reg(
     mempools: &mut [Mempool],
     gossip: &mut Gossip,
@@ -746,7 +798,10 @@ fn submit_reg(
     );
     gossip.deliveries += recipients.len() as u64;
     for to in recipients {
-        gossip.queue.push((slot + delay, to, reg.clone(), 1, prop));
+        let d = link_delay(&policy.nonce, from, to, policy.jitter);
+        gossip
+            .queue
+            .push((slot + delay + d, to, reg.clone(), 1, prop));
     }
 }
 
@@ -919,6 +974,18 @@ fn main() {
             .map(|v| vec![v.parse().expect("watch=<pool index>")])
             .unwrap_or_default()
     };
+    // gossipdelay=<j> — per-link variable registration-gossip delay
+    // (issue #120; see module docs): each directed gossip link's extra
+    // delay is a fixed value in {0..j} slots derived from the run
+    // nonce. Absent, or j = 0: the uniform model, byte-identical.
+    let gossip_jitter: u64 = args
+        .get("gossipdelay")
+        .map(|v| v.parse().expect("gossipdelay=<slots>"))
+        .unwrap_or(0);
+    assert!(
+        gossip_jitter <= 1_000,
+        "gossipdelay=<j> must be 0..=1000, got {gossip_jitter}"
+    );
     // fanout=<f> — each registration-gossip send reaches at most f
     // peers, chosen deterministically from the run seed (issue #90;
     // see module docs). Absent = unbounded, exactly as before.
@@ -1040,6 +1107,8 @@ fn main() {
         eclipse,
         fanout,
         adversarial: adv_select,
+        jitter: gossip_jitter,
+        nonce,
     };
     // Rollback re-queues that restored a registration to the mempool of
     // the node belonging to the pool that submitted it, and — for the
@@ -1377,7 +1446,9 @@ fn main() {
                             );
                             gossip.deliveries += recipients.len() as u64;
                             for to2 in recipients {
-                                keep.push((slot + delay, to2, reg.clone(), hop + 1, prop));
+                                let d =
+                                    link_delay(&gossip_policy.nonce, to, to2, gossip_policy.jitter);
+                                keep.push((slot + delay + d, to2, reg.clone(), hop + 1, prop));
                             }
                         } else if gossip.regoss_props.contains(&prop) {
                             // Issue #102 (c): the forward-once key
@@ -1976,7 +2047,10 @@ fn main() {
                     }
                     gossip.deliveries += recipients.len() as u64;
                     for to in recipients {
-                        gossip.queue.push((slot + delay, to, reg.clone(), 1, prop));
+                        let d = link_delay(&gossip_policy.nonce, i, to, gossip_policy.jitter);
+                        gossip
+                            .queue
+                            .push((slot + delay + d, to, reg.clone(), 1, prop));
                     }
                 }
             }
@@ -2635,6 +2709,11 @@ fn main() {
     if rejected_other > 0 {
         println!(
             "blocks delivered but rejected for a reason other than a missing anchor: {rejected_other}"
+        );
+    }
+    if gossip_jitter > 0 {
+        println!(
+            "gossip delay: variable per-link registration-gossip delay (gossipdelay={gossip_jitter}): each directed link adds a fixed 0..={gossip_jitter} slots, derived from the run nonce and fixed per link; applies to originating sends, relay hops and rollback re-gossips; block propagation unchanged (uniform 1 + delay)"
         );
     }
     if let Some(f) = fanout {

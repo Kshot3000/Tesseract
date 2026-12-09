@@ -689,8 +689,10 @@ fn main() {
     // `watch=<pool>` attributes them (and the registration eclipse
     // counters) to a pool WITHOUT cutting anything, so a control run
     // produces the numbers the eclipse run is compared against.
-    let anchor_watch: Option<usize> =
-        aeclipse.or_else(|| args.get("watch").map(|v| v.parse().expect("watch=<pool index>")));
+    let anchor_watch: Option<usize> = aeclipse.or_else(|| {
+        args.get("watch")
+            .map(|v| v.parse().expect("watch=<pool index>"))
+    });
     // The report's eclipse counters are attributed to the eclipsed
     // pool; `watch=<pool>` attributes them to a pool WITHOUT cutting
     // its gossip, so a control run produces the numbers the eclipse

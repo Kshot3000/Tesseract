@@ -508,6 +508,136 @@ pub fn verify(
     &public_key(ps, &top_root) == pk
 }
 
+// ------------------------------------------------------- period anchors
+
+/// The per-period half of a hash-KES signature: the period's bottom root,
+/// certified by the top WOTS+ key and its path to the public key.
+///
+/// It is identical in every signature a key makes within one period, so a
+/// protocol that signs many times per period (committee votes) can publish
+/// it once and send only the [`SlotSig`] half with each signature.
+/// `verify_anchor` followed by `verify_slot` checks exactly what `verify`
+/// checks for the full signature.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeriodAnchor {
+    pub period: u32,
+    pub pub_seed: Node,
+    pub bottom_root: Node,
+    pub top_wots: Vec<Node>,
+    pub top_path: Vec<Node>,
+}
+
+impl PeriodAnchor {
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.period.to_le_bytes());
+        out.extend_from_slice(&self.pub_seed);
+        out.extend_from_slice(&self.bottom_root);
+        for part in [&self.top_wots, &self.top_path] {
+            out.push(part.len() as u8);
+            for n in part.iter() {
+                out.extend_from_slice(n);
+            }
+        }
+    }
+
+    pub fn encoded_len(&self) -> usize {
+        let mut v = Vec::new();
+        self.encode(&mut v);
+        v.len()
+    }
+}
+
+/// The per-slot half of a hash-KES signature: the slot's WOTS+ signature
+/// and its path to the period's bottom root. The slot offset is not sent;
+/// the verifier derives it from the slot or round being checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlotSig {
+    pub wots: Vec<Node>,
+    pub bottom_path: Vec<Node>,
+}
+
+impl SlotSig {
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        for part in [&self.wots, &self.bottom_path] {
+            out.push(part.len() as u8);
+            for n in part.iter() {
+                out.extend_from_slice(n);
+            }
+        }
+    }
+
+    pub fn encoded_len(&self) -> usize {
+        let mut v = Vec::new();
+        self.encode(&mut v);
+        v.len()
+    }
+}
+
+impl HashKesSignature {
+    /// The per-slot half of this signature.
+    pub fn slot_part(&self) -> SlotSig {
+        SlotSig {
+            wots: self.wots.clone(),
+            bottom_path: self.bottom_path.clone(),
+        }
+    }
+}
+
+impl HashKesSecret {
+    /// The anchor for the current period. Building it signs nothing new:
+    /// the top key certified this period's root once, when the bottom tree
+    /// was built, and the anchor only republishes that certificate.
+    pub fn anchor(&mut self) -> PeriodAnchor {
+        self.ensure_bottom();
+        let b = self.bottom.as_ref().unwrap();
+        PeriodAnchor {
+            period: self.period,
+            pub_seed: self.pub_seed,
+            bottom_root: b.tree.root(),
+            top_wots: b.top_sig.clone(),
+            top_path: self.top.path(self.period as usize),
+        }
+    }
+}
+
+/// Check that `a` certifies its bottom root under public key `pk`.
+pub fn verify_anchor(pk: &Hash, max_periods: u32, a: &PeriodAnchor) -> bool {
+    if a.period >= max_periods || a.top_path.len() != depth(max_periods as u64) {
+        return false;
+    }
+    let ps = &a.pub_seed;
+    let rd = root_digest(ps, a.period, &a.bottom_root);
+    let Some(top_leaf) = wots_pk_from_sig(&a.top_wots, ps, &[0, a.period as u64, 0], &rd) else {
+        return false;
+    };
+    let top_root = root_from_path(ps, 0, 0, top_leaf, a.period as usize, &a.top_path);
+    &public_key(ps, &top_root) == pk
+}
+
+/// Check a slot signature against an anchor the caller has already checked
+/// with [`verify_anchor`]. The anchor must be for `period`.
+pub fn verify_slot(
+    a: &PeriodAnchor,
+    slots_per_period: u64,
+    period: u32,
+    offset: u64,
+    msg: &[u8],
+    s: &SlotSig,
+) -> bool {
+    if a.period != period
+        || offset >= slots_per_period
+        || s.bottom_path.len() != depth(slots_per_period)
+    {
+        return false;
+    }
+    let ps = &a.pub_seed;
+    let d = header_digest(ps, period, offset, msg);
+    let Some(leaf) = wots_pk_from_sig(&s.wots, ps, &[1, period as u64, offset], &d) else {
+        return false;
+    };
+    root_from_path(ps, 1, period as u64, leaf, offset as usize, &s.bottom_path) == a.bottom_root
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -647,5 +777,57 @@ mod tests {
             v[0][0] ^= 1;
             assert!(!verify(&pk, 2, 8, 0, 0, b"h", &f));
         }
+    }
+
+    #[test]
+    fn anchor_plus_slot_equals_full_verification() {
+        let mut k = HashKesSecret::generate(&[9; 32], 4, 8);
+        let pk = k.public_key();
+        let other = HashKesSecret::generate(&[8; 32], 4, 8).public_key();
+        for p in 0..3u32 {
+            assert!(k.evolve_to(p));
+            let a = k.anchor();
+            assert!(verify_anchor(&pk, 4, &a));
+            assert!(!verify_anchor(&other, 4, &a), "anchor bound to its key");
+            for j in [0u64, 5] {
+                let s = k.sign(j, b"vote").unwrap();
+                let slot = s.slot_part();
+                assert!(verify(&pk, 4, 8, p, j, b"vote", &s));
+                assert!(verify_slot(&a, 8, p, j, b"vote", &slot));
+                assert!(!verify_slot(&a, 8, p, j, b"other", &slot), "message bound");
+                assert!(
+                    !verify_slot(&a, 8, p, j + 1, b"vote", &slot),
+                    "offset bound"
+                );
+                assert!(
+                    !verify_slot(&a, 8, p + 1, j, b"vote", &slot),
+                    "period bound"
+                );
+            }
+            // The anchor is the same no matter how many slots were signed.
+            assert_eq!(k.anchor(), a);
+        }
+    }
+
+    #[test]
+    fn tampered_anchor_fails() {
+        let mut k = HashKesSecret::generate(&[9; 32], 4, 8);
+        let pk = k.public_key();
+        let a = k.anchor();
+        let mut t = a.clone();
+        t.bottom_root[0] ^= 1;
+        assert!(!verify_anchor(&pk, 4, &t), "root swapped");
+        let mut t = a.clone();
+        t.period = 1;
+        assert!(!verify_anchor(&pk, 4, &t), "relabelled period");
+        let mut t = a.clone();
+        t.top_path.pop();
+        assert!(!verify_anchor(&pk, 4, &t), "short path");
+        // A slot signature checked against a forged root fails even if the
+        // forged anchor were accepted.
+        let s = k.sign(2, b"m").unwrap().slot_part();
+        let mut fake = a.clone();
+        fake.bottom_root = [0; N];
+        assert!(!verify_slot(&fake, 8, 0, 2, b"m", &s));
     }
 }

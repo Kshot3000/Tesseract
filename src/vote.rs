@@ -536,35 +536,51 @@ fn dfs(
     false
 }
 
+/// A vote as a certificate carries it: full ([`Vote`]) or short
+/// ([`ShortVote`], checked against a registered period anchor).
+pub trait Ballot: Clone {
+    fn seat(&self) -> u32;
+    fn wire_len(&self) -> usize;
+}
+
+impl Ballot for Vote {
+    fn seat(&self) -> u32 {
+        self.seat
+    }
+    fn wire_len(&self) -> usize {
+        self.encoded_len()
+    }
+}
+
 #[derive(Clone, Debug)]
-pub struct TelescopeCert {
+pub struct TelescopeCert<V = Vote> {
     pub start: u32,
     /// The chain: `u` seat references, repeats allowed.
     pub chain: Vec<u32>,
     /// One vote per distinct seat in the chain, in increasing seat order.
-    pub votes: Vec<Vote>,
+    pub votes: Vec<V>,
 }
 
-impl TelescopeCert {
+impl<V: Ballot> TelescopeCert<V> {
     /// start (4 bytes), 2-byte seat references (committees of at most
     /// 65,536 seats), then the distinct votes.
     pub fn encoded_len(&self) -> usize {
-        4 + 2 * self.chain.len() + self.votes.iter().map(Vote::encoded_len).sum::<usize>()
+        4 + 2 * self.chain.len() + self.votes.iter().map(Ballot::wire_len).sum::<usize>()
     }
 }
 
 /// Build a Telescope certificate from valid votes (already verified by the
 /// caller). None with probability at most `2^failure_bits` for `n_p` votes.
-pub fn prove_telescope(
+pub fn prove_telescope<V: Ballot>(
     p: &TelescopeParams,
     round: u64,
     block: &Hash,
-    votes: &[Vote],
-) -> Option<TelescopeCert> {
-    let mut by_seat: Vec<&Vote> = votes.iter().collect();
-    by_seat.sort_by_key(|v| v.seat);
-    by_seat.dedup_by_key(|v| v.seat);
-    let seats: Vec<u32> = by_seat.iter().map(|v| v.seat).collect();
+    votes: &[V],
+) -> Option<TelescopeCert<V>> {
+    let mut by_seat: Vec<&V> = votes.iter().collect();
+    by_seat.sort_by_key(|v| v.seat());
+    by_seat.dedup_by_key(|v| v.seat());
+    let seats: Vec<u32> = by_seat.iter().map(|v| v.seat()).collect();
     let (Some((start, chain)), _) = telescope_search(p, round, block, &seats) else {
         return None;
     };
@@ -582,24 +598,25 @@ pub fn prove_telescope(
     })
 }
 
-/// Valid iff the start is in range, the chain has exactly `u` references,
-/// the votes are distinct, increasing, all referenced and all valid, and
-/// every bin constraint and the final filter hold.
-pub fn verify_telescope(
-    c: &Committee,
+/// The structural and hash checks of a Telescope certificate: start in
+/// range, exactly `u` references, distinct increasing votes all referenced,
+/// every bin constraint and the final filter. Each vote's signature is then
+/// checked with `check`.
+pub fn verify_telescope_with<V: Ballot>(
     p: &TelescopeParams,
     round: u64,
     block: &Hash,
-    cert: &TelescopeCert,
+    cert: &TelescopeCert<V>,
+    check: impl Fn(&V) -> bool,
 ) -> bool {
     if cert.start >= p.starts
         || cert.chain.len() != p.u
-        || !cert.votes.windows(2).all(|w| w[0].seat < w[1].seat)
-        || cert.votes.iter().any(|v| v.seat > u32::from(u16::MAX))
+        || !cert.votes.windows(2).all(|w| w[0].seat() < w[1].seat())
+        || cert.votes.iter().any(|v| v.seat() > u32::from(u16::MAX))
     {
         return false;
     }
-    let seats: Vec<u32> = cert.votes.iter().map(|v| v.seat).collect();
+    let seats: Vec<u32> = cert.votes.iter().map(|v| v.seat()).collect();
     let mut referenced = vec![false; seats.len()];
     let mut ch = tele_start(round, block, cert.start);
     for &s in &cert.chain {
@@ -612,9 +629,155 @@ pub fn verify_telescope(
         }
         ch = tele_step(&ch, s);
     }
-    tele_final(&ch) < p.threshold
-        && referenced.iter().all(|&r| r)
-        && cert.votes.iter().all(|v| verify_vote(c, round, block, v))
+    tele_final(&ch) < p.threshold && referenced.iter().all(|&r| r) && cert.votes.iter().all(check)
+}
+
+/// Verify a Telescope certificate of full votes.
+pub fn verify_telescope(
+    c: &Committee,
+    p: &TelescopeParams,
+    round: u64,
+    block: &Hash,
+    cert: &TelescopeCert,
+) -> bool {
+    verify_telescope_with(p, round, block, cert, |v| verify_vote(c, round, block, v))
+}
+
+// ------------------------------------------------------------ short votes
+
+/// Period anchors the verifier has accepted, one per (seat, KES period).
+///
+/// In a deployment this is ledger state: each seat registers its anchor once
+/// per period, like an iVRF commitment, and every node holds the same book.
+/// The first valid anchor for a (seat, period) wins. A seat that reuses its
+/// top one-time key to certify a second bottom root cannot replace it, so all
+/// verifiers check a seat's votes against the same root.
+#[derive(Clone, Debug, Default)]
+pub struct AnchorBook {
+    anchors: std::collections::HashMap<(u32, u32), hashkes::PeriodAnchor>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnchorError {
+    UnknownSeat,
+    Invalid,
+    /// A different anchor is already registered for this seat and period.
+    Conflict,
+}
+
+impl AnchorBook {
+    pub fn register(
+        &mut self,
+        c: &Committee,
+        seat: u32,
+        a: hashkes::PeriodAnchor,
+    ) -> Result<(), AnchorError> {
+        let pk = c.keys.get(seat as usize).ok_or(AnchorError::UnknownSeat)?;
+        if !hashkes::verify_anchor(pk, c.max_periods, &a) {
+            return Err(AnchorError::Invalid);
+        }
+        match self.anchors.get(&(seat, a.period)) {
+            Some(old) if *old == a => Ok(()),
+            Some(_) => Err(AnchorError::Conflict),
+            None => {
+                self.anchors.insert((seat, a.period), a);
+                Ok(())
+            }
+        }
+    }
+
+    pub fn get(&self, seat: u32, period: u32) -> Option<&hashkes::PeriodAnchor> {
+        self.anchors.get(&(seat, period))
+    }
+}
+
+/// The anchor `key` publishes for the period containing `round`.
+pub fn anchor_for(
+    key: &mut HashKesSecret,
+    c: &Committee,
+    round: u64,
+) -> Option<hashkes::PeriodAnchor> {
+    let period = u32::try_from(round / c.rounds_per_period).ok()?;
+    if period >= c.max_periods || !key.evolve_to(period) {
+        return None;
+    }
+    Some(key.anchor())
+}
+
+/// A vote without its per-period half: seat plus the slot signature.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortVote {
+    pub seat: u32,
+    pub sig: hashkes::SlotSig,
+}
+
+impl ShortVote {
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.seat.to_le_bytes());
+        self.sig.encode(out);
+    }
+
+    pub fn encoded_len(&self) -> usize {
+        4 + self.sig.encoded_len()
+    }
+}
+
+impl Ballot for ShortVote {
+    fn seat(&self) -> u32 {
+        self.seat
+    }
+    fn wire_len(&self) -> usize {
+        self.encoded_len()
+    }
+}
+
+impl From<&Vote> for ShortVote {
+    fn from(v: &Vote) -> Self {
+        ShortVote {
+            seat: v.seat,
+            sig: v.sig.slot_part(),
+        }
+    }
+}
+
+/// Check a short vote against the seat's registered anchor for the round's
+/// period. Fails if no anchor is registered.
+pub fn verify_short_vote(
+    c: &Committee,
+    book: &AnchorBook,
+    round: u64,
+    block: &Hash,
+    v: &ShortVote,
+) -> bool {
+    let Ok(period) = u32::try_from(round / c.rounds_per_period) else {
+        return false;
+    };
+    let Some(a) = book.get(v.seat, period) else {
+        return false;
+    };
+    (v.seat as usize) < c.seats()
+        && hashkes::verify_slot(
+            a,
+            c.rounds_per_period,
+            period,
+            round % c.rounds_per_period,
+            &vote_message(c.scheme_id, round, block),
+            &v.sig,
+        )
+}
+
+/// Verify a Telescope certificate of short votes against registered anchors.
+pub fn verify_telescope_short(
+    c: &Committee,
+    book: &AnchorBook,
+    p: &TelescopeParams,
+    round: u64,
+    block: &Hash,
+    cert: &TelescopeCert<ShortVote>,
+) -> bool {
+    verify_telescope_with(p, round, block, cert, |v| {
+        verify_short_vote(c, book, round, block, v)
+    })
 }
 
 #[cfg(test)]
@@ -920,5 +1083,61 @@ mod tests {
                 .collect();
             assert!(prove_telescope(&p, round, &b, &votes).is_none());
         }
+    }
+
+    #[test]
+    fn short_votes_need_a_registered_anchor() {
+        let (c, mut ks) = committee(3, 8);
+        let b = [5u8; 32];
+        let mut book = AnchorBook::default();
+        let v = cast(&mut ks[0], &c, 0, 9, &b).unwrap();
+        let sv = ShortVote::from(&v);
+        assert!(!verify_short_vote(&c, &book, 9, &b, &sv), "no anchor yet");
+        let a = anchor_for(&mut ks[0], &c, 9).unwrap();
+        assert_eq!(
+            book.register(&c, 1, a.clone()),
+            Err(AnchorError::Invalid),
+            "wrong seat's key"
+        );
+        assert_eq!(
+            book.register(&c, 7, a.clone()),
+            Err(AnchorError::UnknownSeat)
+        );
+        assert_eq!(book.register(&c, 0, a.clone()), Ok(()));
+        assert_eq!(book.register(&c, 0, a.clone()), Ok(()), "idempotent");
+        assert!(verify_short_vote(&c, &book, 9, &b, &sv));
+        assert!(!verify_short_vote(&c, &book, 10, &b, &sv), "round bound");
+        assert!(
+            !verify_short_vote(&c, &book, 9, &[6u8; 32], &sv),
+            "block bound"
+        );
+        let mut other = sv.clone();
+        other.seat = 1;
+        assert!(!verify_short_vote(&c, &book, 9, &b, &other), "seat bound");
+        // Period 0's anchor does not cover period 1 rounds.
+        assert!(!verify_short_vote(&c, &book, 1, &b, &sv));
+        assert!(sv.encoded_len() < v.encoded_len());
+    }
+
+    #[test]
+    fn telescope_over_short_votes() {
+        let (c, mut ks, p) = small_tele();
+        let b = [9u8; 32];
+        let mut book = AnchorBook::default();
+        let mut votes = Vec::new();
+        for (i, k) in ks.iter_mut().enumerate().take(54) {
+            let a = anchor_for(k, &c, 2).unwrap();
+            book.register(&c, i as u32, a).unwrap();
+            votes.push(ShortVote::from(&cast(k, &c, i as u32, 2, &b).unwrap()));
+        }
+        let cert = prove_telescope(&p, 2, &b, &votes).expect("honest set certifies");
+        assert!(verify_telescope_short(&c, &book, &p, 2, &b, &cert));
+        assert!(
+            !verify_telescope_short(&c, &AnchorBook::default(), &p, 2, &b, &cert),
+            "anchors required"
+        );
+        let mut t = cert.clone();
+        t.votes[0].sig.wots[0][0] ^= 1;
+        assert!(!verify_telescope_short(&c, &book, &p, 2, &b, &t));
     }
 }

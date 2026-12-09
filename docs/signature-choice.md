@@ -65,7 +65,7 @@ ML-DSA-44 fits the 5 KB header budget the prototype targets with little headroom
 | FN-DSA-512 | 245 KiB, 5 ms | 489 KiB, 10 ms | 1.4 MiB, 29 ms |
 | SLH-DSA-128s | 2.8 MiB, 35 ms | 5.6 MiB, 70 ms | 16 MiB, 201 ms |
 
-For comparison, today's BLS designs for Peras and Leios ([CIP-140](https://cips.cardano.org/cip/CIP-0140), [CIP-164](https://cips.cardano.org/cip/CIP-164)) aggregate to a bitmap plus a ~96-byte signature. No post-quantum scheme gets close without aggregation. The best published PQ aggregation results are still tens of kilobytes (LaBRADOR-aggregated Falcon ~60 KB, Chipmunk ~20 KB at 1,024 signers; survey in [arXiv 2609.24689](https://arxiv.org/pdf/2609.24689)). Verification time stays small even at the largest committee, so again the constraint is bandwidth, not CPU.
+For comparison, today's BLS designs for Peras and Leios ([CIP-140](https://cips.cardano.org/cip/CIP-0140), [CIP-164](https://cips.cardano.org/cip/CIP-164)) aggregate to a bitmap plus a ~96-byte signature. No post-quantum scheme gets close without aggregation. Published PQ aggregation results at verified 128-bit parameters are hundreds of kilobytes for a 1,024-seat committee (Lemur ~190 KB, Chipmunk re-parameterised ~237 KB). An earlier survey figure of ~20 KB for Chipmunk did not hold up against the primary sources; see `docs/vote-aggregation.md`, "Lattice spike". Verification time stays small even at the largest committee, so again the constraint is bandwidth, not CPU.
 
 **Key registry**: ML-DSA-44 public keys for 2,880 pools take 3.6 MiB of ledger state, Falcon 2.5 MiB, SLH-DSA 90 KiB. Manageable for all.
 

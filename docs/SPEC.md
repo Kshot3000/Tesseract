@@ -1158,12 +1158,17 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   bench/results/anchor-eclipse-fix.md) the eclipsed pool keeps its
   control output in all three scenarios and the chain outcomes match
   the relay control. Still idealised: fanout recipients are chosen
-  from live mempool state, but there is no network topology (eligible
-  peers are the mesh minus sender and eclipsed node, and the
-  adversarial preference only sees pending-set membership, not
-  in-flight or settled knowledge), gossip is single-hop by
-  default and relay forwarding is once per propagation (no epidemic
-  re-forwarding), and every send still arrives after the same delay. Two pools
+  from live mempool state, but registration gossip now has an explicit
+  candidate peer set (issue #122; `topo=ring:<k>` / `topo=rand:<deg>`
+  over the default mesh — bench/results/gossip-topology.md: chain
+  outcomes identical in all four scenarios, gossip traffic
+  topology-bound, re-submissions moving with the #102 suppression
+  dynamics), selection within the candidate set is uniform unless
+  `fanout=` is set, the adversarial preference only sees pending-set
+  membership, not in-flight or settled knowledge, gossip is
+  single-hop by default and relay forwarding is once per propagation
+  (no epidemic re-forwarding), and every send still arrives after the
+  same delay. Two pools
   eclipsed at once are now measured too (issue #100;
   bench/results/two-pool-eclipse.md): `eclipse=<p1>,<p2>` and
   `aeclipse=<p1>,<p2>` cut both pools simultaneously, and in the

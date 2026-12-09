@@ -658,8 +658,20 @@ fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
                 std::process::exit(2);
             });
             match name {
-                "ring" => Kind::Ring(arg.parse().expect("topo=ring:<k>")),
-                "rand" => Kind::Rand(arg.parse().expect("topo=rand:<deg>")),
+                "ring" => match arg.parse() {
+                    Ok(k) => Kind::Ring(k),
+                    Err(_) => {
+                        eprintln!("topo={v} — ring expects an integer k (topo=ring:<k>)");
+                        std::process::exit(2);
+                    }
+                },
+                "rand" => match arg.parse() {
+                    Ok(deg) => Kind::Rand(deg),
+                    Err(_) => {
+                        eprintln!("topo={v} — rand expects an integer deg (topo=rand:<deg>)");
+                        std::process::exit(2);
+                    }
+                },
                 other => {
                     eprintln!("unknown topo={other} (mesh, ring:<k>, rand:<deg>)");
                     std::process::exit(2);
@@ -675,7 +687,10 @@ fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
     let mut kind = match kind {
         Kind::Mesh => return Topo::mesh(n),
         Kind::Ring(k) => {
-            assert!(k >= 1 && k < n, "topo=ring:<k> needs 1 ≤ k < {n}");
+            if !(1..n).contains(&k) {
+                eprintln!("topo=ring:{k} needs 1 ≤ k < {n} (k ≥ (n−1)/2 degenerates to the mesh)");
+                std::process::exit(2);
+            }
             let mut pairs: HashSet<(usize, usize)> = HashSet::new();
             for i in 0..n {
                 for d in 1..=k {
@@ -691,7 +706,10 @@ fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
             )
         }
         Kind::Rand(deg) => {
-            assert!(deg >= 1 && deg < n, "topo=rand:<deg> needs 1 ≤ deg < {n}");
+            if !(1..n).contains(&deg) {
+                eprintln!("topo=rand:{deg} needs 1 ≤ deg < {n} (deg = n−1 is the mesh)");
+                std::process::exit(2);
+            }
             // threshold = round(deg/(n−1) · 2^32), exact in u64
             let threshold = (deg as u64 * (1u64 << 32)) / (n as u64 - 1);
             for i in 0..n {

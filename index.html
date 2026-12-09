@@ -18,7 +18,7 @@
   <meta name="twitter:title" content="Tesseract: Post-Quantum Ouroboros Consensus">
   <meta name="twitter:description" content="Ouroboros Praos rebuilt for the quantum era: hash-only iVRF, hash KES and SLH-DSA cold keys. Not yet proven, not audited, and every claim is labelled.">
   <meta name="twitter:image" content="https://kshot3000.github.io/Tesseract/share-card.png">
-  <link rel="stylesheet" href="styles.css?v=3" />
+  <link rel="stylesheet" href="styles.css?v=4" />
 </head>
 <body>
   <header class="nav">
@@ -36,6 +36,7 @@
         <a href="#measured">Measured</a>
         <a href="#claims">Claims</a>
         <a href="#migration">Migration</a>
+        <a href="#votes">Votes</a>
         <a href="#hash" class="nl-x">Hash</a>
         <a href="#open" class="nl-x">Open problems</a>
       </nav>
@@ -249,8 +250,56 @@
       </div>
     </section>
 
-    <!-- 5. Hash -->
-    <section class="band" id="hash">
+    <!-- 5. Vote certificates -->
+    <section class="band" id="votes">
+      <div class="sec-head">
+        <h2>A post-quantum finality certificate is about 250 KB. Today's is 96 bytes</h2>
+        <p>Peras on Cardano and GRANDPA on Midnight finalise blocks with committee votes. BLS squeezes a whole committee into one 96-byte signature, and no post-quantum scheme does that. Tesseract's votes are hash-KES signatures, and an ALBA Telescope certificate sends only a hash-chosen chain of them. Sizes are measured with <code>examples/certs.rs</code> at 500 seats and 128-bit soundness.</p>
+      </div>
+      <div class="measure-grid">
+        <figure class="chart" aria-label="Vote certificate size by method, in kilobytes">
+          <div class="chart-head"><span>Certificate size, 500 seats</span><span class="legend"><i class="lg-pq"></i>Tesseract, measured <i class="lg-ref"></i>cited</span></div>
+          <div class="vote-pick" role="radiogroup" aria-label="What the certificate must prove">
+            <span class="vp-label">Certificate proves more than</span>
+            <button type="button" class="chip" role="radio" aria-checked="false" data-set="0">350 votes</button>
+            <button type="button" class="chip on" role="radio" aria-checked="true" data-set="1">300 votes</button>
+            <button type="button" class="chip" role="radio" aria-checked="false" data-set="2">250 votes</button>
+            <button type="button" class="chip" role="radio" aria-checked="false" data-set="3">125 votes</button>
+          </div>
+          <div class="bars vbars" id="vbars">
+            <div class="bar-row"><span class="bar-name" id="vb-all-name">All 450 votes</span><span class="bar-track"><span class="bar" data-k="all"></span></span><span class="bar-val" data-v="all"></span></div>
+            <div class="bar-row"><span class="bar-name">ALBA lottery</span><span class="bar-track"><span class="bar" data-k="lot"></span></span><span class="bar-val" data-v="lot"></span></div>
+            <div class="bar-row lead"><span class="bar-name">ALBA Telescope</span><span class="bar-track"><span class="bar" data-k="tel"></span></span><span class="bar-val" data-v="tel"></span></div>
+            <div class="bar-row ref"><span class="bar-name">Lemur, lattice, 1,024 seats</span><span class="bar-track"><span class="bar" style="width:27.1%"></span></span><span class="bar-val">~190</span></div>
+            <div class="bar-row ref"><span class="bar-name">BLS today, not post-quantum</span><span class="bar-track"><span class="bar bar-tiny"></span></span><span class="bar-val">0.1</span></div>
+          </div>
+          <p class="readout" id="vreadout" aria-live="polite"></p>
+          <figcaption>Kilobytes, scale 0 to 700. Lemur's figure is from its authors' NIST threshold-call writeup (2026) and was not measured here. BLS is today's classical aggregate. Telescope sizes are means over 20 rounds of the real search.</figcaption>
+        </figure>
+
+        <div class="side">
+          <h3>How Telescope picks the votes</h3>
+          <ol class="steps">
+            <li>Every seat is hashed into a bin, so no seat can choose where it lands.</li>
+            <li>A chain starts from a hash of the round and block. Each next seat must sit in the bin named by a hash of the chain so far.</li>
+            <li>A chain of the right length passes a final hash filter. A forger with too few valid votes almost never completes one.</li>
+          </ol>
+          <h3>Real 500-seat run</h3>
+          <table class="timings">
+            <tbody>
+              <tr><td>One vote, hash KES</td><td>1,408 B</td></tr>
+              <tr><td>Telescope: prove / verify</td><td>9 / 20 ms</td></tr>
+              <tr><td>All-votes certificate: verify</td><td>42 ms</td></tr>
+              <tr><td>Soundness</td><td>2<sup>&minus;128</sup></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="note gap"><b>Gap.</b> A certificate proves that <em>more than</em> the chosen number of valid votes existed, not that the whole quorum signed, so the committee and its margin must be sized together. Soundness rests on a written union-bound argument, not a machine-checked proof, and the certificate is not yet wired into a finality round. Details: <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/vote-aggregation.md">docs/vote-aggregation.md</a>.</p>
+    </section>
+
+    <!-- 6. Hash -->
+    <section class="band tint" id="hash">
       <div class="sec-head">
         <h2>Everything rests on one hash. Change one bit and half the output changes</h2>
         <p>This is real Blake2b-256, the hash Tesseract's iVRF and KES use, running in your browser. The protocol adds domain separation and length prefixes, which this demo leaves out.</p>
@@ -280,8 +329,8 @@
       </div>
     </section>
 
-    <!-- 6. Hardware and AI -->
-    <section class="band tint" id="ai">
+    <!-- 7. Hardware and AI -->
+    <section class="band" id="ai">
       <div class="sec-head">
         <h2>Security comes from the cryptography, not from the hardware or the attacker's tools</h2>
       </div>
@@ -306,8 +355,8 @@
       </div>
     </section>
 
-    <!-- 7. Open problems -->
-    <section class="band" id="open">
+    <!-- 8. Open problems -->
+    <section class="band tint" id="open">
       <div class="sec-head">
         <h2>What stands between this and a proven protocol</h2>
         <p>The roadmap from section 12 of the paper, in order, followed by the known gaps it has to close.</p>
@@ -316,10 +365,10 @@
         <ol class="roadmap">
           <li><b>Finish the safeguards review.</b> Land the last two fixes from the second independent review, re-verify and close the review issue.</li>
           <li><b>Prove Conjecture 9.</b> Write the full proof that Praos with the iVRF keeps persistence and liveness, first as a game-based proof in the classical random-oracle model.</li>
-          <li><b>Replace or prove the hash KES,</b> and persist each key's last signed slot across restarts.</li>
+          <li><b>Replace or prove the hash KES.</b> Each key's last signed slot now persists across restarts.</li>
           <li><b>Lift the key lemma to the quantum random-oracle model</b> and settle quantum composition.</li>
           <li><b>Get outside review</b> from cryptographers who work on Ouroboros, and submit to a venue.</li>
-          <li><b>Measure the network:</b> &Delta; with real header sizes, benchmarks on phones, and a working ALBA vote certificate.</li>
+          <li><b>Measure the network:</b> &Delta; with real header sizes, benchmarks on phones, and a finality round that uses the ALBA vote certificate.</li>
         </ol>
         <div class="scroll">
           <table class="gaps stack">
@@ -327,10 +376,11 @@
             <tbody>
               <tr><td data-l="Gap">Praos-with-iVRF proof (the main claim)</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Quantum random-oracle model and quantum composition</td><td data-l="Status"><span class="st open">Open</span></td></tr>
-              <tr><td data-l="Gap">Hash KES proof and audit; persisted last signed slot</td><td data-l="Status"><span class="st open">Open</span></td></tr>
-              <tr><td data-l="Gap">Vote certificates for Peras and GRANDPA</td><td data-l="Status"><span class="st open">Designed</span></td></tr>
+              <tr><td data-l="Gap">Hash KES proof and audit</td><td data-l="Status"><span class="st open">Open</span></td></tr>
+              <tr><td data-l="Gap">Vote certificates for Peras and GRANDPA</td><td data-l="Status"><span class="st mid">Prototype, 250 KB</span></td></tr>
               <tr><td data-l="Gap">Phone measurements; &Delta; under 2.3 KB headers</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Anti-grinding (Phalanx) uses class-group VDFs that a quantum computer can shortcut</td><td data-l="Status"><span class="st open">Open</span></td></tr>
+              <tr><td data-l="Gap">Hash KES last signed slot lost on restart</td><td data-l="Status"><span class="st done">Closed, PRs #30, #31</span></td></tr>
               <tr><td data-l="Gap">Registrations lost when their block rolls back</td><td data-l="Status"><span class="st done">Closed, PR #26</span></td></tr>
               <tr><td data-l="Gap">Pool registrations carried as transactions in blocks</td><td data-l="Status"><span class="st done">Closed, PR #23</span></td></tr>
               <tr><td data-l="Gap">Operational certificates took effect immediately</td><td data-l="Status"><span class="st done">Closed, PR #24</span></td></tr>
@@ -358,6 +408,6 @@
     <p>Code and paper at <a href="https://github.com/Kshot3000/Tesseract" rel="noopener">github.com/Kshot3000/Tesseract</a>. Built by Kyle Cox and team.</p>
   </footer>
 
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

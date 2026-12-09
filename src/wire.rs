@@ -416,6 +416,30 @@ pub fn decode_anchor(bytes: &[u8], c: &Committee) -> R<PeriodAnchor> {
     Ok(a)
 }
 
+// ------------------------------------------------------------ AURA seals
+
+/// Decode a post-quantum AURA seal (`aura::AuraSeal::encode`): tag 1 and a
+/// full hash-KES signature, or tag 2 and the per-turn half.
+pub fn decode_aura_seal(
+    bytes: &[u8],
+    max_periods: u32,
+    turns_per_period: u64,
+) -> R<crate::aura::AuraSeal> {
+    let mut r = Reader::new(bytes);
+    let seal = match r.u8()? {
+        1 => crate::aura::AuraSeal::Full(hash_kes_sig(&mut r, max_periods, turns_per_period)?),
+        2 => crate::aura::AuraSeal::Short(slot_sig(&mut r, turns_per_period)?),
+        got => {
+            return Err(WireError::BadTag {
+                what: "aura seal",
+                got,
+            })
+        }
+    };
+    r.finish()?;
+    Ok(seal)
+}
+
 // ------------------------------------------------------------ certificates
 
 /// Wire form of a Telescope certificate: start (4 bytes), the `u` chain

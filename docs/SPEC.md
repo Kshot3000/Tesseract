@@ -921,9 +921,25 @@ governance-chosen validators and registered Cardano SPOs, and at the time of
 writing only permissioned validators produce blocks.
 
 - **Block production.** AURA's leader schedule is public, so it does not need a
-  VRF. Swapping in a PQ signature (ML-DSA) for session keys is the main change.
-  Tesseract's iVRF would add *private* leader selection, which protects leaders
-  from targeted denial-of-service attacks.
+  VRF; the seal's signature is what must change. Tesseract's iVRF would add
+  *private* leader selection, which protects leaders from targeted
+  denial-of-service attacks.
+- **Seals (`src/aura.rs`).** The seal, the header's last digest item, is a
+  hash-KES signature over `bind(chain, MidnightAura, [pre_hash, slot])`,
+  and Substrate's header checks stay: seal popped before hashing, exactly
+  one AURA slot digest, slot within the clock's drift and above the
+  parent's, author `slot mod n`. The key position is the author's turn
+  `(slot - first_slot) / n`: period `turn / turns_per_period`, one-time key
+  `turn mod turns_per_period`, so the key signs each turn once and refuses a
+  second block for a slot. Seals are anchored (§7b): an author's first
+  block of a period on a branch carries the full signature, which records
+  the period anchor in the branch's AURA state, and its other blocks of the
+  period carry the per-turn half; the full form once the anchor is on the
+  branch (`AnchorAlreadyOnChain`) and the short form before it (`NoAnchor`)
+  are refused, so each header has one valid seal per branch. Measured
+  (`bench/results/aura-seals.md`, 1,024 turns x 64 periods): 845 B headers
+  (1,527 B with a full seal, one in 1,024), against 186 B with sr25519 and
+  2,542 B with ML-DSA-44; 56 µs to check a short seal, 126 µs a full one.
 - **Finality is the hard part.** A GRANDPA commit carries signatures from 2/3 of
   validators. With ML-DSA-44 that is about 2.4 KB per vote with no aggregation:
   roughly 240 KB for 100 validators. Tesseract's route, measured: hash-KES

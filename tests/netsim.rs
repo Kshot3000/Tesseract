@@ -28,6 +28,18 @@ fn majority_private_chain_breaks_common_prefix() {
 }
 
 #[test]
+fn coordinating_equivocator_breaks_common_prefix_at_depth_20() {
+    // With the default cross-release window (200 slots) the two network
+    // halves keep building on their own twin branch and never re-converge
+    // within the run: common prefix at depth 20 is violated even though
+    // the deepest single rollback stays small — a persistent split, not a
+    // deep reorg. Observed on seeds 0, 1 and 2 at 3 epochs as well.
+    let out = run(&["epochs=2", "adv=0.3", "mode=coordinate"]);
+    assert!(!out.contains("equivocations: 0;"), "{out}");
+    assert!(out.contains("common prefix at depth 20: VIOLATED"), "{out}");
+}
+
+#[test]
 fn equivocating_adversary_actually_equivocates() {
     // The rival block carries its own payload, so equivocation fires in
     // every slot the adversary leads — not only while a registration is

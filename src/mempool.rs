@@ -117,6 +117,24 @@ pub fn identity(reg: &Registration) -> Identity {
     }
 }
 
+/// What one [`Mempool::rolled_back_detail`] call did (issue #102):
+/// the re-submissions that happened and, per registration, the
+/// reasons the others did not.
+pub struct RollbackOutcome {
+    /// Registrations re-queued into the pending set.
+    pub requeued: usize,
+    /// Registrations whose identity landed on the chain that replaced
+    /// the block — a re-queue would be a ledger no-op.
+    pub landed: usize,
+    /// Registrations whose identity is already pending on this node
+    /// (the first copy wins; a registration delivered to the node
+    /// before the rollback — e.g. by the gossip relay — lands here).
+    pub already_pending: usize,
+    /// True when the block had no in-flight record (unknown or
+    /// already consumed): nothing was re-queued.
+    pub no_record: bool,
+}
+
 pub struct Mempool {
     /// Queued registrations, in submission order.
     pending: Vec<Registration>,
@@ -270,20 +288,58 @@ impl Mempool {
     /// chain that replaced it). Returns how many were re-queued. Unknown
     /// or already-consumed blocks re-queue nothing.
     pub fn rolled_back(&mut self, block: &Hash, surviving: &[Registration]) -> usize {
+        self.rolled_back_detail(block, surviving).requeued
+    }
+
+    /// `rolled_back` with the non-re-queued registrations split by
+    /// reason (issue #102): identities that landed on the surviving
+    /// chain, and identities already pending on this node (the first
+    /// copy wins — a registration delivered before the rollback, e.g.
+    /// by the gossip relay, lands here). Identical behaviour to
+    /// `rolled_back`; the split is what the network simulator's
+    /// re-submission instrumentation counts.
+    pub fn rolled_back_detail(
+        &mut self,
+        block: &Hash,
+        surviving: &[Registration],
+    ) -> RollbackOutcome {
         let Some(regs) = self.in_flight.remove(block) else {
-            return 0;
+            return RollbackOutcome {
+                requeued: 0,
+                landed: 0,
+                already_pending: 0,
+                no_record: true,
+            };
         };
         let landed: Vec<Identity> = surviving.iter().map(identity).collect();
-        let mut n = 0;
+        let mut out = RollbackOutcome {
+            requeued: 0,
+            landed: 0,
+            already_pending: 0,
+            no_record: false,
+        };
         for reg in regs {
             if landed.contains(&identity(&reg)) {
-                continue;
-            }
-            if self.submit_inner(reg, true) {
-                n += 1;
+                out.landed += 1;
+            } else if self.submit_inner(reg, true) {
+                out.requeued += 1;
+            } else {
+                out.already_pending += 1;
             }
         }
-        n
+        out
+    }
+
+    /// True when this mempool holds the identity: pending, or carried
+    /// by an in-flight block (received, not yet settled or rolled
+    /// back). Used by the network simulator's re-gossip instrumentation
+    /// (issue #102).
+    pub fn holds(&self, id: &Identity) -> bool {
+        self.pending.iter().any(|r| identity(r) == *id)
+            || self
+                .in_flight
+                .values()
+                .any(|regs| regs.iter().any(|r| identity(r) == *id))
     }
 
     /// Forget a block's in-flight record without re-queueing: the block

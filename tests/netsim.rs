@@ -902,20 +902,17 @@ fn hops_absent_or_one_or_large_reproduces_the_single_hop_model() {
     // Issue #95: with `hops` absent the run is today's single-hop
     // model; with hops=1 no re-send ever fires; with hops large enough
     // to cover the network every relay copy is a duplicate the mempool
-    // dedupes — the full report is identical apart from the conditional
-    // relay line, which is printed only when the flag is set.
+    // dedupes — the full report is identical apart from the two
+    // conditional lines (the relay line and the issue #102 suppression
+    // counters), which are printed only when the flag is set.
     let plain = run(&["pools=10", "epochs=2"]);
     let one = run(&["pools=10", "epochs=2", "hops=1"]);
     let wide = run(&["pools=10", "epochs=2", "hops=99"]);
     let plain_lines: Vec<&str> = plain.lines().collect();
-    let one_stripped: Vec<&str> = one
-        .lines()
-        .filter(|l| !l.contains("gossip relay:"))
-        .collect();
-    let wide_stripped: Vec<&str> = wide
-        .lines()
-        .filter(|l| !l.contains("gossip relay:"))
-        .collect();
+    let conditional =
+        |l: &&str| !l.contains("gossip relay:") && !l.starts_with("relay suppression counters");
+    let one_stripped: Vec<&str> = one.lines().filter(&conditional).collect();
+    let wide_stripped: Vec<&str> = wide.lines().filter(&conditional).collect();
     assert_eq!(one_stripped, plain_lines, "{one}");
     assert_eq!(wide_stripped, plain_lines, "{wide}");
     assert!(one.contains("gossip relay: at most 1 send events"), "{one}");

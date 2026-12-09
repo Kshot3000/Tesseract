@@ -5,10 +5,33 @@
   "description": "Tesseract WOTS+ verification and PQ key registration on Midnight Preview (testnet only). Proves the primitives execute on Midnight's stack; does not deploy Tesseract consensus.",
   "license": "UNLICENSED",
   "dependencies": {
-    "@midnight-ntwrk/compact-runtime": "0.22.0"
+    "@midnight-ntwrk/compact-runtime": "0.22.0",
+    "@midnightntwrk/midnight-js-contracts": "6.0.0",
+    "@midnightntwrk/midnight-js-http-client-proof-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-indexer-public-data-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-level-private-state-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-node-zk-config-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-protocol": "6.0.0",
+    "@midnightntwrk/midnight-js-types": "6.0.0",
+    "@midnightntwrk/midnight-js-utils": "6.0.0",
+    "@midnightntwrk/wallet-sdk": "2.0.1",
+    "@scure/bip39": "2.4.0",
+    "rxjs": "7.8.2"
   },
   "scripts": {
     "crosscheck": "node scripts/crosscheck.mjs",
-    "compile": "compact compile contract/tesseract_wots.compact managed/tesseract_wots"
+    "compile": "compact compile +0.37.0 contract/tesseract_wots.compact managed/tesseract_wots",
+    "simulate": "tsx src/simulate.ts",
+    "typecheck": "tsc -p .",
+    "sync": "tsx src/sync.ts",
+    "demo": "tsx src/demo.ts"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "tsx": "4.23.12",
+    "typescript": "5.9.3"
   }
 }

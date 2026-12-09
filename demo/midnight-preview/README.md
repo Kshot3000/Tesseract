@@ -18,15 +18,16 @@ Tracking issue: [#126](https://github.com/Kshot3000/Tesseract/issues/126).
 | Step | State |
 |---|---|
 | WOTS+ reference with a SHA-256 instance (`src/wots.rs`), test vectors | done |
-| Contract layouts and logic agree with the Rust reference (`npm run crosscheck`) | done: all 5 vectors, all 256 byte values, checksum extremes |
+| Contract layouts and logic agree with the Rust reference (`npm run crosscheck`) | done: all 6 vectors, all 256 byte values, checksum extremes |
 | Contract source (`contract/tesseract_wots.compact`) | written, **not yet compiled** |
+| Local execution harness (`npm run simulate`): every contract rule against the vectors, no network | written and typechecked; **not yet run** (needs the compiled contract) |
+| Preview run script (`npm run demo`): deploy, register, verify, record tx ids, proof times, sizes | written and typechecked against Midnight.js 6.0.0 / wallet SDK 2.0.1; **not yet run** |
 | Compile with compactc 0.37.0, generate keys, measure proving time and transaction size | **blocked**: running the downloaded compiler and proof server needs your permission in this environment |
 | Deploy to Preview; land a registration and a WOTS+ verification | **blocked**: this environment cannot reach Preview's RPC or indexer, and the wallet seed has not been provided |
 | Transaction links | none yet: **no transaction has been submitted** |
 
-Nothing below this line claims a measured on-chain number. Every cost in
-"Cost" is computed from the contract's source; it is labelled as computed,
-not measured.
+Nothing below this line claims a measured on-chain number. The cost table
+in F2 is computed from the contract's source, not measured.
 
 ## Findings
 
@@ -119,7 +120,19 @@ contract/tesseract_wots.compact   the contract (not yet compiled)
 scripts/crosscheck.mjs            circuit-by-circuit model over compact-runtime's persistentHash
 vectors/wots-sha256.json          what the contract must agree with (from examples/wots_vectors.rs)
 vectors/wots-blake2b.json         the same cases under Tesseract's BLAKE2b
+src/simulate.ts                   local execution of the compiled contract: every rule, no network
+src/demo.ts                       the Preview run; writes results/preview-run.json
+src/sync.ts                       sync the Preview wallet and print its balances
+src/config.ts                     Preview endpoints; refuses any chain but "Midnight Preview"
+src/keys.ts, src/wallet.ts        wallet from an environment secret (after Midnight's Node.js wallet guide)
+src/measure.ts                    proof timing and transaction-size recording
+src/witnesses.ts                  the registrant secret, kept in the encrypted private state store
 ```
+
+The vectors are six cases: two valid signatures under different keys, a
+tampered signature, a wrong message, a wrong slot offset, and a genuine
+second signature by the first key (`reuse-same-key`), which the contract
+must refuse because that one-time key has already signed.
 
 ## Reproduce
 
@@ -133,9 +146,31 @@ npm run crosscheck
 `crosscheck` models each circuit of the contract with the exact tuple types
 it hashes and computes every hash with `@midnight-ntwrk/compact-runtime`
 0.22.0's `persistentHash`, the same function a compiled circuit uses. It
-agrees with the Rust reference on all five vectors: two valid signatures, a
-tampered signature, a wrong message and a wrong slot offset. It does not
-replace compiling the contract, and it cannot catch a Compact type error.
+agrees with the Rust reference on all six vectors. It does not replace
+compiling the contract, and it cannot catch a Compact type error.
+
+Once the contract compiles (compact CLI with toolchain 0.37.0):
+
+```sh
+npm run compile      # managed/tesseract_wots: contract module, keys, zkir
+npm run simulate     # every contract rule, locally, no network
+```
+
+The Preview run (testnet only) needs a proof server on port 6300 matching
+ledger 9, and the existing Preview wallet's secret in the environment:
+
+```sh
+export WALLET_MNEMONIC=...            # from a secret store; never in a file here
+export PRIVATE_STATE_PASSWORD=...     # encrypts midnight-level-db/
+npm run sync                          # balances only
+npm run demo                          # deploy, register, wait, verify; results/preview-run.json
+```
+
+`demo` checks over RPC that the node is `Midnight Preview` before it builds
+a wallet. It shows a tampered signature refused in local execution, before
+any proof or fee. Then it waits out the activation delay (60 s by default,
+`ACTIVATION_DELAY_SECONDS`) and verifies the valid signature on chain. It
+records each transaction's id, block, proving time and serialized size.
 
 ## Toolchain (Preview, per Midnight's compatibility matrix)
 

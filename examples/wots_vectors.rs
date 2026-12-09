@@ -83,6 +83,16 @@ fn vectors<H: DomainHash>(instance: &str, note: &str) -> String {
             message: MSG.to_vec(),
             tamper: Tamper::OtherOffset,
         },
+        // The "valid" key signing a second message: a genuine signature,
+        // and exactly the one-time-key reuse the contract must refuse once
+        // the key has verified a different digest.
+        Case {
+            name: "reuse-same-key",
+            period: 0,
+            offset: 7,
+            message: b"A second message, same WOTS+ key".to_vec(),
+            tamper: Tamper::None,
+        },
     ];
     let mut out = String::new();
     writeln!(out, "{{").unwrap();
@@ -99,6 +109,7 @@ fn vectors<H: DomainHash>(instance: &str, note: &str) -> String {
     writeln!(out, "  \"pub_seed\": \"{}\",", hex(&pub_seed)).unwrap();
     writeln!(out, "  \"cases\": [").unwrap();
     for (k, c) in cases.iter().enumerate() {
+        assert_eq!(c.message.len(), 32, "the contract takes 32-byte messages");
         let addr = [1, u64::from(c.period), c.offset];
         let pk = wots::public_key::<H>(&secret, &pub_seed, &addr);
         let commitment = wots::key_commitment::<H>(&pub_seed, &pk);

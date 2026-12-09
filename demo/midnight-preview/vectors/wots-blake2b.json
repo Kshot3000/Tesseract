@@ -79,6 +79,21 @@
       "implied_public_key": "53aa01f5de83156c1f96b4ddc6b4adc7",
       "th_f_step_example": "38b088f93746b4a3af763bd6bc4c351c",
       "valid": false
+    },
+    {
+      "name": "reuse-same-key",
+      "layer": 1,
+      "period": 0,
+      "offset": 7,
+      "message": "41207365636f6e64206d6573736167652c2073616d6520574f54532b206b6579",
+      "digest": "335fafa6b45ce86e9352f7e3a94b46c5",
+      "digits": [3, 3, 5, 15, 10, 15, 10, 6, 11, 4, 5, 12, 14, 8, 6, 14, 9, 3, 5, 2, 15, 7, 14, 3, 10, 9, 4, 11, 4, 6, 12, 5, 0, 13, 12],
+      "public_key": "bef51fb15c745e4d6cbd69e41aa6c0af",
+      "key_commitment": "012da9bfc92397856992f76d88221842e777263ce0a9f51dcd9dc1aca6904f58",
+      "signature": ["927f309b79ed67777b386f044fb6ae7b", "bdadb476611846fce05c45abbf7cb890", "64fe57998efc7a21a32e717c48455659", "6a10906cfbf143f14cdef798545afd76", "8589a717dc94b03ef6b8fce52bc06839", "aa3259ddd1d4bb112b41d1f9e454f44f", "a1ce4dc7f00c442e14ed38f0dae88837", "17151e18d1581acfafdbef9c24f229ec", "6f9d5b9472c50a78d90bbd7b1f9609c6", "7d378212af700a308bf2fc236b0fe451", "51e1522dfda5d1342c853bd32032cf57", "c9bafac35cdfcf7ce224376e30ea3668", "b93656aceda97cf270fde6cfc284abe6", "e08f62f1e627d6348aa491c6fdf07930", "f22324041eaa15200a4e44a4df7e49ea", "c264620aa55cdc6b6d3f4f77e14d0f62", "abc50deff95dc4d79b964a4de073ab75", "a422439f0624344eed49101326f289e2", "02d885c085bd3c540e28a2269cfa722a", "5c1ea7896a47daa3907d16374e97b5b6", "cc8703b48a6d04308628d777b983a847", "c3a73468e16ad4a5f223c51ee4d9e6d8", "7b3850afbe4bd2640b010cae6ec4fec5", "44b0889fb417704c8bd06277c17e8089", "e0f10d91d35305c0710addbbae03094b", "ac37f28f9b2f0f75e813f815fb5acee4", "0e13b50f46a4cb151feff1ca470fc46b", "051bb575a127133ee66dd7a0c99d14f0", "df9b1561f29f38ef8f31b211e66587b4", "89ae0842f5c5e8a8f74ab8821e3d68e1", "e53f6b9cf7e32a0fb9702b0289bb5a7b", "3ab392ec1395365b08e3da19dab09a11", "f1d6127fd5a29ed50b408b5c6617c383", "c8e244a631f5a4452499ee174a7aa578", "1619d3a443e6aa54c02aaf85c89c480b"],
+      "implied_public_key": "bef51fb15c745e4d6cbd69e41aa6c0af",
+      "th_f_step_example": "38b088f93746b4a3af763bd6bc4c351c",
+      "valid": true
     }
   ]
 }

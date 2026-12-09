@@ -952,5 +952,9 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   never submits that pool's commitment; its blocks that epoch are invalid
   against the parent state and never published, while a registered pool
   forges normally).
-- **Side channels.** The ML-DSA crate signs in constant time per attempt, but
-  this has not been reviewed end to end.
+- **Side channels.** The ML-DSA crate signs in constant time per attempt.
+  The repo's own secret-handling paths have had a code-level end-to-end
+  review — `docs/side-channel-review.md` (issue #83): no secret-dependent
+  control flow found; the absence of secret zeroization is recorded as a Gap
+  with a DECISION NEEDED recommendation. Measurement-based (cache/timing)
+  analysis remains out of scope.

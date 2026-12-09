@@ -61,7 +61,7 @@ claim below carries one of these labels:
 | **[Gap]** | A known missing piece in the design or code, with where it is tracked. |
 
 "The prototype" means the Rust code at github.com/Kshot3000/Tesseract. Where a result depends on
-code in a pull request, the PR number is given. Every PR this draft cites (up to #78) has merged
+code in the repository, the PR number is given. Every PR this draft cites (up to #78) has merged
 to `main`.
 
 **Short answer to "is Tesseract provably secure?"** Not yet. Its building blocks are, under
@@ -913,10 +913,16 @@ to 6. At 10 seats the descendant certificate reaches 162 too, and refuses the 41
 finalizations the tally makes; both effects come from the seat and stake mismatch, not from the
 rule.
 
-Certificates over short votes (`finsv=1`, PR #74) give the same outcomes in every run and halve
-the evidence: about 20 to 25 KB per finalization at 40 seats, against about 49 to 52 KB for the
-round's full vote collection. Full-vote certificates save little at 40 seats, because a certificate
-then reveals most of the committee; the large compression of section 8.4 needs a large committee.
+**Certificates over short votes [Measured, weak evidence].** With `netsim finsv=1` (PR #74,
+issue #67), the same certificate is built from short votes, each checked against its seat's period
+anchor; in the simulator every seat's anchor for every vote period is registered before slot 0,
+and where anchors live in a deployment is the open item of section 10. In every scenario, at 10
+seats and at 40, the short-vote path reproduces the full-vote certificate's finalized heights and
+latency exactly, and it halves the evidence: about 6.5 KB against 12.5 KB per finalization at 10
+seats, and about 20 to 25 KB against about 49 to 52 KB for the round's full vote collection at 40.
+Full-vote certificates save little at 40 seats, because a certificate then reveals most of the
+committee; the 500-seat compression of section 8.4 needs a large committee and is not claimed here.
+
 **[Gap]** The verifier checks ancestry in its own block store. A deployment has to ship the headers
 between the certified block and each voted block, as GRANDPA justifications do; that transport is
 not modelled. The certificate's soundness is still the union-bound argument of Proposition 10.
@@ -947,7 +953,8 @@ plain Praos, exactly as Peras's own analysis predicts above its 25% fast-path bo
 settles faster still, and under a split it stalls explicitly instead of falling back: safety kept,
 liveness lost. Neither makes the two halves converge; that is the Praos split underneath.
 
-Other simulator changes since draft 0.5, none of which moves a published result: each node now has
+Other simulator changes since draft 0.5, which move no result in this paper beyond the 10-seat
+certificate figure in section 8.5: each node now has
 its own mempool, with registrations gossiped and re-broadcast only by nodes that saw the rollback
 (PR #78, `bench/results/per-node-mempools.md`); and QUASI, a recent quorum-attestation scheme, was
 compared and is not a finality certificate (PR #77, `docs/vote-aggregation.md`).
@@ -1003,11 +1010,12 @@ with mempool re-submission (PR #26), the operational-certificate activation dela
 implemented vote certificate (PRs #39, #41). Closed in draft 0.4: strict wire decoding with an
 adversarial test harness (PR #69), and anchored hash KES, which takes headers from 2,280 to 1,598
 bytes (issue #33, PR #71). Closed in draft 0.5: finality by Telescope certificate in the simulator
-(PR #64), a lookahead-aware attacker (PR #70), a bounded registration mempool (PR #58), simulator
+(PR #64), finality certificates over short votes (issue #67, PR #74), a lookahead-aware attacker
+(PR #70), a bounded registration mempool (PR #58), simulator
 tests for missed and late registrations (PRs #52, #56), the $w = 256$ vote-signature measurement
 (PR #60), and the iVRF assumption map (PR #54). Closed in draft 0.6: finality certificates that
-survive a partition (descendant support with stake-proportional seats), the Peras and finality
-latency measurements (PRs #47 to #49), and short-vote certificates in the finality round (PR #74).
+survive a partition (descendant support with stake-proportional seats), and the Peras and
+finality latency measurements (PRs #47 to #49).
 
 ## 11. Midnight
 
@@ -1070,7 +1078,8 @@ In order:
 | 21 | A lookahead-aware withholding adversary takes 1 to 4 points more than its 30% stake, without breaking common prefix, in the simulator | Measured, weak evidence |
 | 22 | Finality by descendant-support Telescope certificate matches the vote tally in every measured run, partitions included, at stake-proportional seats and 128-bit model soundness, in the simulator | Measured, weak evidence |
 | 23 | A $w = 256$ vote signature is 288 B and costs 9.0 times the verification hashes of $w = 16$ | Measured |
-| 24 | Peras certification settles blocks about 40% faster in converging networks and does not rescue a 30% partition, in the simulator | Measured, weak evidence |
+| 24 | A finality certificate over short votes reproduces the full-vote certificate's simulator outcomes at about half the evidence per finalization | Measured, weak evidence |
+| 25 | Peras certification settles blocks about 40% faster in converging networks and does not rescue a 30% partition, in the simulator | Measured, weak evidence |
 
 ## References
 

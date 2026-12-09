@@ -184,14 +184,14 @@
     <!-- 3. Claims -->
     <section class="band" id="claims">
       <div class="sec-head">
-        <h2>Twenty-four claims, each with its evidence</h2>
+        <h2>Twenty-five claims, each with its evidence</h2>
         <p>"Proven" here means proved in the paper, short enough to check by hand, and not yet peer reviewed. The building blocks are proven or cited; the composition is not yet.</p>
       </div>
-      <div class="tally" aria-label="9 proven, 3 cited, 9 measured, 3 conjectured">
-        <span class="t-proven" style="flex:9"><span class="w">Proven&nbsp;</span>9</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:9"><span class="w">Measured&nbsp;</span>9</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
+      <div class="tally" aria-label="9 proven, 3 cited, 10 measured, 3 conjectured">
+        <span class="t-proven" style="flex:9"><span class="w">Proven&nbsp;</span>9</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:10"><span class="w">Measured&nbsp;</span>10</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
       </div>
       <div class="filters" role="group" aria-label="Filter claims by label">
-        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 24</button>
+        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 25</button>
         <button type="button" class="chip" data-f="proven" aria-pressed="false">Proven</button>
         <button type="button" class="chip" data-f="cited" aria-pressed="false">Cited</button>
         <button type="button" class="chip" data-f="measured" aria-pressed="false">Measured</button>
@@ -221,6 +221,7 @@
         <li data-k="measured"><span class="c-text">An attacker that plans withholding from its own leader schedule takes 1 to 4 points more than its 30% stake, without breaking common prefix <small>Lookahead-aware withholding after Cai's LAM; 18 simulator runs, weak evidence</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">Finality by Telescope certificate, where a vote for a block also counts for its ancestors, matches the vote tally in every measured run, partitions included <small>In the network simulator, 40 stake-proportional seats, 128-bit model soundness</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">A Winternitz w&nbsp;=&nbsp;256 vote signature is 288 B instead of 560 B, for 9 times the verification hashing</span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">A finality certificate over short votes reproduces the full-vote certificate's outcomes at about half the evidence per finalization <small>Short votes checked against per-seat period anchors; in the simulator, weak evidence</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">Peras certification settles blocks about 40% faster in converging networks and does not rescue a 30% partition <small>In the network simulator; weak evidence</small></span><span class="lbl measured">Measured</span></li>
       </ol>
     </section>

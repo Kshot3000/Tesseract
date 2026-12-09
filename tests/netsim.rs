@@ -50,6 +50,47 @@ fn equivocating_adversary_actually_equivocates() {
 }
 
 #[test]
+fn pool_that_misses_epoch_registration_forges_nothing_that_epoch() {
+    // SPEC §12 (key storage): a pool that never registers its iVRF
+    // commitment for an epoch produces no blocks in that epoch — its
+    // forged blocks are invalid against the parent state (no commitment
+    // on the branch) and are never published — while a pool that did
+    // register forges normally. Two pools, equal stake; pool 1's
+    // epoch-2 registration is never submitted.
+    let out = run(&["pools=2", "epochs=3", "miss=1:2"]);
+    let line = out
+        .lines()
+        .find(|l| l.contains("missed registration: pool 1"))
+        .expect("missed-registration report line");
+    let parse = |marker: &str| -> usize {
+        line.split(marker)
+            .nth(1)
+            .unwrap()
+            .split([',', ' '])
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    assert_eq!(
+        parse("on the honest chain: pool 1 "),
+        0,
+        "pool 1 must forge nothing: {out}"
+    );
+    assert!(
+        parse("all other pools ") > 0,
+        "pool 0 must forge in epoch 2: {out}"
+    );
+    // Pool 1 does lead slots in epoch 2 — it has its key locally — so
+    // its blocks must show up as forged-but-invalid, not as silence.
+    assert!(
+        out.contains("missing the pool's epoch commitment (invalid, never published)"),
+        "pool 1's epoch-2 blocks must be counted invalid: {out}"
+    );
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+}
+
+#[test]
 fn honest_network_finalizes_with_pq_votes() {
     let out = run(&["epochs=1", "fin=1"]);
     assert!(out.contains("finality safety: held"), "{out}");

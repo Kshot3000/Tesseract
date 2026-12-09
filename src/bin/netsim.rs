@@ -128,6 +128,18 @@
 //! evidence line `telescope certificate (short votes)` so the two
 //! certificate paths cannot be confused.
 //!
+//! `findesc=1` (with `fincert=1` or `finsv=1`) puts GRANDPA's ancestor
+//! rule into the certificate: the node certifies the highest block whose
+//! supporters — seats whose round vote is for it or for a descendant, in
+//! the node's own block store — hold more than 2/3 of stake (the same
+//! block the tally path picks), and the certificate's ballots are those
+//! votes, each carried with the block it signs (`vote::Support`). The
+//! verifier checks each signature on its own block and that the block
+//! descends from the target; the Telescope hashes stay keyed by the
+//! target, so a seat cannot grind its choice of descendant. Each seat
+//! still has one vote per round (its one-time key), so a seat counts at
+//! most once. The report labels the evidence `(descendant support)`.
+//!
 //! `peras=1` runs the same votes through Ouroboros Peras instead of
 //! the finality gadget (the two are alternatives here; `fin` wins if
 //! both are set). A block whose round votes reach a quorum — 3/4 of
@@ -227,7 +239,7 @@ use tesseract::hash::{h, Hash};
 use tesseract::ledger::Ledger;
 use tesseract::mempool::Mempool;
 use tesseract::params::{KesScheme, Params};
-use tesseract::vote::{self, Committee, ShortVote, Vote};
+use tesseract::vote::{self, Committee, ShortVote, Support, Vote};
 
 const GENESIS: Hash = [0; 32];
 
@@ -528,6 +540,8 @@ fn main() {
     let fincert = fin && arg(&args, "fincert", 0.0) > 0.0;
     let finsv = fin && arg(&args, "finsv", 0.0) > 0.0;
     let fincert_any = fincert || finsv;
+    // findesc=1: the certificate counts votes for descendants (see docs).
+    let findesc = fincert_any && arg(&args, "findesc", 0.0) > 0.0;
     let peras = !fin && arg(&args, "peras", 0.0) > 0.0;
     let voting = fin || peras;
     let boost = arg(&args, "boost", 15.0) as u64;
@@ -671,8 +685,52 @@ fn main() {
     let rounds_per_period = 64u64;
     let vote_periods = (slots_total / round_len / rounds_per_period + 1) as u32;
     let vote_seed = |i: usize| h("netsim/vote-key", &[&(i as u64).to_le_bytes()]);
+    // Committee seats. Default: one seat per pool, seat i = pool i. With
+    // `seats=<S>`, S seats are dealt to pools in proportion to stake
+    // (largest remainder), each seat carrying an equal share of its
+    // pool's stake: the stake-proportional committee a deployment samples.
+    let seats_of: Vec<Vec<usize>> = match args.get("seats") {
+        None => (0..n).map(|i| vec![i]).collect(),
+        Some(v) => {
+            let total_seats: usize = v.parse().expect("seats=<count>");
+            assert!(total_seats >= n, "seats must be at least pools");
+            let mut count: Vec<usize> = stakes
+                .iter()
+                .map(|&st| (st as u128 * total_seats as u128 / stake_total as u128) as usize)
+                .collect();
+            let mut rem: Vec<(u128, usize)> = stakes
+                .iter()
+                .enumerate()
+                .map(|(i, &st)| (st as u128 * total_seats as u128 % stake_total as u128, i))
+                .collect();
+            rem.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            let short = total_seats - count.iter().sum::<usize>();
+            for &(_, i) in rem.iter().take(short) {
+                count[i] += 1;
+            }
+            let mut next = 0;
+            count
+                .iter()
+                .map(|&c| {
+                    let r: Vec<usize> = (next..next + c).collect();
+                    next += c;
+                    r
+                })
+                .collect()
+        }
+    };
+    let n_seats: usize = seats_of.iter().map(Vec::len).sum();
+    // Stake behind each seat: its pool's stake split evenly over the
+    // pool's seats (remainder on the first), so seat stakes sum to the total.
+    let mut seat_stakes = vec![0u64; n_seats];
+    for (i, ss) in seats_of.iter().enumerate() {
+        for (j, &s) in ss.iter().enumerate() {
+            let c = ss.len() as u64;
+            seat_stakes[s] = stakes[i] / c + if j == 0 { stakes[i] % c } else { 0 };
+        }
+    }
     let mut vote_keys: Vec<tesseract::hashkes::HashKesSecret> = if voting {
-        (0..n)
+        (0..n_seats)
             .map(|i| {
                 tesseract::hashkes::HashKesSecret::generate(
                     &vote_seed(i),
@@ -684,9 +742,21 @@ fn main() {
     } else {
         Vec::new()
     };
-    let mut twin_vote = (voting && adv.is_some()).then(|| {
-        tesseract::hashkes::HashKesSecret::generate(&vote_seed(0), vote_periods, rounds_per_period)
-    });
+    // The coordinating adversary's second copy of each of its seats' vote
+    // keys (same seed, independent one-time-key state).
+    let mut twin_votes: Vec<tesseract::hashkes::HashKesSecret> = match adv {
+        Some(a) if voting => seats_of[a]
+            .iter()
+            .map(|&s| {
+                tesseract::hashkes::HashKesSecret::generate(
+                    &vote_seed(s),
+                    vote_periods,
+                    rounds_per_period,
+                )
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     let committee = Committee {
         keys: vote_keys.iter().map(|k| k.public_key()).collect(),
         max_periods: vote_periods,
@@ -713,15 +783,15 @@ fn main() {
         None
     };
     let tele_params = if fincert_any {
-        let n_f = ((n - 1) / 3).max(1);
-        let n_p = n - n_f;
+        let n_f = ((n_seats - 1) / 3).max(1);
+        let n_p = n_seats - n_f;
         match [128, 96, 64, 48, 32, 16]
             .iter()
             .find_map(|&sec| vote::choose_telescope(n_p, n_f, sec, 20, 100_000))
         {
             Some(p) => Some(p),
             None => {
-                eprintln!("fincert: no Telescope parameters fit {n} pools");
+                eprintln!("fincert: no Telescope parameters fit {n_seats} seats");
                 std::process::exit(2);
             }
         }
@@ -931,11 +1001,84 @@ fn main() {
                     dirty[i] = false;
                     for r in cur.saturating_sub(2)..=cur {
                         let Some(vs) = seen[i].get(&r) else { continue };
+                        if findesc {
+                            // Descendant support: certify the highest block
+                            // whose supporters (votes for it or any
+                            // descendant) hold more than 2/3 of stake, with
+                            // those votes as the certificate's ballots.
+                            let Some(best) =
+                                best_supported(&nodes[i], vs, &seat_stakes, stake_total)
+                            else {
+                                continue;
+                            };
+                            let support: Vec<Support> = vs
+                                .values()
+                                .filter(|(b, _)| nodes[i].is_ancestor(&best, b))
+                                .map(|(b, v)| Support {
+                                    block: *b,
+                                    vote: v.clone(),
+                                })
+                                .collect();
+                            if cert_tried[i].get(&(r, best)) == Some(&support.len()) {
+                                continue;
+                            }
+                            cert_attempts += 1;
+                            let store = &nodes[i];
+                            let descends = |a: &Hash, b: &Hash| store.is_ancestor(a, b);
+                            let cert_len = if finsv {
+                                let short: Vec<Support<ShortVote>> = support
+                                    .iter()
+                                    .map(|s| Support {
+                                        block: s.block,
+                                        vote: ShortVote::from(&s.vote),
+                                    })
+                                    .collect();
+                                vote::prove_telescope(&p, r, &best, &short)
+                                    .filter(|c| {
+                                        vote::verify_telescope_support_short(
+                                            &committee,
+                                            anchor_book.as_ref().unwrap(),
+                                            &p,
+                                            r,
+                                            &best,
+                                            c,
+                                            descends,
+                                        )
+                                    })
+                                    .map(|c| c.encoded_len())
+                            } else {
+                                vote::prove_telescope(&p, r, &best, &support)
+                                    .filter(|c| {
+                                        vote::verify_telescope_support(
+                                            &committee, &p, r, &best, c, descends,
+                                        )
+                                    })
+                                    .map(|c| c.encoded_len())
+                            };
+                            let Some(cert_len) = cert_len else {
+                                cert_failed += 1;
+                                cert_tried[i].insert((r, best), support.len());
+                                continue;
+                            };
+                            match nodes[i].finalize(&best) {
+                                Ok(rb) => {
+                                    fin_events += 1;
+                                    fin_evidence_bytes += cert_len as u64;
+                                    if rb > 0 {
+                                        fin_rollbacks += 1;
+                                    }
+                                }
+                                Err(FinalizeError::Conflict) => fin_refused += 1,
+                                Err(FinalizeError::Unknown) => {}
+                                Err(FinalizeError::PrunedTarget) => fin_refused += 1,
+                            }
+                            continue;
+                        }
                         let mut by_target: HashMap<Hash, Vec<Vote>> = HashMap::new();
                         let mut stake_of: HashMap<Hash, u64> = HashMap::new();
                         for (seat, (b, v)) in vs {
                             by_target.entry(*b).or_default().push(v.clone());
-                            *stake_of.entry(*b).or_default() += stakes[*seat as usize];
+                            *stake_of.entry(*b).or_default() += seat_stakes[*seat as usize];
                         }
                         let mut cands: Vec<Hash> = by_target
                             .keys()
@@ -1004,7 +1147,8 @@ fn main() {
                     dirty[i] = false;
                     for r in cur.saturating_sub(2)..=cur {
                         let Some(vs) = seen[i].get(&r) else { continue };
-                        let Some(best) = best_supported(&nodes[i], vs, &stakes, stake_total) else {
+                        let Some(best) = best_supported(&nodes[i], vs, &seat_stakes, stake_total)
+                        else {
                             continue;
                         };
                         if nodes[i].height_of(&best) <= Some(nodes[i].finalized_height()) {
@@ -1048,7 +1192,7 @@ fn main() {
                         };
                         let mut support: HashMap<Hash, u64> = HashMap::new();
                         for (&seat, (target, _)) in vs {
-                            *support.entry(*target).or_default() += stakes[seat as usize];
+                            *support.entry(*target).or_default() += seat_stakes[seat as usize];
                         }
                         let mut certified = false;
                         for (block, st) in &support {
@@ -1110,19 +1254,21 @@ fn main() {
                             .iter()
                             .map(|rep| rep.and_then(|rp| vote_target(&nodes[rp], vdepth)))
                             .collect();
-                        if let Some(b0) = targets[0] {
-                            if let Some(v) =
-                                vote::cast(&mut vote_keys[i], &committee, i as u32, r, &b0)
-                            {
-                                votes_cast += 1;
-                                send(&mut vote_inbox, Some(0), b0, &v, cross);
-                            }
-                        }
-                        if let (Some(b1), Some(tw)) = (targets[1], twin_vote.as_mut()) {
-                            if targets[0] != Some(b1) {
-                                if let Some(v) = vote::cast(tw, &committee, i as u32, r, &b1) {
+                        for (j, &st) in seats_of[i].iter().enumerate() {
+                            if let Some(b0) = targets[0] {
+                                if let Some(v) =
+                                    vote::cast(&mut vote_keys[st], &committee, st as u32, r, &b0)
+                                {
                                     votes_cast += 1;
-                                    send(&mut vote_inbox, Some(1), b1, &v, cross);
+                                    send(&mut vote_inbox, Some(0), b0, &v, cross);
+                                }
+                            }
+                            if let (Some(b1), Some(tw)) = (targets[1], twin_votes.get_mut(j)) {
+                                if targets[0] != Some(b1) {
+                                    if let Some(v) = vote::cast(tw, &committee, st as u32, r, &b1) {
+                                        votes_cast += 1;
+                                        send(&mut vote_inbox, Some(1), b1, &v, cross);
+                                    }
                                 }
                             }
                         }
@@ -1131,9 +1277,13 @@ fn main() {
                     let Some(b) = vote_target(&nodes[i], vdepth) else {
                         continue;
                     };
-                    if let Some(v) = vote::cast(&mut vote_keys[i], &committee, i as u32, r, &b) {
-                        votes_cast += 1;
-                        send(&mut vote_inbox, None, b, &v, 0);
+                    for &st in &seats_of[i] {
+                        if let Some(v) =
+                            vote::cast(&mut vote_keys[st], &committee, st as u32, r, &b)
+                        {
+                            votes_cast += 1;
+                            send(&mut vote_inbox, None, b, &v, 0);
+                        }
                     }
                 }
             }
@@ -1767,7 +1917,7 @@ fn main() {
             .collect();
         let tip = honest.iter().map(|&i| nodes[i].height()).max().unwrap();
         println!(
-            "finality: round {round_len} slots, vote depth {vdepth}; votes cast {votes_cast}, invalid votes rejected {bad_votes}, equivocating votes seen {vote_equivocations}"
+            "finality: round {round_len} slots, vote depth {vdepth}, committee seats {n_seats}; votes cast {votes_cast}, invalid votes rejected {bad_votes}, equivocating votes seen {vote_equivocations}"
         );
         println!(
             "finality safety: {} (slots with conflicting finalized blocks across honest nodes: {fin_conflict_slots}; finalizations refused as conflicting: {fin_refused})",
@@ -1786,8 +1936,9 @@ fn main() {
         if fincert_any {
             let p = tele_params.unwrap();
             println!(
-                "finality evidence: telescope certificate{} (n_p {}, n_f {}, chain length {}, starts {}, model soundness {:.1} bits, model failure {:.1} bits); proof attempts {cert_attempts}, failed {cert_failed}; mean evidence per finalization {mean_evidence:.0} bytes",
+                "finality evidence: telescope certificate{}{} (n_p {}, n_f {}, chain length {}, starts {}, model soundness {:.1} bits, model failure {:.1} bits); proof attempts {cert_attempts}, failed {cert_failed}; mean evidence per finalization {mean_evidence:.0} bytes",
                 if finsv { " (short votes)" } else { "" },
+                if findesc { " (descendant support)" } else { "" },
                 p.n_p,
                 p.n_f,
                 p.u,

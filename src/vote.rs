@@ -788,6 +788,65 @@ pub fn verify_telescope_short(
     })
 }
 
+// ------------------------------------------------------ descendant support
+
+/// A ballot that supports the certified block through a descendant: the
+/// vote signs `block`, which must be the certified block or descend from
+/// it. GRANDPA's rule — a vote for a block counts for all its ancestors —
+/// carried into a certificate. The verifier decides descent from its own
+/// block store (GRANDPA's justifications ship the headers between the
+/// target and each voted block for this; that transport is not modelled).
+#[derive(Clone, Debug)]
+pub struct Support<V = Vote> {
+    pub block: Hash,
+    pub vote: V,
+}
+
+impl<V: Ballot> Ballot for Support<V> {
+    fn seat(&self) -> u32 {
+        self.vote.seat()
+    }
+    fn wire_len(&self) -> usize {
+        32 + self.vote.wire_len()
+    }
+    fn encode_to(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.block);
+        self.vote.encode_to(out)
+    }
+}
+
+/// Verify a descendant-support certificate of full votes for `target`.
+/// `descends(target, b)` must say whether `b` is `target` or a descendant.
+/// The Telescope hashes are keyed by `target`, never by the voted blocks,
+/// so a seat cannot grind its choice of descendant for extra tickets.
+pub fn verify_telescope_support(
+    c: &Committee,
+    p: &TelescopeParams,
+    round: u64,
+    target: &Hash,
+    cert: &TelescopeCert<Support>,
+    descends: impl Fn(&Hash, &Hash) -> bool,
+) -> bool {
+    verify_telescope_with(p, round, target, cert, |s| {
+        descends(target, &s.block) && verify_vote(c, round, &s.block, &s.vote)
+    })
+}
+
+/// The short-vote form of [`verify_telescope_support`].
+pub fn verify_telescope_support_short(
+    c: &Committee,
+    book: &AnchorBook,
+    p: &TelescopeParams,
+    round: u64,
+    target: &Hash,
+    cert: &TelescopeCert<Support<ShortVote>>,
+    descends: impl Fn(&Hash, &Hash) -> bool,
+) -> bool {
+    verify_telescope_with(p, round, target, cert, |s| {
+        descends(target, &s.block) && verify_short_vote(c, book, round, &s.block, &s.vote)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1147,5 +1206,182 @@ mod tests {
         let mut t = cert.clone();
         t.votes[0].sig.wots[0][0] ^= 1;
         assert!(!verify_telescope_short(&c, &book, &p, 2, &b, &t));
+    }
+
+    /// Blocks 10..=13 form one chain (10 <- 11 <- 12 <- 13); 20 is a rival
+    /// of 11 on another branch. `descends(a, b)`: b is a or below a.
+    fn toy_descends(a: &Hash, b: &Hash) -> bool {
+        let (a, b) = (a[0], b[0]);
+        a == b || ((10..=13).contains(&a) && b > a && b <= 13)
+    }
+
+    #[test]
+    fn support_cert_counts_votes_for_descendants() {
+        let (c, mut ks, p) = small_tele();
+        let target = [11u8; 32];
+        // The honest seats split their votes across the target and two of
+        // its descendants: no single block has n_p exact votes.
+        let votes: Vec<Support> = (0..54)
+            .map(|i| {
+                let b = [[11u8, 12, 13][i % 3]; 32];
+                Support {
+                    block: b,
+                    vote: cast(&mut ks[i], &c, i as u32, 2, &b).unwrap(),
+                }
+            })
+            .collect();
+        let exact: Vec<Vote> = votes
+            .iter()
+            .filter(|s| s.block == target)
+            .map(|s| s.vote.clone())
+            .collect();
+        assert!(exact.len() < p.n_f, "exact-target votes alone are too few");
+        assert!(prove_telescope(&p, 2, &target, &exact).is_none());
+        let cert = prove_telescope(&p, 2, &target, &votes).expect("support certifies");
+        assert!(verify_telescope_support(
+            &c,
+            &p,
+            2,
+            &target,
+            &cert,
+            toy_descends
+        ));
+        // An ancestor is certified by the same votes; a descendant is not
+        // (votes for its ancestor do not support it), nor is a rival branch.
+        assert!(prove_telescope(&p, 2, &[10u8; 32], &votes)
+            .is_some_and(|c2| verify_telescope_support(&c, &p, 2, &[10u8; 32], &c2, toy_descends)));
+        assert!(!verify_telescope_support(
+            &c,
+            &p,
+            2,
+            &[20u8; 32],
+            &cert,
+            toy_descends
+        ));
+        assert!(!verify_telescope_support(
+            &c,
+            &p,
+            3,
+            &target,
+            &cert,
+            toy_descends
+        ));
+        assert_eq!(
+            cert.encoded_len(),
+            4 + 2 * p.u
+                + cert
+                    .votes
+                    .iter()
+                    .map(|s| 32 + s.vote.encoded_len())
+                    .sum::<usize>()
+        );
+    }
+
+    #[test]
+    fn support_cert_rejects_off_branch_and_relabelled_votes() {
+        let (c, mut ks, p) = small_tele();
+        let target = [11u8; 32];
+        let votes: Vec<Support> = (0..54)
+            .map(|i| Support {
+                block: [12u8; 32],
+                vote: cast(&mut ks[i], &c, i as u32, 2, &[12u8; 32]).unwrap(),
+            })
+            .collect();
+        let cert = prove_telescope(&p, 2, &target, &votes).unwrap();
+        assert!(verify_telescope_support(
+            &c,
+            &p,
+            2,
+            &target,
+            &cert,
+            toy_descends
+        ));
+        // Relabel one vote as a vote for the rival block: the signature no
+        // longer matches, and the rival is not below the target either.
+        let mut t = cert.clone();
+        t.votes[0].block = [20u8; 32];
+        assert!(!verify_telescope_support(
+            &c,
+            &p,
+            2,
+            &target,
+            &t,
+            toy_descends
+        ));
+        // Relabel as the target itself: descent holds, signature fails.
+        let mut t = cert.clone();
+        t.votes[0].block = target;
+        assert!(!verify_telescope_support(
+            &c,
+            &p,
+            2,
+            &target,
+            &t,
+            toy_descends
+        ));
+        // A verifier that does not know the descendant refuses the vote.
+        assert!(!verify_telescope_support(
+            &c,
+            &p,
+            2,
+            &target,
+            &cert,
+            |a, b| a == b
+        ));
+    }
+
+    #[test]
+    fn support_cert_adversary_below_nf_cannot_certify() {
+        let (c, mut ks, p) = small_tele();
+        for round in 0..4u64 {
+            let target = [10u8; 32];
+            // At most n_f seats, each on some block of the target's branch.
+            let votes: Vec<Support> = (0..p.n_f)
+                .map(|i| {
+                    let b = [10 + (i % 4) as u8; 32];
+                    Support {
+                        block: b,
+                        vote: cast(&mut ks[i], &c, i as u32, round, &b).unwrap(),
+                    }
+                })
+                .collect();
+            assert!(prove_telescope(&p, round, &target, &votes).is_none());
+        }
+    }
+
+    #[test]
+    fn support_cert_over_short_votes() {
+        let (c, mut ks, p) = small_tele();
+        let target = [11u8; 32];
+        let mut book = AnchorBook::default();
+        let mut votes = Vec::new();
+        for (i, k) in ks.iter_mut().enumerate().take(54) {
+            book.register(&c, i as u32, anchor_for(k, &c, 2).unwrap())
+                .unwrap();
+            let b = [[11u8, 13][i % 2]; 32];
+            votes.push(Support {
+                block: b,
+                vote: ShortVote::from(&cast(k, &c, i as u32, 2, &b).unwrap()),
+            });
+        }
+        let cert = prove_telescope(&p, 2, &target, &votes).expect("certifies");
+        assert!(verify_telescope_support_short(
+            &c,
+            &book,
+            &p,
+            2,
+            &target,
+            &cert,
+            toy_descends
+        ));
+        assert!(!verify_telescope_support_short(
+            &c,
+            &AnchorBook::default(),
+            &p,
+            2,
+            &target,
+            &cert,
+            toy_descends
+        ));
     }
 }

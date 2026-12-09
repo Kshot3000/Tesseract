@@ -310,9 +310,12 @@ comparison is this note's analysis of the abstracts' own statements.
   (`fincert=1`; `bench/results/finality-cert.md`): identical to the
   tally in honest and private-chain regimes, but exact-target
   certification stalls under a coordinating-equivocator partition
-  where ancestor counting finalizes one branch. Open follow-up:
-  descendant-support certificates (a vote for a descendant certifying
-  its ancestors) are unmodelled.
+  where ancestor counting finalizes one branch. Follow-up done
+  2026-12-09 (`findesc=1`, `seats=40`; `bench/results/finality-desc.md`):
+  descendant-support certificates, where a vote for a descendant certifies
+  its ancestors, finalize exactly what the tally finalizes in every measured
+  scenario at stake-proportional seats. The stall was mostly a
+  one-seat-per-pool artefact.
 - Build the finality certificate over short votes. Done 2026-12-09
   (`finsv=1`; `bench/results/finality-cert.md`): outcomes identical
   to the full-vote certificate in every measured scenario, evidence

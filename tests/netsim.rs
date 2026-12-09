@@ -468,6 +468,59 @@ fn short_vote_certificate_finality_stalls_safely_under_partition() {
     );
 }
 
+fn finalized_line(out: &str) -> &str {
+    out.lines()
+        .find(|l| l.contains("finalized height over honest nodes: min "))
+        .expect("finalized-height line")
+}
+
+#[test]
+fn descendant_support_certificate_finalizes_what_the_tally_does_under_partition() {
+    // findesc=1 with stake-proportional seats (seats=40): the certificate
+    // counts a vote for a descendant toward its ancestors, as the tally
+    // does, so under the 30% coordinating-equivocator partition it must
+    // finalize exactly what the tally finalizes — not stall at the
+    // pre-split prefix like the exact-target certificate — with every
+    // proof verifying and finality safety held.
+    let common = ["epochs=1", "fin=1", "adv=0.3", "mode=coordinate"];
+    let tally = run(&common);
+    let mut args = common.to_vec();
+    args.extend(["seats=40", "fincert=1", "findesc=1"]);
+    let desc = run(&args);
+    assert!(desc.contains("committee seats 40"), "{desc}");
+    assert!(
+        desc.contains("finality evidence: telescope certificate (descendant support)"),
+        "{desc}"
+    );
+    assert!(
+        desc.contains(", failed 0;"),
+        "every proof must verify: {desc}"
+    );
+    assert!(desc.contains("finality safety: held"), "{desc}");
+    assert_eq!(
+        finalized_line(&tally),
+        finalized_line(&desc),
+        "same finalized heights as the tally\n{tally}\n{desc}"
+    );
+}
+
+#[test]
+fn descendant_support_certificate_finalizes_an_honest_network() {
+    // Default one seat per pool, short votes: the descendant path must
+    // finalize and settle blocks early, like the other certificate paths.
+    let out = run(&["epochs=1", "fin=1", "finsv=1", "findesc=1"]);
+    assert!(
+        out.contains("telescope certificate (short votes) (descendant support)"),
+        "{out}"
+    );
+    assert!(out.contains(", failed 0;"), "{out}");
+    assert!(!out.contains("finalizations 0,"), "{out}");
+    assert!(
+        !out.contains("finalized before depth-20 settlement: 0"),
+        "{out}"
+    );
+}
+
 #[test]
 fn equivocating_voter_below_the_bound_cannot_break_finality() {
     // 30% stake, equivocating both blocks and votes across the two halves.

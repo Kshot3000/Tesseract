@@ -34,91 +34,29 @@
 use crate::hash::{h, Hash};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-pub const N: usize = 16;
-const W: u32 = 16;
-const LEN1: usize = 32; // 128-bit digest in base 16
-const LEN2: usize = 3; // checksum digits: max 32 * 15 = 480 < 16^3
-pub const LEN: usize = LEN1 + LEN2;
-
-pub type Node = [u8; N];
+// WOTS+ itself lives in `wots.rs`; hash KES uses its BLAKE2b instance.
+use crate::wots::{self, Blake2b};
+pub use crate::wots::{Node, LEN, N};
 
 /// Tweakable hash: domain tag, public seed and a structured address, truncated to n bytes.
 fn th(tag: &str, pub_seed: &Node, addr: &[u64], data: &[&[u8]]) -> Node {
-    let mut a = Vec::with_capacity(addr.len() * 8);
-    for x in addr {
-        a.extend_from_slice(&x.to_le_bytes());
-    }
-    let mut parts: Vec<&[u8]> = vec![pub_seed, &a];
-    parts.extend_from_slice(data);
-    h(tag, &parts)[..N].try_into().unwrap()
+    wots::th::<Blake2b>(tag, pub_seed, addr, data)
 }
 
 // ---------------------------------------------------------------- WOTS+
 
 // Address layout: [layer, period, key index, chain, step]. Layer 0 = top, 1 = bottom.
 
-fn wots_sk(secret: &Hash, addr: &[u64; 3], i: usize) -> Node {
-    let a = [addr[0], addr[1], addr[2], i as u64];
-    let mut b = Vec::with_capacity(32);
-    for x in a {
-        b.extend_from_slice(&x.to_le_bytes());
-    }
-    h("tesseract/hkes/wots-sk", &[secret, &b])[..N]
-        .try_into()
-        .unwrap()
-}
-
-fn chain(x: Node, start: u32, steps: u32, ps: &Node, addr: &[u64; 3], i: usize) -> Node {
-    let mut x = x;
-    for j in start..start + steps {
-        x = th(
-            "tesseract/hkes/f",
-            ps,
-            &[addr[0], addr[1], addr[2], i as u64, j as u64],
-            &[&x],
-        );
-    }
-    x
-}
-
-fn digits(msg: &Node) -> [u32; LEN] {
-    let mut d = [0u32; LEN];
-    for (k, byte) in msg.iter().enumerate() {
-        d[2 * k] = (byte >> 4) as u32;
-        d[2 * k + 1] = (byte & 15) as u32;
-    }
-    let csum: u32 = d[..LEN1].iter().map(|x| W - 1 - x).sum();
-    d[LEN1] = (csum >> 8) & 15;
-    d[LEN1 + 1] = (csum >> 4) & 15;
-    d[LEN1 + 2] = csum & 15;
-    d
-}
-
-fn wots_compress(ends: &[Node; LEN], ps: &Node, addr: &[u64; 3]) -> Node {
-    let flat: Vec<u8> = ends.iter().flatten().copied().collect();
-    th("tesseract/hkes/wots-pk", ps, addr, &[&flat])
-}
-
 fn wots_pk(secret: &Hash, ps: &Node, addr: &[u64; 3]) -> Node {
-    let ends: [Node; LEN] =
-        std::array::from_fn(|i| chain(wots_sk(secret, addr, i), 0, W - 1, ps, addr, i));
-    wots_compress(&ends, ps, addr)
+    wots::public_key::<Blake2b>(secret, ps, addr)
 }
 
 fn wots_sign(secret: &Hash, ps: &Node, addr: &[u64; 3], msg: &Node) -> Vec<Node> {
-    let d = digits(msg);
-    (0..LEN)
-        .map(|i| chain(wots_sk(secret, addr, i), 0, d[i], ps, addr, i))
-        .collect()
+    wots::sign::<Blake2b>(secret, ps, addr, msg)
 }
 
 fn wots_pk_from_sig(sig: &[Node], ps: &Node, addr: &[u64; 3], msg: &Node) -> Option<Node> {
-    if sig.len() != LEN {
-        return None;
-    }
-    let d = digits(msg);
-    let ends: [Node; LEN] = std::array::from_fn(|i| chain(sig[i], d[i], W - 1 - d[i], ps, addr, i));
-    Some(wots_compress(&ends, ps, addr))
+    wots::pk_from_sig::<Blake2b>(sig, ps, addr, msg)
 }
 
 // ---------------------------------------------------------------- Merkle (n-byte)
@@ -208,7 +146,7 @@ fn period_secret(chain: &Hash, layer: &str) -> Hash {
 }
 
 fn header_digest(ps: &Node, period: u32, offset: u64, msg: &[u8]) -> Node {
-    th("tesseract/hkes/msg", ps, &[period as u64, offset], &[msg])
+    wots::message_digest::<Blake2b>(ps, period, offset, msg)
 }
 
 fn root_digest(ps: &Node, period: u32, root: &Node) -> Node {
@@ -216,7 +154,7 @@ fn root_digest(ps: &Node, period: u32, root: &Node) -> Node {
 }
 
 pub fn public_key(ps: &Node, top_root: &Node) -> Hash {
-    h("tesseract/hkes/pk", &[ps, top_root])
+    wots::key_commitment::<Blake2b>(ps, top_root)
 }
 
 // ---------------------------------------------------------------- keys
@@ -740,6 +678,33 @@ pub fn verify_slot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Exact bytes pinned before WOTS+ moved to `wots.rs`: the refactor
+    /// changed no key, signature or encoding.
+    #[test]
+    fn keys_and_signatures_are_pinned() {
+        use crate::hash::hex;
+        let mut k = HashKesSecret::generate(&[5; 32], 4, 10);
+        assert_eq!(
+            hex(&k.public_key()),
+            "343c9a8b686c29a47acb8ec69d1e9d53d0fc2f1168369a83f3dbc7c38f163418"
+        );
+        let digest = |s: HashKesSignature| {
+            let mut v = Vec::new();
+            s.encode(&mut v);
+            assert_eq!(v.len(), 1244);
+            hex(&h("pin", &[&v]))
+        };
+        assert_eq!(
+            digest(k.sign(3, b"pin").unwrap()),
+            "b28d372d7e37c1a033582464a599fd947d1871cbde320cf6a4d34e2dc1d88ee1"
+        );
+        k.evolve_to(2);
+        assert_eq!(
+            digest(k.sign(9, b"pin2").unwrap()),
+            "02bb8bda935ea3be895b4946f2801d19ef23ac641680580db044e2ba8a26048f"
+        );
+    }
 
     #[test]
     fn sign_verify_across_slots_and_periods() {

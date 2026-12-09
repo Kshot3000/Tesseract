@@ -24,3 +24,4 @@ pub mod profile;
 pub mod scheme;
 pub mod vote;
 pub mod wire;
+pub mod wots;

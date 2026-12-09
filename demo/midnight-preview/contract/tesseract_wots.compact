@@ -1,0 +1,259 @@
+// Tesseract WOTS+ on Midnight: on-chain verification of a WOTS+ one-time
+// signature and registration of a post-quantum key commitment.
+//
+// STATUS: written against the Compact 0.29 language reference (compiler
+// 0.37.0, the Preview toolchain); see ../README.md for whether it has been
+// compiled and deployed, and with what results.
+//
+// What this proves, and what it does not: that Tesseract's WOTS+ primitive
+// (src/wots.rs) executes inside a Midnight contract. It does not deploy
+// Tesseract consensus, and the instance verified here is the SHA-256
+// instance (wots::Sha256), not the BLAKE2b one Tesseract keys use: Compact
+// has no BLAKE2b (finding F1 in ../README.md).
+//
+// Every hash below is persistentHash over a tuple of fixed-width fields. It
+// computes SHA-256 of the fields' concatenation, with integers little-endian
+// at their declared width. Each tuple spells out Tesseract's framing:
+//
+//     H(u32le(len tag) || tag || for each part: u64le(len part) || part)
+//
+// and ../scripts/crosscheck.mjs checks each layout against the Rust
+// reference with the same runtime function.
+
+pragma language_version >= 0.29.0;
+
+import CompactStandardLibrary;
+
+// ---------------------------------------------------------------------------
+// WOTS+ (n = 16, w = 16, 35 chains of 15 steps), the SHA-256 instance.
+
+// The signature, split as the circuit consumes it: chains 2k and 2k+1 cover
+// the high and low nibble of digest byte k, then 3 checksum chains. In
+// order, msg[0][0], msg[0][1], ..., msg[15][1], csum[0..3] are the 35 chain
+// values of wots::sign.
+export struct WotsSig {
+  msg: Vector<16, Vector<2, Bytes<16>>>,
+  csum: Vector<3, Bytes<16>>,
+}
+
+// th("tesseract/hkes/f", ps, [layer, period, key, chain, step], [x])
+circuit thF(ps: Bytes<16>, layer: Uint<64>, period: Uint<64>, key: Uint<64>,
+            chain: Uint<64>, step: Uint<64>, x: Bytes<16>): Bytes<16> {
+  const h = persistentHash<[Uint<32>, Bytes<16>,
+                            Uint<64>, Bytes<16>,
+                            Uint<64>, Uint<64>, Uint<64>, Uint<64>, Uint<64>, Uint<64>,
+                            Uint<64>, Bytes<16>]>(
+    [16, pad(16, "tesseract/hkes/f"),
+     16, ps,
+     40, layer, period, key, chain, step,
+     16, x]);
+  return slice<16>(h, 0);
+}
+
+// Chain `chain` from its signature value to its end: step j runs iff
+// j >= d, which is wots::chain(x, d, 15 - d). The circuit computes all 15
+// hashes and selects; a circuit cannot skip work.
+circuit chainEnd(ps: Bytes<16>, layer: Uint<64>, period: Uint<64>, key: Uint<64>,
+                 chain: Uint<64>, d: Uint<8>, x: Bytes<16>): Bytes<16> {
+  return fold((v: Bytes<16>, j: Uint<8>): Bytes<16> =>
+                (j >= d ? thF(ps, layer, period, key, chain, j as Uint<64>, v) : v),
+              x,
+              [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+}
+
+// The high nibble of a byte, b >> 4, without bitwise operators: the number
+// of multiples of 16 in 16..240 that b reaches.
+circuit hiNibble(b: Uint<8>): Uint<8> {
+  return fold((acc: Uint<8>, m: Uint<8>): Uint<8> =>
+                (b >= m ? (acc + 1) as Uint<8> : acc),
+              0 as Uint<8>,
+              [16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240]);
+}
+
+// The two base-16 digits of a byte, high first.
+circuit nibbles(b: Uint<8>): Vector<2, Uint<8>> {
+  const hi = hiNibble(b);
+  return [hi, (b - hi * 16) as Uint<8>];
+}
+
+// The 32 message digits as 16 pairs (wots::digits, first 32).
+circuit msgDigits(digest: Bytes<16>): Vector<16, Vector<2, Uint<8>>> {
+  return map(nibbles, digest);
+}
+
+// The 3 checksum digits: csum = sum(15 - d) over the 32 message digits,
+// at most 480, written big-endian in base 16 (wots::digits, last 3).
+circuit csumDigits(ds: Vector<16, Vector<2, Uint<8>>>): Vector<3, Uint<8>> {
+  const sum = fold((acc: Uint<16>, p: Vector<2, Uint<8>>): Uint<16> =>
+                     (acc + p[0] + p[1]) as Uint<16>,
+                   0 as Uint<16>, ds);
+  const csum = (480 - sum) as Uint<16>;
+  const c0 = (csum >= 256 ? 1 : 0) as Uint<8>;
+  const rem = (csum - c0 * 256) as Uint<8>;
+  const ls = nibbles(rem);
+  return [c0, ls[0], ls[1]];
+}
+
+// th("tesseract/hkes/wots-pk", ps, [layer, period, key], [ends]) with the
+// 35 ends concatenated: 32 message ends as 16 pairs, then 3 checksum ends.
+// A Vector of Bytes hashes as the concatenation of its elements.
+circuit compress(ps: Bytes<16>, layer: Uint<64>, period: Uint<64>, key: Uint<64>,
+                 msgEnds: Vector<16, Vector<2, Bytes<16>>>,
+                 csumEnds: Vector<3, Bytes<16>>): Bytes<16> {
+  const h = persistentHash<[Uint<32>, Bytes<22>,
+                            Uint<64>, Bytes<16>,
+                            Uint<64>, Uint<64>, Uint<64>, Uint<64>,
+                            Uint<64>, Vector<16, Vector<2, Bytes<16>>>, Vector<3, Bytes<16>>]>(
+    [22, pad(22, "tesseract/hkes/wots-pk"),
+     16, ps,
+     24, layer, period, key,
+     560, msgEnds, csumEnds]);
+  return slice<16>(h, 0);
+}
+
+// The public key a signature implies for a digest (wots::pk_from_sig).
+export circuit impliedPublicKey(ps: Bytes<16>, layer: Uint<64>, period: Uint<64>,
+                                key: Uint<64>, digest: Bytes<16>,
+                                sig: WotsSig): Bytes<16> {
+  const ds = msgDigits(digest);
+  const cs = csumDigits(ds);
+  const msgEnds = map((x: Vector<2, Bytes<16>>, d: Vector<2, Uint<8>>, k: Uint<64>):
+                        Vector<2, Bytes<16>> =>
+                        [chainEnd(ps, layer, period, key, 2 * k, d[0], x[0]),
+                         chainEnd(ps, layer, period, key, 2 * k + 1, d[1], x[1])],
+                      sig.msg, ds,
+                      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  const csumEnds = map((x: Bytes<16>, d: Uint<8>, i: Uint<64>): Bytes<16> =>
+                         chainEnd(ps, layer, period, key, i, d, x),
+                       sig.csum, cs, [32, 33, 34]);
+  return compress(ps, layer, period, key, msgEnds, csumEnds);
+}
+
+// th("tesseract/hkes/msg", ps, [period, offset], [message]), the digest a
+// hash-KES key signs (wots::message_digest), for a 32-byte message.
+export circuit messageDigest(ps: Bytes<16>, period: Uint<64>, offset: Uint<64>,
+                             message: Bytes<32>): Bytes<16> {
+  const h = persistentHash<[Uint<32>, Bytes<18>,
+                            Uint<64>, Bytes<16>,
+                            Uint<64>, Uint<64>, Uint<64>,
+                            Uint<64>, Bytes<32>]>(
+    [18, pad(18, "tesseract/hkes/msg"),
+     16, ps,
+     16, period, offset,
+     32, message]);
+  return slice<16>(h, 0);
+}
+
+// H("tesseract/hkes/pk", [ps, root]) (wots::key_commitment): the 32 bytes a
+// registration publishes for a one-time public key.
+export circuit keyCommitment(ps: Bytes<16>, root: Bytes<16>): Bytes<32> {
+  return persistentHash<[Uint<32>, Bytes<17>, Uint<64>, Bytes<16>, Uint<64>, Bytes<16>]>(
+    [17, pad(17, "tesseract/hkes/pk"), 16, ps, 16, root]);
+}
+
+// ---------------------------------------------------------------------------
+// Registration (docs/SPEC.md §7a, adapted; see ../README.md).
+//
+// Tesseract registers an operational certificate iff its counter is
+// strictly greater than the counters of the pool's current and pending
+// certificates, and the new one becomes current only after an activation
+// delay. This contract keeps those two rules. Two things differ, and the
+// README reports both as findings:
+//
+//  * Tesseract authenticates a registration with the pool's SLH-DSA cold
+//    signature. Compact cannot verify SLH-DSA at any practical cost, so a
+//    registrant here is the persistentHash of a secret its wallet holds
+//    (Midnight's derived-identity pattern), and the proof of knowledge of
+//    that secret is Midnight's classical zk-SNARK.
+//  * Tesseract measures the delay in slots of its own chain; this contract
+//    measures it in seconds of Midnight block time.
+
+export struct PqKey {
+  current: Bytes<32>,          // key commitment in force
+  currentCounter: Uint<64>,
+  hasCurrent: Boolean,
+  pending: Bytes<32>,          // registered, not yet active
+  pendingCounter: Uint<64>,
+  pendingActivatesAt: Uint<64>,  // block time (s) from which it is current
+  hasPending: Boolean,
+}
+
+export ledger keys: Map<Bytes<32>, PqKey>;
+// One-time property: the digest each key commitment has verified a
+// signature on. A second, different digest under one WOTS+ key is refused.
+export ledger signed: Map<Bytes<32>, Bytes<16>>;
+export ledger verifications: Counter;
+export ledger lastRegistrant: Bytes<32>;
+export ledger lastDigest: Bytes<16>;
+export ledger lastMessage: Bytes<32>;
+export sealed ledger activationDelay: Uint<64>;
+
+witness registrantSecret(): Bytes<32>;
+
+constructor(delaySeconds: Uint<64>) {
+  activationDelay = disclose(delaySeconds);
+}
+
+export circuit registrantId(secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "tesseract/demo/registrant"), secret]);
+}
+
+// The key record with an activated pending key promoted to current. A
+// record with no pending key has pendingActivatesAt 0, which every block
+// time exceeds, so the kernel call is made unconditionally.
+circuit promoted(r: PqKey): PqKey {
+  const due = blockTimeGreaterThan(r.pendingActivatesAt);
+  return (r.hasPending && due)
+    ? PqKey { current: r.pending, currentCounter: r.pendingCounter, hasCurrent: true,
+              pending: default<Bytes<32>>, pendingCounter: 0, pendingActivatesAt: 0,
+              hasPending: false }
+    : r;
+}
+
+// Register `commitment` (wots::key_commitment of a one-time public key)
+// with `counter` for the caller's registrant id. `notBefore` must be later
+// than the block's time; the key becomes current at notBefore +
+// activationDelay, so no registrant can shorten the delay.
+export circuit registerPqKey(commitment: Bytes<32>, counter: Uint<64>,
+                             notBefore: Uint<64>): [] {
+  const id = disclose(registrantId(registrantSecret()));
+  const nb = disclose(notBefore);
+  const c = disclose(counter);
+  assert(blockTimeLessThan(nb), "notBefore must be later than the block time");
+  const r = promoted(keys.member(id) ? keys.lookup(id) : default<PqKey>);
+  assert(!r.hasPending || c > r.pendingCounter,
+         "counter must exceed the pending key's counter");
+  assert(!r.hasCurrent || c > r.currentCounter,
+         "counter must exceed the current key's counter");
+  keys.insert(id, PqKey { ...r,
+                          pending: disclose(commitment),
+                          pendingCounter: c,
+                          pendingActivatesAt: (nb + activationDelay) as Uint<64>,
+                          hasPending: true });
+  lastRegistrant = id;
+}
+
+// Verify a WOTS+ signature on `message` at (layer, period, offset) under
+// the key `registrant` has in force. The signature stays private to the
+// proof; the ledger records that it verified and on which digest.
+export circuit verifyWots(registrant: Bytes<32>, ps: Bytes<16>, layer: Uint<64>,
+                          period: Uint<64>, offset: Uint<64>, message: Bytes<32>,
+                          sig: WotsSig): [] {
+  const id = disclose(registrant);
+  assert(keys.member(id), "unknown registrant");
+  const r = promoted(keys.lookup(id));
+  assert(r.hasCurrent, "registrant has no active key yet");
+  const digest = messageDigest(ps, period, offset, message);
+  const pk = impliedPublicKey(ps, layer, period, offset, digest, sig);
+  const kc = keyCommitment(ps, pk);
+  assert(kc == r.current, "signature does not verify under the registrant's active key");
+  const d = disclose(digest);
+  const k = disclose(kc);
+  assert(!signed.member(k) || signed.lookup(k) == d,
+         "this one-time key has already signed a different digest");
+  signed.insert(k, d);
+  verifications.increment(1);
+  lastRegistrant = id;
+  lastDigest = d;
+  lastMessage = disclose(message);
+}

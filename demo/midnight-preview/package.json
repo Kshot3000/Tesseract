@@ -1,0 +1,14 @@
+{
+  "name": "tesseract-midnight-preview-demo",
+  "private": true,
+  "type": "module",
+  "description": "Tesseract WOTS+ verification and PQ key registration on Midnight Preview (testnet only). Proves the primitives execute on Midnight's stack; does not deploy Tesseract consensus.",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@midnight-ntwrk/compact-runtime": "0.22.0"
+  },
+  "scripts": {
+    "crosscheck": "node scripts/crosscheck.mjs",
+    "compile": "compact compile contract/tesseract_wots.compact managed/tesseract_wots"
+  }
+}

@@ -793,9 +793,10 @@ pub fn verify_telescope_short(
 /// A ballot that supports the certified block through a descendant: the
 /// vote signs `block`, which must be the certified block or descend from
 /// it. GRANDPA's rule — a vote for a block counts for all its ancestors —
-/// carried into a certificate. The verifier decides descent from its own
-/// block store (GRANDPA's justifications ship the headers between the
-/// target and each voted block for this; that transport is not modelled).
+/// carried into a certificate. `descends` decides descent: from the
+/// verifier's own block store, or from the headers shipped with the
+/// certificate (`justification::Justification::oracle`), as GRANDPA's
+/// justifications ship them.
 #[derive(Clone, Debug)]
 pub struct Support<V = Vote> {
     pub block: Hash,

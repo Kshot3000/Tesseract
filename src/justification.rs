@@ -22,6 +22,33 @@ use crate::block::Header;
 use crate::chain::ChainStore;
 use crate::hash::Hash;
 
+/// What an ancestry proof needs from a header: its own hash (computed by
+/// the verifier from the header's bytes), its parent's hash, its height and
+/// its wire size. Implemented for Tesseract's [`Header`] and for the
+/// Substrate-format header of Midnight ([`crate::grandpa::SubstrateHeader`]),
+/// so the same justification rules serve both chains.
+pub trait AncestryHeader: Clone {
+    fn id(&self) -> Hash;
+    fn parent(&self) -> Hash;
+    fn number(&self) -> u64;
+    fn wire_len(&self) -> usize;
+}
+
+impl AncestryHeader for Header {
+    fn id(&self) -> Hash {
+        self.hash()
+    }
+    fn parent(&self) -> Hash {
+        self.body.prev
+    }
+    fn number(&self) -> u64 {
+        self.body.block_no
+    }
+    fn wire_len(&self) -> usize {
+        self.size()
+    }
+}
+
 /// The headers a verifier needs to check that each voted block descends from
 /// the certified block.
 #[derive(Clone, Debug, Default)]

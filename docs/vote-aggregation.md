@@ -322,6 +322,17 @@ comparison is this note's analysis of the abstracts' own statements.
   per finalization ~6.5 KB vs ~12.5 KB at 10 seats. Anchors are
   registered at startup in the simulator; where they live in a
   deployment stays the open item above.
+- Ship the headers a descendant certificate needs. Done 2026-12-09
+  (issue #88, `src/justification.rs`; `bench/results/finality-desc.md`):
+  verifying from shipped headers alone changes no decision in 20 runs,
+  at 0.02 to 1.29 headers per finalization.
+- Fit the certificates to each chain. Done 2026-12-09
+  (`src/grandpa.rs`, `src/peras.rs`, `src/profile.rs`;
+  `bench/results/chains.md`): post-quantum GRANDPA justifications with
+  Substrate's verification rules for Midnight (54 KB short at 100
+  authorities), Peras certificates for Cardano (272 KB short at 500
+  seats, 128 KB as Telescope at `n_f` = 250), and per-chain vote keys
+  for operators who vote on both. Open: the `n_f` Peras can accept.
 - Track Lemur through NIST's threshold call, and re-check once there is
   outside review of its parameters, a constant-time sampler and an audit.
 - QUASI compared 2026-12-09 (see "QUASI spike" above): not a finality

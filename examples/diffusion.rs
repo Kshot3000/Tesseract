@@ -3,6 +3,11 @@
 //!
 //!     cargo run --release --example diffusion
 //!     cargo run --release --example diffusion -- nodes=3000 peers=20 runs=20
+//!     cargo run --release --example diffusion -- latmul=0.5
+//!
+//! `latmul` scales every inter-region one-way latency (issue #109
+//! sensitivity); the 8 ms within-region value is unchanged. The default
+//! (1.0) reproduces the published figures in `bench/results/header-diffusion.md`.
 //!
 //! A model, not a measurement of Cardano's network. A random relay graph
 //! (each node dials `peers` others) over five regions, with assumed one-way
@@ -139,10 +144,18 @@ fn build(n: usize, dial: usize, slow_share: f64, slow_mbps: f64, rng: &mut Rng) 
 }
 
 /// Adoption time (ms after forging) of every node for one block forged
-/// at `origin`.
-fn diffuse(net: &Net, origin: usize, c: &Config, body_bytes: f64, body_verify_ms: f64) -> Vec<f64> {
+/// at `origin`. `lat_ms` holds the (possibly scaled) one-way region
+/// latencies; `LAT_MS` is the unscaled assumption.
+fn diffuse(
+    net: &Net,
+    origin: usize,
+    c: &Config,
+    body_bytes: f64,
+    body_verify_ms: f64,
+    lat_ms: &[[f64; 5]; 5],
+) -> Vec<f64> {
     let n = net.peers.len();
-    let lat = |a: usize, b: usize| LAT_MS[net.region[a]][net.region[b]];
+    let lat = |a: usize, b: usize| lat_ms[net.region[a]][net.region[b]];
     let tx = |node: usize, bytes: f64| bytes * 8.0 / (net.uplink_mbps[node] * 1000.0);
     let mut adopted = vec![f64::INFINITY; n];
     let mut seen = vec![false; n];
@@ -209,6 +222,23 @@ fn main() {
     let runs = arg("runs", 20.0, &args) as usize;
     let slow = arg("slow", 0.2, &args);
     let slow_mbps = arg("slowmbps", 20.0, &args);
+    // Sensitivity (issue #109): `latmul` scales every inter-region one-way
+    // latency; the 8 ms within-region value is unchanged. 1.0 (default)
+    // reproduces the published figures.
+    let latmul = arg("latmul", 1.0, &args);
+    let lat_ms: [[f64; 5]; 5] = if latmul == 1.0 {
+        LAT_MS
+    } else {
+        let mut m = LAT_MS;
+        for (i, row) in m.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                if i != j {
+                    *cell *= latmul;
+                }
+            }
+        }
+        m
+    };
     // Header validation times: Tesseract's are measured on one core
     // (bench/results/parallel-sync.md, in-order apply_block); Praos's is
     // an assumption of the same order (Ed25519 + ECVRF + KES).
@@ -244,9 +274,14 @@ fn main() {
          {runs} blocks from random origins, same graph and origins for every row.",
         2 * dial
     );
+    let lat_note = if latmul == 1.0 {
+        String::new()
+    } else {
+        format!("; inter-region latency scaled x{latmul} (8 ms within a region unchanged)")
+    };
     println!(
-        "Assumed: regions {:?}; one-way latency 8 ms within a region, 35 to 130 ms between; \
-         uplinks {:.0}% at {slow_mbps} Mbit/s, the rest half 100 Mbit/s, half 1 Gbit/s; \
+        "Assumed: regions {:?}; one-way latency 8 ms within a region, 35 to 130 ms between\
+         {lat_note}; uplinks {:.0}% at {slow_mbps} Mbit/s, the rest half 100 Mbit/s, half 1 Gbit/s; \
          body validation 50 ms (full block), 5 ms (empty).\n",
         REGIONS.map(|(r, _)| r),
         slow * 100.0
@@ -269,7 +304,7 @@ fn main() {
         for c in &configs {
             let mut sums = [0.0; 4];
             for &o in &origins {
-                let mut t = diffuse(&net, o, c, body_bytes, body_ms);
+                let mut t = diffuse(&net, o, c, body_bytes, body_ms, &lat_ms);
                 t.sort_by(f64::total_cmp);
                 assert!(t.iter().all(|x| x.is_finite()), "graph must be connected");
                 for (s, p) in sums.iter_mut().zip([0.5, 0.9, 0.95, 0.99]) {

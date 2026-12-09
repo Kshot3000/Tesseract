@@ -377,6 +377,54 @@ sweeps and fuzzing cover the new tags).
 Gap: anchors are never pruned from ledger state here; a deployment would drop
 them once their period is past the rollback window.
 
+## 7c. Parallel header pre-verification for sync
+
+Validity (§7) is defined in chain order: each header is checked against the
+state its parent leaves. Most of the cost is three checks that read that
+state but change nothing: the iVRF proof (rule 3), the Ed25519 signature
+(rule 7) and the KES signature (rule 8). A node catching up on a run of
+blocks can run those three ahead of time, in parallel, and then apply the
+run in order (`Ledger::apply_blocks`, `preverify_blocks`, `apply_block_with`).
+
+- **What is guessed.** `preverify_blocks` works out, for each header, the
+  inputs those checks would read once the headers before it are applied:
+  the pool's commitment for the header's epoch (from the starting state or
+  a commitment registered earlier in the run), its current certificate
+  (with any pending one that has reached its activation slot), the epoch
+  nonce (folded from the run's own leader outputs before the cutoff, as
+  `apply` folds them), and, for a short-form header, the period anchor
+  (from the state, an anchor registered earlier in the run, or one that a
+  self-anchoring header earlier in the run proves). Headers are checked on
+  `threads` threads, an epoch at a time, since each epoch's nonce depends
+  on the epoch before.
+- **Why a wrong guess is harmless.** Each passed check is stored under a
+  digest of every input it read: the header hash (which commits to the
+  leader proof, both signatures and the signed body), the commitment, the
+  Merkle depth and slot index, the nonce, the KES construction, the
+  certificate's Ed25519 key and KES key, the relative KES period and slot
+  offset, the KES parameters, and, for a short-form header, the three anchor
+  fields `hashkes::verify_slot` reads (period, public seed, bottom root; the
+  rest of the anchor was checked when it was registered). `apply_block_with`
+  computes the same digest from the state it actually has. It skips the
+  three checks only on an exact match, which means the same deterministic
+  checks already passed on the same inputs. On a miss it runs them as
+  `apply` does. Only `preverify` creates entries, and only for checks that
+  passed. All other rules, and the order in which errors are reported,
+  are unchanged: `apply_block_with` accepts and rejects exactly the blocks
+  `apply_block` does, with the same errors.
+- **Measured** (`examples/sync.rs`, `bench/results/parallel-sync.md`):
+  2,000 headers at Cardano mainnet parameters on a 4-core cloud VM. With
+  anchored hash KES the rate goes from about 15,500 headers per second in
+  order to about 35,000 on 4 threads (×2.3). With full hash KES it goes
+  from 8,300 to 21,900 (×2.7). Every header's check was reused. The in-order
+  pass that remains costs about 4 µs per header, which caps the speed-up
+  as cores are added.
+- Tests: `tests/sync.rs`. A three-epoch chain with commitments and anchors
+  in blocks and self-anchoring headers applies to the same tip and nonce
+  state at 1, 2 and 4 threads, reusing every check. A tampered signature
+  fails at the same block with the same error. A cache built against
+  another state is never used. An empty cache is plain `apply`.
+
 ## 8. Epoch randomness
 
 `η_0` is set at genesis and `η_1 = H("nonce/genesis-1", η_0)`. During epoch `e`,

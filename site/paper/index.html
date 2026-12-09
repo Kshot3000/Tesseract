@@ -65,7 +65,7 @@
       <a class="btn" href="tesseract-whitepaper-draft-0.7.pdf">Download PDF</a>
       <a class="btn ghost" href="../">Project site</a>
     </div>
-    <p class="meta">About 62 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
+    <p class="meta">About 63 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
   </div>
   <div class="stats"><a class="stat" href="#81-headers-measured"><b>1,598 B</b><span>post-quantum block header, 30% smaller</span></a><a class="stat" href="#84-votes-and-certificates-measured"><b>134 KB</b><span>vote certificate for a 500-seat committee</span></a><a class="stat" href="#13-claim-register"><b>28</b><span>claims, each with its evidence label</span></a><a class="stat" href="#62-the-claim"><b>1</b><span>open proof: Praos with the iVRF</span></a></div>
 </section>
@@ -107,7 +107,7 @@ classical random-oracle model, and list exactly what a full proof still needs.</
     </section>
     <aside class="news" aria-label="What changed in this draft">
       <p class="news-h">New in draft 0.7</p>
-      <p>Draft 0.7 fits the post-quantum finality evidence to each chain:</p><ul class="solved"><li><strong>Midnight: post-quantum GRANDPA justifications.</strong> Substrate's justification format and verification rules, with hash-KES precommits: 54 KB at 100 authorities, against 255 KB for ML-DSA-44 dropped into today's format (section 11).</li><li><strong>Cardano: post-quantum Peras certificates.</strong> Peras's 3/4 quorum over hash-KES votes: 272 KB at 500 seats, or 128 KB as a Telescope proof if Peras's safety can work with a weaker threshold (section 8.6).</li><li><strong>Finality proofs carry their own evidence.</strong> Certificates ship the block headers a verifier needs, and checking them from those headers alone, without the chain, changed no decision in 20 simulator runs: 0 of 32,350 proofs failed, at about 0.1 headers per finalization (section 8.5).</li><li><strong>Operators who vote on both chains get separate keys,</strong> so no one-time key ever signs twice (section 11).</li><li><strong>Also new since draft 0.6:</strong> a code-level side-channel review of every path that holds keys, which finds no secret-dependent control flow and one gap, no erasure of secrets from memory, now fixed: every type that holds key material zeroes it when dropped or evolved (PR #84, section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or 56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in the simulator, which changes no chain outcome (PR #85, section 8.3). An eclipse of a pool's KES period anchors did lock that pool out (PR #92); headers that carry their own anchor when their branch lacks it now remove the lockout (section 8.3).</li></ul>
+      <p>Draft 0.7 fits the post-quantum finality evidence to each chain:</p><ul class="solved"><li><strong>Midnight: post-quantum GRANDPA justifications.</strong> Substrate's justification format and verification rules, with hash-KES precommits: 54 KB at 100 authorities, against 255 KB for ML-DSA-44 dropped into today's format (section 11).</li><li><strong>Cardano: post-quantum Peras certificates.</strong> Peras's 3/4 quorum over hash-KES votes: 272 KB at 500 seats, or 128 KB as a Telescope proof if Peras's safety can work with a weaker threshold (section 8.6).</li><li><strong>Finality proofs carry their own evidence.</strong> Certificates ship the block headers a verifier needs, and checking them from those headers alone, without the chain, changed no decision in 20 simulator runs: 0 of 32,350 proofs failed, at about 0.1 headers per finalization (section 8.5).</li><li><strong>Operators who vote on both chains get separate keys,</strong> so no one-time key ever signs twice (section 11).</li><li><strong>Also new since draft 0.6:</strong> a code-level side-channel review of every path that holds keys, which finds no secret-dependent control flow and one gap, no erasure of secrets from memory, now fixed: every type that holds key material zeroes it when dropped or evolved (PR #84, section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or 56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in the simulator, which changes no chain outcome (PR #85, section 8.3). An eclipse of a pool's KES period anchors did lock that pool out (PR #92); headers that carry their own anchor when their branch lacks it now remove the lockout (section 8.3). A syncing node now checks headers on several cores, 2.3 to 2.7 times faster on four (section 8.2).</li></ul>
     </aside>
     <div class="legend" aria-label="Claim labels used in this paper">
       <p>Every claim carries a label:</p><ul><li><span class="lbl proven">Proven</span></li><li><span class="lbl cited">Cited</span></li><li><span class="lbl measured">Measured</span></li><li><span class="lbl estimate">Estimate</span></li><li><span class="lbl conjectured">Conjectured</span></li><li><span class="lbl gap">Gap</span></li></ul>
@@ -888,8 +888,14 @@ The effect of 1.6 to 2.3 KB headers on propagation over the real stake-pool netw
 (7,680 to 9,045 per second), the same order as on the Xeon; with the period anchor cached, the
 steady-state per-header check is 56 to 60 µs, because the anchor is verified once per pool per
 period instead of in every header; and 1,000 verifies back to back keep the single-verify rate.
-The crate has no parallel or batched verify path, so a node catching up verifies one core's worth
-of about 7,700 to 18,000 headers a second <span class="claim"><span class="lbl gap">Gap</span></span> if sync needs more.</p>
+A node catching up can now spread this work across cores (SPEC §7c, <code>bench/results/parallel-sync.md</code>).
+It runs the leader-proof and signature checks of a run of blocks ahead, in parallel, against the
+inputs each header will meet, then applies the run in order and reuses a check only where its
+inputs match exactly. So it accepts and rejects exactly the blocks that checking one at a time
+does. On a 4-core cloud VM, 2,000 mainnet-parameter headers go from 15,500 to 35,000 a second with
+anchored hash KES (×2.3), and from 8,300 to 21,900 with full hash KES (×2.7), with every check
+reused. The in-order pass that remains costs about 4 µs a header, which caps the gain at roughly
+200,000 headers a second.</p>
 <p><code>scripts/check_evidence.py</code> (PR #15) checks every row of the published benchmark tables against
 the raw JSON in CI, so the numbers in the docs cannot drift from the measurements.</p>
 <p><span class="claim"><span class="lbl cited">Cited</span></span> Published measurements on an Apple M4 core put ML-DSA-44 verification at 0.04 ms, and
@@ -1432,11 +1438,6 @@ finding the gaps <em>between</em> the model and the deployed system:</p>
 <td>Midnight integration</td>
 </tr>
 <tr>
-<td>No parallel or batched header verification</td>
-<td>Section 8.2; <code>bench/results/wots-verify.md</code></td>
-<td>Sync speed</td>
-</tr>
-<tr>
 <td>Own-schedule lookahead: LAM gains above its stake at 20% to 30%; no mitigation adopted</td>
 <td>Section 8.3; <code>docs/threat-model.md</code> A7</td>
 <td>Chain quality and rewards</td>
@@ -1493,7 +1494,8 @@ finality latency measurements (PRs #47 to #49). Closed in draft 0.7: shipping th
 with descendant certificates (issue #88), and post-quantum finality evidence in each chain's own
 format, GRANDPA justifications for Midnight and Peras certificates for Cardano (PR #91), and the
 end-to-end side-channel review at code level (PR #84), with its one gap fixed: secrets are erased
-from memory when dropped or evolved.</p>
+from memory when dropped or evolved; the period-anchor lockout under eclipse (PR #98); and
+single-core header sync, now pre-checked in parallel (SPEC §7c).</p>
 <h2 id="11-midnight">11. Midnight</h2>
 <p>Midnight is a Substrate partner chain with AURA (round-robin authorship, sr25519) and GRANDPA
 (finality votes, Ed25519). AURA's schedule is public, so it needs no VRF: replacing sr25519 with

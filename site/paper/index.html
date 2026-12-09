@@ -65,9 +65,9 @@
       <a class="btn" href="tesseract-whitepaper-draft-0.5.pdf">Download PDF</a>
       <a class="btn ghost" href="../">Project site</a>
     </div>
-    <p class="meta">About 52 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
+    <p class="meta">About 53 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
   </div>
-  <div class="stats"><a class="stat" href="#81-headers-measured"><b>1,598 B</b><span>post-quantum block header, 30% smaller</span></a><a class="stat" href="#84-votes-and-certificates-measured"><b>134 KB</b><span>vote certificate for a 500-seat committee</span></a><a class="stat" href="#13-claim-register"><b>23</b><span>claims, each with its evidence label</span></a><a class="stat" href="#62-the-claim"><b>1</b><span>open proof: Praos with the iVRF</span></a></div>
+  <div class="stats"><a class="stat" href="#81-headers-measured"><b>1,598 B</b><span>post-quantum block header, 30% smaller</span></a><a class="stat" href="#84-votes-and-certificates-measured"><b>134 KB</b><span>vote certificate for a 500-seat committee</span></a><a class="stat" href="#13-claim-register"><b>24</b><span>claims, each with its evidence label</span></a><a class="stat" href="#62-the-claim"><b>1</b><span>open proof: Praos with the iVRF</span></a></div>
 </section>
 
 <div class="layout">
@@ -105,7 +105,7 @@ classical random-oracle model, and list exactly what a full proof still needs.</
     </section>
     <aside class="news" aria-label="What changed in this draft">
       <p class="news-h">New in draft 0.5</p>
-      <p>Draft 0.5 adds five results the paper had not yet reported:</p><ul class="solved"><li><strong>An attacker that plans from its own leader schedule gains a little, and settlement holds.</strong> A lookahead-aware withholding adversary, after Cai's LAM, takes 1 to 4 points more than its stake at 30%, and common prefix held in all 18 runs; honest nodes pay in rollbacks (section 8.3).</li><li><strong>Finality runs on post-quantum certificates in the simulator.</strong> With no partition, Telescope certificates finalize exactly what vote tallies do, and none of 8,837 proofs failed. Under a partition they stall where tallies do not: a new finding (section 8.5).</li><li><strong>Smaller votes have a measured price.</strong> Winternitz <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0003D;</mo><mn>256</mn></mrow></math> cuts a vote's one-time signature from 560 to 288 bytes, for 9 times the hashing (section 8.4).</li><li><strong>The open proof is mapped.</strong> Of the nine assumptions the iVRF argument makes, five are proven or cited for Praos and four are open (section 6.3).</li><li><strong>Registrations and migration are pinned down.</strong> A pool that misses or loses its epoch registration forges nothing that epoch, the registration mempool is bounded, and the paper tracks the external deadlines and Cardano's draft plans for owners who never migrate (sections 3.4, 5).</li></ul>
+      <p>Draft 0.5 adds six results the paper had not yet reported:</p><ul class="solved"><li><strong>An attacker that plans from its own leader schedule gains a little, and settlement holds.</strong> A lookahead-aware withholding adversary, after Cai's LAM, takes 1 to 4 points more than its stake at 30%, and common prefix held in all 18 runs; honest nodes pay in rollbacks (section 8.3).</li><li><strong>Finality runs on post-quantum certificates in the simulator.</strong> With no partition, Telescope certificates finalize exactly what vote tallies do, and none of 8,837 proofs failed. Under a partition they stall where tallies do not: a new finding (section 8.5).</li><li><strong>The finality certificate gets half as expensive.</strong> A certificate built over short votes reproduces the full-vote certificate's outcomes to the printed digit in every measured scenario, at about 6.5 KB of evidence per finalization against about 12.5 KB (section 8.5).</li><li><strong>Smaller votes have a measured price.</strong> Winternitz <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0003D;</mo><mn>256</mn></mrow></math> cuts a vote's one-time signature from 560 to 288 bytes, for 9 times the hashing (section 8.4).</li><li><strong>The open proof is mapped.</strong> Of the nine assumptions the iVRF argument makes, five are proven or cited for Praos and four are open (section 6.3).</li><li><strong>Registrations and migration are pinned down.</strong> A pool that misses or loses its epoch registration forges nothing that epoch, the registration mempool is bounded, and the paper tracks the external deadlines and Cardano's draft plans for owners who never migrate (sections 3.4, 5).</li></ul>
     </aside>
     <div class="legend" aria-label="Claim labels used in this paper">
       <p>Every claim carries a label:</p><ul><li><span class="lbl proven">Proven</span></li><li><span class="lbl cited">Cited</span></li><li><span class="lbl measured">Measured</span></li><li><span class="lbl estimate">Estimate</span></li><li><span class="lbl conjectured">Conjectured</span></li><li><span class="lbl gap">Gap</span></li></ul>
@@ -150,7 +150,7 @@ claim below carries one of these labels:</p>
 </tbody>
 </table></div>
 <p>"The prototype" means the Rust code at github.com/Kshot3000/Tesseract. Where a result depends on
-code in a pull request, the PR number is given. Every PR this draft cites (up to #72) has merged
+code in the repository, the PR number is given. Every PR this draft cites (up to #74) has merged
 to <code>main</code>.</p>
 <p><strong>Short answer to "is Tesseract provably secure?"</strong> Not yet. Its building blocks are, under
 standard hash assumptions (with one exception, the hand-written hash KES, whose proof is
@@ -1155,6 +1155,27 @@ behaviour, not the soundness.</p>
 <td>131.0</td>
 <td>1,655 of 1,678</td>
 </tr>
+<tr>
+<td>No adversary, seeds 0 to 2</td>
+<td>short-vote certificate</td>
+<td>319, 353, 331</td>
+<td>60.3, 55.6, 58.5</td>
+<td>0 of 7,100</td>
+</tr>
+<tr>
+<td>20% private chain</td>
+<td>short-vote certificate</td>
+<td>257</td>
+<td>70.8</td>
+<td>0 of 1,737</td>
+</tr>
+<tr>
+<td>30% coordinating equivocator</td>
+<td>short-vote certificate</td>
+<td>2 to 6</td>
+<td>131.0</td>
+<td>1,655 of 1,678</td>
+</tr>
 </tbody>
 </table></div>
 <p>Without a partition the two paths finalize the same blocks, and the certificate is about 3%
@@ -1165,6 +1186,16 @@ finalizes the larger half's branch by counting votes for descendants. Finality s
 paths. At this committee size, certificates for an exact block are strictly more fragile under
 partition than tallies. Whether certificates in which a vote for a descendant also certifies its
 ancestors close that gap is not modelled.</p>
+<p><strong>Certificates over short votes</strong><span class="claim"><span class="lbl measured">Measured</span><span class="lbl-note">weak evidence</span></span> With <code>netsim finsv=1</code> (PR #74,
+issue #67), the same certificate is built from short votes, each checked against its seat's period
+anchor; in the simulator every seat's anchor for every vote period is registered before slot 0,
+and where anchors live in a deployment is the open item of section 10. In every scenario the
+short-vote path reproduces the full-vote certificate's finalized heights, fin-settled counts and
+latency means exactly, to the printed digit, including the partition stall: the same 1,678 proof
+attempts, the same 1,655 failures, the same heights. Evidence per finalization falls from about
+12.5 KB to about 6.5 KB at ten seats — the per-vote saving section 8.4 measured, carried through
+the certificate. The 500-seat compression of section 8.4 still does not appear at this committee
+size and is not claimed here.</p>
 <p><span class="claim"><span class="lbl gap">Gap</span></span> GRANDPA's prevote and precommit phases and catch-up messages are not modelled, so a
 stalled half never recovers, and recorded equivocations are not slashed.</p>
 <h2 id="9-hardware-and-ai-attacks">9. Hardware and "AI attacks"</h2>
@@ -1291,7 +1322,8 @@ with mempool re-submission (PR #26), the operational-certificate activation dela
 implemented vote certificate (PRs #39, #41). Closed in draft 0.4: strict wire decoding with an
 adversarial test harness (PR #69), and anchored hash KES, which takes headers from 2,280 to 1,598
 bytes (issue #33, PR #71). Closed in draft 0.5: finality by Telescope certificate in the simulator
-(PR #64), a lookahead-aware attacker (PR #70), a bounded registration mempool (PR #58), simulator
+(PR #64), finality certificates over short votes (issue #67, PR #74), a lookahead-aware attacker
+(PR #70), a bounded registration mempool (PR #58), simulator
 tests for missed and late registrations (PRs #52, #56), the <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0003D;</mo><mn>256</mn></mrow></math> vote-signature measurement
 (PR #60), and the iVRF assumption map (PR #54).</p>
 <h2 id="11-midnight">11. Midnight</h2>
@@ -1325,7 +1357,7 @@ authorisation for unshielded spending); both are outside consensus and outside T
 <li>Decide the never-migrate policy, and whether own-schedule lookahead needs a mitigation.</li>
 </ol>
 <h2 id="13-claim-register">13. Claim register</h2>
-<div class="tally" role="img" aria-label="9 proven, 3 cited, 8 measured, 3 conjectured"><span class="t-proven" style="flex:9" title="Proven: 9"></span><span class="t-cited" style="flex:3" title="Cited: 3"></span><span class="t-measured" style="flex:8" title="Measured: 8"></span><span class="t-conjectured" style="flex:3" title="Conjectured: 3"></span></div><div class="filters" role="group" aria-label="Filter claims by label"><button type="button" class="chip on" data-f="all" aria-pressed="true">All <span>23</span></button><button type="button" class="chip" data-f="proven" aria-pressed="false">Proven <span>9</span></button><button type="button" class="chip" data-f="cited" aria-pressed="false">Cited <span>3</span></button><button type="button" class="chip" data-f="measured" aria-pressed="false">Measured <span>8</span></button><button type="button" class="chip" data-f="conjectured" aria-pressed="false">Conjectured <span>3</span></button></div><div class="table-wrap"><table class="register" id="register">
+<div class="tally" role="img" aria-label="9 proven, 3 cited, 9 measured, 3 conjectured"><span class="t-proven" style="flex:9" title="Proven: 9"></span><span class="t-cited" style="flex:3" title="Cited: 3"></span><span class="t-measured" style="flex:9" title="Measured: 9"></span><span class="t-conjectured" style="flex:3" title="Conjectured: 3"></span></div><div class="filters" role="group" aria-label="Filter claims by label"><button type="button" class="chip on" data-f="all" aria-pressed="true">All <span>24</span></button><button type="button" class="chip" data-f="proven" aria-pressed="false">Proven <span>9</span></button><button type="button" class="chip" data-f="cited" aria-pressed="false">Cited <span>3</span></button><button type="button" class="chip" data-f="measured" aria-pressed="false">Measured <span>9</span></button><button type="button" class="chip" data-f="conjectured" aria-pressed="false">Conjectured <span>3</span></button></div><div class="table-wrap"><table class="register" id="register">
 <thead>
 <tr>
 <th>#</th>
@@ -1357,6 +1389,7 @@ authorisation for unshielded spending); both are outside consensus and outside T
 <tr data-k="measured"><td class="num">21</td><td>A lookahead-aware withholding adversary takes 1 to 4 points more than its 30% stake, without breaking common prefix, in the simulator</td><td><span class="lbl measured">Measured</span><span class="lbl-note">weak evidence</span></td></tr>
 <tr data-k="measured"><td class="num">22</td><td>Finality by Telescope certificate matches vote tallies without a partition and stalls under one, in the simulator</td><td><span class="lbl measured">Measured</span><span class="lbl-note">weak evidence</span></td></tr>
 <tr data-k="measured"><td class="num">23</td><td>A <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0003D;</mo><mn>256</mn></mrow></math> vote signature is 288 B and costs 9.0 times the verification hashes of <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0003D;</mo><mn>16</mn></mrow></math></td><td><span class="lbl measured">Measured</span></td></tr>
+<tr data-k="measured"><td class="num">24</td><td>A finality certificate over short votes reproduces the full-vote certificate's simulator outcomes at about half the evidence per finalization</td><td><span class="lbl measured">Measured</span><span class="lbl-note">weak evidence</span></td></tr>
 </tbody>
 </table></div>
 <h2 id="references">References</h2>

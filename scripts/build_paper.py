@@ -29,7 +29,7 @@ SITE = "https://kshot3000.github.io/Tesseract/"
 REPO = "https://github.com/Kshot3000/Tesseract"
 
 # Bump when paper.css or paper.js change, so browsers fetch the new files.
-ASSET_VERSION = "4"
+ASSET_VERSION = "5"
 
 LABELS = {
     "proven": "Proven",
@@ -93,6 +93,18 @@ FIGURES = {
         "Interactive animation: a chain forks into two branches. Vote particles fly from two groups of "
         "honest pools and from a red adversary to each branch. Two meters show each branch's support "
         "against a two-thirds line. A slider sets the adversary's stake.",
+    ),
+    "lam": (
+        "Withholding planned from the adversary's own schedule",
+        "Top: once the epoch nonce is fixed, the adversary (red) knows its own leader slots, plans a "
+        "segment where they outnumber the honest blocks it expects, withholds inside it and releases "
+        "at its end, displacing honest blocks. Bottom: measured share of the final chain over three "
+        "seeds per stake, against the private-chain attacker; common prefix held in all 18 runs.",
+        "Animation: a strip of slots with the adversary's slots marked in red ahead of time. A cursor "
+        "sweeps the epoch; honest blocks join the chain, the adversary's blocks inside a shaded segment "
+        "drop to a withheld row, then rise together and replace two honest blocks. Below, a chart of "
+        "chain share against stake: lookahead-aware points sit on or just above the share-equals-stake "
+        "line at 5%, 20% and 30%, private-chain points mostly at zero.",
     ),
 }
 
@@ -322,9 +334,9 @@ def main():
 
     desc = (
         f"Draft {version} of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader "
-        "election, block signing, cold keys and 134 KB vote certificates. New: 1,598-byte post-quantum "
-        "headers, 30% smaller, and strict decoders fuzzed in CI against automated bug hunting. Every claim "
-        "is labelled, and the central proof is still open."
+        "election, block signing, cold keys, 1,598-byte headers and 134 KB vote certificates. New: finality "
+        "on post-quantum certificates and an attacker that plans from its own leader schedule, measured in "
+        "a simulator of real nodes. Every claim is labelled, and the central proof is still open."
     )
     short_title = "Tesseract white paper: post-quantum Ouroboros for Cardano and Midnight"
     ld = {
@@ -399,7 +411,7 @@ TEMPLATE = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <meta name="description" content="{desc}">
-<meta name="claude:search" content="The Tesseract white paper as its own website: a long-form research paper on post-quantum Ouroboros consensus with animated figures (a turning tesseract, iVRF leader election, hash KES forward security, the migration checkpoint, an ALBA Telescope certificate and an interactive finality split), labelled claims and a printable PDF.">
+<meta name="claude:search" content="The Tesseract white paper as its own website: a long-form research paper on post-quantum Ouroboros consensus with animated figures (a turning tesseract, iVRF leader election, hash KES forward security, the migration checkpoint, an ALBA Telescope certificate, an interactive finality split and a lookahead withholding attack), labelled claims and a printable PDF.">
 <link rel="canonical" href="{site}paper/">
 <meta name="theme-color" content="#1d2bd8">
 <meta property="og:type" content="article">
@@ -476,7 +488,7 @@ TEMPLATE = """<!DOCTYPE html>
       {abstract}
     </section>
     <aside class="news" aria-label="What changed in this draft">
-      <p class="news-h">Solved in draft {version}</p>
+      <p class="news-h">New in draft {version}</p>
       {changes}
     </aside>
     <div class="legend" aria-label="Claim labels used in this paper">

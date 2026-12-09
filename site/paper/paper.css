@@ -197,6 +197,7 @@ math{font-family:"STIX Two Math","Latin Modern Math","Cambria Math",math;font-si
 .fig canvas{display:block;width:100%;aspect-ratio:16/9;position:relative;z-index:1}
 .fig[data-fig=sizes] canvas{aspect-ratio:16/8}
 .fig[data-fig=finality] canvas{aspect-ratio:16/10}
+.fig[data-fig=lam] canvas{aspect-ratio:16/10}
 .fig-play{position:absolute;z-index:2;top:10px;right:10px;width:32px;height:32px;border-radius:50%;border:1px solid var(--rule);background:color-mix(in srgb,var(--paper) 85%,transparent);cursor:pointer;display:grid;place-items:center;color:var(--ink);opacity:.75;transition:opacity .2s}
 .fig-play[hidden]{display:none}
 .fig-play:hover,.fig-play:focus-visible{opacity:1}
@@ -251,6 +252,7 @@ math{font-family:"STIX Two Math","Latin Modern Math","Cambria Math",math;font-si
   .fig canvas{aspect-ratio:4/3}
   .fig[data-fig=sizes] canvas{aspect-ratio:5/4}
   .fig[data-fig=finality] canvas{aspect-ratio:1}
+  .fig[data-fig=lam] canvas{aspect-ratio:4/5}
   .fig{margin-left:-6px;margin-right:-6px}
   .thm{padding:14px 16px}
   .cover h1{font-size:clamp(34px,9.6vw,46px)}

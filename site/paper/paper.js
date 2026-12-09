@@ -796,8 +796,148 @@
     },
   };
 
+  /* =========================================================================
+     Lookahead-aware withholding (section 8.3). Top: one epoch's slots. Once the nonce is fixed the
+     adversary knows its own slots, plans one segment, withholds inside it and releases at its end.
+     Bottom: measured chain share over three seeds per stake (bench/results/lam-withholding.md),
+     drawn in once.
+     ========================================================================= */
+  const LAM_RUNS = [ // stake %, LAM share per seed, private-chain share per seed
+    [5, [6.5, 4.3, 4.7], [0, 0, 0]],
+    [20, [22.0, 19.3, 25.2], [0, 0, 0]],
+    [30, [31.0, 34.0, 31.5], [0, 0, 18.5]],
+  ];
+  // One epoch, 28 slots: h = honest leader, a = adversary leader, . = empty.
+  const STRIP = 'h.a.h.h..a.hahaa.h.a.h..h.a.';
+  const SEG = [9, 15];
+  const lam = {
+    period: 10, still: 8.4,
+    draw(f, g, t) {
+      const { w, h } = f, k = f.k;
+      const narrow = w < 560;
+      const mx = 18 * k, N = STRIP.length;
+      const x0 = mx + (narrow ? 0 : 92 * k), x1 = w - mx - 44 * k; // clear of the pause button
+      const cw = (x1 - x0) / N, bs = Math.min(cw * .74, 18 * k);
+      const X = (i) => x0 + cw * (i + .5);
+      const ySlots = 30 * k, yChain = ySlots + 34 * k, yHeld = yChain + 30 * k;
+      const tS = 1.7, tE = 7.4, cur = clamp((t - tS) / (tE - tS)) * N;
+      const tRel = tS + (SEG[1] + 1) / N * (tE - tS), rel = easeOut(seg(t, tRel, tRel + .7));
+      const known = seg(t, .2, 1), plan = seg(t, .9, 1.5);
+      // row labels
+      if (!narrow) {
+        f.text('slots', x0 - 12 * k, ySlots, { size: 11, color: col('muted'), weight: 500, align: 'right' });
+        f.text('chain', x0 - 12 * k, yChain, { size: 11, color: col('muted'), weight: 500, align: 'right' });
+        f.text('withheld', x0 - 12 * k, yHeld, { size: 11, color: col('muted'), weight: 500, align: 'right' });
+      }
+      // planned segment band
+      if (plan > 0) {
+        const sx = X(SEG[0]) - cw / 2, ex = X(SEG[1]) + cw / 2;
+        g.globalAlpha = plan;
+        roundRect(g, sx, ySlots - 14 * k, (ex - sx), yHeld - ySlots + 28 * k, 6); g.fillStyle = col('warm-soft', .55); g.fill();
+        g.strokeStyle = col('warm', .5); g.setLineDash([4, 3]); g.lineWidth = 1; g.stroke(); g.setLineDash([]);
+        g.globalAlpha = 1;
+      }
+      // slot cells
+      for (let i = 0; i < N; i++) {
+        const c = STRIP[i], x = X(i), past = i < cur;
+        roundRect(g, x - cw * .42, ySlots - 7 * k, cw * .84, 14 * k, 3);
+        g.fillStyle = past ? col('rule', .9) : col('paper'); g.fill();
+        g.strokeStyle = col('rule'); g.lineWidth = 1; g.stroke();
+        if (c === 'a' && known > 0) {
+          g.globalAlpha = known; g.beginPath(); g.arc(x, ySlots, 4.2 * k, 0, TAU);
+          g.fillStyle = col('warm'); g.fill(); g.globalAlpha = 1;
+        } else if (c === 'h' && past) {
+          g.beginPath(); g.arc(x, ySlots, 3.4 * k, 0, TAU); g.fillStyle = col('blue'); g.fill();
+        }
+      }
+      // cursor
+      if (t > tS && t < tE + .3) {
+        const cx = x0 + clamp(cur / N) * (x1 - x0);
+        g.strokeStyle = col('ink', .55); g.lineWidth = 1.2; g.beginPath(); g.moveTo(cx, ySlots - 14 * k); g.lineTo(cx, yHeld + 14 * k); g.stroke();
+      }
+      // blocks
+      const inSeg = (i) => i >= SEG[0] && i <= SEG[1];
+      const onChain = [];
+      for (let i = 0; i < N; i++) {
+        const c = STRIP[i];
+        if (c === '.' || i >= cur) continue;
+        const appear = easeOut(clamp(cur - i));
+        let x = X(i), y = yChain, alpha = appear, held = false, gone = 0;
+        if (c === 'a' && inSeg(i)) { held = rel < 1; y = lerp(yHeld, yChain, rel); }
+        if (c === 'h' && inSeg(i)) gone = rel;
+        g.globalAlpha = alpha * (1 - gone * .72);
+        roundRect(g, x - bs / 2, y - bs / 2, bs, bs, 3);
+        if (c === 'a') {
+          g.fillStyle = held && rel === 0 ? col('paper') : col('warm'); g.fill();
+          g.strokeStyle = col('warm'); g.lineWidth = 1.4; if (held && rel === 0) g.setLineDash([3, 2]); g.stroke(); g.setLineDash([]);
+        } else { g.fillStyle = col('blue'); g.fill(); }
+        g.globalAlpha = 1;
+        if (gone > 0) cross(g, x, y, bs * .9, col('ink', .8), gone);
+        if (!(c === 'h' && inSeg(i) && rel >= 1) && !(c === 'a' && inSeg(i) && rel < 1)) onChain.push([x, y]);
+      }
+      // chain links (after the release, the honest blocks of the segment are off the chain)
+      g.strokeStyle = col('ink', .32); g.lineWidth = 1.2;
+      for (let j = 1; j < onChain.length; j++) {
+        g.beginPath(); g.moveTo(onChain[j - 1][0] + bs / 2, yChain); g.lineTo(onChain[j][0] - bs / 2, yChain); g.stroke();
+      }
+      // captions for the strip
+      const capY = yHeld + 26 * k;
+      let cap = 'Once the epoch nonce is fixed, the adversary knows its own leader slots (red), and nobody else’s.';
+      if (t > 1.5) cap = 'It plans a segment where its own slots outnumber the honest blocks it expects.';
+      if (cur > SEG[0]) cap = 'Inside the segment it withholds; honest pools keep publishing.';
+      if (rel > 0) cap = 'At the segment’s end it releases: the longer branch displaces 2 honest blocks.';
+      if (narrow) cap = rel > 0 ? 'Released: 2 honest blocks displaced' : cur > SEG[0] ? 'Withholding inside the planned segment' : 'Own leader slots known in advance';
+      f.text(cap, narrow ? mx : x0, capY, { size: 12, color: col('ink-2'), weight: 500 });
+
+      // ---------- measured chart (drawn in once, by absolute time) ----------
+      const T = f.t;
+      const cTop = capY + 30 * k, cBot = h - 26 * k;
+      const cx0 = mx + 34 * k, cx1 = w - mx - (narrow ? 8 : 150) * k;
+      const XS = (s) => lerp(cx0, cx1, s / 35), YS = (v) => lerp(cBot, cTop, v / 40);
+      for (let v = 0; v <= 40; v += 10) {
+        g.strokeStyle = col('rule', v ? .6 : 1); g.lineWidth = 1; g.beginPath(); g.moveTo(cx0, YS(v)); g.lineTo(cx1, YS(v)); g.stroke();
+        f.text(`${v}%`, cx0 - 6 * k, YS(v), { size: 10, color: col('muted'), weight: 400, align: 'right' });
+      }
+      for (const [s] of LAM_RUNS) f.text(`${s}% stake`, XS(s), cBot + 13 * k, { size: 10.5, color: col('muted'), weight: 500, align: 'center' });
+      // fair share line
+      const fl = easeOut(seg(T, .3, 1.3));
+      g.strokeStyle = col('ink', .55); g.lineWidth = 1.2; g.setLineDash([5, 4]);
+      g.beginPath(); g.moveTo(XS(0), YS(0)); g.lineTo(XS(35 * fl), YS(35 * fl)); g.stroke(); g.setLineDash([]);
+      if (fl > .9) f.text('share = stake', XS(35) - 4 * k, YS(35) - 10 * k, { size: 10.5, color: col('ink-2'), weight: 500, align: 'right' });
+      LAM_RUNS.forEach(([s, lamV, pcV], gi) => {
+        const p = easeOut(seg(T, 1 + gi * .45, 1.7 + gi * .45));
+        if (p <= 0) return;
+        const lo = Math.min(...lamV), hi = Math.max(...lamV), dx = 9 * k;
+        g.globalAlpha = p;
+        g.strokeStyle = col('warm', .45); g.lineWidth = 6 * k; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(XS(s) - dx, YS(lo)); g.lineTo(XS(s) - dx, YS(hi)); g.stroke(); g.lineCap = 'butt';
+        lamV.forEach((v) => { g.beginPath(); g.arc(XS(s) - dx, YS(v * p), 4 * k, 0, TAU); g.fillStyle = col('warm'); g.fill(); });
+        pcV.forEach((v, j) => { g.beginPath(); g.arc(XS(s) + dx + (v ? 0 : (j - 1) * 3 * k), YS(v * p), 3.4 * k, 0, TAU); g.fillStyle = col('paper'); g.fill(); g.strokeStyle = col('muted'); g.lineWidth = 1.4; g.stroke(); });
+        g.globalAlpha = 1;
+      });
+      // legend and verdict
+      const lq = seg(T, 2.4, 3);
+      if (lq > 0) {
+        g.globalAlpha = lq;
+        const lx = narrow ? cx0 + 6 * k : cx1 + 18 * k, ly = narrow ? cTop + 4 * k : cTop + 8 * k;
+        g.beginPath(); g.arc(lx + 4 * k, ly, 4 * k, 0, TAU); g.fillStyle = col('warm'); g.fill();
+        f.text('lookahead-aware', lx + 14 * k, ly, { size: 11, color: col('ink'), weight: 600 });
+        g.beginPath(); g.arc(lx + 4 * k, ly + 18 * k, 3.4 * k, 0, TAU); g.strokeStyle = col('muted'); g.lineWidth = 1.4; g.stroke();
+        f.text('private chain', lx + 14 * k, ly + 18 * k, { size: 11, color: col('ink'), weight: 500 });
+        if (!narrow) {
+          f.text('+1 to +4 points', lx, ly + 50 * k, { size: 12, color: col('warm'), weight: 600 });
+          f.text('above stake at 30%', lx, ly + 66 * k, { size: 11, color: col('ink-2'), weight: 400 });
+          check(g, lx + 6 * k, ly + 98 * k, 12 * k, col('blue'));
+          f.text('common prefix', lx + 18 * k, ly + 94 * k, { size: 11, color: col('ink'), weight: 600 });
+          f.text('held in 18 of 18', lx + 18 * k, ly + 109 * k, { size: 11, color: col('ink-2'), weight: 400 });
+        }
+        g.globalAlpha = 1;
+      }
+    },
+  };
+
   /* ---------- mount ---------- */
-  const SPECS = { ivrf, kes, migration, telescope, sizes, finality: fin };
+  const SPECS = { ivrf, kes, migration, telescope, sizes, finality: fin, lam };
   const heroCv = document.getElementById('hero');
   if (heroCv) new Fig(heroCv, hero, null);
   document.querySelectorAll('.fig').forEach((el) => {

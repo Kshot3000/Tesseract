@@ -1,7 +1,12 @@
 
 # Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight
 
-White paper, draft 0.2, 8 December 2026. Research prototype, not audited.
+White paper, draft 0.3, 9 December 2026. Research prototype, not audited.
+
+Draft 0.3 changes: hash-KES header sizes re-measured after the top-material hoist (issue #33) —
+PQ-only 1,623 B, hybrid 1,687 B (was 2,281 / 2,345); the top material (694 B encoded) is now a
+once-per-period on-chain registration, so headers carry only the bottom material. Sections 3.5
+and 8.1, the open-questions table and the evidence table updated.
 
 Draft 0.2 changes: header sizes corrected to the bench-measured values on the merged tree
 (2,281 / 2,345 / 4,694 / 4,758 B); section 8.3 updated with the equivocation and nonce-grinding
@@ -17,7 +22,7 @@ hot keys. Shor's algorithm breaks all three. Tesseract keeps the structure of Pr
 each of these with a post-quantum primitive whose security rests on hash functions alone: a
 Merkle-committed indexed VRF (iVRF, Esgin et al., ePrint 2022/993) for leader election, a
 WOTS+/XMSS^MT-style KES for block signing, and SLH-DSA (FIPS 205) for cold keys. It moves
-operational certificates on chain, which brings a post-quantum header to about 2.3 KB.
+operational certificates on chain, and the KES top material once per period, which brings a post-quantum header to about 1.6 KB.
 It adds a migration path with scheme-tagged headers, a hybrid era in which both classical and
 post-quantum signatures must verify, and a checkpointed post-quantum-only cutover. For committee
 votes (Peras on Cardano, GRANDPA on Midnight) it proposes hash-KES votes compressed with
@@ -172,8 +177,9 @@ blocks. The security argument in section 6 assumes both rules hold as stated abo
 The default KES is a two-layer hash-based tree. The top layer has one WOTS+ key per KES period.
 Each period's bottom layer has one WOTS+ key per slot, and the period's top key signs the bottom
 root once. A header signature is (period, slot offset, pub_seed, WOTS+ signature on the header
-digest, bottom path, top WOTS+ signature on the bottom root, top path): 1,516 bytes at mainnet
-parameters. All hashing inside the KES is a tweakable hash keyed by a per-key public seed and a
+digest, bottom path): 858 bytes at mainnet parameters. The top WOTS+ signature on the bottom
+root and the top path are constant within a period, so they are a once-per-period on-chain
+registration (694 bytes encoded) rather than part of every header. All hashing inside the KES is a tweakable hash keyed by a per-key public seed and a
 structured address (layer, period, key index, chain, step), as in SPHINCS+.
 
 Each WOTS+ key may sign only once. The signer refuses to sign at or below the last slot offset it
@@ -573,20 +579,21 @@ Header sizes are deterministic (byte counts at mainnet parameters, `examples/ben
 
 | Configuration | Header bytes | Source |
 |---|---|---|
-| PQ-only, hash KES | 2,281 | bench on merged main |
-| Hybrid, hash KES (+ Ed25519) | 2,345 | bench on merged main |
+| PQ-only, hash KES | 1,623 | bench on #33 branch |
+| Hybrid, hash KES (+ Ed25519) | 1,687 | bench on #33 branch |
 | PQ-only, ML-DSA-44 KES | 4,694 | bench on merged main |
 | Hybrid, ML-DSA-44 KES | 4,758 | bench on merged main |
 | Praos today (not PQ) | ~0.9 KB | `docs/ouroboros-pq.md` |
 | Cardano CIPs PR #1341 draft (ML-DSA-44 KES leaf, opcert in header) | ~6 KB | **[Cited]**, the draft's own estimate |
 
-Breakdown (PQ-only, hash KES): header body 120 B, iVRF proof 640 B plus a 1-byte depth, KES
-signature 1,516 B, scheme tag and length bytes.
+Breakdown (PQ-only, hash KES): fixed fields, scheme id and flags 123 B, iVRF proof (value +
+depth + 19-hash path) 642 B, KES signature 858 B. The top material (top WOTS+ signature and top
+path, 694 B encoded) is registered once per period instead of riding in every header.
 
 Cardano mainnet's `maxBlockHeaderSize` is 1,100 bytes; 5,000 bytes is the ceiling in the
-constitution's guardrail MBHS-01. So a 2.3 KB header needs a parameter change but not a guardrail
+constitution's guardrail MBHS-01. So a ~1.6 KB header needs a parameter change but not a guardrail
 change. **[Gap]** Praos's security depends on $\Delta$, and $\Delta$ grows with header size. The
-effect of 2.3 KB headers on propagation over the real stake-pool network has not been measured.
+effect of ~1.6 KB headers on propagation over the real stake-pool network has not been measured.
 
 ### 8.2 Computation [Measured]
 
@@ -661,7 +668,7 @@ finding the gaps *between* the model and the deployed system:
 | Registrations not carried as transactions in blocks | SPEC §12 | Rule 7.1 across rollbacks |
 | Operational certificates take effect immediately | SPEC §7a | Agreement on the current certificate across rollbacks |
 | Simulator adversaries still weak (no private-chain release-timing attack) | PR #13, PR #20, VERIFY-2 | Empirical evidence only |
-| $\Delta$ under 2.3 KB headers not measured | Section 8.1 | Praos's honest-stake condition |
+| $\Delta$ under ~1.6 KB headers not measured | Section 8.1 | Praos's honest-stake condition |
 | Vote certificates not implemented | PR #15 | Peras and GRANDPA finality |
 | No phone measurement | `docs/signature-choice.md` | Light-client claims |
 | Anti-grinding (Phalanx) uses class-group VDFs, which a quantum computer can shortcut | `docs/threat-model.md` Q5 | Grinding cost if Phalanx is adopted |
@@ -708,7 +715,7 @@ In order:
 | 10 | Praos's persistence and liveness theorem | Cited |
 | 11 | Tesseract inherits Praos's guarantees | **Conjectured (the open proof)** |
 | 12 | Same against quantum adversaries | Conjectured |
-| 13 | Header sizes 2,281 B / 2,345 B (hash KES) | Measured |
+| 13 | Header sizes 1,623 B / 1,687 B (hash KES, top material hoisted) | Measured |
 | 14 | Timings in section 8.2 | Measured (noisy VM) |
 | 15 | ALBA certificates of about 110 to 230 kB | Estimate |
 | 16 | Simulator: common prefix holds under withholding, equivocation and nonce-grinding adversaries at 30% stake, with no amplification above stake share | Measured, but the simulator is still too weak to count as evidence of security |

@@ -40,16 +40,17 @@ Header size at mainnet parameters:
 
 | Block-signing scheme | Header |
 |---|---|
-| Hash-based KES (default) | **~2.3 KB** (2,281 B, PQ-only era) |
+| Hash-based KES (default) | **~1.6 KB** (1,623 B, PQ-only era) |
 | ML-DSA-44 KES | ~4.7 KB (4,694 B, PQ-only era) |
 | Cardano draft CIP in CIPs PR #1341 (ML-DSA-44 KES leaf, certificate in header) | ~6 KB (their estimate) |
 | Today's Praos (not post-quantum) | ~1 KB |
 
 Both stay under 5,000 bytes, the most Cardano's constitution allows for the
 `maxBlockHeaderSize` parameter (guardrail MBHS-01), because each pool's operational
-certificate is registered on chain once instead of riding in every header. Mainnet's
-current value is 1,100 bytes, so either would still need a parameter change, but not a
-change to the guardrail.
+certificate is registered on chain once instead of riding in every header, and the hash
+KES's top material (top WOTS+ signature and top path) is likewise registered once per
+period instead of riding in every header. Mainnet's current value is 1,100 bytes, so
+either would still need a parameter change, but not a change to the guardrail.
 The scheme is a protocol parameter (`Params::kes_scheme`).
 
 ## Layout

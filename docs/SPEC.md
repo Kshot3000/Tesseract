@@ -72,9 +72,13 @@ signature, the same security setting as SLH-DSA-128.
 - **Bottom layer, per period:** one WOTS+ key per slot of the period, secret
   from `H(s_t, "bottom")`. The top key `t` signs the bottom tree's root once.
 - **Signature** for slot offset `j` of period `t`: `(t, j, pub_seed, WOTS+ sig on
-  H(header), bottom path, top WOTS+ sig on the bottom root, top path)`. At
-  mainnet parameters: 4 + 4 + 16 + 560 + 17·16 + 560 + 6·16, plus one length
-  byte for each of the four lists, = **1,516 bytes**.
+  H(header), bottom path)`. At mainnet parameters: 4 + 4 + 16 + 560 + 17·16, plus
+  one length byte for each of the two lists, = **858 bytes**. The top WOTS+
+  signature on the bottom root and the top path are constant within the period,
+  so they are not in the header: they are a once-per-period on-chain registration
+  (694 bytes encoded: period, pub_seed, bottom root, top WOTS+ signature, top
+  path), applied branch-locally like the other registrations (§12). A header
+  whose period has no registered top material is rejected.
 - **Verify:** recompute the bottom leaf from the WOTS+ signature, climb to the
   bottom root, recompute top leaf `t` from the top signature, climb to the top
   root, compare with the KES public key. That is at most ~1,100 hash calls (~0.1 ms).
@@ -171,8 +175,10 @@ Header       = HeaderBody
              | Ed25519 signature over SignedBytes (flag u8 + 64 bytes), or 0x00 if none
 ```
 
-At mainnet parameters with hash KES: **2,281 bytes** in the PQ-only era and
-2,345 in the hybrid era. With ML-DSA-44 KES: 4,694 and 4,758 bytes.
+At mainnet parameters with hash KES: **1,623 bytes** in the PQ-only era and
+1,687 in the hybrid era. With ML-DSA-44 KES: 4,694 and 4,758 bytes. The hash KES's top
+material (694 bytes: the top WOTS+ signature and top path) is registered once per period
+instead of riding in every header.
 
 `scheme_id` is looked up in the registry of §11. It's the first byte, and every
 signature covers it, together with the domain string.
@@ -202,7 +208,7 @@ A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is
    signature is verified.
 6. `P` has a registered OC **for this `scheme_id`** that is *current at this header's slot* (§7a: a registered OC becomes current only `opcert_activation_delay` slots after the slot it landed in; until then the previous OC is current), and the header's `opcert_counter` equals the current OC's counter.
 7. If the scheme is classical or hybrid, the Ed25519 signature verifies (strict) over `SignedBytes` under the OC's `classical_vk`.
-8. If the scheme is hybrid or PQ-only, `start_period ≤ t < start_period + T` for that OC, and the KES signature verifies under its `kes_pk` over `SignedBytes`, for relative period `t - start_period` and, for hash KES, slot offset `s mod slots_per_kes_period`.
+8. If the scheme is hybrid or PQ-only, `start_period ≤ t < start_period + T` for that OC, and the KES signature verifies under its `kes_pk` over `SignedBytes`, for relative period `t - start_period` and, for hash KES, slot offset `s mod slots_per_kes_period`. For hash KES, the period's top material must also be registered on this branch (§4b, §12); a header whose period has no registered top material is rejected.
 9. If the node is configured with a cutover checkpoint `(n, c)` and `block_no = n`, then `H("checkpoint", hash(B), hash(era schedule)) = c`.
 
 ## 7a. Operational certificates on chain
@@ -460,9 +466,9 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
 ## 12. Open problems and known gaps
 
 - **Registrations are carried in blocks.** A block body is a list of
-  registrations (an iVRF commitment or an operational certificate) plus an
-  opaque payload standing in for transaction data, and the header's body
-  hash commits to both. Applying a block applies
+  registrations (an iVRF commitment, an operational certificate, or a hash-KES
+  period's top material) plus an opaque payload standing in for transaction
+  data, and the header's body hash commits to both. Applying a block applies
   its registrations, in order, timed from the block's slot — so rules 7.0
   and 7.1 work from the slot a registration lands in, a registration exists
   only on the branch of the block that carries it, and a rollback that
@@ -473,7 +479,7 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   (a late commitment, a bad operational certificate) invalidates the whole
   block rather than being half-applied. The network simulator now moves
   registrations this way too; the old apply-to-every-branch path is gone.
-- **Header size.** 2.3 KB with hash KES. Further savings: share the top WOTS+ signature across a period (send it once per period, not per header), or FN-DSA (Falcon) leaves.
+- **Header size.** ~1.6 KB with hash KES: the top WOTS+ signature and top path are now shared across a period via a once-per-period on-chain registration (issue #33), so headers carry only the bottom material. Further savings: FN-DSA (Falcon) leaves.
 - **Hash KES is unreviewed code.** WOTS+ and the tree are hand-written. Before production, replace them with a vetted XMSS/LMS library or get them audited. Persistent `last_signed` state now exists (`HashKesState` in `src/hashkes.rs`): a caller checkpoints the key's period and highest signed offset, persists the checkpoint *before* releasing each signature (write-ahead — a checkpoint lost in a crash re-opens the slots signed since it), and restores from it on startup, so a restarted forger cannot re-sign a slot and reuse a WOTS+ one-time key. Corrupt or out-of-range checkpoints are rejected rather than silently restoring an earlier state. The storage layer now exists (`src/checkpoint.rs`): a forger built with `Forger::restored` attaches a `CheckpointStore`, persists the checkpoint to disk *before* releasing each signature (atomic — temp file, flush, rename — so a crash mid-write leaves the previous checkpoint intact), and restores from it on startup. A signature whose checkpoint cannot be persisted is not released: block production stops rather than risk a restart re-signing the slot. Rotating the KES key resets the store to the new key's fresh state. `tests/checkpoint.rs` pins: a restarted forger refuses to re-sign a released slot (a fresh key from the same seed would re-sign it), a crash before persistence re-opens only the unsigned slots, the ML-DSA scheme writes no checkpoint, and a corrupt or out-of-range checkpoint fails loudly.
 - **OC activation delay (implemented).** A registered OC becomes current
   `opcert_activation_delay` slots after the slot it landed in (§7a); until

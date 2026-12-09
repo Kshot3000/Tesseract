@@ -1,6 +1,7 @@
 //! Costs at Cardano mainnet parameters (432,000-slot epochs, 64 KES periods).
 //!
 //!     cargo run --release --example bench
+//!     cargo run --release --example bench -- wots-verify   # issue #57: verify throughput
 
 use std::time::Instant;
 
@@ -24,6 +25,10 @@ fn time<T>(label: &str, iters: u32, mut f: impl FnMut() -> T) -> T {
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "wots-verify") {
+        wots_verify();
+        return;
+    }
     let p = Params::cardano_mainnet_like();
     let nonce = [3u8; 32];
     println!(
@@ -166,4 +171,133 @@ fn main() {
             }
         }
     }
+}
+
+/// Verification throughput at Cardano-mainnet-like parameters (issue #57).
+///
+/// Single-threaded, release build. Times the WOTS+ verify primitive, the
+/// full hash-KES header verify, a sequential batch of header verifies, and
+/// (as labelled reference rows) the anchored per-header path. Every
+/// measured operation is asserted to succeed, so a silently-failing verify
+/// cannot produce a fast number.
+fn wots_verify() {
+    let p = Params::cardano_mainnet_like();
+    let msg = [0u8; 1500];
+    println!(
+        "WOTS+ / hash-KES verify throughput (issue #57)\n\
+         parameters: {} slots/epoch, {} KES periods, {} slots/period, WOTS+ w=16 n=16 B\n\
+         single-threaded, release build\n",
+        p.slots_per_epoch, p.max_kes_periods, p.slots_per_kes_period
+    );
+
+    let mut hk = HashKesSecret::generate(&[6; 32], p.max_kes_periods, p.slots_per_kes_period);
+    // Build period 0's bottom tree once (the signer-side cost, not timed here).
+    let hsig = hk.sign(0, &msg).unwrap();
+    let pk = hk.public_key();
+
+    // (a) one WOTS+ signature verify: header digest + public-key recovery,
+    // the primitive `verify` runs twice per header.
+    let n_a = 10_000u64;
+    let t = Instant::now();
+    let mut ok_a = 0u64;
+    for _ in 0..n_a {
+        if hashkes::wots_pk_from_sig_for_msg(&hsig.pub_seed, 0, 0, &msg, &hsig.wots).is_some() {
+            ok_a += 1;
+        }
+    }
+    let us_a = t.elapsed().as_secs_f64() * 1e6 / n_a as f64;
+    println!(
+        "(a) single WOTS+ verify (digest + pk recovery)  {us_a:>9.1} µs/op  {:>10.0} ops/s  (N={n_a}, ok={ok_a})",
+        1e6 / us_a
+    );
+
+    // (b) full hash-KES header verify: two WOTS+ recoveries plus the
+    // bottom/top Merkle path recomputations.
+    let n_b = 1_000u64;
+    let t = Instant::now();
+    let mut ok_b = 0u64;
+    for _ in 0..n_b {
+        if hashkes::verify(
+            &pk,
+            p.max_kes_periods,
+            p.slots_per_kes_period,
+            0,
+            0,
+            &msg,
+            &hsig,
+        ) {
+            ok_b += 1;
+        }
+    }
+    let us_b = t.elapsed().as_secs_f64() * 1e6 / n_b as f64;
+    println!(
+        "(b) full hash-KES header verify                 {us_b:>9.1} µs/op  {:>10.0} ops/s  (N={n_b}, ok={ok_b})",
+        1e6 / us_b
+    );
+
+    // (c) sequential batch of N full header verifies. The crate has no
+    // parallel or batched verify path; this is the sequential loop a relay
+    // or indexer would run during sync.
+    let n_c = 1_000u64;
+    let t = Instant::now();
+    let mut ok_c = 0u64;
+    for _ in 0..n_c {
+        if hashkes::verify(
+            &pk,
+            p.max_kes_periods,
+            p.slots_per_kes_period,
+            0,
+            0,
+            &msg,
+            &hsig,
+        ) {
+            ok_c += 1;
+        }
+    }
+    let total_c = t.elapsed().as_secs_f64() * 1e3;
+    println!(
+        "(c) batch of {n_c} sequential header verifies        {total_c:>9.1} ms total  {:>10.0} ops/s  (ok={ok_c})",
+        n_c as f64 / (total_c / 1e3)
+    );
+
+    // Reference rows: the anchored scheme (the recommended PQ-only-era
+    // header). The period anchor is registered on chain once per pool per
+    // KES period, so the steady-state per-header cost is verify_slot alone;
+    // verify_anchor runs when the anchor is first seen.
+    let anchor = hk.anchor();
+    let slot = hsig.slot_part();
+    let n_d = 1_000u64;
+    let t = Instant::now();
+    let mut ok_d = 0u64;
+    for _ in 0..n_d {
+        if hashkes::verify_slot(&anchor, p.slots_per_kes_period, 0, 0, &msg, &slot) {
+            ok_d += 1;
+        }
+    }
+    let us_d = t.elapsed().as_secs_f64() * 1e6 / n_d as f64;
+    println!(
+        "(d) anchored: verify_slot (anchor cached)       {us_d:>9.1} µs/op  {:>10.0} ops/s  (N={n_d}, ok={ok_d})",
+        1e6 / us_d
+    );
+    let n_e = 100u64;
+    let t = Instant::now();
+    let mut ok_e = 0u64;
+    for _ in 0..n_e {
+        let a_ok = hashkes::verify_anchor(&pk, p.max_kes_periods, &anchor);
+        let s_ok = hashkes::verify_slot(&anchor, p.slots_per_kes_period, 0, 0, &msg, &slot);
+        if a_ok && s_ok {
+            ok_e += 1;
+        }
+    }
+    let us_e = t.elapsed().as_secs_f64() * 1e6 / n_e as f64;
+    println!(
+        "(e) anchored: verify_anchor + verify_slot       {us_e:>9.1} µs/op  {:>10.0} ops/s  (N={n_e}, ok={ok_e})",
+        1e6 / us_e
+    );
+
+    assert_eq!(ok_a, n_a);
+    assert_eq!(ok_b, n_b);
+    assert_eq!(ok_c, n_c);
+    assert_eq!(ok_d, n_d);
+    assert_eq!(ok_e, n_e);
 }

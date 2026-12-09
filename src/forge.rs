@@ -350,10 +350,18 @@ impl Forger {
         };
         let signed = body.signed_bytes();
         let kes_sig = match def.kes {
-            Some(_) => {
-                let sig = self
-                    .kes
-                    .sign(p.kes_scheme(), p.slot_in_kes_period(slot), &signed)?;
+            Some(scheme) => {
+                // Anchored era, but this period's anchor is not on the
+                // branch (never gossiped, or rolled back): sign the full
+                // form, which carries the anchor itself (SPEC §7b).
+                let form = if scheme == KesScheme::HashAnchored
+                    && !ledger.has_period_anchor(&self.pool_id(), &self.kes.public_key(), period)
+                {
+                    KesScheme::HashWots
+                } else {
+                    p.kes_scheme()
+                };
+                let sig = self.kes.sign(form, p.slot_in_kes_period(slot), &signed)?;
                 // Write-ahead (SPEC §12): persist the signing progress
                 // BEFORE releasing the signature. If the checkpoint cannot
                 // be stored, the header is not returned: releasing a

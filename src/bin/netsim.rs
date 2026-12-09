@@ -270,8 +270,11 @@
 //! anchor — its own blocks in the previous period's post-boundary
 //! window are the only carriers once its gossip is cut. A pool that
 //! leads no slot in that window forgoes the whole next period: every
-//! header it forges is invalid for want of its own anchor and is never
-//! published. The report counts gossip deliveries of the watched
+//! header it forges was invalid for want of its own anchor and was
+//! never published. Self-anchoring headers (SPEC §7b) end that
+//! lockout: a header whose anchor is not on its branch carries the
+//! full signature and registers the anchor itself, and the report
+//! counts those headers. The report counts gossip deliveries of the watched
 //! pool's anchors (zero under eclipse except peer rollback re-queues),
 //! the re-queues split by its own node vs peers, headers rejected for
 //! a missing anchor on delivery (counted, not panicked on: a node
@@ -285,7 +288,8 @@
 //! splitmix64 stream, partial Fisher–Yates), so the same seed and
 //! arguments always reach the same peers. Peers not reached by gossip
 //! can still learn a registration from a block body that carries it.
-//! With `fanout` absent (or `f` at least the peer count) the send
+//! Anchor gossip under `anchors=relay` takes the same path, so the
+//! bound and `eclipse=` apply to it too. With `fanout` absent (or `f` at least the peer count) the send
 //! reaches every peer in the original order and the run is unchanged.
 //! The report prints the bound and the total number of registration
 //! gossip deliveries scheduled, but only when `fanout` is set.
@@ -312,6 +316,7 @@ use tesseract::chain::{ChainStore, FinalizeError};
 use tesseract::forge::Forger;
 use tesseract::hash::{h, Hash};
 use tesseract::justification::Justification;
+use tesseract::kes::KesSig;
 use tesseract::ledger::Ledger;
 use tesseract::mempool::{Mempool, MAX_PENDING};
 use tesseract::params::{KesScheme, Params};
@@ -1218,20 +1223,20 @@ fn main() {
                     let Some(reg) = pools[i].anchor(now + 1) else {
                         continue;
                     };
-                    mempools[i].submit(reg.clone());
                     if Some(i) == aeclipse {
                         // Never leaves its own node.
+                        mempools[i].submit(reg);
                         continue;
                     }
-                    // Anchors are delivered to every peer (the
-                    // registration `eclipse=` cut does not apply to
-                    // them); `fanout=` still bounds the send.
-                    let recipients =
-                        gossip_recipients(n, i, None, gossip_policy.fanout, &mut gossip.rng);
-                    gossip.deliveries += recipients.len() as u64;
-                    for to in recipients {
-                        gossip.queue.push((slot + delay, to, reg.clone()));
-                    }
+                    submit_reg(
+                        &mut mempools,
+                        &mut gossip,
+                        i,
+                        reg,
+                        slot,
+                        delay,
+                        gossip_policy,
+                    );
                 }
             } else {
                 known_anchors.retain(
@@ -1715,27 +1720,28 @@ fn main() {
                     }
                 }
                 if Some(i) != eclipse {
-                    let mut recipients = gossip_recipients(
-                        n,
-                        i,
-                        gossip_policy.eclipse,
-                        gossip_policy.fanout,
-                        &mut gossip.rng,
-                    );
                     // Issue #87: under `aeclipse=<pool>` the eclipsed
                     // pool's own anchors never leave its own node — a
                     // re-queue of one of its anchors is not gossiped
                     // out. Every other registration (and another pool's
                     // anchor) gossips as before.
-                    if Some(i) == aeclipse
+                    let own_anchor = Some(i) == aeclipse
                         && matches!(
                             &reg,
                             Registration::Anchor { pool, .. }
                                 if Some(*pool) == aeclipse.map(|a| pools[a].pool_id())
+                        );
+                    let recipients = if own_anchor {
+                        Vec::new()
+                    } else {
+                        gossip_recipients(
+                            n,
+                            i,
+                            gossip_policy.eclipse,
+                            gossip_policy.fanout,
+                            &mut gossip.rng,
                         )
-                    {
-                        recipients.clear();
-                    }
+                    };
                     gossip.deliveries += recipients.len() as u64;
                     for to in recipients {
                         gossip.queue.push((slot + delay, to, reg.clone()));
@@ -2248,6 +2254,19 @@ fn main() {
         header_bytes / all_blocks.len().max(1),
         all_blocks.len()
     );
+    if kes == KesScheme::HashAnchored {
+        // SPEC §7b: a header whose period anchor is not yet on its
+        // branch carries the full signature and registers the anchor
+        // itself; every later header in that period is the short form.
+        let self_anchored = all_blocks
+            .values()
+            .filter(|b| matches!(b.header.kes_sig, Some(KesSig::Hash(_))))
+            .count();
+        println!(
+            "  self-anchoring headers (full signature, anchor not yet on the branch): {self_anchored} of {}",
+            all_blocks.len()
+        );
+    }
     println!("blocks forged: {produced}; slots with more than one leader: {battles}");
     println!("registrations re-submitted after rollbacks: {resubmitted}");
     println!("re-submissions recovered by the submitting pool's own node: {own_recoveries}");

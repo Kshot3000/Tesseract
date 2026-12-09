@@ -696,8 +696,10 @@ fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
             let threshold = (deg as u64 * (1u64 << 32)) / (n as u64 - 1);
             for i in 0..n {
                 for j in i + 1..n {
-                    let dig =
-                        h("netsim/topo", &[&nonce[..], &i.to_le_bytes(), &j.to_le_bytes()]);
+                    let dig = h(
+                        "netsim/topo",
+                        &[&nonce[..], &i.to_le_bytes(), &j.to_le_bytes()],
+                    );
                     let v = u32::from_le_bytes(dig[..4].try_into().unwrap()) as u64;
                     if v < threshold {
                         link(i, j);

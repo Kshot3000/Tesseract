@@ -46,6 +46,29 @@
 //!   snapshotted (rule 7.0), so the epoch nonce is the only lever left. It
 //!   publishes only if including its nonce contribution does not cost it
 //!   leader slots next epoch, and drops the block otherwise.
+//! * `lam`: lookahead-aware withholding (Cai, ePrint 2025/1428; threat
+//!   model A7). Once the epoch nonce is fixed, the adversary can enumerate
+//!   *its own* leader slots for the epoch — nobody else's — so at each
+//!   epoch boundary it plans the whole epoch from its fork-base state:
+//!   every pair of its own slots is a candidate withholding segment
+//!   (fork at the first, withhold every own block up to the second,
+//!   release there), weighted by the honest blocks the release would be
+//!   expected to displace — the window length times the expected honest
+//!   block rate, itself derived from the adversary's own observed rate
+//!   and the public stake split — and feasible only when its own blocks
+//!   in the window strictly exceed that expectation. Weighted interval
+//!   scheduling picks the max-weight non-overlapping set. Outside a
+//!   planned segment the adversary publishes immediately, like an honest
+//!   pool; inside one it withholds, releasing the whole segment at its
+//!   planned end slot (arriving in one slot, the same network advantage
+//!   the private-chain release gets) or abandoning it under the
+//!   withholder's give-up rules. The plan is recomputed at each epoch
+//!   boundary, after each segment ends, and whenever the branch prefix
+//!   it was computed against has drifted (the epoch nonce is
+//!   branch-local in this prototype, so a late previous-epoch block can
+//!   change the schedule the plan was built on). The plan is
+//!   expectation-based: it prices honest production at its mean rate,
+//!   so a planned segment can still lose — that is measured, not hidden.
 //!
 //! A block reaches other nodes at the start of slot `s + 1 + delay`, so
 //! `delay=0` means the next slot.
@@ -262,6 +285,95 @@ enum Mode {
     Equivocate,
     Grind,
     Coordinate,
+    Lam,
+}
+
+/// The lookahead-aware adversary's plan for the rest of `epoch`, from
+/// absolute slot `from`: weighted interval scheduling over its own
+/// leader slots in that epoch, enumerated against `base` — the ledger
+/// state at the fork base it would build on, which fixes the epoch
+/// nonce and the rule-7.0 stake snapshot, hence its whole schedule.
+/// An interval runs from one own slot to a later one (at least two own
+/// blocks: a one-block "segment" displaces nothing); its weight is the
+/// expected number of honest blocks in the window — window length in
+/// slots times the expected honest block rate — and it is feasible
+/// only when the adversary's own blocks in the window strictly exceed
+/// that expectation, i.e. the private fork is expected to be longer
+/// than the honest growth it must displace at release. The honest rate
+/// is derived from the adversary's own observed rate for the epoch and
+/// the public stake split, both inside its information set (issue #65,
+/// step 1). Returns the chosen segments as `(first, last)` own slots,
+/// in order.
+fn lam_plan(
+    forger: &Forger,
+    base: &Ledger,
+    epoch: u64,
+    from: u64,
+    params: &Params,
+    alpha: f64,
+) -> Vec<(u64, u64)> {
+    let spe = params.slots_per_epoch;
+    let start = epoch * spe;
+    let mut view = base.clone();
+    let mut own_all = 0u64;
+    let mut own: Vec<u64> = Vec::new();
+    for s in start..start + spe {
+        if forger.check_leader(&mut view, s).is_some() {
+            own_all += 1;
+            if s >= from {
+                own.push(s);
+            }
+        }
+    }
+    if own.len() < 2 || alpha <= 0.0 || alpha >= 1.0 {
+        return Vec::new();
+    }
+    let honest_rate = (own_all as f64 / spe as f64) * (1.0 - alpha) / alpha;
+    // Candidate intervals: (first own slot, last own slot, weight).
+    let mut iv: Vec<(u64, u64, f64)> = Vec::new();
+    for i in 0..own.len() {
+        for j in i + 1..own.len() {
+            let window = (own[j] - own[i] + 1) as f64;
+            let expected_honest = window * honest_rate;
+            if (j - i + 1) as f64 > expected_honest {
+                iv.push((own[i], own[j], expected_honest));
+            }
+        }
+    }
+    if iv.is_empty() {
+        return Vec::new();
+    }
+    iv.sort_by_key(|&(a, b, _)| (b, a));
+    // p[k]: the last interval before k that does not overlap it.
+    let p: Vec<Option<usize>> = (0..iv.len())
+        .map(|k| (0..k).rev().find(|&m| iv[m].1 < iv[k].0))
+        .collect();
+    // best[k]: max total weight using intervals[0..=k].
+    let mut best = vec![0.0f64; iv.len()];
+    for k in 0..iv.len() {
+        let with = iv[k].2 + p[k].map_or(0.0, |m| best[m]);
+        let without = if k == 0 { 0.0 } else { best[k - 1] };
+        best[k] = with.max(without);
+    }
+    let mut chosen = Vec::new();
+    let mut k = iv.len() - 1;
+    loop {
+        let with = iv[k].2 + p[k].map_or(0.0, |m| best[m]);
+        let without = if k == 0 { 0.0 } else { best[k - 1] };
+        if with > without {
+            chosen.push((iv[k].0, iv[k].1));
+            match p[k] {
+                Some(m) => k = m,
+                None => break,
+            }
+        } else if k == 0 {
+            break;
+        } else {
+            k -= 1;
+        }
+    }
+    chosen.reverse();
+    chosen
 }
 
 fn arg(args: &HashMap<String, String>, key: &str, default: f64) -> f64 {
@@ -370,8 +482,9 @@ fn main() {
         Some("equivocate") => Mode::Equivocate,
         Some("grind") => Mode::Grind,
         Some("coordinate") => Mode::Coordinate,
+        Some("lam") => Mode::Lam,
         Some(other) => {
-            eprintln!("unknown mode={other} (withhold, equivocate, grind, coordinate)");
+            eprintln!("unknown mode={other} (withhold, equivocate, grind, coordinate, lam)");
             std::process::exit(2);
         }
     };
@@ -416,6 +529,12 @@ fn main() {
     let mut fork = nodes[0].tip_hash();
     let mut priv_tip = fork;
     let mut private: Vec<Block> = Vec::new();
+    // LAM adversary: the current plan's segments (absolute slots), the
+    // next segment to start, the segment being executed, and counters.
+    let mut lam_segments: Vec<(u64, u64)> = Vec::new();
+    let mut lam_next = 0usize;
+    let mut lam_active: Option<usize> = None;
+    let (mut lam_started, mut lam_releases, mut lam_abandoned) = (0u64, 0u64, 0u64);
     let (mut abandoned, mut prefix_broken_slots) = (0u64, 0u64);
     let (mut produced, mut battles, mut releases) = (0u64, 0u64, 0u64);
     let mut invalid = 0u64;
@@ -544,6 +663,34 @@ fn main() {
             }
             if let Some(t) = twin.as_mut() {
                 t.prepare_commitment(e, params.slots_per_epoch);
+            }
+        }
+
+        // LAM: plan the new epoch from the adversary's own current
+        // view. A segment never spans an epoch boundary (the plan
+        // enumerates one epoch's schedule), so a fork still held here
+        // is flushed first — by construction the end-of-segment check
+        // below has already released or abandoned it at its end slot.
+        if let (Some(a), Mode::Lam) = (adv, mode) {
+            if params.slot_in_epoch(slot) == 0 {
+                if !private.is_empty() {
+                    lam_abandoned += 1;
+                    private.clear();
+                }
+                lam_active = None;
+                fork = nodes[a].tip_hash();
+                priv_tip = fork;
+                let base = nodes[a].tip_hash();
+                let view = nodes[a].state_at(&base).unwrap().clone();
+                lam_segments = lam_plan(
+                    &pools[a],
+                    &view,
+                    params.epoch_of(slot),
+                    slot,
+                    &params,
+                    alpha,
+                );
+                lam_next = 0;
             }
         }
 
@@ -878,6 +1025,53 @@ fn main() {
             .cloned()
             .collect();
 
+        // LAM: start the next planned segment when its first slot
+        // arrives. The plan was computed against an earlier fork base;
+        // the epoch nonce is branch-local, so a late previous-epoch
+        // block can have changed the schedule since — if the segment's
+        // first slot is not a leader slot on the current tip's state,
+        // the plan has drifted: recompute it for the rest of the epoch
+        // and start its first segment instead if it begins here.
+        if let (Some(a), Mode::Lam) = (adv, mode) {
+            if lam_active.is_none()
+                && lam_next < lam_segments.len()
+                && slot >= lam_segments[lam_next].0
+            {
+                let base = nodes[a].tip_hash();
+                let mut view = nodes[a].state_at(&base).unwrap().clone();
+                let starts_here = lam_segments[lam_next].0 == slot
+                    && pools[a].check_leader(&mut view, slot).is_some();
+                if starts_here {
+                    fork = base;
+                    priv_tip = base;
+                    lam_active = Some(lam_next);
+                    lam_next += 1;
+                    lam_started += 1;
+                } else {
+                    let view = nodes[a].state_at(&base).unwrap().clone();
+                    lam_segments = lam_plan(
+                        &pools[a],
+                        &view,
+                        params.epoch_of(slot),
+                        slot,
+                        &params,
+                        alpha,
+                    );
+                    lam_next = 0;
+                    if !lam_segments.is_empty() && lam_segments[0].0 == slot {
+                        let mut view = nodes[a].state_at(&base).unwrap().clone();
+                        if pools[a].check_leader(&mut view, slot).is_some() {
+                            fork = base;
+                            priv_tip = base;
+                            lam_active = Some(0);
+                            lam_next = 1;
+                            lam_started += 1;
+                        }
+                    }
+                }
+            }
+        }
+
         // Leaders forge on their own view of the best chain; the withholder
         // on its private tip.
         let mut leaders = 0;
@@ -955,7 +1149,9 @@ fn main() {
                 }
                 continue;
             }
-            let base = if Some(i) == adv && mode == Mode::Withhold {
+            let base = if Some(i) == adv
+                && (mode == Mode::Withhold || (mode == Mode::Lam && lam_active.is_some()))
+            {
                 priv_tip
             } else {
                 nodes[i].tip_hash()
@@ -1020,6 +1216,20 @@ fn main() {
                 Mode::Withhold => {
                     priv_tip = block.header.hash();
                     private.push(block);
+                }
+                Mode::Lam => {
+                    if lam_active.is_some() {
+                        // Inside a planned segment: withhold; the
+                        // end-of-segment check below releases it.
+                        priv_tip = block.header.hash();
+                        private.push(block);
+                    } else {
+                        // Outside any segment the LAM adversary
+                        // publishes immediately, like an honest pool.
+                        for to in (0..n).filter(|&t| t != i) {
+                            deliver(&mut inbox, slot + 1 + delay, to, &block);
+                        }
+                    }
                 }
                 Mode::Grind => {
                     for to in (0..n).filter(|&t| t != i) {
@@ -1097,6 +1307,55 @@ fn main() {
                 }
                 fork = nodes[a].tip_hash();
                 priv_tip = fork;
+            }
+        }
+
+        // LAM: end-of-segment release, or abandon a segment the honest
+        // chain has outrun. A release publishes the whole segment at
+        // once (arriving next slot, the withholder's advantage); after
+        // either outcome the rest of the epoch is replanned from the
+        // adversary's new base.
+        if let (Some(a), Mode::Lam) = (adv, mode) {
+            if let Some(idx) = lam_active {
+                let (seg_start, seg_end) = lam_segments[idx];
+                let honest_best = honest.iter().map(|&i| nodes[i].height()).max().unwrap();
+                let priv_h = nodes[a].height_of(&priv_tip).unwrap();
+                let fork_h = nodes[a].height_of(&fork).unwrap();
+                let past_fork = honest_best.saturating_sub(fork_h);
+                let done = if slot >= seg_end {
+                    for b in private.drain(..) {
+                        for to in (0..n).filter(|&t| t != a) {
+                            deliver(&mut inbox, slot + 1, to, &b);
+                        }
+                    }
+                    lam_releases += 1;
+                    fork = priv_tip;
+                    true
+                } else if slot > seg_start && (honest_best >= priv_h + give_up || past_fork > k) {
+                    if !private.is_empty() {
+                        lam_abandoned += 1;
+                        private.clear();
+                    }
+                    fork = nodes[a].tip_hash();
+                    priv_tip = fork;
+                    true
+                } else {
+                    false
+                };
+                if done {
+                    lam_active = None;
+                    let base = nodes[a].tip_hash();
+                    let view = nodes[a].state_at(&base).unwrap().clone();
+                    lam_segments = lam_plan(
+                        &pools[a],
+                        &view,
+                        params.epoch_of(slot),
+                        slot + 1,
+                        &params,
+                        alpha,
+                    );
+                    lam_next = 0;
+                }
             }
         }
 
@@ -1202,6 +1461,9 @@ fn main() {
                 Mode::Grind => "grinding the epoch nonce by selective publication",
                 Mode::Coordinate => {
                     "coordinating equivocation (per-half branches, timed cross-release)"
+                }
+                Mode::Lam => {
+                    "lookahead-aware withholding (segments planned from its own epoch schedule)"
                 }
             };
             println!(
@@ -1403,6 +1665,12 @@ fn main() {
             ),
             Mode::Grind => println!(
                 "blocks dropped to grind the nonce: {ground}; adversary blocks in the honest chain: {adv_blocks} of {} ({:.1}%, stake {:.0}%)",
+                final_chain.len(),
+                100.0 * adv_blocks as f64 / final_chain.len().max(1) as f64,
+                alpha * 100.0
+            ),
+            Mode::Lam => println!(
+                "adversary plan: {lam_started} withholding segments executed, {lam_releases} released on plan, {lam_abandoned} abandoned early; adversary blocks in the honest chain: {adv_blocks} of {} ({:.1}%, stake {:.0}%)",
                 final_chain.len(),
                 100.0 * adv_blocks as f64 / final_chain.len().max(1) as f64,
                 alpha * 100.0

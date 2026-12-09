@@ -316,17 +316,23 @@ stake required in earlier probabilistic MDP models. Those are simulation results
 not measurements of this prototype.
 
 What this means here, labelled: the Praos-style safety argument bounds the advantage of *any* PPT
-strategy (see A2), so lookahead does not break a stated safety claim. What is unmeasured —
-**Gap** — is the profitability edge at this prototype's parameters: every netsim adversary
-shipped so far (private-chain, equivocator, coordinating equivocator) releases on a fixed
-heuristic, and none computes its withholding from its own known epoch schedule. Until a LAM-style
-adversary is run against the private-chain baseline at equal stake, the repo has no number for
-how much own-lookahead is worth here. Packet: issue #65.
+strategy (see A2), so lookahead does not break a stated safety claim. The profitability edge at
+this prototype's parameters is now measured (issue #65, `netsim mode=lam`, SPEC §8a,
+bench/results/lam-withholding.md): a LAM-style adversary that plans withholding segments by
+weighted interval scheduling over its own epoch schedule — an expectation-based adaptation of
+Cai's mapping, not his exact optimal strategy — finished above its stake at 30% in all three
+seeds tried (31.0–34.0%) and at 20% in two of three (19.3–25.2%), and within noise of its stake
+at 5% (4.3–6.5%), where Cai's 5% headline is not reproduced in this model. Common prefix at
+depth 20 held in every run, so at these parameters the edge is chain quality, not a settlement
+break; honest rollbacks roughly double to quadruple. What remains **Gap**: the exact optimal
+LAM strategy (Cai's O(T log T) construction on exact arrival processes) is unimplemented, and
+no measurement exists at other delays, epoch lengths, or settlement depths.
 
 Mitigations: none adopted. Shorter epochs shrink the lookahead window but raise nonce and
 registration churn; per-slot or short-horizon randomness would remove the property at the cost
-of the beacon latency the epoch design exists to amortise. Recorded as an open measurement
-question, not a parameter change.
+of the beacon latency the epoch design exists to amortise. The measurement question is now
+answered for the default parameters (above); a mitigation decision remains open, and no
+parameter has changed.
 
 ---
 

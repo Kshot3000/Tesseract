@@ -50,6 +50,49 @@ fn equivocating_adversary_actually_equivocates() {
 }
 
 #[test]
+fn lookahead_aware_withholding_beats_its_stake_at_30_percent() {
+    // Threat model A7 / issue #65: the LAM adversary plans withholding
+    // segments from its own epoch schedule (weighted interval
+    // scheduling) and publishes honestly outside them. At 30% stake in
+    // this scenario it must actually plan segments, finish above its
+    // stake share, and — at these parameters — not break common prefix
+    // at depth 20. Observed on seed 0: 24 segments executed, 22
+    // released on plan, share 37.3% (76 of 204), CP held, 133 honest
+    // rollbacks. The full 5/20/30% matrix is in
+    // bench/results/lam-withholding.md; at 5% the same adversary is
+    // within noise of its stake, so no such pin is made there.
+    let out = run(&["epochs=2", "adv=0.3", "mode=lam", "seed=0"]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    let line = out
+        .lines()
+        .find(|l| l.contains("adversary plan:"))
+        .expect("LAM report line");
+    let segments: u64 = line
+        .split("adversary plan: ")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(segments > 0, "the LAM adversary must plan segments: {out}");
+    let share: f64 = line
+        .split('(')
+        .nth(1)
+        .unwrap()
+        .split('%')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        share > 30.0,
+        "LAM share {share} must beat its 30% stake in this scenario: {out}"
+    );
+}
+
+#[test]
 fn pool_that_misses_epoch_registration_forges_nothing_that_epoch() {
     // SPEC §12 (key storage): a pool that never registers its iVRF
     // commitment for an epoch produces no blocks in that epoch — its

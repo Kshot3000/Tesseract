@@ -1,0 +1,482 @@
+//! Strict wire decoding for everything a node receives from peers
+//! (SPEC §6a): headers, blocks, votes, period anchors and certificates.
+//!
+//! The rest of the crate validates in-memory values. A real node first has
+//! to turn untrusted bytes into those values, and that step is where
+//! automated bug-hunting, increasingly AI-assisted, looks first: length
+//! fields that trigger huge allocations, inputs that panic a parser, and
+//! encodings that decode to the same value in two ways. So decoding here is:
+//!
+//! * **Total.** Every function returns `Result`; no input panics. The
+//!   `tests/adversarial.rs` harness feeds random bytes, truncations and
+//!   structure-aware mutations to check this.
+//! * **Bounded.** A length prefix is compared with the length the protocol
+//!   parameters require *before* anything is allocated, and every length is
+//!   checked against the bytes actually remaining. An attacker cannot make
+//!   a node allocate more than the size of the message it sent.
+//! * **Canonical.** Each value has exactly one encoding: flag bytes must be
+//!   0 or 1, tags must be known, path lengths must equal the protocol's
+//!   depth, offsets and periods must be in range, seat lists must be in
+//!   order, and trailing bytes are rejected. So `decode(b) == Ok(x)`
+//!   implies `encode(x) == b`, and a header's hash, which is taken over its
+//!   encoding, names exactly one header.
+//!
+//! Decoding says nothing about validity: a decoded header still goes
+//! through `Ledger::apply`, a vote through `vote::verify_vote`.
+
+use crate::block::{Block, Header, HeaderBody, OpCert, Registration, COLD_SIG_LEN};
+use crate::hash::Hash;
+use crate::hashkes::{self, HashKesSignature, Node, PeriodAnchor, SlotSig, N};
+use crate::ivrf::{self, IvrfProof};
+use crate::kes::{self, KesSig, KesSignature};
+use crate::params::Params;
+use crate::vote::{Ballot, Committee, ShortVote, TelescopeCert, TelescopeParams, Vote};
+
+/// Largest header a node will try to decode. The biggest header any scheme
+/// produces is 4,758 bytes (hybrid, ML-DSA-44 KES); Cardano's constitution
+/// caps `maxBlockHeaderSize` at 5,000 bytes (guardrail MBHS-01).
+pub const MAX_HEADER_BYTES: usize = 5_000;
+
+/// Largest block a node will try to decode (header plus body).
+pub const MAX_BLOCK_BYTES: usize = 1 << 20;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WireError {
+    /// Input ended before the value did.
+    Truncated,
+    /// Bytes left over after a complete value.
+    TrailingBytes,
+    /// Over the size cap for this kind of message.
+    TooLarge,
+    /// An unknown tag or flag byte.
+    BadTag { what: &'static str, got: u8 },
+    /// A length prefix that differs from what the parameters require.
+    BadLength {
+        what: &'static str,
+        got: usize,
+        want: usize,
+    },
+    /// A field outside its valid range (period, slot offset, seat).
+    OutOfRange(&'static str),
+    /// Items that must be in strictly increasing order are not.
+    NotCanonical(&'static str),
+}
+
+impl std::fmt::Display for WireError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self, f)
+    }
+}
+
+impl std::error::Error for WireError {}
+
+type R<T> = Result<T, WireError>;
+
+/// A cursor over untrusted bytes. Never reads past the end and never
+/// allocates more than it has already checked is present.
+struct Reader<'a> {
+    b: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn new(b: &'a [u8]) -> Self {
+        Reader { b, pos: 0 }
+    }
+
+    fn remaining(&self) -> usize {
+        self.b.len() - self.pos
+    }
+
+    fn take(&mut self, n: usize) -> R<&'a [u8]> {
+        if n > self.remaining() {
+            return Err(WireError::Truncated);
+        }
+        let s = &self.b[self.pos..self.pos + n];
+        self.pos += n;
+        Ok(s)
+    }
+
+    fn u8(&mut self) -> R<u8> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u16(&mut self) -> R<u16> {
+        Ok(u16::from_le_bytes(self.take(2)?.try_into().unwrap()))
+    }
+
+    fn u32(&mut self) -> R<u32> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+
+    fn u64(&mut self) -> R<u64> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+
+    fn hash(&mut self) -> R<Hash> {
+        Ok(self.take(32)?.try_into().unwrap())
+    }
+
+    fn node(&mut self) -> R<Node> {
+        Ok(self.take(N)?.try_into().unwrap())
+    }
+
+    fn flag(&mut self, what: &'static str) -> R<bool> {
+        match self.u8()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            got => Err(WireError::BadTag { what, got }),
+        }
+    }
+
+    /// A one-byte count that must equal `want`, followed by `want` items of
+    /// `size` bytes. The count is checked before the items are allocated.
+    fn counted(&mut self, what: &'static str, want: usize, size: usize) -> R<&'a [u8]> {
+        let got = self.u8()? as usize;
+        if got != want {
+            return Err(WireError::BadLength { what, got, want });
+        }
+        self.take(want * size)
+    }
+
+    fn hashes(&mut self, what: &'static str, want: usize) -> R<Vec<Hash>> {
+        let raw = self.counted(what, want, 32)?;
+        Ok(raw
+            .chunks_exact(32)
+            .map(|c| c.try_into().unwrap())
+            .collect())
+    }
+
+    fn nodes(&mut self, what: &'static str, want: usize) -> R<Vec<Node>> {
+        let raw = self.counted(what, want, N)?;
+        Ok(raw.chunks_exact(N).map(|c| c.try_into().unwrap()).collect())
+    }
+
+    fn finish(&self) -> R<()> {
+        if self.remaining() != 0 {
+            return Err(WireError::TrailingBytes);
+        }
+        Ok(())
+    }
+}
+
+/// Merkle depth of a tree with `n` leaves (rounded up to a power of two).
+fn depth(n: u64) -> usize {
+    n.next_power_of_two().trailing_zeros() as usize
+}
+
+// ------------------------------------------------------------ hash KES
+
+fn hash_kes_sig(r: &mut Reader, max_periods: u32, slots_per_period: u64) -> R<HashKesSignature> {
+    let period = r.u32()?;
+    if period >= max_periods {
+        return Err(WireError::OutOfRange("kes period"));
+    }
+    let offset = u64::from(r.u32()?);
+    if offset >= slots_per_period {
+        return Err(WireError::OutOfRange("kes slot offset"));
+    }
+    let pub_seed = r.node()?;
+    let wots = r.nodes("wots signature", hashkes::LEN)?;
+    let bottom_path = r.nodes("bottom path", depth(slots_per_period))?;
+    let top_wots = r.nodes("top wots signature", hashkes::LEN)?;
+    let top_path = r.nodes("top path", depth(u64::from(max_periods)))?;
+    Ok(HashKesSignature {
+        period,
+        offset,
+        pub_seed,
+        wots,
+        bottom_path,
+        top_wots,
+        top_path,
+    })
+}
+
+fn slot_sig(r: &mut Reader, slots_per_period: u64) -> R<SlotSig> {
+    Ok(SlotSig {
+        wots: r.nodes("wots signature", hashkes::LEN)?,
+        bottom_path: r.nodes("bottom path", depth(slots_per_period))?,
+    })
+}
+
+// ------------------------------------------------------------ headers
+
+fn header(r: &mut Reader, p: &Params) -> R<Header> {
+    let scheme_id = r.u8()?;
+    let block_no = r.u64()?;
+    let slot = r.u64()?;
+    let prev = r.hash()?;
+    let body_hash = r.hash()?;
+    let pool_id = r.hash()?;
+    let value = r.hash()?;
+    let path = r.hashes("ivrf path", ivrf::depth_for(p.slots_per_epoch))?;
+    let opcert_counter = r.u64()?;
+    let kes_sig = match r.u8()? {
+        0xff => None,
+        0 => {
+            let period = r.u32()?;
+            if period >= p.max_kes_periods {
+                return Err(WireError::OutOfRange("kes period"));
+            }
+            let vk = r.take(kes::VK_LEN)?.to_vec();
+            let sig = r.take(kes::SIG_LEN)?.to_vec();
+            let path = r.hashes("kes path", depth(u64::from(p.max_kes_periods)))?;
+            Some(KesSig::MlDsa(KesSignature {
+                period,
+                vk,
+                sig,
+                path,
+            }))
+        }
+        1 => Some(KesSig::Hash(hash_kes_sig(
+            r,
+            p.max_kes_periods,
+            p.slots_per_kes_period,
+        )?)),
+        got => {
+            return Err(WireError::BadTag {
+                what: "kes signature",
+                got,
+            })
+        }
+    };
+    let classical_sig = if r.flag("classical signature")? {
+        Some(r.take(64)?.try_into().unwrap())
+    } else {
+        None
+    };
+    Ok(Header {
+        body: HeaderBody {
+            scheme_id,
+            block_no,
+            slot,
+            prev,
+            body_hash,
+            pool_id,
+            leader_proof: IvrfProof { value, path },
+            opcert_counter,
+        },
+        kes_sig,
+        classical_sig,
+    })
+}
+
+/// Decode a header received from a peer. The inverse of `Header::encode`.
+pub fn decode_header(bytes: &[u8], p: &Params) -> R<Header> {
+    if bytes.len() > MAX_HEADER_BYTES {
+        return Err(WireError::TooLarge);
+    }
+    let mut r = Reader::new(bytes);
+    let h = header(&mut r, p)?;
+    r.finish()?;
+    Ok(h)
+}
+
+// ------------------------------------------------------------ blocks
+
+fn opcert(r: &mut Reader) -> R<OpCert> {
+    let scheme_id = r.u8()?;
+    let classical_vk = if r.flag("opcert classical key")? {
+        Some(r.take(32)?.try_into().unwrap())
+    } else {
+        None
+    };
+    let kes_pk = r.hash()?;
+    let counter = r.u64()?;
+    let start_period = r.u32()?;
+    let cold_sig = r.take(COLD_SIG_LEN)?.to_vec();
+    Ok(OpCert {
+        scheme_id,
+        classical_vk,
+        kes_pk,
+        counter,
+        start_period,
+        cold_sig,
+    })
+}
+
+/// Wire form of a block: the header, then the body bytes its `body_hash`
+/// covers (payload length, payload, registrations).
+pub fn encode_block(b: &Block) -> Vec<u8> {
+    let mut out = b.header.encode();
+    out.extend_from_slice(&b.body_bytes());
+    out
+}
+
+/// Decode a block received from a peer. The inverse of `encode_block`.
+pub fn decode_block(bytes: &[u8], p: &Params) -> R<Block> {
+    if bytes.len() > MAX_BLOCK_BYTES {
+        return Err(WireError::TooLarge);
+    }
+    let mut r = Reader::new(bytes);
+    let start = r.pos;
+    let header = header(&mut r, p)?;
+    if r.pos - start > MAX_HEADER_BYTES {
+        return Err(WireError::TooLarge);
+    }
+    let len = r.u64()?;
+    // Compared with what is left before converting, so a huge length is a
+    // clean error rather than an allocation or an overflow.
+    if len > r.remaining() as u64 {
+        return Err(WireError::Truncated);
+    }
+    let payload = r.take(len as usize)?.to_vec();
+    let mut registrations = Vec::new();
+    while r.remaining() > 0 {
+        let reg = match r.u8()? {
+            0 => Registration::Commitment {
+                pool: r.hash()?,
+                epoch: r.u64()?,
+                commitment: r.hash()?,
+            },
+            1 => Registration::OpCert {
+                pool: r.hash()?,
+                opcert: opcert(&mut r)?,
+            },
+            got => {
+                return Err(WireError::BadTag {
+                    what: "registration",
+                    got,
+                })
+            }
+        };
+        registrations.push(reg);
+    }
+    Ok(Block {
+        header,
+        registrations,
+        payload,
+    })
+}
+
+// ------------------------------------------------------------ votes
+
+fn seat(r: &mut Reader, c: &Committee) -> R<u32> {
+    let s = r.u32()?;
+    if s as usize >= c.seats() {
+        return Err(WireError::OutOfRange("seat"));
+    }
+    Ok(s)
+}
+
+fn vote(r: &mut Reader, c: &Committee) -> R<Vote> {
+    Ok(Vote {
+        seat: seat(r, c)?,
+        sig: hash_kes_sig(r, c.max_periods, c.rounds_per_period)?,
+    })
+}
+
+fn short_vote(r: &mut Reader, c: &Committee) -> R<ShortVote> {
+    Ok(ShortVote {
+        seat: seat(r, c)?,
+        sig: slot_sig(r, c.rounds_per_period)?,
+    })
+}
+
+/// Decode a vote. The inverse of `Vote::encode`.
+pub fn decode_vote(bytes: &[u8], c: &Committee) -> R<Vote> {
+    let mut r = Reader::new(bytes);
+    let v = vote(&mut r, c)?;
+    r.finish()?;
+    Ok(v)
+}
+
+/// Decode a short vote. The inverse of `ShortVote::encode`.
+pub fn decode_short_vote(bytes: &[u8], c: &Committee) -> R<ShortVote> {
+    let mut r = Reader::new(bytes);
+    let v = short_vote(&mut r, c)?;
+    r.finish()?;
+    Ok(v)
+}
+
+/// Decode a period anchor. The inverse of `PeriodAnchor::encode`.
+pub fn decode_anchor(bytes: &[u8], c: &Committee) -> R<PeriodAnchor> {
+    let mut r = Reader::new(bytes);
+    let period = r.u32()?;
+    if period >= c.max_periods {
+        return Err(WireError::OutOfRange("kes period"));
+    }
+    let a = PeriodAnchor {
+        period,
+        pub_seed: r.node()?,
+        bottom_root: r.node()?,
+        top_wots: r.nodes("top wots signature", hashkes::LEN)?,
+        top_path: r.nodes("top path", depth(u64::from(c.max_periods)))?,
+    };
+    r.finish()?;
+    Ok(a)
+}
+
+// ------------------------------------------------------------ certificates
+
+/// Wire form of a Telescope certificate: start (4 bytes), the `u` chain
+/// seat references (2 bytes each), then one vote per distinct seat in the
+/// chain, in increasing seat order. Its length is `TelescopeCert::encoded_len`.
+pub fn encode_telescope<V: Ballot>(cert: &TelescopeCert<V>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(cert.encoded_len());
+    out.extend_from_slice(&cert.start.to_le_bytes());
+    for &s in &cert.chain {
+        out.extend_from_slice(&(s as u16).to_le_bytes());
+    }
+    for v in &cert.votes {
+        v.encode_to(&mut out);
+    }
+    out
+}
+
+fn telescope<V>(
+    bytes: &[u8],
+    p: &TelescopeParams,
+    c: &Committee,
+    ballot: impl Fn(&mut Reader, &Committee) -> R<V>,
+    seat_of: impl Fn(&V) -> u32,
+) -> R<TelescopeCert<V>> {
+    let mut r = Reader::new(bytes);
+    let start = r.u32()?;
+    if start >= p.starts {
+        return Err(WireError::OutOfRange("telescope start"));
+    }
+    // u entries of 2 bytes: check they are present before allocating.
+    if p.u.saturating_mul(2) > r.remaining() {
+        return Err(WireError::Truncated);
+    }
+    let mut chain = Vec::with_capacity(p.u);
+    for _ in 0..p.u {
+        let s = u32::from(r.u16()?);
+        if s as usize >= c.seats() {
+            return Err(WireError::OutOfRange("seat"));
+        }
+        chain.push(s);
+    }
+    let mut distinct = chain.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    let mut votes = Vec::with_capacity(distinct.len());
+    for &want in &distinct {
+        let v = ballot(&mut r, c)?;
+        if seat_of(&v) != want {
+            return Err(WireError::NotCanonical("telescope votes"));
+        }
+        votes.push(v);
+    }
+    r.finish()?;
+    Ok(TelescopeCert {
+        start,
+        chain,
+        votes,
+    })
+}
+
+/// Decode a Telescope certificate of full votes.
+pub fn decode_telescope(bytes: &[u8], p: &TelescopeParams, c: &Committee) -> R<TelescopeCert> {
+    telescope(bytes, p, c, vote, |v: &Vote| v.seat)
+}
+
+/// Decode a Telescope certificate of short votes.
+pub fn decode_telescope_short(
+    bytes: &[u8],
+    p: &TelescopeParams,
+    c: &Committee,
+) -> R<TelescopeCert<ShortVote>> {
+    telescope(bytes, p, c, short_vote, |v: &ShortVote| v.seat)
+}

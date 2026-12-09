@@ -541,6 +541,8 @@ fn dfs(
 pub trait Ballot: Clone {
     fn seat(&self) -> u32;
     fn wire_len(&self) -> usize;
+    /// Append the wire form (`wire_len` bytes).
+    fn encode_to(&self, out: &mut Vec<u8>);
 }
 
 impl Ballot for Vote {
@@ -549,6 +551,9 @@ impl Ballot for Vote {
     }
     fn wire_len(&self) -> usize {
         self.encoded_len()
+    }
+    fn encode_to(&self, out: &mut Vec<u8>) {
+        self.encode(out)
     }
 }
 
@@ -728,6 +733,9 @@ impl Ballot for ShortVote {
     }
     fn wire_len(&self) -> usize {
         self.encoded_len()
+    }
+    fn encode_to(&self, out: &mut Vec<u8>) {
+        self.encode(out)
     }
 }
 

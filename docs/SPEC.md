@@ -177,6 +177,55 @@ At mainnet parameters with hash KES: **2,281 bytes** in the PQ-only era and
 `scheme_id` is looked up in the registry of §11. It's the first byte, and every
 signature covers it, together with the domain string.
 
+## 6a. Wire decoding (`src/wire.rs`)
+
+Everything a node receives from a peer (headers, blocks, votes, period anchors,
+Telescope certificates) is decoded by `src/wire.rs` before any validity rule
+runs. Automated, increasingly AI-assisted, bug-hunting goes after this code
+first, so the decoders follow three rules:
+
+1. **Total.** Every decoder returns `Result`; no input panics.
+2. **Bounded.** Headers over `MAX_HEADER_BYTES` (5,000, Cardano's
+   `maxBlockHeaderSize` guardrail) and blocks over `MAX_BLOCK_BYTES` (1 MiB)
+   are refused unread. Every count byte must equal the length the parameters
+   fix (iVRF path `depth_for(slots_per_epoch)`, WOTS+ `LEN` = 35, Merkle paths
+   `log2` of the tree width), and every length is compared with the bytes
+   left *before* anything is allocated. A node never allocates more than the
+   message it received.
+3. **Canonical.** One encoding per value. Flags are 0 or 1, tags are known
+   (KES: `0xff` none, `0` ML-DSA, `1` hash; registration: `0` commitment,
+   `1` opcert), KES periods and slot offsets are in range, seats are below the
+   committee size, a certificate's votes appear once per distinct chain seat in
+   increasing seat order, and trailing bytes are an error. So
+   `decode(b) = Ok(x)` implies `encode(x) = b`, and the header hash names
+   exactly one byte string.
+
+```
+Block      = Header | payload_len u64 | payload | Registration*
+Registration = 0 | pool 32 | epoch u64 | commitment 32
+             | 1 | pool 32 | OpCert
+Vote       = seat u32 | HashKesSignature
+ShortVote  = seat u32 | wots (count u8 = 35 | 16·35) | bottom path (count u8 | 16·depth)
+Anchor     = period u32 | pub_seed 16 | bottom_root 16 | top wots | top path
+Telescope  = start u32 | chain seat u16 · u | one vote per distinct chain seat, by seat
+```
+
+Decoding says nothing about validity: a decoded header still goes through §7.
+
+`tests/adversarial.rs` checks the rules in CI. Every message kind round-trips
+in every era and KES scheme. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
+every byte of a valid header, vote, anchor and short-vote certificate, at 4,000
+spread positions of a full-vote certificate, and the low bit at 1,500 spread
+positions of a block body, never yields an input the node accepts: the decoder refuses it, or it decodes to a different
+value that the ledger or vote verifier rejects. Every truncation and padding
+fails. A seeded fuzzer feeds random bytes and structure-aware mutations
+(byte sets, length-field rewrites, inserts, deletes, splices across message
+kinds) to every decoder and checks that nothing panics and that anything that
+decodes re-encodes to the same bytes. `TESSERACT_FUZZ_ITERS` sets its length
+(default 3,000 per target; 3,000,000 per target run clean before merging).
+Planting a non-canonical flag in the decoder makes both the sweep and the fuzzer
+fail.
+
 ## 7. Validity rules (`src/ledger.rs`)
 
 A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is valid iff:

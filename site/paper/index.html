@@ -65,7 +65,7 @@
       <a class="btn" href="tesseract-whitepaper-draft-0.3.pdf">Download PDF</a>
       <a class="btn ghost" href="../">Project site</a>
     </div>
-    <p class="meta">About 43 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
+    <p class="meta">About 44 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
   </div>
   <div class="stats"><a class="stat" href="#81-headers-measured"><b>2,281 B</b><span>post-quantum block header, hash KES</span></a><a class="stat" href="#84-votes-and-certificates-measured"><b>134 KB</b><span>vote certificate for a 500-seat committee</span></a><a class="stat" href="#13-claim-register"><b>20</b><span>claims, each with its evidence label</span></a><a class="stat" href="#62-the-claim"><b>1</b><span>open proof: Praos with the iVRF</span></a></div>
 </section>
@@ -1013,7 +1013,7 @@ finding the gaps <em>between</em> the model and the deployed system:</p>
 <tbody>
 <tr>
 <td>Implementation bugs found by automated audit and fuzzing</td>
-<td>Small, spec-first code, one written rule per check, a test per rejection path. Fuzzing and an external audit are not done yet.</td>
+<td>Small, spec-first code, one written rule per check, a test per rejection path. Every peer message goes through a total, bounded, canonical decoder (SPEC §6a). CI flips bits at every byte of valid headers, votes and certificates and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings <span class="claim"><span class="lbl measured">Measured</span></span>. No coverage-guided fuzzing or external audit yet.</td>
 </tr>
 <tr>
 <td>Side channels on PQ signing, especially on phones</td>

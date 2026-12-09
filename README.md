@@ -20,6 +20,7 @@ Needs Rust 1.85 or newer.
 
 ```sh
 cargo test --release                 # unit and consensus-rule tests
+TESSERACT_FUZZ_ITERS=1000000 cargo test --release --test adversarial   # long fuzz of every wire decoder
 cargo run --release --bin sim        # 8 pools, 6 small epochs of block production
 cargo run --release --bin netsim -- adv=0.3 seed=1   # per-node chains, network delay, adversary (mode=withhold|equivocate|grind|coordinate), common-prefix check
 cargo run --release --bin netsim -- fin=1 adv=0.3 mode=coordinate   # finality gadget with post-quantum votes; equivocating voter
@@ -64,6 +65,7 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
 | `src/checkpoint.rs` | Durable hash-KES checkpoint storage: atomic write-ahead save/load (SPEC §12) |
 | `src/kes.rs` | ML-DSA-44 KES, and the scheme switch |
 | `src/block.rs` | Headers, operational certificates, cold keys |
+| `src/wire.rs` | Strict decoding of everything received from peers: total, bounded, canonical (SPEC §6a) |
 | `src/ledger.rs` | The consensus rules: header validation and epoch randomness |
 | `src/forge.rs` | What a stake pool runs to produce blocks |
 | `src/scheme.rs` | Header scheme-id registry and era schedule (classical, hybrid, PQ-only) |

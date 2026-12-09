@@ -799,7 +799,7 @@ finding the gaps *between* the model and the deployed system:
 
 | Risk | Status in Tesseract |
 |---|---|
-| Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Fuzzing and an external audit are not done yet. |
+| Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Every peer message goes through a total, bounded, canonical decoder (SPEC §6a). CI flips bits at every byte of valid headers, votes and certificates and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings **[Measured]**. No coverage-guided fuzzing or external audit yet. |
 | Side channels on PQ signing, especially on phones | ML-DSA signing is constant time per attempt in the crate used; not reviewed end to end. FN-DSA excluded as default partly for this reason. |
 | Learned strategies that push parameters to the edge of the assumptions | Keep margins on $\Delta$ and the stake condition; the simulator's private-chain and coordinating adversaries (section 8.3) are a start, not a search. |
 | Targeted DoS on predicted leaders | Private leader election (Lemma 2, note on honest pools). |

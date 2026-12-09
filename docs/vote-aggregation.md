@@ -26,7 +26,7 @@ for 500 voters) is the same problem with a larger signature.
 | Route | Certificate size | New assumptions | Maturity |
 |---|---|---|---|
 | A. All votes (baseline) | ~600 kB (*est.*) | none | ready |
-| B. ALBA certificate over hash-KES votes | ~110–230 kB (*est.*) | random oracle only | paper + reference code |
+| B. ALBA certificate over hash-KES votes | 185–260 kB measured (Telescope, 500 seats) | random oracle only | paper + reference code |
 | C. Hash signatures + STARK aggregation | 128–377 KiB measured | hash-based proof system, SNARK-friendly hash | Ethereum devnets |
 | D. Lattice synchronized multisignature (Chipmunk, Lemur) | ~190–240 kB at 1,024 signers, 128-bit (*cited*, see below) | Module-SIS / MLWE; Lemur adds Dual Hint-MLWE | research code, not audited |
 | E. Lattice synchronous signatures (Boneh–Chen–Datta 2026) | independent of lifetime | lattice **+ trusted setup** | paper |
@@ -67,17 +67,18 @@ so far. **Rejected for Tesseract** unless the setup can be removed.
 
 ## Decision
 
-1. **Ship route B.** Votes are hash-KES signatures over
-   `domain || scheme_id || round || block point`, and certificates are weighted
-   ALBA proofs. This needs only hash functions, and it reuses the KES that
-   Tesseract already has and the scheme tag going into the hybrid header. It
-   cuts the certificate 3 to 5 times against the baseline at no new security
-   cost. Choose the committee size and quorum margin together with the ALBA
-   ratio: a larger honest margin shrinks the proof sharply (70 against 139
-   votes).
+1. **Ship route B, with Telescope certificates.** Votes are hash-KES signatures
+   over `domain || scheme_id || round || block point`, and certificates are
+   ALBA Telescope proofs (`src/vote.rs`). This needs only hash functions and
+   reuses the KES Tesseract already has. Measured: 252–260 kB against 634 kB
+   for all 450 votes at 500 seats with realistic assurance, about 2.4 times
+   smaller, and within about 1.35 times of the best lattice figure. The
+   earlier "3 to 5 times" estimate assumed a wider honest margin than finality
+   allows (see the measured section). Choose the committee size and quorum
+   margin together with `n_f`: a wider margin still shrinks the proof sharply.
 2. **Research track D.** At verified 128-bit parameters, lattice synchronized
-   multisignatures are about 2 times smaller than route B's measured lottery,
-   not 10 to 30 times (see "Lattice spike"). Their real advantage is an exact
+   multisignatures are about 1.35 times smaller than route B's measured
+   Telescope, not 10 to 30 times (see "Lattice spike"). Their real advantage is an exact
    quorum, with no `n_p`/`n_f` gap. Revisit Lemur once its parameters have
    outside review and its code is audited. Because these schemes are
    slot-indexed like the KES, they would slot in as a new `scheme_id`, not as a
@@ -88,41 +89,56 @@ so far. **Rejected for Tesseract** unless the setup can be removed.
    security still comes from the hash function.
 4. **Do not adopt E** while it needs a trusted setup.
 
-## Measured: lottery certificate prototype (2026-12-09)
+## Measured: lottery and Telescope certificates (2026-12-09)
 
-`src/vote.rs` implements the vote type (hash-KES signature over
+`src/vote.rs` implements the vote type: a hash-KES signature over
 `domain || scheme id || round || block`, one KES slot per round, so the
-one-time-key guard refuses a second vote in a round) and the *simple lottery
-with retries* member of the ALBA family. It is **not** the Telescope
-construction, so these are upper bounds on route B. Raw output:
-`bench/results/vote-cert.md` (`cargo run --release --example certs`, one
-shared Xeon core). Parameters come from exact binomial tails at 128-bit
-soundness and 2^-40 honest failure; the tests re-check both bounds on the
-integer threshold. Votes are 1,408 B (1,024 rounds per KES period).
+one-time-key guard refuses a second vote in a round. On top of it are two ALBA
+certificates (ePrint 2023/1655):
 
-| Honest votes `n_p` | Valid votes below which no cert exists `n_f` | Votes revealed | Cert | Full quorum |
+- the *simple lottery with retries*: reveal `u` votes that win a hash lottery;
+- *Telescope* (the paper's §3): a chain of `u` seat references, each seat's
+  hash bin fixed by a hash of the chain so far, ending in a final filter.
+  Seats may repeat in the chain, and each distinct vote is sent once.
+
+Both key their hashes by **seat index, never by signature bytes**. A malicious
+seat can reuse its own one-time keys to make many valid votes for one round. If
+the signature were hashed, it could keep whichever variant wins and so buy
+extra lottery tickets, breaking the `n_f` bound. The first lottery version
+(earlier the same day) had this flaw. `tests::lottery_ignores_signature_bytes`
+pins the fix.
+
+Parameters are chosen at 128-bit soundness and 2^-40 honest failure. The
+lottery uses exact binomial tails. Telescope's soundness uses the union bound
+`starts * q * (n_f/n_p)^u`, and its completeness uses a branching-process
+model, which `tests::telescope_model_matches` checks against the real search
+over 4,000 rounds. Votes are 1,408 B (1,024 rounds per KES period). Telescope
+byte counts come from the real search over 20 rounds, with mean distinct
+votes. Raw output: `bench/results/vote-cert.md`
+(`cargo run --release --example certs`, one shared Xeon core).
+
+| Honest votes `n_p` | No cert at or below `n_f` | All `n_p` votes | Lottery | Telescope |
 |---|---|---|---|---|
-| 450 | 350 | 342 | 482 kB | 634 kB |
-| 450 | 300 | 267 | 376 kB | 634 kB |
-| 450 | 250 | 199 | 280 kB | 634 kB |
-| 375 | 125 | 95 | 134 kB | 528 kB |
+| 450 | 350 | 634 kB | 482 kB | 355 kB |
+| 450 | 300 | 634 kB | 376 kB | 252 kB |
+| 450 | 250 | 634 kB | 280 kB | 185 kB |
+| 375 | 125 | 528 kB | 134 kB | 107 kB |
 
-Real 500-seat run (`n_p`=450, `n_f`=300): cert 375,940 B, verify 29 ms, prove
-~1 s (1,207 lottery attempts); the 375-vote full cert is 528,000 B, 40 ms.
+Real 500-seat run (`n_p` = 450, `n_f` = 300): the Telescope cert is 259,532 B
+(228 chain links, 184 distinct votes), proves in 9 ms and verifies in 20 ms.
+The lottery cert is 375,940 B and verifies in 29 ms. The 375-vote full cert is
+528,000 B and verifies in 42 ms.
 
-**What this corrects.** The estimate above (3 to 5 times smaller) holds only for
-a wide gap between `n_p` and `n_f`. A certificate proves that *more than `n_f`*
-valid votes existed, not that `n_p` did. To assure `h` honest votes against `a`
-adversarial seats you must set `n_f = h + a - 1`, which narrows the gap and
-sends the lottery toward revealing nearly everything: 1.3 to 1.7 times smaller
-at realistic settings, 3.9 times only when assuring just 25% of the committee.
-The wide-gap cases use `n_f` so low that the assurance is weak.
-Also open: the lottery hashes each vote, so a prover with a large honest set
-does ~2^10 attempts of work; Telescope and ALBA's other constructions trade
-that work for fewer revealed votes. Implementing Telescope is the next step
-for route B. The lattice spike below sets the bar it has to beat: about 190 kB
-at 1,024 signers.
-Label: Measured (sizes, times); Gap (no formal soundness proof here).
+**What a certificate proves.** It shows that *more than `n_f`* valid votes
+existed, not that `n_p` did. To assure `h` honest votes against `a`
+adversarial seats, set `n_f = h + a - 1`. That narrows the gap, and the
+earlier 3–5 times estimate holds only for gaps too wide to be useful for
+finality. Soundness is per (round, block): an adversary that tries `B`
+candidate blocks gets at most `B` times the error, so 128 bits leaves
+2^-64 even at 2^64 tries.
+
+Label: Measured (sizes, times, model check); Proven only in the sense of the
+union-bound argument in the `vote.rs` doc comment, not machine-checked.
 
 ## Lattice spike: what the primary sources say (2026-12-09)
 
@@ -154,8 +170,9 @@ Findings:
 3. **Lemur** is the current best lattice candidate: 190 KB at 1,024 signers
    at 128-bit, about 15 ms to verify an aggregate on a 24-thread laptop CPU, and
    about 1.1 s to aggregate with pre-verification. Its costs:
-   - a new assumption, Dual Hint-MLWE, which the authors show is at least as
-     hard as Module-LWE;
+   - a new assumption, Dual Hint-MLWE, which the full paper ([ePrint
+     2026/1161][lemur-paper], abstract) reduces to standard Module-LWE, so the
+     scheme rests on Module-LWE and Module-SIS;
    - research code (Rust and Python) whose discrete-Gaussian sampler is not yet
      constant time;
    - no audit;
@@ -163,22 +180,25 @@ Findings:
      2^20 rounds);
    - a 134 KB signer cache, or about 8 GiB for millisecond signing.
 4. **Hash and lattice routes land in the same range.** Route B's measured
-   lottery is 280–376 KB at realistic assurance for 500 seats, and Lemur is
+   Telescope is 185–260 KB at realistic assurance for 500 seats, and Lemur is
    about 190 KB for 1,024. Neither comes near BLS's 96 bytes. **Plan the
    protocol for post-quantum certificates of 100 to 400 kB**: keep them out of
    headers and carry them only when a block actually needs one.
 
 ## Next steps
 
-- Implement ALBA Telescope over the existing vote type and measure it against
-  the ~190 kB lattice bar. If hash-only gets within about 1.5 times of it, keep
-  B as the base: its only assumption is a hash function.
-- Size the committee down. Certificate size scales with the votes revealed, so
-  a smaller iVRF-sampled committee helps every route; check it against the
-  threat model's adversary-stake assumption.
-- Track Lemur through NIST's threshold call. Re-check once there is outside
-  review of its parameters, a constant-time sampler and an audit.
-
+- **Shrink the vote.** About 660 B of each 1,408 B vote is the top WOTS+
+  signature and path, which are the same for every vote a seat casts in a KES
+  period. If each seat's period root were registered or cached once per
+  period, as SPEC §12 already suggests for headers, votes would be about 750 B
+  and the measured Telescope cert about 140 kB, below the lattice bar. This is
+  the largest remaining lever.
+- Size the committee down. An iVRF-sampled committee reduces certificate size
+  on every route; check it against the threat model's adversary-stake
+  assumption.
+- Wire certificates into a finality round in `netsim`.
+- Track Lemur through NIST's threshold call, and re-check once there is
+  outside review of its parameters, a constant-time sampler and an audit.
 - Measure the vote and certificate code on a phone-class core.
 
 Credit: the scheme-tag binding follows UMBRA's crypto-agility rule
@@ -190,5 +210,6 @@ Credit: the scheme-tag binding follows UMBRA's crypto-agility rule
 [lean]: https://hackmd.io/@goatresearch/H1G2tOCwGx
 [chip]: https://eprint.iacr.org/2023/1820
 [sei]: https://arxiv.org/pdf/2609.24689
+[lemur-paper]: https://eprint.iacr.org/2026/1161
 [lemur]: https://csrc.nist.gov/csrc/media/Projects/threshold-cryptography/documents/TCall-1/Lemur-PW02.pdf
 [bcd]: https://eprint.iacr.org/2026/2121

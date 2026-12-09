@@ -265,12 +265,21 @@ pub fn choose_params(
 }
 
 /// Lottery value of a vote in round-attempt `attempt`.
+///
+/// The lottery hashes the *seat*, never the signature bytes. A malicious seat
+/// owner can reuse its own one-time keys to make many distinct valid votes
+/// for one round; if the signature were hashed, it could keep whichever
+/// variant wins and so buy extra tickets, breaking the `n_f` bound. Keyed by
+/// seat, each seat has exactly one ticket per (round, block, attempt).
 fn lottery(round: u64, block: &Hash, attempt: u32, v: &Vote) -> u64 {
-    let mut enc = Vec::new();
-    v.encode(&mut enc);
     let d = h(
         "tesseract/vote/alba-lottery",
-        &[&round.to_le_bytes(), block, &attempt.to_le_bytes(), &enc],
+        &[
+            &round.to_le_bytes(),
+            block,
+            &attempt.to_le_bytes(),
+            &v.seat.to_le_bytes(),
+        ],
     );
     u64::from_le_bytes(d[..8].try_into().unwrap())
 }
@@ -328,6 +337,283 @@ pub fn verify_alba(
             .votes
             .iter()
             .all(|v| lottery(round, block, cert.attempt, v) < p.threshold)
+        && cert.votes.iter().all(|v| verify_vote(c, round, block, v))
+}
+
+// ------------------------------------------------------------ ALBA Telescope
+
+/// Parameters of the Telescope certificate (ALBA, ePrint 2023/1655, §3).
+///
+/// Every seat is hashed into one of `n_p` bins. A proof is a start index and
+/// a chain of `u` seats: the first seat's bin must equal a hash of the start,
+/// each next seat's bin must equal a hash of the chain so far, and the hash
+/// of the whole chain must pass a final filter of probability `q`. Seats may
+/// repeat; a repeated seat's vote is sent once.
+///
+/// Soundness (random-oracle model): a fixed sequence of `u` seats satisfies
+/// all `u` bin constraints with probability `n_p^-u`, because every
+/// constraint is on a fresh hash, and the filter with probability `q`. An
+/// adversary with `n_f` valid seats has `n_f^u` sequences, so by a union
+/// bound over starts the soundness error is at most
+/// `starts * q * (n_f / n_p)^u`. The bound is per (round, block): an
+/// adversary that tries `B` candidate blocks gets at most `B` times it.
+///
+/// Completeness: with `n_p` honest seats in `n_p` bins, the chains from one
+/// start form a branching process whose offspring count is the size of a
+/// random bin, Binomial(`n_p`, 1/`n_p`). The chance that a start yields a
+/// proof is `1 - f^u(1 - q)`, with `f` that distribution's generating
+/// function, and starts are independent. `tests::telescope_model_matches`
+/// checks the model against the real search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TelescopeParams {
+    pub n_p: usize,
+    pub n_f: usize,
+    /// Chain length: seat references in a proof.
+    pub u: usize,
+    /// Starting points a prover may try.
+    pub starts: u32,
+    /// Final filter: the chain hash's first 8 bytes must be below this.
+    pub threshold: u64,
+}
+
+impl TelescopeParams {
+    pub fn q(&self) -> f64 {
+        self.threshold as f64 / 18_446_744_073_709_551_616.0
+    }
+
+    /// log2 of `starts * q * (n_f / n_p)^u`.
+    pub fn soundness_bits(&self) -> f64 {
+        f64::from(self.starts).log2()
+            + self.q().log2()
+            + self.u as f64 * (self.n_f as f64 / self.n_p as f64).log2()
+    }
+
+    /// Model probability that one start yields a proof.
+    pub fn start_success(&self) -> f64 {
+        telescope_success(self.n_p, self.u, self.q())
+    }
+
+    /// log2 of the probability that no start yields a proof.
+    pub fn failure_bits(&self) -> f64 {
+        f64::from(self.starts) * (-self.start_success()).ln_1p() / std::f64::consts::LN_2
+    }
+}
+
+/// `1 - f^u(1 - q)` for offspring Binomial(n, 1/n), iterated on the
+/// complement `y = 1 - s` so small probabilities keep their precision.
+fn telescope_success(n: usize, u: usize, q: f64) -> f64 {
+    let nf = n as f64;
+    let mut y = q;
+    for _ in 0..u {
+        y = -(nf * (-y / nf).ln_1p()).exp_m1();
+    }
+    y
+}
+
+/// Choose the shortest chain `u` (then the fewest starts) meeting 2^-`sec_bits`
+/// soundness and 2^-`rel_bits` honest failure, with at most `start_cap` starts.
+pub fn choose_telescope(
+    n_p: usize,
+    n_f: usize,
+    sec_bits: u32,
+    rel_bits: u32,
+    start_cap: u32,
+) -> Option<TelescopeParams> {
+    if n_f == 0 || n_f >= n_p {
+        return None;
+    }
+    let rel = f64::from(rel_bits) * std::f64::consts::LN_2;
+    let ratio = (n_f as f64 / n_p as f64).log2();
+    for u in 1..=(8 * n_p) {
+        if (u as f64) * ratio > -f64::from(sec_bits) + 64.0 {
+            continue; // even q * starts = 2^64 could not help; keep going
+        }
+        let mut best: Option<TelescopeParams> = None;
+        // q from 1 down to 2^-40 in quarter-powers of two.
+        for k in 0..=160 {
+            let q = 2f64.powf(-(k as f64) / 4.0);
+            let threshold = (q * 18_446_744_073_709_551_616.0).min(u64::MAX as f64) as u64;
+            let y = telescope_success(n_p, u, q);
+            if y <= 0.0 {
+                break;
+            }
+            let starts = (rel / -(-y).ln_1p()).ceil();
+            if starts > f64::from(start_cap) {
+                break; // smaller q only needs more starts
+            }
+            let cand = TelescopeParams {
+                n_p,
+                n_f,
+                u,
+                starts: starts.max(1.0) as u32,
+                threshold,
+            };
+            if cand.soundness_bits() <= -f64::from(sec_bits)
+                && cand.failure_bits() <= -f64::from(rel_bits)
+                && best.is_none_or(|b| cand.starts < b.starts)
+            {
+                best = Some(cand);
+            }
+        }
+        if best.is_some() {
+            return best;
+        }
+    }
+    None
+}
+
+fn tele_bin(n_p: usize, round: u64, block: &Hash, seat: u32) -> usize {
+    let d = h(
+        "tesseract/vote/telescope-bin",
+        &[&round.to_le_bytes(), block, &seat.to_le_bytes()],
+    );
+    (u128::from_le_bytes(d[..16].try_into().unwrap()) % n_p as u128) as usize
+}
+
+fn tele_target(n_p: usize, c: &Hash) -> usize {
+    (u128::from_le_bytes(c[..16].try_into().unwrap()) % n_p as u128) as usize
+}
+
+fn tele_start(round: u64, block: &Hash, start: u32) -> Hash {
+    h(
+        "tesseract/vote/telescope-start",
+        &[&round.to_le_bytes(), block, &start.to_le_bytes()],
+    )
+}
+
+fn tele_step(c: &Hash, seat: u32) -> Hash {
+    h("tesseract/vote/telescope-step", &[c, &seat.to_le_bytes()])
+}
+
+fn tele_final(c: &Hash) -> u64 {
+    let d = h("tesseract/vote/telescope-final", &[c]);
+    u64::from_le_bytes(d[..8].try_into().unwrap())
+}
+
+/// Search for a Telescope chain over `seats` (distinct, all holding valid
+/// votes). Returns the start and the chain, plus the number of chain hashes
+/// computed (the prover's work).
+pub fn telescope_search(
+    p: &TelescopeParams,
+    round: u64,
+    block: &Hash,
+    seats: &[u32],
+) -> (Option<(u32, Vec<u32>)>, u64) {
+    let mut bins: Vec<Vec<u32>> = vec![Vec::new(); p.n_p];
+    for &s in seats {
+        bins[tele_bin(p.n_p, round, block, s)].push(s);
+    }
+    let mut work = 0u64;
+    let mut path = Vec::with_capacity(p.u);
+    for start in 0..p.starts {
+        let c = tele_start(round, block, start);
+        if dfs(p, &bins, &c, &mut path, &mut work) {
+            return (Some((start, path)), work);
+        }
+    }
+    (None, work)
+}
+
+fn dfs(
+    p: &TelescopeParams,
+    bins: &[Vec<u32>],
+    c: &Hash,
+    path: &mut Vec<u32>,
+    work: &mut u64,
+) -> bool {
+    if path.len() == p.u {
+        return tele_final(c) < p.threshold;
+    }
+    for &s in &bins[tele_target(p.n_p, c)] {
+        *work += 1;
+        let next = tele_step(c, s);
+        path.push(s);
+        if dfs(p, bins, &next, path, work) {
+            return true;
+        }
+        path.pop();
+    }
+    false
+}
+
+#[derive(Clone, Debug)]
+pub struct TelescopeCert {
+    pub start: u32,
+    /// The chain: `u` seat references, repeats allowed.
+    pub chain: Vec<u32>,
+    /// One vote per distinct seat in the chain, in increasing seat order.
+    pub votes: Vec<Vote>,
+}
+
+impl TelescopeCert {
+    /// start (4 bytes), 2-byte seat references (committees of at most
+    /// 65,536 seats), then the distinct votes.
+    pub fn encoded_len(&self) -> usize {
+        4 + 2 * self.chain.len() + self.votes.iter().map(Vote::encoded_len).sum::<usize>()
+    }
+}
+
+/// Build a Telescope certificate from valid votes (already verified by the
+/// caller). None with probability at most `2^failure_bits` for `n_p` votes.
+pub fn prove_telescope(
+    p: &TelescopeParams,
+    round: u64,
+    block: &Hash,
+    votes: &[Vote],
+) -> Option<TelescopeCert> {
+    let mut by_seat: Vec<&Vote> = votes.iter().collect();
+    by_seat.sort_by_key(|v| v.seat);
+    by_seat.dedup_by_key(|v| v.seat);
+    let seats: Vec<u32> = by_seat.iter().map(|v| v.seat).collect();
+    let (Some((start, chain)), _) = telescope_search(p, round, block, &seats) else {
+        return None;
+    };
+    let mut used = chain.clone();
+    used.sort_unstable();
+    used.dedup();
+    let votes = used
+        .iter()
+        .map(|s| (*by_seat[seats.binary_search(s).unwrap()]).clone())
+        .collect();
+    Some(TelescopeCert {
+        start,
+        chain,
+        votes,
+    })
+}
+
+/// Valid iff the start is in range, the chain has exactly `u` references,
+/// the votes are distinct, increasing, all referenced and all valid, and
+/// every bin constraint and the final filter hold.
+pub fn verify_telescope(
+    c: &Committee,
+    p: &TelescopeParams,
+    round: u64,
+    block: &Hash,
+    cert: &TelescopeCert,
+) -> bool {
+    if cert.start >= p.starts
+        || cert.chain.len() != p.u
+        || !cert.votes.windows(2).all(|w| w[0].seat < w[1].seat)
+        || cert.votes.iter().any(|v| v.seat > u32::from(u16::MAX))
+    {
+        return false;
+    }
+    let seats: Vec<u32> = cert.votes.iter().map(|v| v.seat).collect();
+    let mut referenced = vec![false; seats.len()];
+    let mut ch = tele_start(round, block, cert.start);
+    for &s in &cert.chain {
+        let Ok(i) = seats.binary_search(&s) else {
+            return false;
+        };
+        referenced[i] = true;
+        if tele_bin(p.n_p, round, block, s) != tele_target(p.n_p, &ch) {
+            return false;
+        }
+        ch = tele_step(&ch, s);
+    }
+    tele_final(&ch) < p.threshold
+        && referenced.iter().all(|&r| r)
         && cert.votes.iter().all(|v| verify_vote(c, round, block, v))
 }
 
@@ -505,5 +791,134 @@ mod tests {
             }
         }
         assert_eq!(fails, 4);
+    }
+
+    #[test]
+    fn lottery_ignores_signature_bytes() {
+        let (c, mut ks) = committee(2, 8);
+        let b = [4u8; 32];
+        let v = cast(&mut ks[0], &c, 0, 1, &b).unwrap();
+        let mut w = v.clone();
+        w.sig.wots[0][0] ^= 1;
+        assert_eq!(lottery(1, &b, 0, &v), lottery(1, &b, 0, &w));
+    }
+
+    #[test]
+    fn telescope_params_meet_both_bounds() {
+        for (n_p, n_f) in [(450, 350), (450, 300), (375, 125), (900, 500)] {
+            let p = choose_telescope(n_p, n_f, 128, 40, 1 << 16).expect("feasible");
+            assert!(p.soundness_bits() <= -128.0, "{p:?}");
+            assert!(p.failure_bits() <= -40.0, "{p:?}");
+            if n_p - n_f >= n_p / 3 {
+                // Wide gaps: shorter chain than the lottery's reveal count.
+                // At narrow gaps the chain can be longer, but seats repeat in
+                // it, so bytes are compared by measurement (examples/certs.rs).
+                let l = choose_params(n_p, n_f, 128, 40, 1 << 16).unwrap();
+                assert!(p.u < l.u, "{p:?} {l:?}");
+            }
+        }
+        assert!(choose_telescope(100, 100, 128, 40, 1 << 10).is_none());
+    }
+
+    #[test]
+    fn telescope_model_matches() {
+        // The branching-process model predicts the chance that one start
+        // yields a proof; measure it with the real hashes over many rounds.
+        let p = TelescopeParams {
+            n_p: 200,
+            n_f: 100,
+            u: 40,
+            starts: 1,
+            threshold: u64::MAX / 4,
+        };
+        let seats: Vec<u32> = (0..200).collect();
+        let trials = 4000;
+        let hits = (0..trials)
+            .filter(|&r| telescope_search(&p, r, &[0; 32], &seats).0.is_some())
+            .count();
+        let measured = hits as f64 / trials as f64;
+        let model = p.start_success();
+        let sd = (model * (1.0 - model) / trials as f64).sqrt();
+        assert!(
+            (measured - model).abs() < 5.0 * sd + 0.005,
+            "model {model:.4} measured {measured:.4}"
+        );
+    }
+
+    fn small_tele() -> (Committee, Vec<HashKesSecret>, TelescopeParams) {
+        let (c, ks) = committee(60, 8);
+        let p = choose_telescope(54, 20, 16, 8, 64).expect("feasible");
+        (c, ks, p)
+    }
+
+    #[test]
+    fn telescope_cert_proves_and_verifies() {
+        let (c, mut ks, p) = small_tele();
+        let b = [9u8; 32];
+        let votes: Vec<Vote> = (0..54)
+            .map(|i| cast(&mut ks[i], &c, i as u32, 2, &b).unwrap())
+            .collect();
+        let cert = prove_telescope(&p, 2, &b, &votes).expect("honest set certifies");
+        assert_eq!(cert.chain.len(), p.u);
+        assert!(cert.votes.len() <= p.u);
+        assert!(verify_telescope(&c, &p, 2, &b, &cert));
+        assert!(!verify_telescope(&c, &p, 3, &b, &cert));
+        assert!(!verify_telescope(&c, &p, 2, &[1u8; 32], &cert));
+    }
+
+    #[test]
+    fn telescope_rejects_tampering() {
+        let (c, mut ks, p) = small_tele();
+        let b = [9u8; 32];
+        let votes: Vec<Vote> = (0..54)
+            .map(|i| cast(&mut ks[i], &c, i as u32, 2, &b).unwrap())
+            .collect();
+        let cert = prove_telescope(&p, 2, &b, &votes).unwrap();
+        let mut t = cert.clone();
+        t.start = p.starts;
+        assert!(!verify_telescope(&c, &p, 2, &b, &t), "start out of range");
+        let mut t = cert.clone();
+        t.chain.pop();
+        assert!(!verify_telescope(&c, &p, 2, &b, &t), "short chain");
+        let mut t = cert.clone();
+        let unused = votes
+            .iter()
+            .find(|v| !cert.chain.contains(&v.seat))
+            .unwrap();
+        t.votes.push(unused.clone());
+        t.votes.sort_by_key(|v| v.seat);
+        assert!(!verify_telescope(&c, &p, 2, &b, &t), "unreferenced vote");
+        let mut t = cert.clone();
+        t.votes.remove(0);
+        assert!(!verify_telescope(&c, &p, 2, &b, &t), "missing vote");
+        let mut t = cert.clone();
+        t.votes[0].sig.wots[0][0] ^= 1;
+        assert!(!verify_telescope(&c, &p, 2, &b, &t), "forged signature");
+        let mut t = cert.clone();
+        let other = votes
+            .iter()
+            .find(|v| !cert.chain.contains(&v.seat))
+            .unwrap();
+        let old = t.chain[0];
+        t.chain[0] = other.seat;
+        t.votes.retain(|v| t.chain.contains(&v.seat));
+        t.votes.push(other.clone());
+        t.votes.sort_by_key(|v| v.seat);
+        t.votes.dedup_by_key(|v| v.seat);
+        if !t.chain.contains(&old) {
+            assert!(!verify_telescope(&c, &p, 2, &b, &t), "chain substitution");
+        }
+    }
+
+    #[test]
+    fn telescope_adversary_below_nf_cannot_certify() {
+        let (c, mut ks, p) = small_tele();
+        for round in 0..4u64 {
+            let b = [round as u8; 32];
+            let votes: Vec<Vote> = (0..p.n_f)
+                .map(|i| cast(&mut ks[i], &c, i as u32, round, &b).unwrap())
+                .collect();
+            assert!(prove_telescope(&p, round, &b, &votes).is_none());
+        }
     }
 }

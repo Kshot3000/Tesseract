@@ -373,6 +373,56 @@ era) are therefore not yet in conflict with any adopted ecosystem direction —
 that is a statement about the public record as of the check date, not a
 security claim.
 
+### The never-migrate case (Cited, checked 2026-12-09)
+
+Step 4 above sets a cutoff but does not say what happens to funds and pools
+whose owners never migrate — that is the open question in §8. Three Cardano
+CIP drafts opened 2026-12-07 (Rusch, Wiley, Leathers, Dean; all still open
+PRs, status Proposed, no CIP number assigned, no governance decision) are,
+as of this check, the most fully worked public answer to that exact
+question. They are cited here as a candidate pattern only: nothing in them
+is adopted, and nothing here changes a Tesseract parameter or claim.
+
+- **Credential migration (CIPs PR #1346).** Three governance-triggered
+  stages. At *Availability*, a hard fork makes PQ credentials available for
+  payment, stake and governance use, and a holder can attach a PQ key to an
+  existing address or credential — neither value nor identity has to move.
+  The Availability fork must implement at least two PQ algorithms from
+  different hardness families, named in a companion CIP (the draft answers
+  CPS-0027's "more than one scheme?" question and defers the choice itself).
+  At the *Governance Cutover* — no sooner than 36 epochs (~6 months) after
+  Availability, and only once every Constitutional Committee member holds
+  PQ hot and cold credentials and DReps holding at least 0.8 of active
+  delegated voting stake (a proposed value, "a starting point for
+  discussion") hold PQ credentials — PQ credentials become mandatory for
+  governance and legacy addresses stop receiving funds (sending still
+  works). At the *Stake Cutover*, set by parameter with at least 36 epochs'
+  notice, stake credentials that have not migrated leave the stake
+  distribution: no delegation, no further rewards, reward balances still
+  withdrawable.
+- **Legacy signature retirement (CIPs PR #1347).** The endgame for value
+  itself: governance sets a retirement epoch with at least one year of
+  notice; at that epoch legacy outputs are rekeyed in place and the owner
+  recovers them with a quantum-safe recovery proof (knowledge of a parent
+  key above a hardened derivation step). Only value for which no proof can
+  ever exist moves to a keyless legacy escrow, released to the reserves in
+  installments over five years.
+- **Unclaimed property (CIPs PR #1348).** A separate, later hard fork may
+  impose a linear storage rent on whatever legacy value remains: the period
+  cannot start sooner than 365 epochs (~5 years) after the retirement
+  epoch, must be announced at least 73 epochs (~1 year) ahead with no rent
+  accruing during the notice year, and runs at least 73 epochs (worked
+  example in the draft: recovering 1,000 ADA 20 epochs into a 73-epoch
+  period costs ~274 ADA in rent); what is left at the close moves to the
+  escrow.
+
+The pattern worth recording for Tesseract's own cutoff design is the
+ordering: associate in place first (no forced movement), then cut off
+inflows and governance, then staking eligibility, then — years later, and
+only by a fresh decision — value itself, with a recovery path that never
+fully closes before the final stage. Whether Tesseract adopts any of it is
+undecided; the §8 question stays open.
+
 ## 7a. Crypto-agility and lattice-margin commitments
 
 Lattice cryptanalysis is an active field. Asymptotic quantum results on module lattices do not
@@ -426,6 +476,10 @@ Review log:
   NSA CNSA 2.0 transition timeline and Dec 2, 2026 acceleration advisory.
 - CPS-0030, *Quantum-secure settlement layer* (Cardano, consensus scope); CPS-0027 (Plutus
   scope) — both problem statements, no scheme selected.
+- Rusch, Wiley, Leathers, Dean, *Post-Quantum Credential Migration*,
+  *Legacy Signature Retirement*, and *Unclaimed Property for Unrecovered
+  Legacy Value* — Cardano CIP drafts, cardano-foundation/CIPs PRs #1346,
+  #1347, #1348 (opened 2026-12-07, status Proposed, unassigned numbers).
 - Midnight blog, *The Post-Quantum Clock and Midnight's Path* (Dec 2026): MPS-0050 (shielded-note
   PQ confidentiality, accepted Nov 2026) and MPS-0051 (PQ authorization for unshielded spending).
 - CIP-0161, Ouroboros Phalanx: anti-grinding via class-group VDFs.

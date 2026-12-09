@@ -919,7 +919,10 @@ fn hops_absent_or_one_or_large_reproduces_the_single_hop_model() {
     assert_eq!(one_stripped, plain_lines, "{one}");
     assert_eq!(wide_stripped, plain_lines, "{wide}");
     assert!(one.contains("gossip relay: at most 1 send events"), "{one}");
-    assert!(wide.contains("gossip relay: at most 99 send events"), "{wide}");
+    assert!(
+        wide.contains("gossip relay: at most 99 send events"),
+        "{wide}"
+    );
 }
 
 #[test]

@@ -848,9 +848,7 @@ fn main() {
     // hops=<h> — the relay model (issue #95): a registration advances
     // one hop per delay step and dies after h send events. Absent, or
     // h = 1, no re-send ever fires: the single-hop model, unchanged.
-    let hops: Option<usize> = args
-        .get("hops")
-        .map(|v| v.parse().expect("hops=<limit>"));
+    let hops: Option<usize> = args.get("hops").map(|v| v.parse().expect("hops=<limit>"));
     let hop_limit: u64 = hops.unwrap_or(1).max(1) as u64;
     let late_deadline =
         late.map(|(_, e)| e.saturating_sub(1) * params.slots_per_epoch - params.stability_window);
@@ -1252,9 +1250,7 @@ fn main() {
                     }
                     mempools[to].submit(reg.clone());
                     if hop < hop_limit
-                        && gossip
-                            .forwarded
-                            .insert((to, mempool::identity(&reg), prop))
+                        && gossip.forwarded.insert((to, mempool::identity(&reg), prop))
                     {
                         let recipients = gossip_recipients(
                             n,

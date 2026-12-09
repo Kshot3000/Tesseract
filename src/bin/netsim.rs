@@ -293,6 +293,21 @@
 //! reaches every peer in the original order and the run is unchanged.
 //! The report prints the bound and the total number of registration
 //! gossip deliveries scheduled, but only when `fanout` is set.
+//!
+//! `pending=<n>` puts every node's mempool under a non-default pending-set
+//! bound (`Mempool::with_capacity`), so SPEC §12's eviction policy — an
+//! implementation choice, not a security proof — can be measured at scale
+//! instead of assumed (issue #93). The flag is absent by default
+//! (MAX_PENDING = 1,024); n at or above the default clamps to it, so
+//! such a run reproduces the default behaviour exactly. With the flag
+//! set, the report adds one line with the run's eviction totals split by
+//! kind (unprotected fresh submission vs the protected re-broadcast
+//! fallback) and the fresh submissions the bound refused because every
+//! pending entry was a re-broadcast. Gossip delivery is bounded only
+//! when `fanout=<f>` is set (issue #90); with `fanout` absent it stays
+//! unbounded, so any node's queue can still be pressured by any
+//! submission: the pending bound is the only defence this simulator
+//! models.
 
 use std::collections::HashMap;
 
@@ -303,7 +318,7 @@ use tesseract::hash::{h, Hash};
 use tesseract::justification::Justification;
 use tesseract::kes::KesSig;
 use tesseract::ledger::Ledger;
-use tesseract::mempool::Mempool;
+use tesseract::mempool::{Mempool, MAX_PENDING};
 use tesseract::params::{KesScheme, Params};
 use tesseract::vote::{self, Committee, ShortVote, Support, Vote};
 
@@ -746,6 +761,12 @@ fn main() {
     let eclipse: Option<usize> = args
         .get("eclipse")
         .map(|v| v.parse().expect("eclipse=<pool index>"));
+    // pending=<n> — every node's mempool under a non-default pending-set
+    // bound, so SPEC §12's eviction policy can be measured at scale
+    // (issue #93). Absent: the default MAX_PENDING bound, unchanged.
+    let pending_cap: Option<usize> = args
+        .get("pending")
+        .map(|v| v.parse().expect("pending=<capacity>"));
     // anchors=global|relay — how KES period anchors move (issue #87).
     // `global` (default) is the original model: one global known-anchor
     // list offered to every forger. `relay` delivers each pool's anchors
@@ -862,8 +883,14 @@ fn main() {
     // mempools' re-submission path needs: every forged block by hash, and
     // each node's chain as of the last rollback scan. One mempool per
     // node (issue #76), plus the registration gossip in flight between
-    // them: (arrival slot, recipient node, registration).
-    let mut mempools: Vec<Mempool> = (0..n).map(|_| Mempool::new()).collect();
+    // them: (arrival slot, recipient node, registration). Under
+    // `pending=<n>` every queue is bounded by n instead of MAX_PENDING
+    // (issue #93); n at or above the default clamps to it, so such a
+    // run takes the default path with identical behaviour.
+    let pending_bound = pending_cap.unwrap_or(MAX_PENDING).min(MAX_PENDING);
+    let mut mempools: Vec<Mempool> = (0..n)
+        .map(|_| Mempool::with_capacity(pending_bound))
+        .collect();
     // Fanout peer selection draws from a stream seeded from the run
     // nonce (which the `seed` argument already determines).
     let mut gossip = Gossip {
@@ -2243,6 +2270,21 @@ fn main() {
     println!("blocks forged: {produced}; slots with more than one leader: {battles}");
     println!("registrations re-submitted after rollbacks: {resubmitted}");
     println!("re-submissions recovered by the submitting pool's own node: {own_recoveries}");
+    // Pending-set pressure (issue #93): printed only under `pending=<n>`,
+    // so the default report is unchanged. The split separates the two
+    // pressure outcomes: evictions whose victim was an unprotected fresh
+    // submission (the policy working as designed) vs the protected
+    // re-broadcast fallback (the recovery path the bound discarded),
+    // plus fresh submissions the bound refused outright.
+    if pending_cap.is_some() {
+        let ev: u64 = mempools.iter().map(|m| m.evicted()).sum();
+        let ev_rb: u64 = mempools.iter().map(|m| m.evicted_rebroadcast()).sum();
+        let ev_unprot = ev - ev_rb;
+        let refused: u64 = mempools.iter().map(|m| m.refused_fresh()).sum();
+        println!(
+            "pending-set pressure (bound {pending_bound} across {n} nodes): evictions {ev} — unprotected fresh {ev_unprot}, protected re-broadcast {ev_rb}; fresh submissions refused (pending set full of re-broadcasts): {refused}"
+        );
+    }
     if let Some((mp, me)) = miss {
         let store = &nodes[honest[0]];
         let mid = pools[mp].pool_id();

@@ -1048,14 +1048,30 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   (recipients never re-forward a submission; re-gossip happens only on
   rollback), every send still arrives after the same delay, and one
   pool is eclipsed at a time. The pending set is bounded
-  (`MAX_PENDING` = 1,024) with a stated eviction policy — an
-  implementation choice, not a security proof, and with no fee-based
-  eviction (fees are out of scope): on overflow the oldest pending
-  registration that is not a rollback re-broadcast is evicted first, a
-  fresh submission is refused when every pending entry is a
-  re-broadcast, and a re-broadcast that finds only re-broadcasts evicts
-  the oldest of them (FIFO among equals), so a pool's only recovery
-  path is never the first thing the bound discards. Also still
+  (`MAX_PENDING` = 1,024) with a stated eviction policy: on overflow
+  the oldest pending registration that is not a rollback re-broadcast
+  is evicted first, a fresh submission is refused when every pending
+  entry is a re-broadcast, and a re-broadcast that finds only
+  re-broadcasts evicts the oldest of them (FIFO among equals), so a
+  pool's only recovery path is never the first thing the bound
+  discards. Measured, not merely stated (bench/results/pending-pressure.md,
+  issue #93): across the honest, late-recovery and equivocate-recovery
+  scenarios at bounds 2 through 1,024 the simulator never evicted a
+  re-broadcast and never refused a fresh submission — every eviction
+  that occurred fell on unprotected fresh submissions — and bounds of
+  16 and above reproduce the default report byte-identically with zero
+  evictions. Below 16 the outcomes degrade through fresh evictions
+  rather than through the recovery path: registrations are evicted
+  before they are carried, re-submission throughput falls (18 → 5 in
+  the equivocate-recovery scenario at bound 2), own-node recoveries
+  vanish (2 → 0), and invalid blocks rise, while the common prefix at
+  depth 20 holds at every bound — the bound's casualty is liveness,
+  not safety. What remains an implementation choice rather than a
+  proof: the queue-full-of-re-broadcasts paths (refuse fresh; FIFO
+  among equals) never fired at simulator scale and are pinned only by
+  unit tests; fee-based eviction stays out of scope (fees are out of
+  scope); and gossip delivery is unbounded by default, bounded only
+  when `fanout=<f>` is set (issue #90). Also still
   idealised: a commitment re-submitted after rule 7.1's
   window has closed is lost — the pool does not lead in that epoch
   (pinned by a simulator test: netsim `late=<pool>:<epoch>` submits

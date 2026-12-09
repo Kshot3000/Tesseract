@@ -240,9 +240,11 @@ Findings:
 - **Decide where anchors live** (gossip cache or ledger state) and how many
   rounds a period holds, against the expected number of certificates each
   verifier checks per period.
-- Shrink further: a vote-only WOTS+ with Winternitz w = 256 would cut the
-  slot signature from 560 to 288 B, at roughly 9 times the verification
-  hashing. Not measured yet.
+- Shrink further: a vote-only WOTS+ with Winternitz w = 256 cuts the
+  slot signature from 560 to 288 B, at 9.0 times the verification hashing
+  (2,365 vs 264 chain hashes per verify; sign hashing rises 8.6 times too).
+  Measured 2026-12-09, bench-only prototype, production `W` unchanged:
+  `bench/results/wots-w256.md`.
 - Size the committee down. An iVRF-sampled committee reduces certificate size
   on every route; check it against the threat model's adversary-stake
   assumption.

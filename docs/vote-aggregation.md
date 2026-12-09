@@ -30,6 +30,7 @@ for 500 voters) is the same problem with a larger signature.
 | C. Hash signatures + STARK aggregation | 128–377 KiB measured | hash-based proof system, SNARK-friendly hash | Ethereum devnets |
 | D. Lattice synchronized multisignature (Chipmunk, Lemur) | ~190–240 kB at 1,024 signers, 128-bit (*cited*, see below) | Module-SIS / MLWE; Lemur adds Dual Hint-MLWE | research code, not audited |
 | E. Lattice synchronous signatures (Boneh–Chen–Datta 2026) | independent of lifetime | lattice **+ trusted setup** | paper |
+| F. QUASI quorum attestation | not comparable — see "QUASI spike" below | hash only, no setup | papers (Nov–Dec 2026) |
 
 **B. ALBA (Approximate Lower Bound Arguments).** ALBA lets an aggregator prove
 "at least n_p valid votes exist" by revealing only a small, hash-selected
@@ -235,6 +236,63 @@ Findings:
    protocol for post-quantum certificates of 100 to 400 kB**: keep them out of
    headers and carry them only when a block actually needs one.
 
+## QUASI spike: quorum attestation is not a finality certificate (2026-12-09)
+
+Issue #66 asked whether QUASI ([arXiv 2611.10403][quasi1], Ioffe–Malkhi;
+deterministic constructions in [arXiv 2612.06526][quasi2], Ioffe–Malkhi–
+Marsh–Ranchal-Pedrosa) belongs in this comparison. Sources read for this
+spike: the two arXiv abstracts, checked 2026-12-09. The full papers'
+parameter tables were not read, so no total attestation size at this repo's
+parameters is computed here — only what the abstracts state, labelled
+*cited*.
+
+**What QUASI is.** A hash-only, post-quantum primitive with no trusted setup
+and no SNARKs: each party authenticates only a small assigned subset of a
+statement's symbols (error-correcting-code coordinate assignments), and a
+quorum of those shares jointly attests to the whole statement. The
+randomized construction claims reductions of more than 10× in per-party
+contribution size and in hash computations for generation and verification,
+against a collection of full hash-based signatures (*cited*, authors'
+figure). The deterministic paper's headline point: for a 32-byte statement,
+two authenticated bytes per party with 70 parties, or one byte per party
+with 94 or more parties (*cited*, abstract). A finality vote's target — a
+block point — is 32 bytes, so the statement size fits.
+
+**Why the sizes do not transfer to a finality certificate.** The authors
+state the limit themselves: QUASI is *not* a signature aggregation scheme
+and does not provide threshold-signature guarantees. It attests that a
+quorum of parties pre-validated *one* statement. A Tesseract finality
+certificate must do more, and the gap is in properties, not bytes:
+
+| Finality needs | QUASI, per its papers |
+|---|---|
+| Count *distinct stake* past a threshold (>2/3 for one target) | No — parties are unweighted in the construction; stake weighting would have to be layered on top, and the counting argument would be that layer's, not QUASI's |
+| Bind attesters to one target against competing targets (equivocation) | Not addressed — nothing in the abstracts prevents or exposes a party attesting two competing statements; Tesseract's one-time-key vote guard is a separate mechanism QUASI does not replace |
+| Evidence the attesters actually validated the block | Assumed, not proven — pre-validation is an input to the primitive ("attestation of pre-validated statements"), so the attestation carries the attesters' claim, not a checkable record of validation |
+| Small, publicly verifiable evidence about committed state for clients | Yes — this is the authors' own named use case (external attestation for signature-free consensus) |
+
+**The formalization does not close this repo's Gap either.** Issue #66
+reports a Lean 4 formalization of the deterministic paper (111
+theorems/lemmas, no `sorry`; reported there, not re-verified in this spike)
+— but it explicitly provides no concrete polynomial-time adversary proof
+for an instantiated hash function, so it does not upgrade SPEC §12's
+"union-bound soundness argument only, no machine-checked proof" Gap for
+Telescope, and QUASI's own soundness at an instantiated hash rests on the
+papers' arguments as cited.
+
+**Verdict.** Not a Telescope replacement and not a route to a smaller
+finality certificate: the 134,044 B measured Telescope-over-short-votes
+certificate buys stake-weighted counting and exact-target binding that
+QUASI does not sell at any size. QUASI's plausible role here is the one
+its authors name — a cheap client-facing attestation that a quorum
+pre-validated a statement about already-committed state — which is a
+different layer from finality and needs no change to the vote design.
+No parameter, claim or task changes from this spike; track the papers for
+outside review.
+
+Label: Cited (sizes and properties, from the two abstracts); the property
+comparison is this note's analysis of the abstracts' own statements.
+
 ## Next steps
 
 - **Decide where anchors live** (gossip cache or ledger state) and how many
@@ -263,6 +321,10 @@ Findings:
   deployment stays the open item above.
 - Track Lemur through NIST's threshold call, and re-check once there is
   outside review of its parameters, a constant-time sampler and an audit.
+- QUASI compared 2026-12-09 (see "QUASI spike" above): not a finality
+  certificate — no stake-weighted counting, no equivocation binding — so
+  no adoption path; revisit only for client-facing attestation of
+  committed state, the use case its authors name.
 - Measure the vote and certificate code on a phone-class core.
 
 Credit: the scheme-tag binding follows UMBRA's crypto-agility rule
@@ -277,3 +339,5 @@ Credit: the scheme-tag binding follows UMBRA's crypto-agility rule
 [lemur-paper]: https://eprint.iacr.org/2026/1161
 [lemur]: https://csrc.nist.gov/csrc/media/Projects/threshold-cryptography/documents/TCall-1/Lemur-PW02.pdf
 [bcd]: https://eprint.iacr.org/2026/2121
+[quasi1]: https://arxiv.org/abs/2611.10403
+[quasi2]: https://arxiv.org/abs/2612.06526

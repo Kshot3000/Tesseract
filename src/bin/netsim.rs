@@ -233,8 +233,9 @@
 //! re-submission path. The report prints the landing slot, the
 //! rollback slot and the deadline so the ordering is checkable.
 //!
-//! `eclipse=<pool>` models the gossip-layer eclipse of SPEC §12: that
-//! pool's node never gossips its submissions or rollback re-queues to
+//! `eclipse=<pool>` (or `eclipse=<p1>,<p2>`, issue #100) models the
+//! gossip-layer eclipse of SPEC §12: each named pool's node never
+//! gossips its submissions or rollback re-queues to
 //! peers, and drops all inbound registration gossip. Block propagation
 //! is unaffected — a registration carried in a block body still reaches
 //! every node with the block, and every node that saw a block roll back
@@ -256,7 +257,8 @@
 //! original model exactly — one global list offered to every forger —
 //! and is the control the relay model is measured against.
 //!
-//! `aeclipse=<pool>` (implies `anchors=relay`) extends the gossip
+//! `aeclipse=<pool>` (or `aeclipse=<p1>,<p2>`, issue #100; implies
+//! `anchors=relay`) extends the gossip
 //! eclipse to the anchor path: that pool's period anchors never leave
 //! its own node through gossip — neither its period-boundary
 //! submissions nor its rollback re-queues are gossiped out — while its
@@ -588,12 +590,12 @@ fn splitmix64(state: &mut u64) -> u64 {
 fn gossip_recipients(
     n: usize,
     from: usize,
-    eclipse: Option<usize>,
+    eclipse: u64,
     fanout: Option<usize>,
     rng: &mut u64,
 ) -> Vec<usize> {
     let mut peers: Vec<usize> = (0..n)
-        .filter(|&to| to != from && Some(to) != eclipse)
+        .filter(|&to| to != from && !mask_has(eclipse, to))
         .collect();
     if let Some(f) = fanout {
         if f < peers.len() {
@@ -628,8 +630,32 @@ struct Gossip {
 /// eclipse (issue #79) and the bounded fanout (issue #90).
 #[derive(Clone, Copy)]
 struct GossipPolicy {
-    eclipse: Option<usize>,
+    eclipse: u64,
     fanout: Option<usize>,
+}
+
+/// A set of pool indices as a bitmask (issue #100: an eclipse can
+/// name two pools at once). Bit i set = pool i is in the set.
+fn mask_has(mask: u64, i: usize) -> bool {
+    i < 64 && mask & (1u64 << i) != 0
+}
+
+fn mask_list(mask: u64) -> Vec<usize> {
+    (0..64).filter(|&i| mask_has(mask, i)).collect()
+}
+
+/// Parse `eclipse=<p>` or `eclipse=<p1>,<p2>` into a bitmask.
+fn parse_pool_mask(v: &str) -> u64 {
+    let mut mask = 0u64;
+    for part in v.split(',') {
+        let i: usize = part
+            .trim()
+            .parse()
+            .expect("eclipse=<pool index>[,<pool index>]");
+        assert!(i < 64, "pool index too large for eclipse mask");
+        mask |= 1u64 << i;
+    }
+    mask
 }
 
 /// Submit `reg` to node `from`'s own mempool at once and gossip it to
@@ -650,7 +676,7 @@ fn submit_reg(
     policy: GossipPolicy,
 ) {
     mempools[from].submit(reg.clone());
-    if Some(from) == policy.eclipse {
+    if mask_has(policy.eclipse, from) {
         return;
     }
     // One propagation id per originating send: relay re-sends (issue
@@ -795,9 +821,7 @@ fn main() {
     // eclipse=<pool> — that pool's node is cut off from registration
     // gossip in both directions (SPEC §12 gossip eclipse; see module
     // docs). Block delivery is unaffected.
-    let eclipse: Option<usize> = args
-        .get("eclipse")
-        .map(|v| v.parse().expect("eclipse=<pool index>"));
+    let eclipse: u64 = args.get("eclipse").map_or(0, |v| parse_pool_mask(v));
     // pending=<n> — every node's mempool under a non-default pending-set
     // bound, so SPEC §12's eviction policy can be measured at scale
     // (issue #93). Absent: the default MAX_PENDING bound, unchanged.
@@ -819,26 +843,30 @@ fn main() {
     // aeclipse=<pool> — that pool's period anchors never leave its own
     // node through gossip (issue #87; see module docs). Implies
     // anchors=relay; registration and block gossip are untouched.
-    let aeclipse: Option<usize> = args
-        .get("aeclipse")
-        .map(|v| v.parse().expect("aeclipse=<pool index>"));
-    let anchor_relay = anchor_relay || aeclipse.is_some();
+    let aeclipse: u64 = args.get("aeclipse").map_or(0, |v| parse_pool_mask(v));
+    let anchor_relay = anchor_relay || aeclipse != 0;
     // The anchor report's counters are attributed to the eclipsed pool;
     // `watch=<pool>` attributes them (and the registration eclipse
     // counters) to a pool WITHOUT cutting anything, so a control run
     // produces the numbers the eclipse run is compared against.
-    let anchor_watch: Option<usize> = aeclipse.or_else(|| {
+    let anchor_watch: Vec<usize> = if aeclipse != 0 {
+        mask_list(aeclipse)
+    } else {
         args.get("watch")
-            .map(|v| v.parse().expect("watch=<pool index>"))
-    });
+            .map(|v| vec![v.parse().expect("watch=<pool index>")])
+            .unwrap_or_default()
+    };
     // The report's eclipse counters are attributed to the eclipsed
     // pool; `watch=<pool>` attributes them to a pool WITHOUT cutting
     // its gossip, so a control run produces the numbers the eclipse
     // run is compared against.
-    let watch: Option<usize> = eclipse.or_else(|| {
+    let watch: Vec<usize> = if eclipse != 0 {
+        mask_list(eclipse)
+    } else {
         args.get("watch")
-            .map(|v| v.parse().expect("watch=<pool index>"))
-    });
+            .map(|v| vec![v.parse().expect("watch=<pool index>")])
+            .unwrap_or_default()
+    };
     // fanout=<f> — each registration-gossip send reaches at most f
     // peers, chosen deterministically from the run seed (issue #90;
     // see module docs). Absent = unbounded, exactly as before.
@@ -970,21 +998,21 @@ fn main() {
     // the same run without it shows what was cut), rollback re-queues
     // of its registrations by its own node vs by peers, and its blocks
     // rejected for want of a registration on the forger's branch.
-    let mut watch_arrivals = 0u64;
-    let mut watch_own_requeues = 0u64;
-    let mut watch_peer_requeues = 0u64;
-    let mut watch_invalid = 0u64;
+    let mut watch_arrivals: std::collections::HashMap<usize, u64> = Default::default();
+    let mut watch_own_requeues: std::collections::HashMap<usize, u64> = Default::default();
+    let mut watch_peer_requeues: std::collections::HashMap<usize, u64> = Default::default();
+    let mut watch_invalid: std::collections::HashMap<usize, u64> = Default::default();
     // Anchor-path bookkeeping (issue #87): gossip deliveries of the
     // watched pool's period anchors to peers (zero under `aeclipse`
     // except peer rollback re-queues), re-queues of its anchors split
     // by its own node vs peers, and headers rejected on delivery for a
     // missing anchor on the receiving branch (counted, not panicked:
     // a node rejects a block its branch cannot validate).
-    let mut watch_anchor_arrivals = 0u64;
-    let mut watch_anchor_own_requeues = 0u64;
-    let mut watch_anchor_peer_requeues = 0u64;
+    let mut watch_anchor_arrivals: std::collections::HashMap<usize, u64> = Default::default();
+    let mut watch_anchor_own_requeues: std::collections::HashMap<usize, u64> = Default::default();
+    let mut watch_anchor_peer_requeues: std::collections::HashMap<usize, u64> = Default::default();
     let mut rejected_noanchor = 0u64;
-    let mut rejected_noanchor_watch = 0u64;
+    let mut rejected_noanchor_watch: std::collections::HashMap<usize, u64> = Default::default();
     let mut rejected_other = 0u64;
 
     // Finality gadget state (fin=1). Vote keys are separate hash-KES keys,
@@ -1236,16 +1264,16 @@ fn main() {
             let mut keep = Vec::new();
             for (at, to, reg, hop, prop) in gossip.queue.drain(..) {
                 if at <= slot {
-                    if let Some(w) = watch {
+                    for &w in &watch {
                         if reg_pool(&reg) == pools[w].pool_id() {
-                            watch_arrivals += 1;
+                            *watch_arrivals.entry(w).or_default() += 1;
                         }
                     }
-                    if let Some(w) = anchor_watch {
+                    for &w in &anchor_watch {
                         if reg_pool(&reg) == pools[w].pool_id()
                             && matches!(reg, Registration::Anchor { .. })
                         {
-                            watch_anchor_arrivals += 1;
+                            *watch_anchor_arrivals.entry(w).or_default() += 1;
                         }
                     }
                     mempools[to].submit(reg.clone());
@@ -1288,7 +1316,7 @@ fn main() {
                     let Some(reg) = pools[i].anchor(now + 1) else {
                         continue;
                     };
-                    if Some(i) == aeclipse {
+                    if mask_has(aeclipse, i) {
                         // Never leaves its own node.
                         mempools[i].submit(reg);
                         continue;
@@ -1330,8 +1358,8 @@ fn main() {
                         }
                         Err(tesseract::ledger::Error::NoAnchor { .. }) => {
                             rejected_noanchor += 1;
-                            if anchor_watch == Some(m.to) {
-                                rejected_noanchor_watch += 1;
+                            if anchor_watch.contains(&m.to) {
+                                *rejected_noanchor_watch.entry(m.to).or_default() += 1;
                             }
                         }
                         Err(_) => {
@@ -1753,23 +1781,23 @@ fn main() {
                         own_recoveries += 1;
                     }
                 }
-                if let Some(w) = watch {
+                for &w in &watch {
                     if reg_pool(&reg) == pools[w].pool_id() {
                         if i == w {
-                            watch_own_requeues += 1;
+                            *watch_own_requeues.entry(w).or_default() += 1;
                         } else {
-                            watch_peer_requeues += 1;
+                            *watch_peer_requeues.entry(w).or_default() += 1;
                         }
                     }
                 }
-                if let Some(w) = anchor_watch {
+                for &w in &anchor_watch {
                     if reg_pool(&reg) == pools[w].pool_id()
                         && matches!(reg, Registration::Anchor { .. })
                     {
                         if i == w {
-                            watch_anchor_own_requeues += 1;
+                            *watch_anchor_own_requeues.entry(w).or_default() += 1;
                         } else {
-                            watch_anchor_peer_requeues += 1;
+                            *watch_anchor_peer_requeues.entry(w).or_default() += 1;
                         }
                     }
                 }
@@ -1784,17 +1812,17 @@ fn main() {
                         late_resubmitted = true;
                     }
                 }
-                if Some(i) != eclipse {
+                if !mask_has(eclipse, i) {
                     // Issue #87: under `aeclipse=<pool>` the eclipsed
                     // pool's own anchors never leave its own node — a
                     // re-queue of one of its anchors is not gossiped
                     // out. Every other registration (and another pool's
                     // anchor) gossips as before.
-                    let own_anchor = Some(i) == aeclipse
+                    let own_anchor = mask_has(aeclipse, i)
                         && matches!(
                             &reg,
                             Registration::Anchor { pool, .. }
-                                if Some(*pool) == aeclipse.map(|a| pools[a].pool_id())
+                                if *pool == pools[i].pool_id()
                         );
                     // A rollback re-gossip is a fresh propagation (issue
                     // #95): fresh hop budget, fresh forward-once budget.
@@ -1935,8 +1963,8 @@ fn main() {
                     let mut check = nodes[rep].state_at(&base).unwrap().clone();
                     if check.apply_block(&block).is_err() {
                         invalid += 1;
-                        if watch == Some(i) {
-                            watch_invalid += 1;
+                        if watch.contains(&i) {
+                            *watch_invalid.entry(i).or_default() += 1;
                         }
                         continue;
                     }
@@ -2006,8 +2034,8 @@ fn main() {
             // registrations stay in the mempool — no block carries them.
             if nodes[i].add_block(&block).is_err() {
                 invalid += 1;
-                if watch == Some(i) {
-                    watch_invalid += 1;
+                if watch.contains(&i) {
+                    *watch_invalid.entry(i).or_default() += 1;
                 }
                 if late == Some((i, params.epoch_of(slot))) {
                     late_invalid += 1;
@@ -2405,7 +2433,7 @@ fn main() {
             }
         }
     }
-    if let Some(e) = watch {
+    for &e in &watch {
         let store = &nodes[honest[0]];
         let eid = pools[e].pool_id();
         let per_epoch: Vec<usize> = (0..epochs)
@@ -2421,16 +2449,20 @@ fn main() {
                     .count()
             })
             .collect();
-        let cut = if eclipse.is_some() {
+        let cut = if eclipse != 0 {
             "registration gossip cut in both directions (block delivery unaffected)"
         } else {
             "watched, gossip not cut (control run)"
         };
         println!(
-            "gossip eclipse: pool {e} node's {cut}; gossip deliveries of pool {e} registrations to peers: {watch_arrivals}; re-queues of pool {e} registrations after rollbacks: {watch_own_requeues} by its own node, {watch_peer_requeues} by peers; pool {e} blocks forged on a branch missing a registration (invalid, never published): {watch_invalid}; pool {e} blocks on the honest chain by epoch: {per_epoch:?}"
+            "gossip eclipse: pool {e} node's {cut}; gossip deliveries of pool {e} registrations to peers: {}; re-queues of pool {e} registrations after rollbacks: {} by its own node, {} by peers; pool {e} blocks forged on a branch missing a registration (invalid, never published): {}; pool {e} blocks on the honest chain by epoch: {per_epoch:?}",
+            watch_arrivals.get(&e).copied().unwrap_or(0),
+            watch_own_requeues.get(&e).copied().unwrap_or(0),
+            watch_peer_requeues.get(&e).copied().unwrap_or(0),
+            watch_invalid.get(&e).copied().unwrap_or(0)
         );
     }
-    if let Some(w) = anchor_watch {
+    for &w in &anchor_watch {
         let store = &nodes[honest[0]];
         let eid = pools[w].pool_id();
         let per_epoch: Vec<usize> = (0..epochs)
@@ -2447,13 +2479,17 @@ fn main() {
             })
             .collect();
         if anchor_relay {
-            let cut = if aeclipse == Some(w) {
+            let cut = if mask_has(aeclipse, w) {
                 "period anchors never leave its own node via gossip (its blocks still carry them; registration and block gossip unaffected)"
             } else {
                 "watched, anchor gossip not cut (control run)"
             };
             println!(
-                "anchor relay (relay): pool {w} — {cut}; gossip deliveries of pool {w} period anchors to peers: {watch_anchor_arrivals}; re-queues of pool {w} anchors after rollbacks: {watch_anchor_own_requeues} by its own node, {watch_anchor_peer_requeues} by peers; headers rejected for a missing anchor on delivery: {rejected_noanchor} (on pool {w}'s node: {rejected_noanchor_watch}); pool {w} blocks on the honest chain by epoch: {per_epoch:?}"
+                "anchor relay (relay): pool {w} — {cut}; gossip deliveries of pool {w} period anchors to peers: {}; re-queues of pool {w} anchors after rollbacks: {} by its own node, {} by peers; headers rejected for a missing anchor on delivery: {rejected_noanchor} (on pool {w}'s node: {}); pool {w} blocks on the honest chain by epoch: {per_epoch:?}",
+                watch_anchor_arrivals.get(&w).copied().unwrap_or(0),
+                watch_anchor_own_requeues.get(&w).copied().unwrap_or(0),
+                watch_anchor_peer_requeues.get(&w).copied().unwrap_or(0),
+                rejected_noanchor_watch.get(&w).copied().unwrap_or(0)
             );
         } else {
             println!(

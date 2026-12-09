@@ -1014,3 +1014,45 @@ fn pending_pressure_line_reports_the_bound_and_splits_evictions() {
         "{line}"
     );
 }
+
+#[test]
+fn two_pool_eclipse_recovers_both_pools_through_their_own_nodes() {
+    // Issue #100: with pools 1 AND 2 cut off from registration gossip
+    // at once, the equivocate recovery scenario's chain outcome is
+    // unchanged from the single-pool eclipse (chain 294, CP held),
+    // pool 1's figures are exactly its single-pool figures ([6, 9, 6],
+    // 2 own-node re-queues, 0 deliveries), and pool 2 also recovers
+    // through its own node only ([4, 4, 6], 1 own-node re-queue,
+    // 0 deliveries, 0 peer re-queues). Neither pool is starved.
+    let out = run(&[
+        "epochs=3",
+        "adv=0.3",
+        "mode=equivocate",
+        "delay=6",
+        "seed=1",
+        "eclipse=1,2",
+    ]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    assert!(out.contains("honest chain length: 294 blocks"), "{out}");
+    for (pool, requeues, per_epoch) in [
+        (1, "2 by its own node", "[6, 9, 6]"),
+        (2, "1 by its own node", "[4, 4, 6]"),
+    ] {
+        let line = out
+            .lines()
+            .find(|l| l.contains(&format!("gossip eclipse: pool {pool}")))
+            .expect("eclipse report line");
+        assert!(
+            line.contains("registrations to peers: 0"),
+            "pool {pool} registrations must reach no peer: {out}"
+        );
+        assert!(
+            line.contains(&format!("after rollbacks: {requeues}, 0 by peers")),
+            "pool {pool} must recover through its own node only: {out}"
+        );
+        assert!(
+            line.contains(&format!("by epoch: {per_epoch}")),
+            "pool {pool} must forge in every epoch: {out}"
+        );
+    }
+}

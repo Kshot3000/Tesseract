@@ -824,3 +824,58 @@ fn bounded_fanout_keeps_the_equivocate_recovery_outcome() {
     );
     assert!(line.contains("by epoch: [6, 9, 6]"), "{out}");
 }
+
+#[test]
+fn pending_flag_absent_or_at_default_reproduces_the_default_report() {
+    // Issue #93: `pending=<n>` must not perturb the default report.
+    // With the flag absent the pressure line is not printed at all;
+    // with n at or above MAX_PENDING the bound clamps to the default,
+    // so the report is byte-identical to the default run except for
+    // the one conditional line.
+    let plain = run(&["epochs=2", "settle=6"]);
+    assert!(!plain.contains("pending-set pressure"), "{plain}");
+    let at_default = run(&["epochs=2", "settle=6", "pending=1024"]);
+    assert!(at_default.contains("pending-set pressure"), "{at_default}");
+    let strip = |o: &str| -> Vec<String> {
+        o.lines()
+            .filter(|l| !l.contains("pending-set pressure"))
+            .map(String::from)
+            .collect()
+    };
+    assert_eq!(strip(&plain), strip(&at_default));
+    let over_default = run(&["epochs=2", "settle=6", "pending=4096"]);
+    assert_eq!(strip(&plain), strip(&over_default));
+}
+
+#[test]
+fn pending_pressure_line_reports_the_bound_and_splits_evictions() {
+    // A small bound bites: the pressure line reports the bound and the
+    // eviction split. In the honest run every eviction under pressure is
+    // an unprotected fresh submission — the protected re-broadcast
+    // fallback is not reached, and nothing is refused.
+    let out = run(&["epochs=2", "settle=6", "pending=2"]);
+    let line = out
+        .lines()
+        .find(|l| l.contains("pending-set pressure"))
+        .unwrap_or_else(|| panic!("no pressure line in {out}"));
+    assert!(line.contains("bound 2"), "{line}");
+    assert!(line.contains("unprotected fresh"), "{line}");
+    let evictions: u64 = line
+        .split("evictions ")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(evictions > 0, "a bound of 2 must evict in this run: {line}");
+    assert!(
+        line.contains("protected re-broadcast 0;"),
+        "honest run: no re-broadcast evicted: {line}"
+    );
+    assert!(
+        line.contains("refused (pending set full of re-broadcasts): 0"),
+        "{line}"
+    );
+}

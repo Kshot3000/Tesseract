@@ -3,10 +3,13 @@
 //!
 //!     cargo run --release --bin netsim -- pools=10 epochs=3 delay=2 adv=0.3 mode=withhold
 //!
-//! `kes` picks the block-signing construction: `hash` (default), `anchored`
+//! `kes` picks the block-signing construction: `hash` (default),
+//! `anchored`
 //! (SPEC §7b: headers carry only the slot half of the hash-KES signature;
 //! each pool offers next period's anchor at the start of every KES period,
-//! and a forger carries every known anchor its own branch lacks) or `mldsa`.
+//! and a forger carries every known anchor its own branch lacks — under
+//! the default `anchors=global`; under `anchors=relay` a forger carries
+//! only the anchors its own node holds, see below) or `mldsa`.
 //!
 //! `adv` is the adversary's stake fraction (0 disables it). `k` is every
 //! node's rollback limit (default: the protocol's `security_param`, 20).
@@ -241,9 +244,39 @@
 //! (zero under eclipse; the same run without `eclipse=` shows what was
 //! cut), the re-queues of its registrations split by its own node vs
 //! peers, its invalid blocks, and its blocks on the final honest chain
-//! per epoch. KES period anchors are not gossiped in this simulator at
-//! all (they ride a global known-anchor list offered to every forger),
-//! so the eclipse does not touch them — a remaining idealisation.
+//! per epoch.
+//!
+//! `anchors=relay` (with `kes=anchored`) models KES period-anchor
+//! delivery per node instead of through the global known-anchor list
+//! (issue #87): at the start of each KES period every pool submits its
+//! next-period anchor to its own node's mempool, and it gossips to
+//! peers like any registration, arriving after `delay` slots; a forger
+//! carries the anchors its own node holds (its mempool's pending set)
+//! that its branch lacks. The default `anchors=global` reproduces the
+//! original model exactly — one global list offered to every forger —
+//! and is the control the relay model is measured against.
+//!
+//! `aeclipse=<pool>` (implies `anchors=relay`) extends the gossip
+//! eclipse to the anchor path: that pool's period anchors never leave
+//! its own node through gossip — neither its period-boundary
+//! submissions nor its rollback re-queues are gossiped out — while its
+//! blocks still carry them and every other gossip path is untouched
+//! (registration and block gossip unchanged). This is the cut SPEC
+//! §12 'Forks' still idealised before issue #87. It bites structurally
+//! where the registration eclipse did not: a header is validated
+//! against the state *before* the carrying block's own registrations
+//! apply (SPEC §7b, §12), so a pool's first header of a period can
+//! only validate once an *earlier* block on the branch carried its
+//! anchor — its own blocks in the previous period's post-boundary
+//! window are the only carriers once its gossip is cut. A pool that
+//! leads no slot in that window forgoes the whole next period: every
+//! header it forges is invalid for want of its own anchor and is never
+//! published. The report counts gossip deliveries of the watched
+//! pool's anchors (zero under eclipse except peer rollback re-queues),
+//! the re-queues split by its own node vs peers, headers rejected for
+//! a missing anchor on delivery (counted, not panicked on: a node
+//! rejects a block its branch cannot validate), and the pool's blocks
+//! on the final honest chain per epoch.
 
 use std::collections::HashMap;
 
@@ -311,6 +344,24 @@ fn branch_regs(
             })
             .cloned(),
     );
+    out
+}
+
+/// What a forger on `view` puts in its block under `anchors=relay`
+/// (issue #87): the node's own pending set — under the relay model the
+/// mempools already hold the period anchors gossiped to this node —
+/// minus the anchors this branch already carries. Unlike the global
+/// known-anchor list, a forger can only carry anchors its own node
+/// holds; under `aeclipse=<pool>` an eclipsed pool's anchors exist on
+/// no other node's mempool, so only its own blocks can carry them.
+fn relay_regs(view: &Ledger, pending: &[Registration]) -> Vec<Registration> {
+    let mut out = pending.to_vec();
+    out.retain(|r| {
+        !matches!(
+            r,
+            Registration::Anchor { pool, anchor } if view.has_anchor(pool, anchor)
+        )
+    });
     out
 }
 
@@ -615,6 +666,31 @@ fn main() {
     let eclipse: Option<usize> = args
         .get("eclipse")
         .map(|v| v.parse().expect("eclipse=<pool index>"));
+    // anchors=global|relay — how KES period anchors move (issue #87).
+    // `global` (default) is the original model: one global known-anchor
+    // list offered to every forger. `relay` delivers each pool's anchors
+    // per node through the registration gossip path instead.
+    let anchor_relay = match args.get("anchors").map(String::as_str) {
+        None | Some("global") => false,
+        Some("relay") => true,
+        Some(other) => {
+            eprintln!("unknown anchors={other} (global, relay)");
+            std::process::exit(2);
+        }
+    };
+    // aeclipse=<pool> — that pool's period anchors never leave its own
+    // node through gossip (issue #87; see module docs). Implies
+    // anchors=relay; registration and block gossip are untouched.
+    let aeclipse: Option<usize> = args
+        .get("aeclipse")
+        .map(|v| v.parse().expect("aeclipse=<pool index>"));
+    let anchor_relay = anchor_relay || aeclipse.is_some();
+    // The anchor report's counters are attributed to the eclipsed pool;
+    // `watch=<pool>` attributes them (and the registration eclipse
+    // counters) to a pool WITHOUT cutting anything, so a control run
+    // produces the numbers the eclipse run is compared against.
+    let anchor_watch: Option<usize> =
+        aeclipse.or_else(|| args.get("watch").map(|v| v.parse().expect("watch=<pool index>")));
     // The report's eclipse counters are attributed to the eclipsed
     // pool; `watch=<pool>` attributes them to a pool WITHOUT cutting
     // its gossip, so a control run produces the numbers the eclipse
@@ -732,6 +808,18 @@ fn main() {
     let mut watch_own_requeues = 0u64;
     let mut watch_peer_requeues = 0u64;
     let mut watch_invalid = 0u64;
+    // Anchor-path bookkeeping (issue #87): gossip deliveries of the
+    // watched pool's period anchors to peers (zero under `aeclipse`
+    // except peer rollback re-queues), re-queues of its anchors split
+    // by its own node vs peers, and headers rejected on delivery for a
+    // missing anchor on the receiving branch (counted, not panicked:
+    // a node rejects a block its branch cannot validate).
+    let mut watch_anchor_arrivals = 0u64;
+    let mut watch_anchor_own_requeues = 0u64;
+    let mut watch_anchor_peer_requeues = 0u64;
+    let mut rejected_noanchor = 0u64;
+    let mut rejected_noanchor_watch = 0u64;
+    let mut rejected_other = 0u64;
 
     // Finality gadget state (fin=1). Vote keys are separate hash-KES keys,
     // one KES slot per round; the adversary's twin is a clone of pool 0's.
@@ -981,6 +1069,13 @@ fn main() {
                             watch_arrivals += 1;
                         }
                     }
+                    if let Some(w) = anchor_watch {
+                        if reg_pool(&reg) == pools[w].pool_id()
+                            && matches!(reg, Registration::Anchor { .. })
+                        {
+                            watch_anchor_arrivals += 1;
+                        }
+                    }
                     mempools[to].submit(reg);
                 } else {
                     keep.push((at, to, reg));
@@ -992,27 +1087,66 @@ fn main() {
         // Anchored KES (SPEC §7b): at the start of each KES period every
         // pool submits its anchor for the next period, so it can land on
         // every branch before the pool's first header in that period.
+        // Two delivery models (issue #87): `anchors=relay` puts the
+        // anchor in the submitting pool's own mempool and gossips it to
+        // peers like any registration — under `aeclipse=<pool>` the
+        // eclipsed pool's anchors never leave its own node, so only its
+        // blocks can carry them; `anchors=global` (default) keeps the
+        // original model — one global known-anchor list offered to
+        // every forger.
         if kes == KesScheme::HashAnchored && params.slot_in_kes_period(slot) == 0 {
             let now = params.kes_period_of(slot);
-            known_anchors.retain(
-                |r| matches!(r, Registration::Anchor { anchor, .. } if anchor.period >= now),
-            );
-            known_anchors.extend(pools.iter_mut().filter_map(|p| p.anchor(now + 1)));
+            if anchor_relay {
+                for i in 0..n {
+                    let Some(reg) = pools[i].anchor(now + 1) else {
+                        continue;
+                    };
+                    mempools[i].submit(reg.clone());
+                    if Some(i) == aeclipse {
+                        // Never leaves its own node.
+                        continue;
+                    }
+                    for to in 0..n {
+                        if to != i {
+                            gossip.push((slot + delay, to, reg.clone()));
+                        }
+                    }
+                }
+            } else {
+                known_anchors.retain(
+                    |r| matches!(r, Registration::Anchor { anchor, .. } if anchor.period >= now),
+                );
+                known_anchors.extend(pools.iter_mut().filter_map(|p| p.anchor(now + 1)));
+            }
         }
 
         // Deliver due blocks. A block whose parent hasn't arrived waits.
+        // A block that fails validation on this node is rejected and
+        // dropped, counted by reason (issue #87): under `anchors=relay`
+        // a header can arrive on a branch that never carried the anchor
+        // its period half needs — the receiving node simply refuses it.
         loop {
             let mut progressed = false;
             let mut keep = Vec::new();
             for m in inbox.drain(..) {
                 if m.at <= slot && nodes[m.to].contains(&m.block.header.body.prev) {
-                    nodes[m.to]
-                        .add_block(&m.block)
-                        .expect("valid block rejected");
-                    // The recipient's mempool records the block's
-                    // registrations as in-flight from this moment.
-                    mempools[m.to].include_block(&m.block);
-                    progressed = true;
+                    match nodes[m.to].add_block(&m.block) {
+                        Ok(_) => {
+                            // The recipient's mempool records the block's
+                            // registrations as in-flight from this moment.
+                            mempools[m.to].include_block(&m.block);
+                            progressed = true;
+                        }
+                        Err(tesseract::ledger::Error::NoAnchor { .. }) => {
+                            rejected_noanchor += 1;
+                            if anchor_watch == Some(m.to) {
+                                rejected_noanchor_watch += 1;
+                            }
+                        }
+                        Err(_) => {
+                            rejected_other += 1;
+                        }
+                    }
                 } else {
                     keep.push(m);
                 }
@@ -1437,6 +1571,17 @@ fn main() {
                         }
                     }
                 }
+                if let Some(w) = anchor_watch {
+                    if reg_pool(&reg) == pools[w].pool_id()
+                        && matches!(reg, Registration::Anchor { .. })
+                    {
+                        if i == w {
+                            watch_anchor_own_requeues += 1;
+                        } else {
+                            watch_anchor_peer_requeues += 1;
+                        }
+                    }
+                }
                 if let (Some((ch, _)), Some((lp, le))) = (late_carrying, late) {
                     if matches!(&reg, Registration::Commitment { pool, epoch, .. }
                         if *pool == pools[lp].pool_id() && *epoch == le)
@@ -1451,6 +1596,21 @@ fn main() {
                 if Some(i) != eclipse {
                     for to in 0..n {
                         if to != i && Some(to) != eclipse {
+                            // Issue #87: under `aeclipse=<pool>` the
+                            // eclipsed pool's own anchors never leave its
+                            // own node — a re-queue of one of its anchors
+                            // is not gossiped out. Every other
+                            // registration (and another pool's anchor)
+                            // gossips as before.
+                            if Some(i) == aeclipse
+                                && matches!(
+                                    &reg,
+                                    Registration::Anchor { pool, .. }
+                                        if Some(*pool) == aeclipse.map(|a| pools[a].pool_id())
+                                )
+                            {
+                                continue;
+                            }
                             gossip.push((slot + delay, to, reg.clone()));
                         }
                     }
@@ -1537,11 +1697,15 @@ fn main() {
                     let Some(rep) = *rep else { continue };
                     let base = nodes[rep].tip_hash();
                     let mut view = nodes[rep].state_at(&base).unwrap().clone();
-                    let regs = branch_regs(
-                        &view,
-                        &carrying_for(&mempools[rep], slot, &params),
-                        &known_anchors,
-                    );
+                    let regs = if anchor_relay {
+                        relay_regs(&view, &carrying_for(&mempools[rep], slot, &params))
+                    } else {
+                        branch_regs(
+                            &view,
+                            &carrying_for(&mempools[rep], slot, &params),
+                            &known_anchors,
+                        )
+                    };
                     let forged = if half == 0 {
                         if pools[i].check_leader(&mut view, slot).is_none() {
                             None
@@ -1622,11 +1786,15 @@ fn main() {
                 ground += 1;
                 continue;
             }
-            let regs = branch_regs(
-                &view,
-                &carrying_for(&mempools[i], slot, &params),
-                &known_anchors,
-            );
+            let regs = if anchor_relay {
+                relay_regs(&view, &carrying_for(&mempools[i], slot, &params))
+            } else {
+                branch_regs(
+                    &view,
+                    &carrying_for(&mempools[i], slot, &params),
+                    &known_anchors,
+                )
+            };
             let Some(block) = pools[i].forge_block(&mut view, slot, regs.clone()) else {
                 continue;
             };
@@ -2031,6 +2199,42 @@ fn main() {
         };
         println!(
             "gossip eclipse: pool {e} node's {cut}; gossip deliveries of pool {e} registrations to peers: {watch_arrivals}; re-queues of pool {e} registrations after rollbacks: {watch_own_requeues} by its own node, {watch_peer_requeues} by peers; pool {e} blocks forged on a branch missing a registration (invalid, never published): {watch_invalid}; pool {e} blocks on the honest chain by epoch: {per_epoch:?}"
+        );
+    }
+    if let Some(w) = anchor_watch {
+        let store = &nodes[honest[0]];
+        let eid = pools[w].pool_id();
+        let per_epoch: Vec<usize> = (0..epochs)
+            .map(|ep| {
+                final_chain
+                    .iter()
+                    .filter(|h| {
+                        block_pool(store, h) == Some(eid)
+                            && store
+                                .header(h)
+                                .is_some_and(|hd| params.epoch_of(hd.body.slot) == ep)
+                    })
+                    .count()
+            })
+            .collect();
+        if anchor_relay {
+            let cut = if aeclipse == Some(w) {
+                "period anchors never leave its own node via gossip (its blocks still carry them; registration and block gossip unaffected)"
+            } else {
+                "watched, anchor gossip not cut (control run)"
+            };
+            println!(
+                "anchor relay (relay): pool {w} — {cut}; gossip deliveries of pool {w} period anchors to peers: {watch_anchor_arrivals}; re-queues of pool {w} anchors after rollbacks: {watch_anchor_own_requeues} by its own node, {watch_anchor_peer_requeues} by peers; headers rejected for a missing anchor on delivery: {rejected_noanchor} (on pool {w}'s node: {rejected_noanchor_watch}); pool {w} blocks on the honest chain by epoch: {per_epoch:?}"
+            );
+        } else {
+            println!(
+                "anchor relay (global): pool {w} watched; anchors ride the global known-anchor list (no gossip path — the anchor counters are structurally zero); pool {w} blocks on the honest chain by epoch: {per_epoch:?}"
+            );
+        }
+    }
+    if rejected_other > 0 {
+        println!(
+            "blocks delivered but rejected for a reason other than a missing anchor: {rejected_other}"
         );
     }
     if invalid > 0 {

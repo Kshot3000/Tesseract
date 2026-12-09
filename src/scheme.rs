@@ -95,6 +95,20 @@ pub const REGISTRY: &[SchemeDef] = &[
         classical: false,
         kes: Some(KesScheme::MlDsa44),
     },
+    SchemeDef {
+        id: 0x06,
+        era: Era::Hybrid,
+        cold: ColdScheme::SlhDsaSha2_128s,
+        classical: true,
+        kes: Some(KesScheme::HashAnchored),
+    },
+    SchemeDef {
+        id: 0x07,
+        era: Era::PqOnly,
+        cold: ColdScheme::SlhDsaSha2_128s,
+        classical: false,
+        kes: Some(KesScheme::HashAnchored),
+    },
 ];
 
 pub fn lookup(id: u8) -> Option<SchemeDef> {
@@ -236,7 +250,11 @@ mod tests {
             }
         }
         for era in [Era::Classical, Era::Hybrid, Era::PqOnly] {
-            for kes in [KesScheme::HashWots, KesScheme::MlDsa44] {
+            for kes in [
+                KesScheme::HashWots,
+                KesScheme::MlDsa44,
+                KesScheme::HashAnchored,
+            ] {
                 let d = lookup(id_for(era, kes)).unwrap();
                 assert_eq!(d.era, era);
                 assert_eq!(d.classical, era != Era::PqOnly);

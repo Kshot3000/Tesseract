@@ -171,8 +171,16 @@ Header       = HeaderBody
              | Ed25519 signature over SignedBytes (flag u8 + 64 bytes), or 0x00 if none
 ```
 
-At mainnet parameters with hash KES: **2,281 bytes** in the PQ-only era and
-2,345 in the hybrid era. With ML-DSA-44 KES: 4,694 and 4,758 bytes.
+Measured on forged, validated headers at mainnet parameters (`examples/bench.rs`):
+
+| KES | PQ-only | Hybrid (+ Ed25519) |
+|---|---|---|
+| Anchored hash KES (§7b) | **1,598 B** (0x07) | 1,662 B (0x06) |
+| Hash KES | 2,280 B (0x03) | 2,344 B (0x02) |
+| ML-DSA-44 KES | 4,693 B (0x05) | 4,757 B (0x04) |
+
+(Earlier drafts gave 2,281, 2,345, 4,694 and 4,758: the bench added the field
+sizes up and counted the iVRF count byte twice. It now forges real headers.)
 
 `scheme_id` is looked up in the registry of §11. It's the first byte, and every
 signature covers it, together with the domain string.
@@ -193,8 +201,8 @@ first, so the decoders follow three rules:
    left *before* anything is allocated. A node never allocates more than the
    message it received.
 3. **Canonical.** One encoding per value. Flags are 0 or 1, tags are known
-   (KES: `0xff` none, `0` ML-DSA, `1` hash; registration: `0` commitment,
-   `1` opcert), KES periods and slot offsets are in range, seats are below the
+   (KES: `0xff` none, `0` ML-DSA, `1` hash, `2` anchored slot signature;
+   registration: `0` commitment, `1` opcert, `2` period anchor), KES periods and slot offsets are in range, seats are below the
    committee size, a certificate's votes appear once per distinct chain seat in
    increasing seat order, and trailing bytes are an error. So
    `decode(b) = Ok(x)` implies `encode(x) = b`, and the header hash names
@@ -204,6 +212,7 @@ first, so the decoders follow three rules:
 Block      = Header | payload_len u64 | payload | Registration*
 Registration = 0 | pool 32 | epoch u64 | commitment 32
              | 1 | pool 32 | OpCert
+             | 2 | pool 32 | Anchor (period bounded by max_kes_periods)
 Vote       = seat u32 | HashKesSignature
 ShortVote  = seat u32 | wots (count u8 = 35 | 16·35) | bottom path (count u8 | 16·depth)
 Anchor     = period u32 | pub_seed 16 | bottom_root 16 | top wots | top path
@@ -284,6 +293,65 @@ it is the price of making "which OC was current at slot s" a function of the
 chain alone rather than of when a node happened to see the registration.
 (Praos's rule is weaker still in the other direction: an old certificate
 stays valid until a header with a higher counter is seen.)
+
+## 7b. Anchored hash KES: the period half on chain (issue #33)
+
+A hash-KES signature has two halves (§4b): the slot's WOTS+ signature and its
+path to the period's bottom root, which change every slot, and the period's
+*anchor* (public seed, bottom root, the top WOTS+ signature on that root and
+the top path), which is the same in every signature of a KES period. Votes
+already send the anchor once per period (`vote::AnchorBook`). Schemes 0x06
+(hybrid) and 0x07 (PQ-only) do the same for headers:
+
+- A header's KES field is tag `2` followed by the slot half only
+  (`SlotSig`: 35 WOTS+ chains and a 17-node path, 834 B at mainnet
+  parameters, against 1,516 B for the full signature).
+- `Registration::Anchor { pool, anchor }` (727 B at mainnet parameters) rides
+  in a block like any registration. It is accepted iff it verifies
+  (`hashkes::verify_anchor`) under the KES key of one of the pool's
+  certificates, current or pending, *for an anchored scheme*; it is stored
+  under that key and the key-relative period. The first anchor for a key and
+  period wins; the same one again is a no-op, a different one is refused
+  (`AnchorConflict`). Only the key holder can make a second anchor, by signing
+  a second bottom root with the period's top one-time key.
+- A header under 0x06 or 0x07 is checked against the anchor registered on its
+  parent's branch for the current certificate's KES key and the header's
+  period: `NoAnchor` if there is none, then `hashkes::verify_slot`. Together
+  the two checks are exactly what `hashkes::verify` checks for a full
+  signature.
+- Branch-local like every registration (§12): a rollback past the carrying
+  block removes the anchor, and a branch that never carried it rejects the
+  pool's headers for that period. A rotated KES key needs anchors of its own.
+- No timing rule. The anchor feeds neither leader election nor the nonce, so
+  registering it late only costs the pool its own blocks. Anchors for later
+  periods can be computed ahead (`HashKesSecret::anchor_at`, one bottom-tree
+  build; the top key signs the same root then as it will when the period
+  arrives, so this is not a second use of it), and a pool knows its leader
+  slots for an epoch once the nonce is fixed, so it needs anchors only for
+  periods in which it leads. Genesis registration includes period 0's.
+
+Cost at mainnet parameters: headers shrink by 682 B (2,280 to 1,598 B, 30%),
+and the header is what diffuses on the latency-critical path. Each anchor costs
+727 B in a block body once per pool per period. A period has about 6,480
+blocks, so the headers save about 4.4 MB per period; if 3,000 pools each
+registered one anchor per period that would cost about 2.2 MB of it. A pool
+that forges a single block in a period pays 45 B more than it saves; from two
+blocks on it saves.
+
+In the network simulator (`netsim kes=anchored`) pools offer next period's
+anchor at the start of each period, and a forger carries every known anchor
+its own branch lacks, as a node's mempool re-checks transactions against its
+tip. Every adversary mode then produces exactly the same chains as plain hash
+KES, with mean header size 1,246 B against 1,928 B at the simulator's
+parameters, and no block is lost to a missing anchor. Tests:
+`tests/anchors.rs` (a header for a period without an anchor is rejected,
+registration is branch-local and abandoned by rollback, anchors must verify
+under the pool's own anchored-scheme key, a rotated key needs its own, eras
+migrate under 0x01, 0x06, 0x07) and `tests/adversarial.rs` (decoding, bit-flip
+sweeps and fuzzing cover the new tags).
+
+Gap: anchors are never pruned from ledger state here; a deployment would drop
+them once their period is past the rollback window.
 
 ## 8. Epoch randomness
 
@@ -486,7 +554,7 @@ Default run (`seed=0`, depth 20, nodes refuse rollbacks deeper than 20):
 |---|---|---|---|
 | All honest | 75 (1 block) | held | n/a |
 | 30% private-chain attack | 39 (1 block) | held | 0% (stake 30%) |
-| 30% equivocating | 66 (1 block) | held | 3.0% (stake 30%; 128 equivocations, see below) |
+| 30% equivocating | 549 (2 blocks) | held | 32.5% (stake 30%; 114 equivocations, see below) |
 | 30% coordinating equivocation (`cross=200`) | 27 (1 block) | **VIOLATED** | 47.3% (stake 30%; 91 equivocations, see below) |
 | 30% grinding the nonce | 79 (1 block) | held | 29.1% (stake 30%) |
 
@@ -540,12 +608,16 @@ so the two bodies differ in every slot the adversary leads, not only while
 a registration is in flight. (An earlier version of this mode could only
 vary the registration order, and since the mempool drains on inclusion it
 almost never fired: 0 equivocations in the default run.) Now it fires on
-every led slot: 128 equivocations in the default run, 118 and 126 with
-`seed=1` and `seed=2`. Common prefix held in all three, and the
-equivocator's share of the honest chain collapsed to 3.0% (0.4% with both
-other seeds) against its 30% stake: under longest-chain selection its
-blocks split across two forks and mostly land on the losing one. That is
-one adversary shape at one stake level, not a bound on equivocation.
+every led slot: 114 equivocations in the default run, 112 and 140 with
+`seed=1` and `seed=2`. Common prefix held in all three. The equivocator's
+share of the honest chain is 32.5% (30.8% and 36.5% with the other seeds)
+against its 30% stake, and honest nodes roll back 549 to 668 times (at most
+3 blocks deep) against 75 in an all-honest run: it costs the network churn,
+not safety, at this stake. An earlier version reported 3.0% (0.4%): the
+adversary's own node never received its twin's rival, so after its first
+lost race it kept forging on a branch nobody followed. Its node now stores
+both of its blocks. That is one adversary shape at one stake level, not a
+bound on equivocation.
 
 The coordinating equivocator (`mode=coordinate`) is that smarter shape.
 It splits the network into two halves by node index and, for every slot
@@ -757,6 +829,8 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
 | 0x03 | PQ-only | forbidden | hash WOTS+ |
 | 0x04 | Hybrid | required | ML-DSA-44 |
 | 0x05 | PQ-only | forbidden | ML-DSA-44 |
+| 0x06 | Hybrid | required | hash WOTS+, anchored (§7b) |
+| 0x07 | PQ-only | forbidden | hash WOTS+, anchored (§7b) |
 
 - The registry is append-only. A new combination gets a new id, and an
   unknown id is rejected.
@@ -768,7 +842,7 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   increase, every id is registered, eras never go backwards, and all entries
   use one KES construction. An invalid schedule is an error, not a panic.
 - Every registry entry also names its cold-key scheme (SLH-DSA-SHA2-128s for
-  all of 0x01 to 0x05), so ids keep fixed meanings if a second cold scheme is
+  all of 0x01 to 0x07), so ids keep fixed meanings if a second cold scheme is
   ever added.
 - Operational certificates are bound to one scheme id (and carry the classical
   key for eras that need one). A certificate issued for the hybrid era can't be
@@ -804,7 +878,7 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   block rather than being half-applied. The network simulator now moves
   registrations this way too; the old apply-to-every-branch path is gone.
 - **Vote certificates (prototype).** `src/vote.rs`: one-vote-per-round hash-KES votes and two ALBA certificates (lottery, and Telescope), keyed by seat so a seat cannot grind them. Short votes check against a per-seat period anchor registered once per KES period (first valid anchor wins), which halves vote size. Measured sizes and what a certificate does and does not prove are in `docs/vote-aggregation.md`. Gap: union-bound soundness argument only, no machine-checked proof. Wired into a finality round in the simulator (`netsim fincert=1`, 2026-12-09): a block finalizes only behind a verified Telescope certificate built from one round's exact-target votes. Measured on the PR #49 scenario (`bench/results/finality-cert.md`): indistinguishable from the full-collection tally in the honest and 20% private-chain regimes (same finalized heights, fin-settled means within 0.2 slots, ~3% less evidence per finalization at 10 seats — the 500-seat compression does not appear at this scale), but under a 30% coordinating-equivocator partition it stalls at the pre-split prefix (1,655 of 1,678 proofs failed; the tally path finalizes one half's branch), because a partitioned branch draws only its own half's exact-target votes, below the lottery's assumed n_p. Simulator wiring at toy parameters (model soundness −64 bits at 10 seats), not a finality design adoption.
-- **Header size.** 2.3 KB with hash KES. Further savings: share the top WOTS+ signature across a period (send it once per period, not per header), or FN-DSA (Falcon) leaves. The split exists now for votes (`hashkes::PeriodAnchor` and `SlotSig`) and would take a header's KES signature from 1,516 to about 730 B if anchors were registered per pool per period.
+- **Header size.** 2,280 B with hash KES, 1,598 B with the anchored scheme (§7b: the period half of the KES signature is registered once per pool per period; issue #33). Further savings would need a smaller one-time signature (WOTS+ with w = 256, `bench/results/wots-w256.md`) or FN-DSA (Falcon) leaves; today's Praos header is about 1 KB.
 - **Hash KES is unreviewed code.** WOTS+ and the tree are hand-written. Before production, replace them with a vetted XMSS/LMS library or get them audited. Persistent `last_signed` state now exists (`HashKesState` in `src/hashkes.rs`): a caller checkpoints the key's period and highest signed offset, persists the checkpoint *before* releasing each signature (write-ahead — a checkpoint lost in a crash re-opens the slots signed since it), and restores from it on startup, so a restarted forger cannot re-sign a slot and reuse a WOTS+ one-time key. Corrupt or out-of-range checkpoints are rejected rather than silently restoring an earlier state. The storage layer now exists (`src/checkpoint.rs`): a forger built with `Forger::restored` attaches a `CheckpointStore`, persists the checkpoint to disk *before* releasing each signature (atomic — temp file, flush, rename — so a crash mid-write leaves the previous checkpoint intact), and restores from it on startup. A signature whose checkpoint cannot be persisted is not released: block production stops rather than risk a restart re-signing the slot. Rotating the KES key resets the store to the new key's fresh state. `tests/checkpoint.rs` pins: a restarted forger refuses to re-sign a released slot (a fresh key from the same seed would re-sign it), a crash before persistence re-opens only the unsigned slots, the ML-DSA scheme writes no checkpoint, and a corrupt or out-of-range checkpoint fails loudly.
 - **OC activation delay (implemented).** A registered OC becomes current
   `opcert_activation_delay` slots after the slot it landed in (§7a); until

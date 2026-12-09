@@ -85,12 +85,19 @@ fn era_blocks(kes: KesScheme) -> Vec<(Ledger, Block)> {
                         pool: pool.pool_id(),
                         opcert: oc,
                     },
-                ],
+                ]
+                .into_iter()
+                .chain(pool.anchor(params.kes_period_of(s) + 1))
+                .collect(),
                 b"some transactions",
             )
         } else {
             (vec![], b"")
         };
+        if kes == KesScheme::HashAnchored && era > 0 {
+            let period = ledger.params.kes_period_of(s);
+            pool.register_anchor(&mut ledger, period).unwrap();
+        }
         let before = ledger.clone();
         let mut view = ledger.clone();
         let b = pool
@@ -379,8 +386,16 @@ fn fuzz<T>(
 
 #[test]
 fn every_message_round_trips() {
-    for kes in [KesScheme::HashWots, KesScheme::MlDsa44] {
-        for (state, b) in era_blocks(kes) {
+    for kes in [
+        KesScheme::HashWots,
+        KesScheme::MlDsa44,
+        KesScheme::HashAnchored,
+    ] {
+        let blocks = era_blocks(kes);
+        // The hybrid block carries every kind of registration the scheme has.
+        let kinds = blocks[1].1.registrations.len();
+        assert_eq!(kinds, if kes == KesScheme::HashAnchored { 3 } else { 2 });
+        for (state, b) in blocks {
             let p = &state.params;
             let hb = b.header.encode();
             assert!(hb.len() <= wire::MAX_HEADER_BYTES, "{} bytes", hb.len());
@@ -417,7 +432,11 @@ const MASKS: [u8; 3] = [0x01, 0x80, 0xff];
 
 #[test]
 fn no_mutated_header_is_accepted() {
-    for kes in [KesScheme::HashWots, KesScheme::MlDsa44] {
+    for kes in [
+        KesScheme::HashWots,
+        KesScheme::MlDsa44,
+        KesScheme::HashAnchored,
+    ] {
         for (state, b) in era_blocks(kes) {
             let bytes = b.header.encode();
             sweep(&bytes, &MASKS, usize::MAX, |m| {
@@ -435,7 +454,11 @@ fn no_mutated_header_is_accepted() {
 
 #[test]
 fn no_mutated_block_is_accepted() {
-    for kes in [KesScheme::HashWots, KesScheme::MlDsa44] {
+    for kes in [
+        KesScheme::HashWots,
+        KesScheme::MlDsa44,
+        KesScheme::HashAnchored,
+    ] {
         for (state, b) in era_blocks(kes) {
             let bytes = wire::encode_block(&b);
             // The header part is covered byte for byte above; here the body
@@ -548,15 +571,20 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
     let blocks: Vec<(Ledger, Block)> = era_blocks(KesScheme::HashWots)
         .into_iter()
         .chain(era_blocks(KesScheme::MlDsa44))
+        .chain(era_blocks(KesScheme::HashAnchored))
         .collect();
     // Headers and blocks are decoded under each scheme's parameters; the
-    // corpus mixes both, so mutations also cross schemes.
+    // corpus mixes all three, so mutations also cross schemes.
     let headers: Vec<Vec<u8>> = blocks.iter().map(|(_, b)| b.header.encode()).collect();
     let block_bytes: Vec<Vec<u8>> = blocks.iter().map(|(_, b)| wire::encode_block(b)).collect();
     let mut decoded = 0;
-    for (i, params) in [&blocks[0].0.params, &blocks[3].0.params]
-        .into_iter()
-        .enumerate()
+    for (i, params) in [
+        &blocks[0].0.params,
+        &blocks[3].0.params,
+        &blocks[6].0.params,
+    ]
+    .into_iter()
+    .enumerate()
     {
         decoded += fuzz(
             "header",

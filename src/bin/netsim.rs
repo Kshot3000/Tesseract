@@ -3,6 +3,11 @@
 //!
 //!     cargo run --release --bin netsim -- pools=10 epochs=3 delay=2 adv=0.3 mode=withhold
 //!
+//! `kes` picks the block-signing construction: `hash` (default), `anchored`
+//! (SPEC §7b: headers carry only the slot half of the hash-KES signature;
+//! each pool offers next period's anchor at the start of every KES period,
+//! and a forger carries every known anchor its own branch lacks) or `mldsa`.
+//!
 //! `adv` is the adversary's stake fraction (0 disables it). `k` is every
 //! node's rollback limit (default: the protocol's `security_param`, 20).
 //! `settle` is the depth at which the simulator checks common prefix
@@ -206,7 +211,7 @@ use tesseract::forge::Forger;
 use tesseract::hash::{h, Hash};
 use tesseract::ledger::Ledger;
 use tesseract::mempool::Mempool;
-use tesseract::params::Params;
+use tesseract::params::{KesScheme, Params};
 use tesseract::vote::{self, Committee, Vote};
 
 const GENESIS: Hash = [0; 32];
@@ -240,6 +245,30 @@ fn global_ancestor(all: &HashMap<Hash, Block>, a: &Hash, b: &Hash) -> bool {
             None => return false,
         }
     }
+}
+
+/// What a forger on `view` puts in its block: the shared pending set,
+/// plus every known KES period anchor that has not landed on this branch.
+/// Anchors are tracked per branch, the way a node's mempool re-checks its
+/// transactions against its own tip: a fork or partition that leaves an
+/// anchor on one side only would otherwise stop the pool forging on the
+/// other side for the whole period.
+fn branch_regs(
+    view: &Ledger,
+    pending: &[Registration],
+    anchors: &[Registration],
+) -> Vec<Registration> {
+    let mut out = pending.to_vec();
+    out.extend(
+        anchors
+            .iter()
+            .filter(|r| match r {
+                Registration::Anchor { pool, anchor } => !view.has_anchor(pool, anchor),
+                _ => false,
+            })
+            .cloned(),
+    );
+    out
 }
 
 /// The block a node votes for: `depth` blocks behind its tip.
@@ -425,7 +454,16 @@ fn main() {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
         })
         .collect();
-    let params = Params::small();
+    let kes = match args.get("kes").map(String::as_str) {
+        None | Some("hash") => KesScheme::HashWots,
+        Some("anchored") => KesScheme::HashAnchored,
+        Some("mldsa") => KesScheme::MlDsa44,
+        Some(other) => {
+            eprintln!("unknown kes={other} (hash, anchored, mldsa)");
+            std::process::exit(2);
+        }
+    };
+    let params = Params::small().with_kes(kes);
     let n = arg(&args, "pools", 10.0) as usize;
     let epochs = arg(&args, "epochs", 3.0) as u64;
     let delay = arg(&args, "delay", 2.0) as u64;
@@ -515,6 +553,11 @@ fn main() {
         p.register(&mut genesis, stake).unwrap();
         p.commit(&mut genesis, 0, None).unwrap();
         p.commit(&mut genesis, 1, None).unwrap();
+        if kes == KesScheme::HashAnchored {
+            // Period 0's anchor comes with the genesis registration;
+            // period 1's is set up at genesis too, later ones ride in blocks.
+            p.register_anchor(&mut genesis, 1).unwrap();
+        }
     }
     if let Some(t) = twin.as_mut() {
         t.prepare_commitment(0, params.slots_per_epoch);
@@ -543,6 +586,8 @@ fn main() {
     // mempool's re-submission path needs: every forged block by hash, and
     // each node's chain as of the last rollback scan.
     let mut mempool = Mempool::new();
+    // KES period anchors in circulation (kes=anchored), offered per branch.
+    let mut known_anchors: Vec<Registration> = Vec::new();
     let mut all_blocks: HashMap<Hash, Block> = HashMap::new();
     let mut prev_chains: Vec<Vec<Hash>> = nodes.iter().map(|nd| nd.chain()).collect();
     let mut resubmitted = 0u64;
@@ -698,6 +743,17 @@ fn main() {
         if late_stash.is_some() && Some(slot) == late_submit_slot {
             let reg = late_stash.take().unwrap();
             mempool.submit(reg);
+        }
+
+        // Anchored KES (SPEC §7b): at the start of each KES period every
+        // pool submits its anchor for the next period, so it can land on
+        // every branch before the pool's first header in that period.
+        if kes == KesScheme::HashAnchored && params.slot_in_kes_period(slot) == 0 {
+            let now = params.kes_period_of(slot);
+            known_anchors.retain(
+                |r| matches!(r, Registration::Anchor { anchor, .. } if anchor.period >= now),
+            );
+            known_anchors.extend(pools.iter_mut().filter_map(|p| p.anchor(now + 1)));
         }
 
         // Deliver due blocks. A block whose parent hasn't arrived waits.
@@ -1020,7 +1076,7 @@ fn main() {
                     slot + params.stability_window
                         <= epoch.saturating_sub(1) * params.slots_per_epoch
                 }
-                Registration::OpCert { .. } => true,
+                Registration::OpCert { .. } | Registration::Anchor { .. } => true,
             })
             .cloned()
             .collect();
@@ -1093,17 +1149,18 @@ fn main() {
                     let Some(rep) = *rep else { continue };
                     let base = nodes[rep].tip_hash();
                     let mut view = nodes[rep].state_at(&base).unwrap().clone();
+                    let regs = branch_regs(&view, &carrying, &known_anchors);
                     let forged = if half == 0 {
                         if pools[i].check_leader(&mut view, slot).is_none() {
                             None
                         } else {
-                            pools[i].forge_block(&mut view, slot, carrying.clone())
+                            pools[i].forge_block(&mut view, slot, regs)
                         }
                     } else if let Some(t) = twin.as_mut() {
                         if t.check_leader(&mut view, slot).is_none() {
                             None
                         } else {
-                            let mut reversed = carrying.clone();
+                            let mut reversed = regs;
                             reversed.reverse();
                             let mut payload = b"tesseract/netsim/rival".to_vec();
                             payload.extend_from_slice(&slot.to_le_bytes());
@@ -1170,7 +1227,8 @@ fn main() {
                 ground += 1;
                 continue;
             }
-            let Some(block) = pools[i].forge_block(&mut view, slot, carrying.clone()) else {
+            let regs = branch_regs(&view, &carrying, &known_anchors);
+            let Some(block) = pools[i].forge_block(&mut view, slot, regs.clone()) else {
                 continue;
             };
             // A pool leads with its local iVRF key whether or not its
@@ -1186,7 +1244,15 @@ fn main() {
                 continue;
             }
             produced += 1;
-            mempool.include_block(&block);
+            // A withheld block's registrations leave the mempool only when
+            // it is released: until then no honest node has seen it, so
+            // their mempools still hold them (an abandoned private chain
+            // must not swallow other pools' registrations).
+            let withheld = Some(i) == adv
+                && (mode == Mode::Withhold || (mode == Mode::Lam && lam_active.is_some()));
+            if !withheld {
+                mempool.include_block(&block);
+            }
             // The `late` scenario: remember the block that currently
             // carries the deferred commitment, and the slot it lands.
             // (An in-window rollback re-queues the commitment and a
@@ -1248,7 +1314,7 @@ fn main() {
                     // deterministic, so a byte-identical rival would not
                     // even be a second block). If the twin cannot sign,
                     // fall back to publishing the one block to everyone.
-                    let mut reversed = carrying.clone();
+                    let mut reversed = regs;
                     reversed.reverse();
                     let mut payload = b"tesseract/netsim/rival".to_vec();
                     payload.extend_from_slice(&slot.to_le_bytes());
@@ -1259,6 +1325,9 @@ fn main() {
                         Some(rival) => {
                             produced += 1;
                             equivocations += 1;
+                            // The adversary knows both its blocks, so its
+                            // own node can follow whichever branch wins.
+                            let _ = nodes[i].add_block(&rival);
                             mempool.include_block(&rival);
                             all_blocks.insert(rival.header.hash(), rival.clone());
                             // Each half sees one version first; gossip shows
@@ -1295,6 +1364,7 @@ fn main() {
             if !private.is_empty() && priv_h > honest_best && past_fork >= target {
                 releases += 1;
                 for b in private.drain(..) {
+                    mempool.include_block(&b);
                     for to in (0..n).filter(|&t| t != a) {
                         deliver(&mut inbox, slot + 1, to, &b);
                     }
@@ -1324,6 +1394,7 @@ fn main() {
                 let past_fork = honest_best.saturating_sub(fork_h);
                 let done = if slot >= seg_end {
                     for b in private.drain(..) {
+                        mempool.include_block(&b);
                         for to in (0..n).filter(|&t| t != a) {
                             deliver(&mut inbox, slot + 1, to, &b);
                         }
@@ -1473,6 +1544,12 @@ fn main() {
         }
         None => println!("  no adversary"),
     }
+    let header_bytes: usize = all_blocks.values().map(|b| b.header.size()).sum();
+    println!(
+        "  KES: {kes:?}; mean header {} bytes over {} blocks",
+        header_bytes / all_blocks.len().max(1),
+        all_blocks.len()
+    );
     println!("blocks forged: {produced}; slots with more than one leader: {battles}");
     println!("registrations re-submitted after rollbacks: {resubmitted}");
     if let Some((mp, me)) = miss {
@@ -1527,7 +1604,7 @@ fn main() {
         }
     }
     if invalid > 0 {
-        println!("blocks forged on a branch missing the pool's epoch commitment (invalid, never published): {invalid}");
+        println!("blocks forged on a branch missing one of the pool's registrations (invalid, never published): {invalid}");
     }
     println!(
         "honest chain length: {} blocks ({:.3} per slot)",

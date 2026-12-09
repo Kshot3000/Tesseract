@@ -22,7 +22,9 @@ hot keys. Shor's algorithm breaks all three. Tesseract keeps the structure of Pr
 each of these with a post-quantum primitive whose security rests on hash functions alone: a
 Merkle-committed indexed VRF (iVRF, Esgin et al., ePrint 2022/993) for leader election, a
 WOTS+/XMSS^MT-style KES for block signing, and SLH-DSA (FIPS 205) for cold keys. It moves
-operational certificates on chain, which brings a post-quantum header to about 2.3 KB.
+operational certificates on chain, and registers the per-period half of each pool's KES
+signatures once per period, which brings a post-quantum header to 1,598 bytes (2,280 without the
+anchors).
 It adds a migration path with scheme-tagged headers, a hybrid era in which both classical and
 post-quantum signatures must verify, and a checkpointed post-quantum-only cutover. For committee
 votes (Peras on Cardano, GRANDPA on Midnight) it uses hash-KES votes compressed with
@@ -184,7 +186,9 @@ The default KES is a two-layer hash-based tree. The top layer has one WOTS+ key 
 Each period's bottom layer has one WOTS+ key per slot, and the period's top key signs the bottom
 root once. A header signature is (period, slot offset, pub_seed, WOTS+ signature on the header
 digest, bottom path, top WOTS+ signature on the bottom root, top path): 1,516 bytes at mainnet
-parameters. All hashing inside the KES is a tweakable hash keyed by a per-key public seed and a
+parameters. Everything after the bottom path is the same for a whole period, so the anchored
+schemes (ids 0x06 and 0x07, SPEC §7b) register that half once per pool per period, as a 727-byte
+registration, and a header carries only the 834-byte slot half. All hashing inside the KES is a tweakable hash keyed by a per-key public seed and a
 structured address (layer, period, key index, chain, step), as in SPHINCS+.
 
 Each WOTS+ key may sign only once. The signer refuses to sign at or below the last slot offset it
@@ -523,9 +527,9 @@ committee is sampled, and the finality protocol's own analysis (section 8.5).
 PR #16 implements the route chosen for the project:
 
 1. **Classical era (today).** Scheme id 0x01: Ed25519 only.
-2. **Hybrid era.** Ids 0x02 (hash KES) or 0x04 (ML-DSA KES): both credentials required, both
-   verified (Theorem 5). Cost: 64 bytes per header.
-3. **Post-quantum-only era.** Ids 0x03 or 0x05: Ed25519 forbidden.
+2. **Hybrid era.** Ids 0x02 (hash KES), 0x04 (ML-DSA KES) or 0x06 (anchored hash KES): both
+   credentials required, both verified (Theorem 5). Cost: 64 bytes per header.
+3. **Post-quantum-only era.** Ids 0x03, 0x05 or 0x07: Ed25519 forbidden.
 4. **Checkpoint at cutover.** Classical-era history can be forged by a quantum adversary, so the
    hard fork that ends the hybrid era names a checkpoint at or after the last classical-only
    block (Proposition 7). Hybrid-era blocks stay safe without it, because their PQ signatures
@@ -652,24 +656,35 @@ differences under about 20% as noise. There is no measurement on a real phone ye
 
 ### 8.1 Headers [Measured]
 
-Header sizes are deterministic (byte counts at mainnet parameters, `examples/bench.rs`).
+Header sizes are deterministic: `examples/bench.rs` forges each header at mainnet parameters,
+validates it, and prints its encoded size.
 
 | Configuration | Header bytes | Source |
 |---|---|---|
-| PQ-only, hash KES | 2,281 | bench on merged main |
-| Hybrid, hash KES (+ Ed25519) | 2,345 | bench on merged main |
-| PQ-only, ML-DSA-44 KES | 4,694 | bench on merged main |
-| Hybrid, ML-DSA-44 KES | 4,758 | bench on merged main |
+| PQ-only, anchored hash KES (+ one 727 B anchor per pool per KES period) | **1,598** | bench |
+| Hybrid, anchored hash KES (+ Ed25519) | 1,662 | bench |
+| PQ-only, hash KES | 2,280 | bench |
+| Hybrid, hash KES (+ Ed25519) | 2,344 | bench |
+| PQ-only, ML-DSA-44 KES | 4,693 | bench |
+| Hybrid, ML-DSA-44 KES | 4,757 | bench |
 | Praos today (not PQ) | ~0.9 KB | `docs/ouroboros-pq.md` |
 | Cardano CIPs PR #1341 draft (ML-DSA-44 KES leaf, opcert in header) | ~6 KB | **[Cited]**, the draft's own estimate |
 
-Breakdown (PQ-only, hash KES): header body 120 B, iVRF proof 640 B plus a 1-byte depth, KES
-signature 1,516 B, scheme tag and length bytes.
+Breakdown (PQ-only, hash KES): fixed fields 121 B, iVRF proof 641 B (value, count byte,
+19-hash path), KES signature 1,516 B, KES tag and Ed25519 flag 2 B. The anchored scheme replaces
+the 1,516 B signature with its 834 B slot half. Earlier drafts listed every size one byte higher:
+the bench summed field sizes and counted the iVRF count byte twice.
+
+The anchored scheme moves bytes off the latency-critical path rather than deleting them: a
+period has about 6,480 blocks, so headers shrink by about 4.4 MB per period, while anchors cost
+727 B per pool per period in block bodies, about 2.2 MB if 3,000 pools each registered one. A pool
+knows its leader slots once the epoch nonce is fixed, so it needs anchors only for periods in which
+it leads.
 
 Cardano mainnet's `maxBlockHeaderSize` is 1,100 bytes; 5,000 bytes is the ceiling in the
-constitution's guardrail MBHS-01. So a 2.3 KB header needs a parameter change but not a guardrail
-change. **[Gap]** Praos's security depends on $\Delta$, and $\Delta$ grows with header size. The
-effect of 2.3 KB headers on propagation over the real stake-pool network has not been measured.
+constitution's guardrail MBHS-01. So a 1.6 to 2.3 KB header needs a parameter change but not a
+guardrail change. **[Gap]** Praos's security depends on $\Delta$, and $\Delta$ grows with header size.
+The effect of 1.6 to 2.3 KB headers on propagation over the real stake-pool network has not been measured.
 
 ### 8.2 Computation [Measured]
 
@@ -704,9 +719,17 @@ prefix is checked on every slot at depth 20.
 |---|---|---|
 | None (all honest) | held | n/a |
 | Private chain: forks, extends in secret, releases once it forces a deep reorg | held | 0% |
-| Equivocating: two blocks for every slot it leads | held | 3.0% |
+| Equivocating: two blocks for every slot it leads | held | 32.5% |
 | Nonce grinding: drops blocks whose nonce contribution is unfavourable | held | 29.1% |
 | Coordinating equivocation: one block on each half's tip, the other half sees it 200 slots late | **violated** | 47.3% |
+
+The equivocating row was 3.0% in earlier drafts. That number was a simulator bug: the
+adversary's own node never received its twin's rival block, so after losing its first race it
+forged on a branch nobody followed. Fixed, the equivocator takes 30.8% to 36.5% of the chain over
+three seeds, about its stake, and forces 549 to 668 honest rollbacks (at most 3 blocks deep)
+against 75 without it: churn, not a safety failure, at this stake. Every row gives identical chains
+with anchored hash KES (`netsim kes=anchored`), at a mean header size of 1,246 B against 1,928 B
+at the simulator's parameters.
 
 The harness detects failures. With nodes allowed to roll back 40 blocks, a 45% private-chain
 attacker breaks common prefix at depth 20 in all four seeds tried, and takes up to 59% of the
@@ -815,16 +838,17 @@ finding the gaps *between* the model and the deployed system:
 | Finality protocol: prevote/precommit, catch-up, slashing; certificates not yet used in the simulator | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
 | Committee sampling for vote certificates | Section 4.9 | Certificate soundness inside a protocol |
 | Who carries period anchors (chain state or gossip) | Section 4.9; `docs/vote-aggregation.md` | Short-vote bandwidth |
-| $\Delta$ under 2.3 KB headers not measured | Section 8.1 | Praos's honest-stake condition |
+| $\Delta$ under 1.6 to 2.3 KB headers not measured | Section 8.1 | Praos's honest-stake condition |
 | No phone measurement | `docs/signature-choice.md` | Light-client claims |
 | Simulator: one network model, partition capability assumed, no adaptive corruption | Section 8.3 | Empirical evidence only |
 | Anti-grinding (Phalanx) uses class-group VDFs, which a quantum computer can shortcut | `docs/threat-model.md` Q5 | Grinding cost if Phalanx is adopted |
-| Shared top WOTS+ signature per period for headers (about 2.3 KB to 1.5 KB) | Issue #33 | Header size |
 
 Closed since draft 0.2: the VERIFY-2 must-fixes (PR #28), registrations in block bodies (PR #23)
 with mempool re-submission (PR #26), the operational-certificate activation delay (PR #24), durable
 `last_signed` state for the hash KES (PRs #30, #31), a real private-chain attacker (PR #28), and an
-implemented vote certificate (PRs #39, #41).
+implemented vote certificate (PRs #39, #41). Since draft 0.3's first release: strict wire
+decoding with an adversarial test harness (PR #69), and anchored hash KES, which takes headers from
+2,280 to 1,598 bytes (issue #33).
 
 ## 11. Midnight
 
@@ -871,7 +895,7 @@ In order:
 | 10 | Praos's persistence and liveness theorem | Cited |
 | 11 | Tesseract inherits Praos's guarantees | **Conjectured (the open proof)** |
 | 12 | Same against quantum adversaries | Conjectured |
-| 13 | Header sizes 2,281 B / 2,345 B (hash KES) | Measured |
+| 13 | Header sizes 1,598 B / 1,662 B (anchored hash KES) and 2,280 B / 2,344 B (hash KES) | Measured |
 | 14 | Timings in section 8.2 | Measured (noisy VM) |
 | 15 | A Telescope certificate over short hash-KES votes is 134 KB and verifies in 10 ms (500 seats, proving more than 300 of 450) | Measured |
 | 16 | Simulator: common prefix holds at 30% stake against private-chain, equivocating and grinding adversaries, and breaks against a partition-capable one | Measured, but the simulator is too weak to count as evidence of security |

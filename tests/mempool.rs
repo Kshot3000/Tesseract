@@ -167,7 +167,7 @@ fn pending_epochs(mp: &Mempool) -> Vec<u64> {
         .iter()
         .map(|r| match r {
             Registration::Commitment { epoch, .. } => *epoch,
-            Registration::OpCert { .. } => u64::MAX,
+            Registration::OpCert { .. } | Registration::Anchor { .. } => u64::MAX,
         })
         .collect()
 }

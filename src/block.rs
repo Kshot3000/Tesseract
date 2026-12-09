@@ -4,6 +4,7 @@ use fips205::slh_dsa_sha2_128s as slh;
 use fips205::traits::{KeyGen, SerDes, Signer, Verifier};
 
 use crate::hash::{h, Hash};
+use crate::hashkes::PeriodAnchor;
 use crate::ivrf::IvrfProof;
 use crate::kes::KesSig;
 use crate::scheme::HEADER_DOMAIN;
@@ -206,8 +207,8 @@ pub fn body_hash(body: &[u8]) -> Hash {
     h("tesseract/body", &[body])
 }
 
-/// A registration carried in a block body: an iVRF commitment or an
-/// operational certificate, published as a transaction rather than applied
+/// A registration carried in a block body: an iVRF commitment, an
+/// operational certificate or a KES period anchor, published as a transaction rather than applied
 /// to the ledger directly. Because it lands in a block, it exists only on
 /// that block's branch: a rollback that abandons the block abandons the
 /// registration with it, and a competing branch never sees it. Rules 7.0
@@ -222,6 +223,12 @@ pub enum Registration {
     OpCert {
         pool: Hash,
         opcert: OpCert,
+    },
+    /// The per-period half of a pool's hash-KES signatures (SPEC §7b), so
+    /// headers under an anchored scheme carry only the per-slot half.
+    Anchor {
+        pool: Hash,
+        anchor: PeriodAnchor,
     },
 }
 
@@ -242,6 +249,11 @@ impl Registration {
                 out.push(1);
                 out.extend_from_slice(pool);
                 opcert.encode(out);
+            }
+            Registration::Anchor { pool, anchor } => {
+                out.push(2);
+                out.extend_from_slice(pool);
+                anchor.encode(out);
             }
         }
     }

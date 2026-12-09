@@ -14,7 +14,9 @@
 //!   on a branch wins (§7), so a second submission for the same pool and
 //!   epoch is a no-op — and an operational certificate by (pool, scheme,
 //!   counter), so a rotation to a higher counter is a distinct
-//!   registration that can queue alongside the old one.
+//!   registration that can queue alongside the old one. A KES period
+//!   anchor is identified by (pool, period, bottom root), which names the
+//!   key it belongs to.
 //! * `include_block` is called when a block is forged: the registrations
 //!   it carries leave the pending set and are remembered under the
 //!   block's hash.
@@ -77,6 +79,11 @@ enum Identity {
         scheme_id: u8,
         counter: u64,
     },
+    Anchor {
+        pool: Hash,
+        period: u32,
+        bottom_root: [u8; crate::hashkes::N],
+    },
 }
 
 fn identity(reg: &Registration) -> Identity {
@@ -89,6 +96,11 @@ fn identity(reg: &Registration) -> Identity {
             pool: *pool,
             scheme_id: opcert.scheme_id,
             counter: opcert.counter,
+        },
+        Registration::Anchor { pool, anchor } => Identity::Anchor {
+            pool: *pool,
+            period: anchor.period,
+            bottom_root: anchor.bottom_root,
         },
     }
 }

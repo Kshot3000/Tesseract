@@ -127,7 +127,7 @@ fn pool_that_misses_epoch_registration_forges_nothing_that_epoch() {
     // Pool 1 does lead slots in epoch 2 — it has its key locally — so
     // its blocks must show up as forged-but-invalid, not as silence.
     assert!(
-        out.contains("missing the pool's epoch commitment (invalid, never published)"),
+        out.contains("missing one of the pool's registrations (invalid, never published)"),
         "pool 1's epoch-2 blocks must be counted invalid: {out}"
     );
     assert!(out.contains("common prefix at depth 20: held"), "{out}");
@@ -384,4 +384,33 @@ fn equivocating_voter_above_the_bound_breaks_finality() {
     // simulator must be able to see that.
     let out = run(&["epochs=1", "fin=1", "adv=0.45", "mode=coordinate"]);
     assert!(out.contains("finality safety: VIOLATED"), "{out}");
+}
+
+#[test]
+fn anchored_kes_runs_the_same_chain_with_smaller_headers() {
+    // SPEC §7b: with period anchors carried in blocks (offered on every
+    // branch that lacks them), no block is lost to a missing anchor, and
+    // the run is the same as with full hash-KES signatures except for the
+    // header size.
+    let plain = run(&["delay=2", "adv=0.3", "mode=equivocate"]);
+    let anchored = run(&["delay=2", "adv=0.3", "mode=equivocate", "kes=anchored"]);
+    assert!(!anchored.contains("invalid, never published"), "{anchored}");
+    let strip = |o: &str| -> Vec<String> {
+        o.lines()
+            .filter(|l| !l.contains("KES:"))
+            .map(String::from)
+            .collect()
+    };
+    assert_eq!(strip(&plain), strip(&anchored));
+    let mean = |o: &str| -> usize {
+        o.split("mean header ")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    assert!(mean(&anchored) + 600 < mean(&plain), "{anchored}");
 }

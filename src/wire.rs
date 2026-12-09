@@ -33,7 +33,7 @@ use crate::params::Params;
 use crate::vote::{Ballot, Committee, ShortVote, TelescopeCert, TelescopeParams, Vote};
 
 /// Largest header a node will try to decode. The biggest header any scheme
-/// produces is 4,758 bytes (hybrid, ML-DSA-44 KES); Cardano's constitution
+/// produces is 4,757 bytes (hybrid, ML-DSA-44 KES); Cardano's constitution
 /// caps `maxBlockHeaderSize` at 5,000 bytes (guardrail MBHS-01).
 pub const MAX_HEADER_BYTES: usize = 5_000;
 
@@ -233,6 +233,7 @@ fn header(r: &mut Reader, p: &Params) -> R<Header> {
             p.max_kes_periods,
             p.slots_per_kes_period,
         )?)),
+        2 => Some(KesSig::Slot(slot_sig(r, p.slots_per_kes_period)?)),
         got => {
             return Err(WireError::BadTag {
                 what: "kes signature",
@@ -333,6 +334,10 @@ pub fn decode_block(bytes: &[u8], p: &Params) -> R<Block> {
                 pool: r.hash()?,
                 opcert: opcert(&mut r)?,
             },
+            2 => Registration::Anchor {
+                pool: r.hash()?,
+                anchor: anchor(&mut r, p.max_kes_periods)?,
+            },
             got => {
                 return Err(WireError::BadTag {
                     what: "registration",
@@ -389,20 +394,24 @@ pub fn decode_short_vote(bytes: &[u8], c: &Committee) -> R<ShortVote> {
     Ok(v)
 }
 
-/// Decode a period anchor. The inverse of `PeriodAnchor::encode`.
-pub fn decode_anchor(bytes: &[u8], c: &Committee) -> R<PeriodAnchor> {
-    let mut r = Reader::new(bytes);
+fn anchor(r: &mut Reader, max_periods: u32) -> R<PeriodAnchor> {
     let period = r.u32()?;
-    if period >= c.max_periods {
+    if period >= max_periods {
         return Err(WireError::OutOfRange("kes period"));
     }
-    let a = PeriodAnchor {
+    Ok(PeriodAnchor {
         period,
         pub_seed: r.node()?,
         bottom_root: r.node()?,
         top_wots: r.nodes("top wots signature", hashkes::LEN)?,
-        top_path: r.nodes("top path", depth(u64::from(c.max_periods)))?,
-    };
+        top_path: r.nodes("top path", depth(u64::from(max_periods)))?,
+    })
+}
+
+/// Decode a vote-key period anchor. The inverse of `PeriodAnchor::encode`.
+pub fn decode_anchor(bytes: &[u8], c: &Committee) -> R<PeriodAnchor> {
+    let mut r = Reader::new(bytes);
+    let a = anchor(&mut r, c.max_periods)?;
     r.finish()?;
     Ok(a)
 }

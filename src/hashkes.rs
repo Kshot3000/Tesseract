@@ -600,6 +600,50 @@ impl HashKesSecret {
     }
 }
 
+impl HashKesSecret {
+    /// The anchor for `period`, the current one or a later one, computed
+    /// without evolving the key: a pool registers next period's anchor
+    /// ahead of time, so its first header in the period can be checked.
+    /// The top one-time key of `period` signs the same root it will sign
+    /// when the key reaches that period (signing is deterministic), so this
+    /// is not a second use of it. Costs one bottom-tree build.
+    pub fn anchor_at(&self, period: u32) -> Option<PeriodAnchor> {
+        if period < self.period || period >= self.max_periods {
+            return None;
+        }
+        if period == self.period {
+            if let Some(b) = self.bottom.as_ref().filter(|b| b.period == period) {
+                return Some(PeriodAnchor {
+                    period,
+                    pub_seed: self.pub_seed,
+                    bottom_root: b.tree.root(),
+                    top_wots: b.top_sig.clone(),
+                    top_path: self.top.path(period as usize),
+                });
+            }
+        }
+        let mut chain = self.chain;
+        for _ in self.period..period {
+            chain = h("tesseract/hkes/next", &[&chain]);
+        }
+        let t = period as u64;
+        let sec = period_secret(&chain, "bottom");
+        let leaves = (0..self.slots_per_period)
+            .map(|j| wots_pk(&sec, &self.pub_seed, &[1, t, j]))
+            .collect();
+        let root = Tree::new(&self.pub_seed, 1, t, leaves).root();
+        let top_sec = period_secret(&chain, "top");
+        let msg = root_digest(&self.pub_seed, period, &root);
+        Some(PeriodAnchor {
+            period,
+            pub_seed: self.pub_seed,
+            bottom_root: root,
+            top_wots: wots_sign(&top_sec, &self.pub_seed, &[0, t, 0], &msg),
+            top_path: self.top.path(period as usize),
+        })
+    }
+}
+
 /// Check that `a` certifies its bottom root under public key `pk`.
 pub fn verify_anchor(pk: &Hash, max_periods: u32, a: &PeriodAnchor) -> bool {
     if a.period >= max_periods || a.top_path.len() != depth(max_periods as u64) {

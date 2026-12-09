@@ -24,6 +24,7 @@ TESSERACT_FUZZ_ITERS=1000000 cargo test --release --test adversarial   # long fu
 cargo run --release --bin sim        # 8 pools, 6 small epochs of block production
 cargo run --release --bin netsim -- adv=0.3 seed=1   # per-node chains, network delay, adversary (mode=withhold|equivocate|grind|coordinate), common-prefix check
 cargo run --release --bin netsim -- fin=1 adv=0.3 mode=coordinate   # finality gadget with post-quantum votes; equivocating voter
+cargo run --release --bin netsim -- kes=anchored adv=0.3   # anchored hash KES: 1.6 KB headers, period anchors carried in blocks
 cargo run --release --example bench  # costs and header size at Cardano mainnet parameters
 ```
 
@@ -42,12 +43,13 @@ Header size at mainnet parameters:
 
 | Block-signing scheme | Header |
 |---|---|
-| Hash-based KES (default) | **~2.3 KB** (2,281 B, PQ-only era) |
-| ML-DSA-44 KES | ~4.7 KB (4,694 B, PQ-only era) |
+| Hash-based KES, anchored (period half registered on chain once per pool per KES period, SPEC §7b) | **~1.6 KB** (1,598 B, PQ-only era) |
+| Hash-based KES (default) | ~2.3 KB (2,280 B, PQ-only era) |
+| ML-DSA-44 KES | ~4.7 KB (4,693 B, PQ-only era) |
 | Cardano draft CIP in CIPs PR #1341 (ML-DSA-44 KES leaf, certificate in header) | ~6 KB (their estimate) |
 | Today's Praos (not post-quantum) | ~1 KB |
 
-Both stay under 5,000 bytes, the most Cardano's constitution allows for the
+All stay under 5,000 bytes, the most Cardano's constitution allows for the
 `maxBlockHeaderSize` parameter (guardrail MBHS-01), because each pool's operational
 certificate is registered on chain once instead of riding in every header. Mainnet's
 current value is 1,100 bytes, so either would still need a parameter change, but not a

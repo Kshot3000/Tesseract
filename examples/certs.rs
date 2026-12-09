@@ -6,7 +6,8 @@
 //! (exact binomial tails for the lottery, the branching-process model for
 //! Telescope) and runs the real Telescope search over seat ids for 20 rounds
 //! to measure chain repeats, so certificate bytes are measured, not modelled.
-//! Part 2 builds a real 500-seat committee and proves and verifies both.
+//! Part 2 builds a real 500-seat committee and proves and verifies each
+//! certificate, including Telescope over short votes with period anchors.
 use std::time::Instant;
 use tesseract::hashkes::HashKesSecret;
 use tesseract::vote::*;
@@ -14,7 +15,7 @@ use tesseract::vote::*;
 fn main() {
     // Rounds per KES period 2^10, 2^6 periods: a vote key lasts 65,536 rounds.
     let (rounds, periods) = (1024u64, 64u32);
-    let vote = {
+    let (vote, short, anchor) = {
         let mut k = HashKesSecret::generate(&[1; 32], periods, rounds);
         let c = Committee {
             keys: vec![k.public_key()],
@@ -22,15 +23,22 @@ fn main() {
             rounds_per_period: rounds,
             scheme_id: 3,
         };
-        cast(&mut k, &c, 0, 0, &[0; 32]).unwrap().encoded_len()
+        let v = cast(&mut k, &c, 0, 0, &[0; 32]).unwrap();
+        let a = anchor_for(&mut k, &c, 0).unwrap();
+        (
+            v.encoded_len(),
+            ShortVote::from(&v).encoded_len(),
+            a.encoded_len(),
+        )
     };
-    println!("vote size (hash KES, {rounds} rounds/period x {periods} periods): {vote} B\n");
+    println!("vote size (hash KES, {rounds} rounds/period x {periods} periods): {vote} B");
+    println!("short vote (slot half only): {short} B; period anchor, once per seat per period: {anchor} B\n");
 
     println!(
         "committee 500, 128-bit soundness, honest failure <= 2^-40, at most 2^16 attempts/starts"
     );
-    println!("| n_p | n_f | full quorum (n_p votes) B | lottery: votes | lottery B | telescope: chain u | starts | distinct votes (mean of 20) | telescope B | prover hashes (mean) |");
-    println!("|---|---|---|---|---|---|---|---|---|---|");
+    println!("| n_p | n_f | full quorum (n_p votes) B | lottery: votes | lottery B | telescope: chain u | starts | distinct votes (mean of 20) | telescope B | telescope, short votes B | prover hashes (mean) |");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|");
     for (np, nf) in [
         (475, 250),
         (450, 250),
@@ -55,15 +63,17 @@ fn main() {
             }
         }
         let d = distinct as f64 / ok as f64;
+        let base = 4.0 + 2.0 * t.u as f64;
         println!(
-            "| {np} | {nf} | {} | {} | {} | {} | {} | {:.0} | {:.0} | {:.0} |",
+            "| {np} | {nf} | {} | {} | {} | {} | {} | {:.0} | {:.0} | {:.0} | {:.0} |",
             np * vote,
             l.u,
             4 + l.u * vote,
             t.u,
             t.starts,
             d,
-            4.0 + 2.0 * t.u as f64 + d * vote as f64,
+            base + d * vote as f64,
+            base + d * short as f64,
             work as f64 / 20.0
         );
     }
@@ -122,6 +132,39 @@ fn main() {
         tc.encoded_len(),
         tc.start,
         t0.elapsed()
+    );
+
+    // Short votes: every seat registers its period-0 anchor once.
+    let mut book = AnchorBook::default();
+    let anchors: Vec<_> = (0..n)
+        .map(|i| anchor_for(&mut keys[i], &c, 0).unwrap())
+        .collect();
+    let t0 = Instant::now();
+    for (i, a) in anchors.into_iter().enumerate() {
+        book.register(&c, i as u32, a).unwrap();
+    }
+    println!(
+        "register {n} anchors: {:?} ({} B each, {} B for the committee per period)",
+        t0.elapsed(),
+        anchor,
+        n * anchor
+    );
+    let shorts: Vec<ShortVote> = votes.iter().map(ShortVote::from).collect();
+    let t0 = Instant::now();
+    let sc = prove_telescope(&tp, 0, &b, &shorts).unwrap();
+    let pt = t0.elapsed();
+    let t0 = Instant::now();
+    assert!(verify_telescope_short(&c, &book, &tp, 0, &b, &sc));
+    println!(
+        "telescope, short votes: distinct votes={} size={} B prove={pt:?} verify={:?}",
+        sc.votes.len(),
+        sc.encoded_len(),
+        t0.elapsed()
+    );
+    let saved = tc.encoded_len() - sc.encoded_len();
+    println!(
+        "saved per certificate: {saved} B; anchors pay for themselves after {:.1} certificates per period seen by the same verifier",
+        (n * anchor) as f64 / saved as f64
     );
 
     let full = FullCert {

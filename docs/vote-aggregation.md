@@ -67,18 +67,22 @@ so far. **Rejected for Tesseract** unless the setup can be removed.
 
 ## Decision
 
-1. **Ship route B, with Telescope certificates.** Votes are hash-KES signatures
-   over `domain || scheme_id || round || block point`, and certificates are
-   ALBA Telescope proofs (`src/vote.rs`). This needs only hash functions and
-   reuses the KES Tesseract already has. Measured: 252–260 kB against 634 kB
-   for all 450 votes at 500 seats with realistic assurance, about 2.4 times
-   smaller, and within about 1.35 times of the best lattice figure. The
-   earlier "3 to 5 times" estimate assumed a wider honest margin than finality
-   allows (see the measured section). Choose the committee size and quorum
-   margin together with `n_f`: a wider margin still shrinks the proof sharply.
+1. **Ship route B: Telescope certificates over short votes.** Votes are
+   hash-KES signatures over `domain || scheme_id || round || block point`, and
+   certificates are ALBA Telescope proofs (`src/vote.rs`). Each seat registers
+   a period anchor once per KES period, so a vote carries only its 726-byte
+   slot half. This needs only hash functions and reuses the KES Tesseract
+   already has. Measured at 500 seats with realistic assurance: 134 kB against
+   634 kB for all 450 full votes, verified in 10 ms. That is smaller than the
+   best cited lattice figure (~190 kB). Without anchors the certificate is
+   252–260 kB. The earlier "3 to 5 times" estimate assumed a wider honest
+   margin than finality allows (see the measured section). Choose the
+   committee size and quorum margin together with `n_f`: a wider margin still
+   shrinks the proof sharply.
 2. **Research track D.** At verified 128-bit parameters, lattice synchronized
-   multisignatures are about 1.35 times smaller than route B's measured
-   Telescope, not 10 to 30 times (see "Lattice spike"). Their real advantage is an exact
+   multisignatures are no smaller than route B's measured Telescope over short
+   votes (~190 kB at 1,024 signers against 134 kB at 500), and about 1.35
+   times smaller than Telescope over full votes; not 10 to 30 times (see "Lattice spike"). Their real advantage is an exact
    quorum, with no `n_p`/`n_f` gap. Revisit Lemur once its parameters have
    outside review and its code is audited. Because these schemes are
    slot-indexed like the KES, they would slot in as a new `scheme_id`, not as a
@@ -140,6 +144,52 @@ candidate blocks gets at most `B` times the error, so 128 bits leaves
 Label: Measured (sizes, times, model check); Proven only in the sense of the
 union-bound argument in the `vote.rs` doc comment, not machine-checked.
 
+## Measured: short votes with period anchors (2026-12-09)
+
+About half of every vote is the same for all votes a seat casts in one KES
+period: the top WOTS+ signature that certifies the period's bottom root, and
+its path to the public key. `hashkes::PeriodAnchor` is that half, and
+`hashkes::SlotSig` is the rest. Each seat registers its anchor once per period
+(`vote::AnchorBook`, ledger state like an iVRF commitment), and a
+`ShortVote` carries only the slot half. `verify_anchor` followed by
+`verify_slot` checks exactly what full verification checks, and
+`tests::anchor_plus_slot_equals_full_verification` pins that. Building an
+anchor signs nothing new: it republishes the certificate the top key made
+once, when the period's tree was built.
+
+The first valid anchor for a (seat, period) wins. A seat that reuses its top
+one-time key to certify a second bottom root cannot replace its anchor, so
+every verifier checks its votes against the same root. Telescope still keys
+its hashes by seat, so short votes cannot be ground either.
+
+| | Bytes | Notes |
+|---|---|---|
+| Full vote | 1,408 | per seat per round |
+| Short vote | 726 | per seat per round |
+| Period anchor | 694 | per seat per period (1,024 rounds) |
+| Anchors, 500 seats | 347,000 | per period |
+
+Real 500-seat run (`n_p` = 450, `n_f` = 300): the Telescope certificate over
+short votes is **134,044 B** (184 distinct votes) and verifies in **10 ms**.
+Over full votes it is 259,532 B and 20 ms. Registering all 500 anchors took
+27 ms. Means over 20 rounds for the other settings are in
+`bench/results/vote-cert.md`: 55 kB to 184 kB.
+
+**When anchors pay.** Each certificate saves about 125 kB, and the committee's
+anchors cost 347 kB per period. So anchors pay for themselves once one
+verifier checks about 3 certificates per period. A node that follows every
+round checks up to 1,024 per period. An archive that stores only the
+occasional certificate on chain may not reach 3, and for it full votes stay
+cheaper. Two knobs shift the balance:
+- Rounds per period: each doubling adds 16 B to every vote (one more path
+  node) and halves anchor traffic.
+- Who carries anchors: gossip and node cache, or chain state.
+
+That is a protocol decision, not settled here.
+
+Label: Measured (sizes, times); the equivalence with full verification is
+tested, not proven.
+
 ## Lattice spike: what the primary sources say (2026-12-09)
 
 Sources read: the Lemur preview writeup v0.2 submitted to NIST's threshold call
@@ -187,12 +237,12 @@ Findings:
 
 ## Next steps
 
-- **Shrink the vote.** About 660 B of each 1,408 B vote is the top WOTS+
-  signature and path, which are the same for every vote a seat casts in a KES
-  period. If each seat's period root were registered or cached once per
-  period, as SPEC §12 already suggests for headers, votes would be about 750 B
-  and the measured Telescope cert about 140 kB, below the lattice bar. This is
-  the largest remaining lever.
+- **Decide where anchors live** (gossip cache or ledger state) and how many
+  rounds a period holds, against the expected number of certificates each
+  verifier checks per period.
+- Shrink further: a vote-only WOTS+ with Winternitz w = 256 would cut the
+  slot signature from 560 to 288 B, at roughly 9 times the verification
+  hashing. Not measured yet.
 - Size the committee down. An iVRF-sampled committee reduces certificate size
   on every route; check it against the threat model's adversary-stake
   assumption.

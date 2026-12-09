@@ -1046,8 +1046,16 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   the relay control. Still idealised: the fanout recipients are uniform
   (no topology, no adversarial peer selection), gossip is single-hop
   (recipients never re-forward a submission; re-gossip happens only on
-  rollback), every send still arrives after the same delay, and one
-  pool is eclipsed at a time. The pending set is bounded
+  rollback), every send still arrives after the same delay. Two pools
+  eclipsed at once are now measured too (issue #100;
+  bench/results/two-pool-eclipse.md): `eclipse=<p1>,<p2>` and
+  `aeclipse=<p1>,<p2>` cut both pools simultaneously, and in the
+  honest, equivocate-recovery and late scenarios every chain outcome
+  and each eclipsed pool's own figures match the single-pool runs —
+  the only pool starved (the late pool, 0 blocks in its missed epoch)
+  was already starved by the single-pool cut; what changes is
+  recovery traffic (total re-submissions 18 → 10 in the equivocate
+  registration run, 40 → 44 in the anchor run), not outcomes. The pending set is bounded
   (`MAX_PENDING` = 1,024) with a stated eviction policy: on overflow
   the oldest pending registration that is not a rollback re-broadcast
   is evicted first, a fresh submission is refused when every pending

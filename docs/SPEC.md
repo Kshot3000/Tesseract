@@ -341,9 +341,13 @@ blocks on it saves.
 In the network simulator (`netsim kes=anchored`) pools offer next period's
 anchor at the start of each period, and a forger carries every known anchor
 its own branch lacks, as a node's mempool re-checks transactions against its
-tip. Every adversary mode then produces exactly the same chains as plain hash
-KES, with mean header size 1,246 B against 1,928 B at the simulator's
-parameters, and no block is lost to a missing anchor. Tests:
+tip. The default delivery model is one global known-anchor list offered to
+every forger; under `anchors=relay` (issue #87) each pool's anchors enter
+its own node's mempool at the period boundary and gossip to peers through
+the registration path instead, and a forger carries only the anchors its
+own node holds. Every adversary mode then produces exactly the same chains
+as plain hash KES, with mean header size 1,246 B against 1,928 B at the
+simulator's parameters, and no block is lost to a missing anchor. Tests:
 `tests/anchors.rs` (a header for a period without an anchor is rejected,
 registration is branch-local and abandoned by rollback, anchors must verify
 under the pool's own anchored-scheme key, a rotated key needs its own, eras
@@ -694,6 +698,27 @@ timely carrying block existed only because gossip had delivered the
 commitment to it, and eclipsed, the commitment never lands at all
 (0 re-queues; the pool's 50 epoch-2 blocks invalid, as under `miss=`).
 
+The KES period-anchor path has a per-node delivery model too
+(`anchors=relay`, issue #87; bench/results/anchor-eclipse.md): at the
+period boundary the next-period anchor enters the submitting pool's
+own mempool and gossips to peers through the registration path, and a
+forger carries only the anchors its own node holds. `aeclipse=<pool>`
+cuts that pool's anchors from leaving its own node (registration and
+block gossip untouched). Measured: the relay control reproduces the
+default global-anchor model's chain outcomes in an honest run, the
+equivocate recovery scenario and the late scenario — the honest run
+byte-identical, the other two identical in chain length, rollbacks,
+common prefix and settlement, with intermediate counters differing
+(the delayed per-node delivery changes which blocks carry which
+anchors). The eclipse starves the eclipsed pool in the honest and
+equivocate scenarios — a header is validated against the state before
+the carrying block's own registrations apply, so once the pool's only
+anchor carriers strand on a rollback every header it forges is invalid
+for want of its own anchor and is never published — while the late
+scenario's chain outcome is unchanged: the pool's own blocks keep
+carrying its anchors inside their bodies, and peers' rollback
+re-queues of them are not cut.
+
 The grinding adversary (`mode=grind`) prices each block it leads before the
 nonce cutoff: its next-epoch iVRF key is already committed (rule 7.1) and
 its stake already snapshotted (rule 7.0), so it can only choose whether its
@@ -965,7 +990,24 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   the `late=` scenario the eclipse is decisive: the commitment never
   leaves the pool's own node, the pool leads no slot in the window,
   nothing ever carries or re-queues it, and the pool is starved for
-  the epoch exactly as under `miss=`. Peer selection is now modelled
+  the epoch exactly as under `miss=`. The anchor path is modelled too
+  (issue #87): under netsim `anchors=relay` each pool's next-period
+  anchor enters its own node's mempool at the period boundary and
+  gossips to peers through the registration path, and a forger carries
+  only the anchors its own node holds; `aeclipse=<pool>` then cuts that
+  pool's anchors from leaving its own node (registration and block
+  gossip untouched). Measured (bench/results/anchor-eclipse.md): the
+  relay control reproduces the global model's chain outcomes in an
+  honest run, the equivocate recovery scenario and the late scenario;
+  the eclipse starves the eclipsed pool in the honest and equivocate
+  scenarios ([2, 0, 0] and [1, 0, 0] honest-chain blocks per epoch
+  instead of [9, 18, 10] and [6, 9, 6], 0 anchor gossip deliveries, 36
+  and 30 invalid forgeries never published) — a header is validated
+  before the carrying block's registrations apply, so once the pool's
+  only anchor carriers strand on a rollback its headers can never
+  validate again — while the late scenario's chain outcome is unchanged
+  (the pool's own blocks keep carrying its anchors, and peers'
+  rollback re-queues of them are not cut). Peer selection is modelled
   too (issue #90): netsim `fanout=<f>` bounds each gossip send to at
   most `f` peers, picked deterministically from the run seed, and the
   measured outcomes (bench/results/partial-gossip.md) are that the
@@ -973,13 +1015,12 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   2 and 3 unchanged — deliveries fall with the bound and re-queue
   counts shift in either direction, but no commitment that landed
   under unbounded gossip fails to land and no pool is starved. Still
-  idealised: the fanout recipients are uniform (no topology, no
-  adversarial peer selection), gossip is single-hop (recipients never
-  re-forward a submission; re-gossip happens only on rollback), every
-  send still arrives after the same delay, and KES period anchors are
-  not gossiped at all in the simulator (a global known-anchor list is
-  offered to every forger), so no eclipse of the anchor path is
-  modelled. The pending set is bounded
+  idealised: one pool eclipsed at a time, the relay model's
+  uniform-delay delivery of anchors through the registration gossip
+  path, the fanout recipients are uniform (no topology, no
+  adversarial peer selection), and gossip is single-hop (recipients
+  never re-forward a submission; re-gossip happens only on rollback).
+  The pending set is bounded
   (`MAX_PENDING` = 1,024) with a stated eviction policy — an
   implementation choice, not a security proof, and with no fee-based
   eviction (fees are out of scope): on overflow the oldest pending

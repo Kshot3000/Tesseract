@@ -382,6 +382,124 @@ fn eclipsed_late_commitment_never_leaves_the_pools_node() {
 }
 
 #[test]
+fn anchor_relay_control_matches_the_global_anchor_model() {
+    // Issue #87 control direction: `anchors=relay` (per-node anchor
+    // delivery through the registration gossip path) must reproduce the
+    // default global known-anchor model's chain exactly. Observed
+    // byte-identical on the honest baseline
+    // (bench/results/anchor-eclipse.md): 361 blocks forged, 323 on the
+    // honest chain, 75 rollbacks (deepest 1), common prefix held,
+    // settlement 303/323 mean 450.2, pool 1 [9, 18, 10] per epoch. In
+    // the equivocate and late scenarios the chain outcomes still match
+    // while intermediate counters differ (the delayed per-node delivery
+    // changes which blocks carry which anchors) — only the honest
+    // baseline's exact equality is pinned here.
+    let global = run(&["pools=10", "epochs=3", "kes=anchored", "watch=1"]);
+    let relay = run(&[
+        "pools=10",
+        "epochs=3",
+        "kes=anchored",
+        "anchors=relay",
+        "watch=1",
+    ]);
+    assert!(
+        global.contains("common prefix at depth 20: held"),
+        "{global}"
+    );
+    assert!(relay.contains("common prefix at depth 20: held"), "{relay}");
+    // Every line except the two mode-attribution lines must be identical.
+    fn chain_lines(out: &str) -> Vec<&str> {
+        out.lines()
+            .filter(|l| !l.starts_with("gossip eclipse:") && !l.starts_with("anchor relay"))
+            .collect()
+    }
+    assert_eq!(
+        chain_lines(&global),
+        chain_lines(&relay),
+        "the relay control must reproduce the global model's chain: {global}\n{relay}"
+    );
+    assert!(
+        relay.contains("pool 1 blocks on the honest chain by epoch: [9, 18, 10]"),
+        "{relay}"
+    );
+    // The relay model must actually move anchors: the control run
+    // gossips the watched pool's period anchors to peers (216
+    // deliveries observed).
+    let line = relay
+        .lines()
+        .find(|l| l.contains("anchor relay (relay)"))
+        .expect("anchor report line");
+    assert!(
+        line.contains("gossip deliveries of pool 1 period anchors to peers: 216"),
+        "the relay control must gossip the watched pool's anchors: {relay}"
+    );
+}
+
+#[test]
+fn anchor_eclipse_starves_the_pool_it_cuts() {
+    // Issue #87 eclipse direction: `aeclipse=1` cuts pool 1's period
+    // anchors from leaving its own node. Observed on the honest
+    // baseline (bench/results/anchor-eclipse.md): 0 anchor gossip
+    // deliveries, 0 re-queues by anyone, 0 headers rejected on delivery
+    // (the invalid blocks are caught by the forger's own pre-publication
+    // validity check and never published), pool 1 starved to [2, 0, 0]
+    // honest-chain blocks per epoch (control: [9, 18, 10]), 36 invalid
+    // forgeries, common prefix at depth 20 still held. The lockout is
+    // structural: a header is validated against the state before the
+    // carrying block's own registrations apply, so once the pool's only
+    // anchor carriers strand on a rollback, every header it forges is
+    // invalid for want of its own anchor and no block can ever carry it
+    // again.
+    let out = run(&["pools=10", "epochs=3", "kes=anchored", "aeclipse=1"]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    let line = out
+        .lines()
+        .find(|l| l.contains("anchor relay (relay)"))
+        .expect("anchor report line");
+    assert!(
+        line.contains("period anchors never leave its own node via gossip"),
+        "{out}"
+    );
+    let parse = |marker: &str| -> u64 {
+        line.split(marker)
+            .nth(1)
+            .unwrap()
+            .split([',', ';', ' '])
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    assert_eq!(
+        parse("gossip deliveries of pool 1 period anchors to peers: "),
+        0,
+        "an eclipsed pool's anchors must reach no peer by gossip: {out}"
+    );
+    assert_eq!(
+        parse("headers rejected for a missing anchor on delivery: "),
+        0,
+        "the invalid blocks are never published, so no peer rejects one: {out}"
+    );
+    let epochs_line = line.split("by epoch: [").nth(1).unwrap();
+    let per_epoch: Vec<u64> = epochs_line
+        .split(']')
+        .next()
+        .unwrap()
+        .split(", ")
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert_eq!(
+        per_epoch,
+        vec![2, 0, 0],
+        "the eclipsed pool must be starved as measured: {out}"
+    );
+    assert!(
+        out.contains("blocks forged on a branch missing one of the pool's registrations (invalid, never published): 36"),
+        "the stranded-anchor forgeries must be counted invalid: {out}"
+    );
+}
+
+#[test]
 fn honest_network_finalizes_with_pq_votes() {
     let out = run(&["epochs=1", "fin=1"]);
     assert!(out.contains("finality safety: held"), "{out}");

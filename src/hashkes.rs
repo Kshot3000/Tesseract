@@ -508,6 +508,24 @@ pub fn verify(
     &public_key(ps, &top_root) == pk
 }
 
+/// The per-signature verification primitive of a hash-KES header: the
+/// header digest plus [`wots_pk_from_sig`] on the slot's WOTS+ signature.
+///
+/// Exposed for benchmarking (issue #57): [`verify`] calls this once for the
+/// bottom WOTS+ key and once for the top one. Returns the recovered leaf
+/// public key, or `None` on a malformed signature. Signing and verification
+/// semantics are unchanged.
+pub fn wots_pk_from_sig_for_msg(
+    ps: &Node,
+    period: u32,
+    offset: u64,
+    msg: &[u8],
+    sig: &[Node],
+) -> Option<Node> {
+    let d = header_digest(ps, period, offset, msg);
+    wots_pk_from_sig(sig, ps, &[1, period as u64, offset], &d)
+}
+
 // ------------------------------------------------------- period anchors
 
 /// The per-period half of a hash-KES signature: the period's bottom root,

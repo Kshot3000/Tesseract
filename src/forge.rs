@@ -1,6 +1,7 @@
 //! Block production: what a stake pool runs.
 
 use std::collections::BTreeMap;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use ed25519_dalek::{Signer as _, SigningKey};
 
@@ -15,6 +16,11 @@ use crate::ledger::{Error, Ledger};
 use crate::params::Params;
 use crate::scheme;
 
+/// Everything a pool keeps in memory to forge. Its secrets erase themselves
+/// on drop: the cold key (fips205 zeroizes its private key), the KES key,
+/// the Ed25519 key (ed25519-dalek zeroizes), each epoch's iVRF key, and the
+/// iVRF master, zeroed here. Replacing the KES key in [`Forger::rotate_kes`]
+/// drops, and so zeroes, the old one.
 pub struct Forger {
     pub cold: ColdKey,
     ivrf_master: Hash,
@@ -37,6 +43,14 @@ pub struct Forger {
     /// checkpoint before releasing every signature.
     store: Option<CheckpointStore>,
 }
+
+impl Drop for Forger {
+    fn drop(&mut self) {
+        self.ivrf_master.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for Forger {}
 
 impl Forger {
     /// Build a pool's keys from one secret seed (a real pool would draw each

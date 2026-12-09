@@ -106,6 +106,24 @@ boundary. Those headers now self-anchor, and the relay control's chain
 figures match the global model's. Re-submission counters still differ
 (global 1, relay 7, eclipse 8), as PR #92 predicted for per-node delivery.
 
+### With bounded fanout (PR #94)
+
+After merging main, anchor gossip under `anchors=relay` takes the same
+path as other registrations, so `fanout=<f>` bounds it too. The nine runs
+above are byte-identical before and after that merge, because none of them
+sets `fanout`. On the honest baseline with `fanout=2`:
+
+| figure | relay control, fanout 2 | eclipse, fanout 2 |
+| --- | --- | --- |
+| pool 1 blocks on the honest chain, by epoch | [9, 18, 10] | [9, 18, 10] |
+| self-anchoring headers | 2 of 361 | 6 of 361 |
+| honest chain length | 323 | 323 |
+| common prefix at depth 20 | held | held |
+
+With a bounded fanout most peers never receive a pool's anchor by gossip,
+even when nothing is cut. A pool whose anchor has not reached the branch it
+extends self-anchors instead of stalling.
+
 ## What this does and does not show
 
 - It removes a liveness failure that is structural, not a matter of

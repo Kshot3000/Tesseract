@@ -32,6 +32,7 @@
 //! production version should use a vetted XMSS/LMS implementation.
 
 use crate::hash::{h, Hash};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 pub const N: usize = 16;
 const W: u32 = 16;
@@ -228,6 +229,13 @@ struct Bottom {
     last_signed: Option<u64>,
 }
 
+/// Secret state of a hash KES key. The only secret field is `chain`, the
+/// current period's chain value; every one-time key of this period and later
+/// derives from it. It is overwritten with zeros when the key evolves past
+/// it and when the key is dropped (SPEC §12, `docs/side-channel-review.md`
+/// F3), so a memory image taken later does not hold an earlier period's
+/// secret. Copies that the compiler or allocator made earlier are outside
+/// what this can reach.
 pub struct HashKesSecret {
     pub_seed: Node,
     period: u32,
@@ -332,6 +340,14 @@ impl HashKesState {
     }
 }
 
+impl Drop for HashKesSecret {
+    fn drop(&mut self) {
+        self.chain.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for HashKesSecret {}
+
 impl HashKesSecret {
     pub fn generate(seed: &Hash, max_periods: u32, slots_per_period: u64) -> Self {
         assert!(max_periods > 0 && slots_per_period > 0);
@@ -339,12 +355,12 @@ impl HashKesSecret {
             .try_into()
             .unwrap();
         let start = h("tesseract/hkes/chain0", &[seed]);
-        let mut chain = start;
+        let mut chain = Zeroizing::new(start);
         let mut leaves = Vec::with_capacity(max_periods as usize);
         for t in 0..max_periods {
-            let sec = period_secret(&chain, "top");
+            let sec = Zeroizing::new(period_secret(&chain, "top"));
             leaves.push(wots_pk(&sec, &pub_seed, &[0, t as u64, 0]));
-            chain = h("tesseract/hkes/next", &[&chain]);
+            *chain = h("tesseract/hkes/next", &[&*chain]);
         }
         HashKesSecret {
             pub_seed,
@@ -405,7 +421,9 @@ impl HashKesSecret {
         if self.period + 1 >= self.max_periods {
             return false;
         }
-        self.chain = h("tesseract/hkes/next", &[&self.chain]);
+        let next = Zeroizing::new(h("tesseract/hkes/next", &[&self.chain]));
+        self.chain.zeroize();
+        self.chain = *next;
         self.period += 1;
         self.bottom = None;
         true
@@ -430,12 +448,12 @@ impl HashKesSecret {
             return;
         }
         let t = self.period as u64;
-        let sec = period_secret(&self.chain, "bottom");
+        let sec = Zeroizing::new(period_secret(&self.chain, "bottom"));
         let leaves = (0..self.slots_per_period)
             .map(|j| wots_pk(&sec, &self.pub_seed, &[1, t, j]))
             .collect();
         let tree = Tree::new(&self.pub_seed, 1, t, leaves);
-        let top_sec = period_secret(&self.chain, "top");
+        let top_sec = Zeroizing::new(period_secret(&self.chain, "top"));
         let msg = root_digest(&self.pub_seed, self.period, &tree.root());
         let top_sig = wots_sign(&top_sec, &self.pub_seed, &[0, t, 0], &msg);
         self.bottom = Some(Bottom {
@@ -455,7 +473,7 @@ impl HashKesSecret {
         }
         self.ensure_bottom();
         let t = self.period as u64;
-        let sec = period_secret(&self.chain, "bottom");
+        let sec = Zeroizing::new(period_secret(&self.chain, "bottom"));
         let ps = self.pub_seed;
         let period = self.period;
         let b = self.bottom.as_mut().unwrap();
@@ -659,17 +677,17 @@ impl HashKesSecret {
                 });
             }
         }
-        let mut chain = self.chain;
+        let mut chain = Zeroizing::new(self.chain);
         for _ in self.period..period {
-            chain = h("tesseract/hkes/next", &[&chain]);
+            *chain = h("tesseract/hkes/next", &[&*chain]);
         }
         let t = period as u64;
-        let sec = period_secret(&chain, "bottom");
+        let sec = Zeroizing::new(period_secret(&chain, "bottom"));
         let leaves = (0..self.slots_per_period)
             .map(|j| wots_pk(&sec, &self.pub_seed, &[1, t, j]))
             .collect();
         let root = Tree::new(&self.pub_seed, 1, t, leaves).root();
-        let top_sec = period_secret(&chain, "top");
+        let top_sec = Zeroizing::new(period_secret(&chain, "top"));
         let msg = root_digest(&self.pub_seed, period, &root);
         Some(PeriodAnchor {
             period,

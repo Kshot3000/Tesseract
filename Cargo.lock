@@ -388,6 +388,7 @@ dependencies = [
  "fips205",
  "num-bigint",
  "num-traits",
+ "zeroize",
 ]
 
 [[package]]

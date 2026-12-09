@@ -20,8 +20,11 @@
 
 use crate::hash::{h, Hash};
 use crate::merkle::{self, MerkleTree};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// Secret iVRF key for one pool and one epoch.
+/// A pool's iVRF key for one epoch. `seed` is secret until the slot values
+/// it derives are revealed one by one; zeroed on drop (SPEC §12).
 pub struct IvrfKey {
     seed: Hash,
     epoch: u64,
@@ -61,6 +64,14 @@ fn outputs(commitment: &Hash, v: &Hash, nonce: &Hash, index: u64) -> IvrfOutput 
         nonce: h("tesseract/ivrf/nonce", &[commitment, v, nonce, &i]),
     }
 }
+
+impl Drop for IvrfKey {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for IvrfKey {}
 
 impl IvrfKey {
     /// Build the key for `epoch` with `slots` slots. `master_seed` must be a

@@ -68,6 +68,27 @@
 //! certificate: ALBA certificates need committees far larger than
 //! `pools`, so this tests the voting rule, not certificate sizes.
 //!
+//! `fincert=1` (with `fin=1`) replaces that tally at the finality
+//! decision only: a block finalizes only when a Telescope certificate
+//! built from one round's votes *for that exact block* verifies
+//! (`vote::prove_telescope` / `vote::verify_telescope`). The stake
+//! trigger is unchanged — a certificate is attempted only for a block
+//! whose exact-target votes in that round hold more than 2/3 of stake —
+//! but descendant votes no longer count toward ancestors, so the
+//! certificate path is strictly pickier about which block it can
+//! finalize. Vote transport and casting are unchanged: every node
+//! still receives every vote and builds the certificate from its own
+//! collection; what changes is the finality *evidence* a decision
+//! rests on (the report gives the mean evidence bytes per
+//! finalization for both paths). The Telescope parameters are chosen
+//! at startup for the actual committee — `n_f = (pools - 1) / 3`
+//! adversarial seats, `n_p` the rest, the strongest soundness
+//! `vote::choose_telescope` can satisfy at 20-bit model reliability —
+//! and the achieved model soundness is printed in the report: at
+//! `pools = 10` it is a toy figure, not the production target, and the
+//! soundness argument remains the union bound labelled Gap in
+//! `docs/SPEC.md` §12.
+//!
 //! `peras=1` runs the same votes through Ouroboros Peras instead of
 //! the finality gadget (the two are alternatives here; `fin` wins if
 //! both are set). A block whose round votes reach a quorum — 3/4 of
@@ -175,6 +196,11 @@ struct VoteMsg {
     block: Hash,
 }
 
+/// One round's first votes as a node holds them: seat -> (voted block,
+/// the vote itself). The certificate path builds from the votes, so
+/// they are kept, not just their targets.
+type RoundVotes = HashMap<u32, (Hash, Vote)>;
+
 /// True if `a` is `b` or an ancestor of it, over every block forged in the
 /// run (all nodes' blocks together).
 fn global_ancestor(all: &HashMap<Hash, Block>, a: &Hash, b: &Hash) -> bool {
@@ -204,13 +230,13 @@ fn vote_target(store: &ChainStore, depth: usize) -> Option<Hash> {
 /// a block supports it and all its ancestors.
 fn best_supported(
     store: &ChainStore,
-    votes: &HashMap<u32, Hash>,
+    votes: &RoundVotes,
     stakes: &[u64],
     total: u64,
 ) -> Option<Hash> {
     let floor = store.finalized_height();
     let mut support: HashMap<Hash, u64> = HashMap::new();
-    for (&seat, target) in votes {
+    for (&seat, (target, _)) in votes {
         let mut h = *target;
         while h != GENESIS && store.height_of(&h).is_some_and(|ht| ht > floor) {
             *support.entry(h).or_default() += stakes[seat as usize];
@@ -299,6 +325,7 @@ fn main() {
     let cross = arg(&args, "cross", 200.0) as u64;
     let seed = arg(&args, "seed", 0.0) as u64;
     let fin = arg(&args, "fin", 0.0) > 0.0;
+    let fincert = fin && arg(&args, "fincert", 0.0) > 0.0;
     let peras = !fin && arg(&args, "peras", 0.0) > 0.0;
     let voting = fin || peras;
     let boost = arg(&args, "boost", 15.0) as u64;
@@ -442,14 +469,40 @@ fn main() {
         rounds_per_period,
         scheme_id: 0x03,
     };
+    // Telescope parameters for `fincert=1`, chosen for this committee:
+    // the strongest soundness on offer at 20-bit model reliability.
+    let tele_params = if fincert {
+        let n_f = ((n - 1) / 3).max(1);
+        let n_p = n - n_f;
+        match [128, 96, 64, 48, 32, 16]
+            .iter()
+            .find_map(|&sec| vote::choose_telescope(n_p, n_f, sec, 20, 100_000))
+        {
+            Some(p) => Some(p),
+            None => {
+                eprintln!("fincert: no Telescope parameters fit {n} pools");
+                std::process::exit(2);
+            }
+        }
+    } else {
+        None
+    };
     let mut vote_inbox: Vec<VoteMsg> = Vec::new();
-    // Per node: round -> seat -> first voted block.
-    let mut seen: Vec<HashMap<u64, HashMap<u32, Hash>>> = vec![HashMap::new(); n];
+    // Per node: round -> that round's first votes (see `RoundVotes`).
+    let mut seen: Vec<HashMap<u64, RoundVotes>> = vec![HashMap::new(); n];
     let mut dirty = vec![false; n];
     let mut known = vec![0usize; n];
     let (mut votes_cast, mut bad_votes, mut vote_equivocations) = (0u64, 0u64, 0u64);
     let (mut fin_conflict_slots, mut fin_refused, mut fin_events) = (0u64, 0u64, 0u64);
     let mut fin_rollbacks = 0u64;
+    // Finality evidence accounting: bytes the deciding node rested on
+    // per finalization (the deciding round's full vote collection, or
+    // the certificate), and the certificate path's attempt outcomes.
+    // A failed (round, target) proof is retried only once more votes
+    // for that target have arrived.
+    let mut fin_evidence_bytes = 0u64;
+    let (mut cert_attempts, mut cert_failed) = (0u64, 0u64);
+    let mut cert_tried: Vec<HashMap<(u64, Hash), usize>> = vec![HashMap::new(); n];
     // Peras state: the first round at which each node votes again
     // after a cooldown (it is cooling in round r iff r < cool_until),
     // and the report counters (honest nodes only).
@@ -543,17 +596,76 @@ fn main() {
                 let r = seen[m.to].entry(m.round).or_default();
                 match r.get(&m.vote.seat) {
                     None => {
-                        r.insert(m.vote.seat, m.block);
+                        r.insert(m.vote.seat, (m.block, m.vote.clone()));
                         dirty[m.to] = true;
                     }
-                    Some(b) if *b != m.block => vote_equivocations += 1,
+                    Some((b, _)) if *b != m.block => vote_equivocations += 1,
                     Some(_) => {}
                 }
             }
             vote_inbox = keep;
             // Finalize from the last three rounds' votes.
             let cur = slot / round_len;
-            if fin {
+            if fin && fincert {
+                // Certificate path: a block finalizes only behind a
+                // verified Telescope certificate built from one round's
+                // votes for that exact block (see the module docs).
+                let p = tele_params.unwrap();
+                for &i in &honest {
+                    if !dirty[i] {
+                        continue;
+                    }
+                    dirty[i] = false;
+                    for r in cur.saturating_sub(2)..=cur {
+                        let Some(vs) = seen[i].get(&r) else { continue };
+                        let mut by_target: HashMap<Hash, Vec<Vote>> = HashMap::new();
+                        let mut stake_of: HashMap<Hash, u64> = HashMap::new();
+                        for (seat, (b, v)) in vs {
+                            by_target.entry(*b).or_default().push(v.clone());
+                            *stake_of.entry(*b).or_default() += stakes[*seat as usize];
+                        }
+                        let mut cands: Vec<Hash> = by_target
+                            .keys()
+                            .copied()
+                            .filter(|b| {
+                                3 * stake_of[b] > 2 * stake_total
+                                    && nodes[i]
+                                        .height_of(b)
+                                        .is_some_and(|ht| ht > nodes[i].finalized_height())
+                            })
+                            .collect();
+                        cands
+                            .sort_by_key(|b| std::cmp::Reverse(nodes[i].height_of(b).unwrap_or(0)));
+                        for best in cands {
+                            let votes = &by_target[&best];
+                            if cert_tried[i].get(&(r, best)) == Some(&votes.len()) {
+                                continue; // already failed on this exact vote set
+                            }
+                            cert_attempts += 1;
+                            let cert = vote::prove_telescope(&p, r, &best, votes)
+                                .filter(|c| vote::verify_telescope(&committee, &p, r, &best, c));
+                            let Some(cert) = cert else {
+                                cert_failed += 1;
+                                cert_tried[i].insert((r, best), votes.len());
+                                continue;
+                            };
+                            match nodes[i].finalize(&best) {
+                                Ok(rb) => {
+                                    fin_events += 1;
+                                    fin_evidence_bytes += cert.encoded_len() as u64;
+                                    if rb > 0 {
+                                        fin_rollbacks += 1;
+                                    }
+                                    break; // ancestors come with it
+                                }
+                                Err(FinalizeError::Conflict) => fin_refused += 1,
+                                Err(FinalizeError::Unknown) => {}
+                                Err(FinalizeError::PrunedTarget) => fin_refused += 1,
+                            }
+                        }
+                    }
+                }
+            } else if fin {
                 for &i in &honest {
                     if !dirty[i] {
                         continue;
@@ -570,6 +682,10 @@ fn main() {
                         match nodes[i].finalize(&best) {
                             Ok(rb) => {
                                 fin_events += 1;
+                                fin_evidence_bytes += vs
+                                    .values()
+                                    .map(|(_, v)| v.encoded_len() as u64)
+                                    .sum::<u64>();
                                 if rb > 0 {
                                     fin_rollbacks += 1;
                                 }
@@ -600,7 +716,7 @@ fn main() {
                             continue;
                         };
                         let mut support: HashMap<Hash, u64> = HashMap::new();
-                        for (&seat, target) in vs {
+                        for (&seat, (target, _)) in vs {
                             *support.entry(*target).or_default() += stakes[seat as usize];
                         }
                         let mut certified = false;
@@ -1182,6 +1298,27 @@ fn main() {
             fh.iter().min().unwrap(),
             fh.iter().max().unwrap()
         );
+        let mean_evidence = if fin_events > 0 {
+            fin_evidence_bytes as f64 / fin_events as f64
+        } else {
+            0.0
+        };
+        if fincert {
+            let p = tele_params.unwrap();
+            println!(
+                "finality evidence: telescope certificate (n_p {}, n_f {}, chain length {}, starts {}, model soundness {:.1} bits, model failure {:.1} bits); proof attempts {cert_attempts}, failed {cert_failed}; mean evidence per finalization {mean_evidence:.0} bytes",
+                p.n_p,
+                p.n_f,
+                p.u,
+                p.starts,
+                p.soundness_bits(),
+                p.failure_bits()
+            );
+        } else {
+            println!(
+                "finality evidence: full vote collection; mean evidence per finalization {mean_evidence:.0} bytes"
+            );
+        }
     }
     if peras {
         let tip0 = nodes[honest[0]].tip_hash();

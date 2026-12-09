@@ -750,8 +750,16 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   carrying block rolls back, unless it landed on the surviving chain.
   Still idealised: the mempool is one shared gossip layer for all nodes
   (a rollback observed by any node re-broadcasts for everyone, standing in
-  for each pool re-submitting its own), there is no mempool size limit or
-  fee-based eviction, and a commitment re-submitted after rule 7.1's
+  for each pool re-submitting its own). The pending set is bounded
+  (`MAX_PENDING` = 1,024) with a stated eviction policy — an
+  implementation choice, not a security proof, and with no fee-based
+  eviction (fees are out of scope): on overflow the oldest pending
+  registration that is not a rollback re-broadcast is evicted first, a
+  fresh submission is refused when every pending entry is a
+  re-broadcast, and a re-broadcast that finds only re-broadcasts evicts
+  the oldest of them (FIFO among equals), so a pool's only recovery
+  path is never the first thing the bound discards. Also still
+  idealised: a commitment re-submitted after rule 7.1's
   window has closed is lost — the pool does not lead in that epoch
   (pinned by a simulator test: netsim `late=<pool>:<epoch>` submits
   10 slots before the deadline, the carrying block is rolled back

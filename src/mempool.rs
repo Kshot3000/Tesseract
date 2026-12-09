@@ -30,11 +30,38 @@
 //! misses rule 7.1's settlement window is still lost, and the pool does
 //! not lead in that epoch. Callers filter the pending set by what can
 //! still land (the network simulator does).
+//!
+//! The pending set is bounded: at most [`MAX_PENDING`] registrations
+//! queue at once. The eviction policy is deliberately simple — this is
+//! an implementation choice, not a security proof, and there is no fee
+//! market (fees are out of scope for the prototype):
+//!
+//! * On overflow, the oldest pending registration that is NOT a
+//!   rollback re-broadcast is evicted first. A re-broadcast is a pool's
+//!   only recovery path for a registration whose carrying block rolled
+//!   back; evicting re-broadcasts ahead of fresh submissions would
+//!   silently reintroduce the lost-commitment failure the mempool
+//!   exists to fix.
+//! * A fresh submission that arrives when every pending entry is a
+//!   re-broadcast is refused (`submit` returns false) rather than
+//!   displacing one.
+//! * A re-broadcast that arrives when every pending entry is a
+//!   re-broadcast evicts the oldest re-broadcast (FIFO among equals):
+//!   refusing it would lose that registration with no record anywhere.
+//!
+//! Evictions are counted ([`Mempool::evicted`]) so callers and tests can
+//! observe the bound biting instead of guessing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::block::{Block, Registration};
 use crate::hash::Hash;
+
+/// The most registrations the pending set holds at once. Generous
+/// against the prototype's working set (one commitment per pool per
+/// epoch, plus operational-certificate rotations), small enough that a
+/// flooded queue cannot grow memory without bound.
+pub const MAX_PENDING: usize = 1024;
 
 /// The identity the ledger keys a registration on. Two registrations with
 /// the same identity are interchangeable as far as landing is concerned:
@@ -66,13 +93,26 @@ fn identity(reg: &Registration) -> Identity {
     }
 }
 
-#[derive(Default)]
 pub struct Mempool {
     /// Queued registrations, in submission order.
     pending: Vec<Registration>,
+    /// Identities of pending entries that arrived as rollback
+    /// re-broadcasts; the eviction policy protects these (see the
+    /// module docs).
+    rebroadcast: HashSet<Identity>,
     /// Registrations carried by blocks that have not settled yet, keyed
     /// by the carrying block's hash.
     in_flight: HashMap<Hash, Vec<Registration>>,
+    /// How many pending registrations the capacity bound has evicted.
+    evicted: u64,
+    /// The pending-set bound this mempool enforces.
+    capacity: usize,
+}
+
+impl Default for Mempool {
+    fn default() -> Self {
+        Self::with_capacity(MAX_PENDING)
+    }
 }
 
 impl Mempool {
@@ -80,13 +120,68 @@ impl Mempool {
         Self::default()
     }
 
-    /// Queue a registration. Returns false — and changes nothing — if a
-    /// registration with the same identity is already pending (the first
-    /// submission wins, mirroring the ledger's first-commitment rule).
+    /// A mempool with a non-default pending-set bound, so tests can
+    /// exercise the eviction policy at small scale.
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            pending: Vec::new(),
+            rebroadcast: HashSet::new(),
+            in_flight: HashMap::new(),
+            evicted: 0,
+            capacity,
+        }
+    }
+
+    /// How many pending registrations the capacity bound has evicted.
+    pub fn evicted(&self) -> u64 {
+        self.evicted
+    }
+
+    /// Queue a registration. Returns false if a registration with the
+    /// same identity is already pending (the first submission wins,
+    /// mirroring the ledger's first-commitment rule), or if the pending
+    /// set is full and every entry is a protected rollback re-broadcast
+    /// (the submission is refused rather than displacing one). Returns
+    /// true when the registration was queued — possibly after evicting
+    /// the oldest unprotected entry to make room.
     pub fn submit(&mut self, reg: Registration) -> bool {
+        self.submit_inner(reg, false)
+    }
+
+    fn submit_inner(&mut self, reg: Registration, rebroadcast: bool) -> bool {
         let id = identity(&reg);
-        if self.pending.iter().any(|r| identity(r) == id) {
+        if let Some(existing) = self.pending.iter().find(|r| identity(r) == id) {
+            // Already queued. A re-broadcast of the same identity still
+            // upgrades the queued entry's eviction protection: it has
+            // demonstrably been carried and rolled back once.
+            if rebroadcast {
+                self.rebroadcast.insert(identity(existing));
+            }
             return false;
+        }
+        if self.pending.len() >= self.capacity {
+            // Make room: the oldest entry the policy does not protect.
+            // A fresh submission finds no victim when every entry is a
+            // re-broadcast; a re-broadcast then falls back to the
+            // oldest entry overall (FIFO among re-broadcasts).
+            let victim = self
+                .pending
+                .iter()
+                .position(|r| !self.rebroadcast.contains(&identity(r)))
+                .or(if rebroadcast && !self.pending.is_empty() {
+                    Some(0)
+                } else {
+                    None
+                });
+            let Some(victim) = victim else {
+                return false;
+            };
+            let gone = self.pending.remove(victim);
+            self.rebroadcast.remove(&identity(&gone));
+            self.evicted += 1;
+        }
+        if rebroadcast {
+            self.rebroadcast.insert(id);
         }
         self.pending.push(reg);
         true
@@ -112,6 +207,9 @@ impl Mempool {
         }
         let carried: Vec<Identity> = block.registrations.iter().map(identity).collect();
         self.pending.retain(|r| !carried.contains(&identity(r)));
+        for id in &carried {
+            self.rebroadcast.remove(id);
+        }
         self.in_flight
             .insert(block.header.hash(), block.registrations.clone());
     }
@@ -130,7 +228,7 @@ impl Mempool {
             if landed.contains(&identity(&reg)) {
                 continue;
             }
-            if self.submit(reg) {
+            if self.submit_inner(reg, true) {
                 n += 1;
             }
         }

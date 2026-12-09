@@ -29,7 +29,7 @@ SITE = "https://kshot3000.github.io/Tesseract/"
 REPO = "https://github.com/Kshot3000/Tesseract"
 
 # Bump when paper.css or paper.js change, so browsers fetch the new files.
-ASSET_VERSION = "5"
+ASSET_VERSION = "6"
 
 LABELS = {
     "proven": "Proven",
@@ -334,9 +334,9 @@ def main():
 
     desc = (
         f"Draft {version} of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader "
-        "election, block signing, cold keys, 1,598-byte headers and 134 KB vote certificates. New: finality "
-        "on post-quantum certificates and an attacker that plans from its own leader schedule, measured in "
-        "a simulator of real nodes. Every claim is labelled, and the central proof is still open."
+        "election, block signing, cold keys, 1,598-byte headers and 134 KB vote certificates. New: "
+        "post-quantum finality certificates that survive a network split, matching the vote tally in every "
+        "measured run, and Peras settlement measured. Every claim is labelled, and the central proof is still open."
     )
     short_title = "Tesseract white paper: post-quantum Ouroboros for Cardano and Midnight"
     ld = {

@@ -248,7 +248,13 @@ Findings:
 - Size the committee down. An iVRF-sampled committee reduces certificate size
   on every route; check it against the threat model's adversary-stake
   assumption.
-- Wire certificates into a finality round in `netsim`.
+- Wire certificates into a finality round in `netsim`. Done 2026-12-09
+  (`fincert=1`; `bench/results/finality-cert.md`): identical to the
+  tally in honest and private-chain regimes, but exact-target
+  certification stalls under a coordinating-equivocator partition
+  where ancestor counting finalizes one branch. Open follow-up:
+  descendant-support certificates (a vote for a descendant certifying
+  its ancestors) are unmodelled.
 - Track Lemur through NIST's threshold call, and re-check once there is
   outside review of its parameters, a constant-time sampler and an audit.
 - Measure the vote and certificate code on a phone-class core.

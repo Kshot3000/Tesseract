@@ -242,6 +242,88 @@ fn finality_settles_blocks_before_depth() {
 }
 
 #[test]
+fn honest_network_finalizes_via_telescope_certificate() {
+    // fincert=1: finalization must rest on verified Telescope
+    // certificates, not the raw tally — and in the honest regime it
+    // must actually finalize, settling blocks before depth does, with
+    // the same latency shape as the tally path. If the wiring starves
+    // (bad parameters, a broken prove/verify call), finalizations drop
+    // to zero and this fails instead of silently reverting to tally
+    // behaviour.
+    let out = run(&["epochs=1", "fin=1", "fincert=1"]);
+    assert!(out.contains("finality safety: held"), "{out}");
+    assert!(
+        out.contains("finality evidence: telescope certificate"),
+        "{out}"
+    );
+    assert!(!out.contains("finalizations 0,"), "{out}");
+    assert!(
+        !out.contains("finalized height over honest nodes: min 0 "),
+        "honest nodes must finalize via certificate: {out}"
+    );
+    assert!(
+        !out.contains("finalized before depth-20 settlement: 0"),
+        "certificates must settle some blocks early: {out}"
+    );
+    let parse_mean = |marker: &str| -> f64 {
+        let line = out.lines().find(|l| l.contains(marker)).expect("line");
+        line.split("mean ")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let depth_mean = parse_mean("settlement latency at depth 20:");
+    let fin_mean = parse_mean("finality latency");
+    assert!(
+        fin_mean < depth_mean,
+        "certificate finality mean {fin_mean} must beat depth-only mean {depth_mean}: {out}"
+    );
+}
+
+#[test]
+fn certificate_finality_stalls_safely_under_partition() {
+    // 30% coordinating equivocator: each half's branch draws only its
+    // own half's exact-target votes — too few for the Telescope
+    // lottery, whose parameters assume the honest committee — so the
+    // certificate path finalizes only the pre-split prefix (the tally
+    // path, which counts descendant votes toward ancestors, finalizes
+    // one half's branch in this same scenario). What must not happen
+    // is a safety break: no two honest nodes finalize conflicting
+    // blocks. Observed at epochs=1: min finalized height 2, 510 of
+    // 533 proof attempts failed.
+    let out = run(&[
+        "epochs=1",
+        "fin=1",
+        "fincert=1",
+        "adv=0.3",
+        "mode=coordinate",
+    ]);
+    assert!(!out.contains("equivocating votes seen 0"), "{out}");
+    assert!(out.contains("finality safety: held"), "{out}");
+    let line = out
+        .lines()
+        .find(|l| l.contains("finalized height over honest nodes: min "))
+        .expect("finalized-height line");
+    let min_h: u64 = line
+        .split("min ")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        min_h < 20,
+        "certificate finality must stall at the pre-split prefix, got min {min_h}: {out}"
+    );
+}
+
+#[test]
 fn equivocating_voter_below_the_bound_cannot_break_finality() {
     // 30% stake, equivocating both blocks and votes across the two halves.
     // The larger half plus the adversary passes 2/3 and finalizes; the

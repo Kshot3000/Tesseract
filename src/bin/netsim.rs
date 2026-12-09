@@ -427,6 +427,9 @@ fn main() {
                         }
                         Err(FinalizeError::Conflict) => fin_refused += 1,
                         Err(FinalizeError::Unknown) => {}
+                        // netsim never prunes, so a pruned target
+                        // cannot occur here; count it as refused.
+                        Err(FinalizeError::PrunedTarget) => fin_refused += 1,
                     }
                 }
             }

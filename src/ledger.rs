@@ -49,6 +49,9 @@ pub enum Error {
     BadKesSignature,
     /// The hash KES checkpoint could not be persisted (SPEC §12).
     CheckpointIo(String),
+    /// The parent block is stored, but its ledger state has been pruned
+    /// as settled (SPEC §8a), so a child cannot be validated against it.
+    PrunedParent,
 }
 
 impl fmt::Display for Error {

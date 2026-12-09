@@ -286,7 +286,29 @@ simulator number in this section measures the density rule's effect,
 and the bootstrapping *protocol* (how a fresh node obtains candidate
 chains) is out of scope for the prototype.
 
-Not yet modelled: pruning of states older than `k`.
+**State pruning (settled states).** Storing the ledger state after
+every block grows without bound, so `ChainStore::prune_settled` drops
+the state of every *ancestor of the tip* that is more than `k` blocks
+behind it: no online switch can roll back past such a block, so its
+state can never be needed to validate a block on a chain the online
+rule might adopt. Side-branch states are all kept — a side branch can
+still become the tip through the finality gadget or the density rule
+— and both of those paths refuse a target whose state was pruned
+(`FinalizeError::PrunedTarget`, a silent `false` from
+`adopt_genesis`) rather than switching to a stateless tip. The
+header/parent skeleton is kept, so ancestry, heights, rollback
+accounting and the density rule above still resolve for pruned
+blocks, and the genesis state is kept (one state, not per-block
+growth). A block whose parent's state was pruned is rejected with a
+dedicated error (`PrunedParent`) rather than validated against the
+wrong state — safe, because any chain through that parent would roll
+back more than `k`. Unit tests pin the boundary on both sides
+(exactly-`k`-behind states stay live and a fork from one still
+validates and switches; older states are dropped and children on them
+are rejected). Labelled honestly: pruning is an explicit operator
+call, the simulator does not call it, and no simulator number measures
+its effect; the tip-state invariant it relies on is argued in the
+`chain.rs` docs, not machine-checked.
 
 **Network simulation** (`src/bin/netsim.rs`, `Params::small()`: 10 pools,
 3 epochs of 2,400 slots, f = 1/20, k = 20, stability window 3k/f = 1,200

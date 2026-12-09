@@ -294,6 +294,104 @@ fn genesis_hash() -> tesseract::hash::Hash {
     [0; 32]
 }
 
+/// A linear chain of `n` blocks by pool 0, returned with the state
+/// after each block (for forging rivals on old parents).
+fn linear_chain(genesis: &Ledger, pools: &mut [Forger], n: usize) -> (Vec<Header>, Vec<Ledger>) {
+    let mut headers = Vec::new();
+    let mut states = Vec::new();
+    let mut state = genesis.clone();
+    let mut from = 0;
+    for _ in 0..n {
+        let h = forge_on(&state, pools, 0, from);
+        from = h.body.slot + 1;
+        state = after(&state, &h);
+        headers.push(h);
+        states.push(state.clone());
+    }
+    (headers, states)
+}
+
+#[test]
+fn prune_settled_drops_only_states_older_than_k() {
+    let (genesis, mut pools) = setup(2);
+    let mut store = ChainStore::new(genesis.clone(), 2);
+    let (hs, _states) = linear_chain(&genesis, &mut pools, 5);
+    for h in &hs {
+        store.add(h).unwrap();
+    }
+    assert_eq!(store.height(), 5);
+    assert_eq!(store.stored_states(), 5);
+
+    // Heights 1 and 2 are more than k = 2 behind the tip (height 5);
+    // heights 3, 4, 5 stay live.
+    assert_eq!(store.prune_settled(), 2);
+    assert_eq!(store.pruned_states, 2);
+    assert_eq!(store.stored_states(), 3);
+    assert!(store.contains(&hs[0].hash()));
+    assert!(store.state_at(&hs[0].hash()).is_none());
+    assert!(store.state_at(&hs[1].hash()).is_none());
+    assert!(store.state_at(&hs[2].hash()).is_some());
+    assert!(store.state_at(&genesis_hash()).is_some());
+
+    // Structure survives pruning: full ancestry, heights, tip state.
+    assert_eq!(store.chain().len(), 5);
+    assert_eq!(store.height_of(&hs[0].hash()), Some(1));
+    assert_eq!(store.tip_hash(), hs[4].hash());
+    assert!(std::ptr::eq(
+        store.tip_state(),
+        store.state_at(&hs[4].hash()).unwrap()
+    ));
+
+    // Pruning again at the same tip drops nothing.
+    assert_eq!(store.prune_settled(), 0);
+    assert_eq!(store.pruned_states, 2);
+}
+
+#[test]
+fn block_on_a_pruned_parent_is_rejected() {
+    let (genesis, mut pools) = setup(2);
+    let mut store = ChainStore::new(genesis.clone(), 2);
+    let (hs, states) = linear_chain(&genesis, &mut pools, 5);
+    for h in &hs {
+        store.add(h).unwrap();
+    }
+    assert_eq!(store.prune_settled(), 2);
+
+    // Pool 1 forges on the state after block 1 — valid in isolation,
+    // but that parent state is pruned in the store, and any chain
+    // through it would roll back 4 > k anyway.
+    let rival = forge_on(&states[0], &mut pools, 1, 0);
+    assert_eq!(store.add(&rival), Err(Error::PrunedParent));
+}
+
+#[test]
+fn fork_within_k_still_validates_and_switches_after_pruning() {
+    let (genesis, mut pools) = setup(2);
+    let mut store = ChainStore::new(genesis.clone(), 2);
+    let (hs, states) = linear_chain(&genesis, &mut pools, 5);
+    for h in &hs {
+        store.add(h).unwrap();
+    }
+    assert_eq!(store.prune_settled(), 2);
+
+    // A rival branch from block 3 (state kept: exactly k behind the
+    // tip) that outgrows the tip switches with a rollback of exactly k.
+    let mut state = states[2].clone();
+    let mut from = hs[2].body.slot + 1;
+    let mut last = None;
+    for _ in 0..3 {
+        let h = forge_on(&state, &mut pools, 1, from);
+        from = h.body.slot + 1;
+        state = after(&state, &h);
+        let added = store.add(&h).unwrap();
+        last = Some((h, added));
+    }
+    let (tip, added) = last.unwrap();
+    assert_eq!(added, Added::NewTip { rolled_back: 2 });
+    assert_eq!(store.tip_hash(), tip.hash());
+    assert_eq!(store.height(), 6);
+}
+
 #[test]
 fn orphan_is_rejected() {
     let (genesis, mut pools) = setup(1);

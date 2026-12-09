@@ -23,6 +23,20 @@
 //! and length breaks a density tie. The online rule above is unchanged;
 //! the density rule is a separate decision a syncing node makes when it
 //! adopts a chain wholesale (SPEC §8a).
+//!
+//! Storage is bounded by *settlement*, not by chain length:
+//! `prune_settled` drops the ledger state — the expensive part of an
+//! entry — of every ancestor of the tip that is more than `k` blocks
+//! behind it, keeping the header/parent skeleton so chain structure
+//! still resolves. Side-branch states are kept (a side branch can
+//! become the tip through finality or Genesis adoption, and both of
+//! those paths refuse a target whose state was pruned rather than
+//! switching to a stateless tip). A block whose parent state was
+//! pruned can no longer be validated and is rejected with
+//! `Error::PrunedParent`, which is safe because any chain through it
+//! would roll back more than `k` anyway. Pruning is explicit — the
+//! node operator decides when to pay for it — and the simulator does
+//! not call it, so no simulator number measures it (SPEC §8a).
 
 use std::collections::HashMap;
 
@@ -34,7 +48,8 @@ const GENESIS: Hash = [0; 32];
 
 struct Entry {
     header: Header,
-    state: Ledger,
+    /// Ledger state after this block; `None` once pruned as settled.
+    state: Option<Ledger>,
     parent: Hash,
     block_no: u64,
     /// Leader output of this block under its parent's state, recorded at
@@ -54,6 +69,8 @@ pub struct ChainStore {
     /// Latest block a finality gadget finalized (genesis until one does).
     /// The tip always descends from it.
     finalized: Hash,
+    /// Ledger states dropped by `prune_settled` so far.
+    pub pruned_states: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -79,6 +96,9 @@ pub enum FinalizeError {
     /// The block does not descend from the already finalized block: a
     /// finality safety violation as seen by this node.
     Conflict,
+    /// Switching to the longest stored chain through the block would
+    /// make a block whose ledger state was pruned as settled the tip.
+    PrunedTarget,
 }
 
 impl ChainStore {
@@ -91,6 +111,7 @@ impl ChainStore {
             max_rollback: 0,
             rollbacks: 0,
             finalized: GENESIS,
+            pruned_states: 0,
         }
     }
 
@@ -146,8 +167,8 @@ impl ChainStore {
         if !self.is_ancestor(&self.finalized, h) {
             return Err(FinalizeError::Conflict);
         }
-        self.finalized = *h;
         if self.is_ancestor(h, &self.tip) {
+            self.finalized = *h;
             return Ok(0);
         }
         let best = self
@@ -157,6 +178,12 @@ impl ChainStore {
             .max_by(|(ha, ea), (hb, eb)| ea.block_no.cmp(&eb.block_no).then(hb.cmp(ha)))
             .map(|(b, _)| *b)
             .unwrap_or(*h);
+        // Checked before `finalized` moves: a refused switch must
+        // leave the store exactly as it was.
+        if self.state(&best).is_none() {
+            return Err(FinalizeError::PrunedTarget);
+        }
+        self.finalized = *h;
         let rolled_back = self.rollback_depth(&best);
         if rolled_back > 0 {
             self.rollbacks += 1;
@@ -166,9 +193,13 @@ impl ChainStore {
         Ok(rolled_back)
     }
 
-    /// Ledger state at the current tip.
+    /// Ledger state at the current tip. The tip's state is never
+    /// pruned: `prune_settled` only drops states of blocks more than
+    /// `k` behind the tip, online switches move the tip by a rollback
+    /// of at most `k` to a just-validated block, and `finalize` /
+    /// `adopt_genesis` refuse a target whose state was pruned.
     pub fn tip_state(&self) -> &Ledger {
-        self.state(&self.tip)
+        self.state(&self.tip).expect("tip state is never pruned")
     }
 
     pub fn tip_hash(&self) -> Hash {
@@ -180,8 +211,10 @@ impl ChainStore {
     }
 
     /// Ledger state after block `h` (genesis for the all-zero hash).
+    /// `None` for an unknown hash *or* a stored block whose state has
+    /// been pruned as settled — use `contains` to tell the two apart.
     pub fn state_at(&self, h: &Hash) -> Option<&Ledger> {
-        self.contains(h).then(|| self.state(h))
+        self.state(h)
     }
 
     /// Chain length up to and including block `h`.
@@ -192,12 +225,47 @@ impl ChainStore {
         self.blocks.get(h).map(|e| e.block_no + 1)
     }
 
-    fn state(&self, h: &Hash) -> &Ledger {
+    fn state(&self, h: &Hash) -> Option<&Ledger> {
         if h == &GENESIS {
-            &self.genesis
+            Some(&self.genesis)
         } else {
-            &self.blocks[h].state
+            self.blocks.get(h).and_then(|e| e.state.as_ref())
         }
+    }
+
+    /// Drop the ledger states of settled blocks: ancestors of the
+    /// current tip that are more than `k` blocks behind it. No online
+    /// switch can roll back past such a block, so its state can never
+    /// be needed to validate a block on a chain the online rule might
+    /// adopt. Side-branch states are all kept — a side branch can
+    /// still become the tip through `finalize` or `adopt_genesis` —
+    /// and headers and parent links are kept for settled blocks, so
+    /// `chain`, `height_of`, `density_after` and rollback accounting
+    /// still resolve. The genesis state is kept too (a single state,
+    /// not per-block growth). Returns how many states this call
+    /// dropped. Pruning is explicit: the node operator decides when to
+    /// pay for it, and the simulator does not call it (SPEC §8a).
+    pub fn prune_settled(&mut self) -> usize {
+        let height = self.height();
+        let settled: std::collections::HashSet<Hash> = self
+            .chain()
+            .into_iter()
+            .filter(|h| self.height_of(h).is_some_and(|hh| hh + self.k < height))
+            .collect();
+        let mut dropped = 0;
+        for (hash, e) in self.blocks.iter_mut() {
+            if e.state.is_some() && settled.contains(hash) {
+                e.state = None;
+                dropped += 1;
+            }
+        }
+        self.pruned_states += dropped as u64;
+        dropped
+    }
+
+    /// How many stored blocks still carry their ledger state.
+    pub fn stored_states(&self) -> usize {
+        self.blocks.values().filter(|e| e.state.is_some()).count()
     }
 
     pub fn header(&self, h: &Hash) -> Option<&Header> {
@@ -240,11 +308,17 @@ impl ChainStore {
         if !self.contains(&parent) {
             return Err(Error::WrongPrev);
         }
+        // A stored parent whose state was pruned as settled cannot be
+        // validated against; any chain through it would roll back more
+        // than `k`, so rejecting loses no adoptable chain.
+        let Some(parent_state) = self.state(&parent) else {
+            return Err(Error::PrunedParent);
+        };
         // The leader output under the parent's state, for tie-breaking.
         // Computed on a throwaway clone: resolving it may finalise epoch
         // nonces, and the stored parent state must not move.
-        let leader = self.state(&parent).clone().leader_output(&header.body);
-        let mut state = self.state(&parent).clone();
+        let leader = parent_state.clone().leader_output(&header.body);
+        let mut state = parent_state.clone();
         apply(&mut state)?;
         let block_no = header.body.block_no;
         if let Some((cp_no, cp)) = state.params.checkpoint {
@@ -256,7 +330,7 @@ impl ChainStore {
             hash,
             Entry {
                 header: header.clone(),
-                state,
+                state: Some(state),
                 parent,
                 block_no,
                 leader,
@@ -360,6 +434,10 @@ impl ChainStore {
     /// `add` (SPEC §8a).
     pub fn adopt_genesis(&mut self, candidate: &Hash, s: u64) -> bool {
         if !self.genesis_prefers(candidate, s) {
+            return false;
+        }
+        // Never adopt a chain whose tip state was pruned as settled.
+        if self.state(candidate).is_none() {
             return false;
         }
         let rolled_back = self.rollback_depth(candidate);

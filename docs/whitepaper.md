@@ -1,22 +1,21 @@
 
 # Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight
 
-White paper, draft 0.5, 9 December 2026. Research prototype, not audited.
+White paper, draft 0.6, 9 December 2026. Research prototype, not audited.
 
-Draft 0.5 adds five results the paper had not yet reported:
-- **An attacker that plans from its own leader schedule gains a little, and settlement holds.** A
-  lookahead-aware withholding adversary, after Cai's LAM, takes 1 to 4 points more than its stake at
-  30%, and common prefix held in all 18 runs; honest nodes pay in rollbacks (section 8.3).
-- **Finality runs on post-quantum certificates in the simulator.** With no partition, Telescope
-  certificates finalize exactly what vote tallies do, and none of 8,837 proofs failed. Under a
-  partition they stall where tallies do not: a new finding (section 8.5).
-- **Smaller votes have a measured price.** Winternitz $w = 256$ cuts a vote's one-time signature
-  from 560 to 288 bytes, for 9 times the hashing (section 8.4).
-- **The open proof is mapped.** Of the nine assumptions the iVRF argument makes, five are proven or
-  cited for Praos and four are open (section 6.3).
-- **Registrations and migration are pinned down.** A pool that misses or loses its epoch
-  registration forges nothing that epoch, the registration mempool is bounded, and the paper tracks
-  the external deadlines and Cardano's draft plans for owners who never migrate (sections 3.4, 5).
+Draft 0.6 closes the finality gap draft 0.5 reported, and adds the settlement results it left out:
+- **Post-quantum finality certificates no longer stall under a network split.** A certificate now
+  counts a vote for a later block toward every block before it, as GRANDPA's votes do. With
+  committee seats in proportion to stake, it finalizes exactly what the vote tally does in all nine
+  scenarios measured, at 128-bit model soundness, and none of 24,605 proofs failed (section 8.5).
+- **A draft 0.5 result is corrected.** The stall it reported came mostly from the simulator giving
+  each pool one seat, so a 30% attacker was a single seat; with stake-proportional seats even the
+  old certificate finalizes, only more slowly (section 8.5).
+- **Finality evidence halves.** Certificates over short votes carry about 20 to 25 KB per
+  finalization against about 50 KB for the full vote collection (section 8.5).
+- **Fast settlement is measured both ways.** The finality gadget settles a block in about 60
+  slots against 450 for depth alone; Peras certificates bring it to about 270, but do not rescue a
+  30% partition, as Peras's own analysis predicts (section 8.6).
 
 ## Abstract
 
@@ -62,7 +61,7 @@ claim below carries one of these labels:
 | **[Gap]** | A known missing piece in the design or code, with where it is tracked. |
 
 "The prototype" means the Rust code at github.com/Kshot3000/Tesseract. Where a result depends on
-code in a pull request, the PR number is given. Every PR this draft cites (up to #72) has merged
+code in a pull request, the PR number is given. Every PR this draft cites (up to #78) has merged
 to `main`.
 
 **Short answer to "is Tesseract provably secure?"** Not yet. Its building blocks are, under
@@ -869,35 +868,89 @@ $\tfrac{4}{9}(1-a) + a > \tfrac{2}{3}$, which needs $a > 0.40$, and violations s
 there. Below it, the larger half finalizes and the smaller half stalls: a loss of liveness, never
 of safety. GRANDPA's bound is one third for an adversary that splits honest stake evenly; this
 network's uneven split moves the edge to 40%, so these runs do not test the one-third edge itself.
-Without an adversary, finality trails the tip by about 5 blocks.
+Without an adversary, finality trails the tip by about 5 blocks, and a block is final for every
+honest node a mean of 60.3 slots after it is forged, against 450.2 slots to reach depth 20 (PR #49;
+seeds 1 and 2: 55.6 and 58.5 against 412.7 and 434.7). Against a 20% private chain it is 70.6
+against 551.7.
 
 **Certificates inside the finality rule [Measured, weak evidence].** With `netsim fincert=1`
-(PR #64, raw runs in `bench/results/finality-cert.md`), a block finalizes only when a Telescope
-certificate built from one round's votes for exactly that block verifies; votes for descendants
-no longer count for ancestors. Ten seats are far too few for 128-bit ALBA, so the certificate
-parameters are a toy (model soundness about $2^{-64}$). These runs test the wiring and the
-behaviour, not the soundness.
+(PR #64), a block finalizes only behind a verified Telescope certificate built from one round's
+votes. Draft 0.5 used votes for exactly the finalized block and reported that this path stalls
+under a network split. Two changes in this draft (raw runs in `bench/results/finality-desc.md`):
 
-| Run | Path | Finalized height, honest nodes | Mean finality latency (slots) | Failed proofs |
-|---|---|---|---|---|
-| No adversary, seeds 0 to 2 | tally | 319, 353, 331 | 60.3, 55.6, 58.5 | n/a |
-| No adversary, seeds 0 to 2 | certificate | 319, 353, 331 | 60.3, 55.6, 58.5 | 0 of 7,100 |
-| 20% private chain | tally | 257 | 70.6 | n/a |
-| 20% private chain | certificate | 257 | 70.8 | 0 of 1,737 |
-| 30% coordinating equivocator | tally | 3 to 243 | 112.3 | n/a |
-| 30% coordinating equivocator | certificate | 2 to 6 | 131.0 | 1,655 of 1,678 |
+- **Descendant support** (`findesc=1`). The certificate counts a round vote for a block or any of
+  its descendants toward that block, which is the tally's rule and GRANDPA's. Each ballot carries
+  the block it signs (32 B more). The verifier checks the signature on that block and that the
+  block descends from the certified one. The Telescope hashes stay keyed by the certified block,
+  so a seat cannot grind its choice of descendant, and a seat still has one vote per round.
+- **Stake-proportional seats** (`seats=40`). The simulator gave each of its 10 pools one seat, so
+  a 30% adversary was a single seat. A certificate counts seats while the two-thirds trigger
+  counts stake, so the two disagreed. With 40 seats dealt in proportion to stake, the adversary
+  holds 12 and the Telescope parameters reach the production target: model soundness $2^{-128}$,
+  against $2^{-64}$ at 10 seats.
 
-Without a partition the two paths finalize the same blocks, and the certificate is about 3%
-smaller than the round's votes; the large saving of section 8.4 needs a large committee. Under the
-partition the certificate path stalls at the prefix before the split: each half's branch gets only
-its own half's votes for that exact block, fewer than the certificate needs. The tally path instead
-finalizes the larger half's branch by counting votes for descendants. Finality safety held on both
-paths. At this committee size, certificates for an exact block are strictly more fragile under
-partition than tallies. Whether certificates in which a vote for a descendant also certifies its
-ancestors close that gap is not modelled.
+| Run (40 stake-proportional seats) | Tally | Exact-block certificate | Descendant certificate |
+|---|---|---|---|
+| No adversary, seeds 0 to 2: finalized height; mean latency | 319, 353, 331; 60.3, 55.6, 58.5 | same; same | same; same |
+| 20% private chain | 257; 70.6 | 257; 70.8 | 257; 70.6 |
+| 20% coordinating equivocator: finalizations; mean latency | 253; 211.6 | 135; 317.8 | 253; 211.6 |
+| 30% coordinating equivocator: finalized height; mean latency | 3 to 243; 112.3 | 2 to 243; 131.0 | 3 to 243; 112.3 |
+| 33% coordinating equivocator | 0 to 268, safety held | not run | 0 to 268, safety held |
+| 41% and 45% coordinating equivocator | safety **violated** | not run | safety **violated**, identically |
+| Failed proofs | n/a | 0 of 9,860 | 0 of 24,605 (full and short votes) |
+
+The descendant certificate finalizes exactly what the tally finalizes in every run, including
+the tally's own safety break above 40%. A certificate is evidence for the tally's decision; it is
+not a stronger rule, and the safety threshold is still the stake arithmetic above.
+
+**Correction to draft 0.5.** Draft 0.5 reported that the exact-block certificate stalls at the
+prefix before the split (heights 2 to 6). With stake-proportional seats it does not: it finalizes
+the larger half's branch (2 to 243), at a cost of fewer finalizations and slower finality under a
+split (at 20%: 135 against 253 finalizations, 317.8 against 211.6 slots). Descendant support
+removes that cost. The 10-seat figure itself has also moved: since per-node mempools entered the
+simulator (PR #78), the same run gives heights 2 to 162; a rebuild one commit earlier reproduces 2
+to 6. At 10 seats the descendant certificate reaches 162 too, and refuses the 41% and 45%
+finalizations the tally makes; both effects come from the seat and stake mismatch, not from the
+rule.
+
+Certificates over short votes (`finsv=1`, PR #74) give the same outcomes in every run and halve
+the evidence: about 20 to 25 KB per finalization at 40 seats, against about 49 to 52 KB for the
+round's full vote collection. Full-vote certificates save little at 40 seats, because a certificate
+then reveals most of the committee; the large compression of section 8.4 needs a large committee.
+**[Gap]** The verifier checks ancestry in its own block store. A deployment has to ship the headers
+between the certified block and each voted block, as GRANDPA justifications do; that transport is
+not modelled. The certificate's soundness is still the union-bound argument of Proposition 10.
 
 **[Gap]** GRANDPA's prevote and precommit phases and catch-up messages are not modelled, so a
 stalled half never recovers, and recorded equivocations are not slashed.
+
+### 8.6 Fast settlement with Peras [Measured, weak evidence]
+
+Ouroboros Peras settles blocks faster without a finality gadget: a block that a quorum of voters
+certifies gets extra weight in chain selection, so a certified chain is hard to displace long
+before it is $k$ deep. The simulator's `peras=1` mode (PRs #47, #48) runs it with the same hash-KES
+votes: a quorum of three quarters of stake certifies a block with a boost of 15 (the CIP-140
+example value), and a node that sees no quorum cools down for 3 rounds.
+
+| Run (seed 0) | Mean slots to settle: depth 20 only | With Peras | With the finality gadget |
+|---|---|---|---|
+| No adversary | 450.2 | 272.6 (146 of 323 blocks early) | 60.3 (every finalized block early) |
+| 20% private chain | 551.7 | 306.0 (130 early) | 70.6 (257 early) |
+| 20% coordinating equivocator | 671.8 | 626.7 (6 early); common prefix violated | finality stalls at the fork; safety held |
+| 30% coordinating equivocator | n/a | 4 certificates in the run; common prefix violated | 3 to 243; safety held |
+
+Peras pays where it claims to, in networks that converge with less than a quarter of the stake
+adversarial: about 40% faster settlement in these runs. It does not rescue a partition. Each half
+of the network plus the adversary's equivocated votes reaches about 60% to 65% of stake, short of
+the 75% quorum on either branch, so the fast path switches off and the protocol falls back to
+plain Praos, exactly as Peras's own analysis predicts above its 25% fast-path bound. The gadget
+settles faster still, and under a split it stalls explicitly instead of falling back: safety kept,
+liveness lost. Neither makes the two halves converge; that is the Praos split underneath.
+
+Other simulator changes since draft 0.5, none of which moves a published result: each node now has
+its own mempool, with registrations gossiped and re-broadcast only by nodes that saw the rollback
+(PR #78, `bench/results/per-node-mempools.md`); and QUASI, a recent quorum-attestation scheme, was
+compared and is not a finality certificate (PR #77, `docs/vote-aggregation.md`).
 
 ## 9. Hardware and "AI attacks"
 
@@ -934,7 +987,7 @@ finding the gaps *between* the model and the deployed system:
 | Praos-with-iVRF proof (Conjecture 9): four of nine assumptions open | Section 6.3; SPEC §12; `docs/ouroboros-pq.md` §4.6 | The main security claim |
 | QROM and quantum composition | Section 7 | Security against quantum adversaries, formally |
 | Hash KES proof and audit | Proposition 3; SPEC §12 | Forward security |
-| Finality protocol: prevote/precommit, catch-up, slashing; exact-block certificates stall under partition | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
+| Finality protocol: prevote/precommit, catch-up, slashing; shipping the ancestry headers with descendant certificates | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
 | Own-schedule lookahead: LAM gains above its stake at 20% to 30%; no mitigation adopted | Section 8.3; `docs/threat-model.md` A7 | Chain quality and rewards |
 | Funds and pools whose owners never migrate | Section 5; `docs/threat-model.md` §8 | Cutover policy |
 | Committee sampling for vote certificates | Section 4.9 | Certificate soundness inside a protocol |
@@ -952,7 +1005,9 @@ adversarial test harness (PR #69), and anchored hash KES, which takes headers fr
 bytes (issue #33, PR #71). Closed in draft 0.5: finality by Telescope certificate in the simulator
 (PR #64), a lookahead-aware attacker (PR #70), a bounded registration mempool (PR #58), simulator
 tests for missed and late registrations (PRs #52, #56), the $w = 256$ vote-signature measurement
-(PR #60), and the iVRF assumption map (PR #54).
+(PR #60), and the iVRF assumption map (PR #54). Closed in draft 0.6: finality certificates that
+survive a partition (descendant support with stake-proportional seats), the Peras and finality
+latency measurements (PRs #47 to #49), and short-vote certificates in the finality round (PR #74).
 
 ## 11. Midnight
 
@@ -965,8 +1020,8 @@ GRANDPA is where this draft moves furthest. Its votes are now hash-KES votes wit
 built into the key, its certificates are Telescope proofs of about 134 KB for a 500-seat committee
 (section 8.4), and a GRANDPA-style finality rule over those votes keeps finality safety in the
 simulator up to the stake threshold its network split predicts (section 8.5). Finality in the
-simulator now runs on those certificates; under a partition, certificates for an exact block stall
-where vote tallies do not, which a GRANDPA design has to account for. What is still missing
+simulator now runs on those certificates, and with GRANDPA's own rule, a vote for a block counts for
+its ancestors, they finalize exactly what the vote tally does, partitions included (section 8.5). What is still missing
 for Midnight: GRANDPA's two-phase rounds and catch-up, the authority-set handover, and an
 integration with Substrate itself. Midnight's ledger proof system is also curve-based and needs its
 own plan. Midnight has opened two problem statements on the ledger side, MPS-0050 (post-quantum
@@ -983,8 +1038,8 @@ In order:
 3. Lift Lemma 2 and Proposition 10 to the QROM (section 7) and settle quantum composition.
 4. Get outside review: submit the proof to cryptographers who work on Ouroboros, and to a venue.
    Until then, every "Proven" in this paper means "proved here, not yet peer reviewed".
-5. Complete the finality protocol: prevote and precommit, catch-up, certificates that survive a
-   partition (votes for descendants certifying ancestors), and committee sampling.
+5. Complete the finality protocol: prevote and precommit, catch-up, shipping ancestry headers with
+   descendant certificates, and committee sampling.
 6. Measure $\Delta$ with realistic header sizes and run the benchmarks on phones.
 7. Decide the never-migrate policy, and whether own-schedule lookahead needs a mitigation.
 
@@ -1013,8 +1068,9 @@ In order:
 | 19 | A certificate cannot be accepted for a block that at most $n_f$ seats signed, except with probability below $2^{-128}$ per query | Proven (Proposition 10, classical ROM) |
 | 20 | Finality with PQ votes stays safe below the stake threshold and breaks above it, in the simulator | Measured, weak evidence |
 | 21 | A lookahead-aware withholding adversary takes 1 to 4 points more than its 30% stake, without breaking common prefix, in the simulator | Measured, weak evidence |
-| 22 | Finality by Telescope certificate matches vote tallies without a partition and stalls under one, in the simulator | Measured, weak evidence |
+| 22 | Finality by descendant-support Telescope certificate matches the vote tally in every measured run, partitions included, at stake-proportional seats and 128-bit model soundness, in the simulator | Measured, weak evidence |
 | 23 | A $w = 256$ vote signature is 288 B and costs 9.0 times the verification hashes of $w = 16$ | Measured |
+| 24 | Peras certification settles blocks about 40% faster in converging networks and does not rescue a 30% partition, in the simulator | Measured, weak evidence |
 
 ## References
 
@@ -1061,4 +1117,4 @@ In order:
 - Repository documents: `docs/SPEC.md`, `docs/threat-model.md`, `docs/ouroboros-pq.md`,
   `docs/signature-choice.md`, `docs/HARDWARE.md`, `docs/vote-aggregation.md`,
   `bench/results/vote-cert.md`, `bench/results/lam-withholding.md`, `bench/results/finality-cert.md`,
-  `bench/results/wots-w256.md`; independent reviews VERIFY-1 and VERIFY-2 on issue #6.
+  `bench/results/wots-w256.md`, `bench/results/finality-desc.md`, `bench/results/per-node-mempools.md`; independent reviews VERIFY-1 and VERIFY-2 on issue #6.

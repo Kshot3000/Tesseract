@@ -341,6 +341,38 @@ Ordered by deadline, not difficulty.
 5. **Midnight:** same signature path for AURA/GRANDPA/partner-chain keys (Q6); migrate the ledger
    proof system to a hash-based one (Q4).
 
+### External clocks (Cited, checked 2026-12-09)
+
+The ordering above is this model's own; the deadlines other ecosystems are
+working to are external facts, cited here so the ordering can be checked
+against them. None of them changes a Tesseract parameter or a tested claim.
+
+- **NIST IR 8547 (final, October 2026)** is the standards clock: quantum-vulnerable
+  public-key algorithms are deprecated under NIST standards after 2030 and
+  disallowed after 2035. US federal dates sit inside that window — EO 14412 /
+  OMB M-26-15 put PQC key establishment by Dec 31, 2030 and PQC signatures by
+  Dec 31, 2031 for the most sensitive systems. NSA CNSA 2.0 runs earlier for
+  national security systems: new NSS acquisitions are expected to support
+  CNSA 2.0 from Jan 1, 2027, with most categories exclusive by 2033; on
+  Dec 2, 2026 the NSA advised NSS owners to accelerate the transition.
+- **Cardano** is at problem-statement stage: CPS-0030 (quantum-secure
+  settlement layer, consensus scope) and CPS-0027 (Plutus scope) each survey
+  candidate schemes and carry empty proposed-solutions lists — no scheme is
+  selected for Cardano consensus yet, and the KES/VRF replacement question is
+  explicitly open in CPS-0030.
+- **Midnight** is likewise at problem-statement stage: MPS-0050 (post-quantum
+  confidentiality for shielded note delivery — the harvest-now-decrypt-later
+  item, accepted November 2026) and MPS-0051 (post-quantum authorization for
+  unshielded spending) are open, with further proposals for signatures and
+  consensus keys under review.
+
+So the two ecosystems Tesseract's design tracks (Cardano consensus, Midnight
+signatures/confidentiality) have published the problem but not a scheme
+choice. Tesseract's prototype choices (hash-KES, iVRF, scheme-tagged hybrid
+era) are therefore not yet in conflict with any adopted ecosystem direction —
+that is a statement about the public record as of the check date, not a
+security claim.
+
 ## 7a. Crypto-agility and lattice-margin commitments
 
 Lattice cryptanalysis is an active field. Asymptotic quantum results on module lattices do not
@@ -390,6 +422,12 @@ Review log:
   Vulnerabilities: Resource Estimates and Mitigations*, arXiv:2603.28846 (2026).
 - NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA); FIPS 206 (FN-DSA) in progress,
   NIST pqc-forum "New plan for FN-DSA" (Sept 2026).
+- NIST IR 8547, *Transition to Post-Quantum Cryptography Standards* (final, October 2026);
+  NSA CNSA 2.0 transition timeline and Dec 2, 2026 acceleration advisory.
+- CPS-0030, *Quantum-secure settlement layer* (Cardano, consensus scope); CPS-0027 (Plutus
+  scope) — both problem statements, no scheme selected.
+- Midnight blog, *The Post-Quantum Clock and Midnight's Path* (Dec 2026): MPS-0050 (shielded-note
+  PQ confidentiality, accepted Nov 2026) and MPS-0051 (PQ authorization for unshielded spending).
 - CIP-0161, Ouroboros Phalanx: anti-grinding via class-group VDFs.
 - Cardano post-quantum roadmap (Dec 2026); cardano-foundation/CIPs PR #1341, "CIP-???? |
   ML-DSA-44 KES Leaf for Post Quantum Consensus" (open, triage); CIP-0206 (CIPs PR #1300,

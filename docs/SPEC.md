@@ -252,11 +252,24 @@ A node stores every valid block it receives together with the ledger state
 after it, so a block on any branch is validated against its own parent's
 state (§7). It follows the longest valid chain, and never switches to a chain
 that would roll back more than `k` blocks from its current tip (Praos's
-security parameter; Cardano mainnet: 2,160). On a tie it keeps its current chain.
+security parameter; Cardano mainnet: 2,160). A *slot tie* — two valid blocks
+for the same slot on the same parent — is broken by leader output: the
+numerically smaller iVRF leader output wins, so the winner does not depend
+on which block a node happened to receive first. An exact tie (the same
+output on both blocks, as with one pool's equivocated blocks at one slot)
+keeps the current chain, as does any other equal-length fork: switching on
+every equal-length fork was tried first and the simulator showed it
+tripling honest rollbacks in the default run (59 → 180, chain 333 → 328
+blocks) as nodes flip-flopped between forks a single longer block would
+have settled. The slot-only rule still costs rollbacks against the old
+first-seen rule (see the table below: honest 59 → 75, grinding 33 → 79,
+all of them 1 block deep, with common-prefix outcomes and adversary shares
+essentially unchanged) — that is the measured price of making slot battles
+resolve by output rather than by arrival order, which an adversary who
+influences delivery order could otherwise pick the winner of.
 
-Not yet modelled: Praos's tie-break by leader output, Ouroboros Genesis's
-density rule for nodes syncing from scratch, and pruning of states older than
-`k`.
+Not yet modelled: Ouroboros Genesis's density rule for nodes syncing from
+scratch, and pruning of states older than `k`.
 
 **Network simulation** (`src/bin/netsim.rs`, `Params::small()`: 10 pools,
 3 epochs of 2,400 slots, f = 1/20, k = 20, stability window 3k/f = 1,200
@@ -269,11 +282,11 @@ Default run (`seed=0`, depth 20, nodes refuse rollbacks deeper than 20):
 
 | Scenario | Honest rollbacks (deepest) | Common prefix at 20 | Adversary share of honest chain |
 |---|---|---|---|
-| All honest | 59 (1 block) | held | n/a |
-| 30% private-chain attack | 18 (1 block) | held | 0% (stake 30%) |
-| 30% equivocating | 50 (1 block) | held | 3.2% (stake 30%; 128 equivocations, see below) |
-| 30% coordinating equivocation (`cross=200`) | 22 (1 block) | **VIOLATED** | 46.6% (stake 30%; 91 equivocations, see below) |
-| 30% grinding the nonce | 33 (1 block) | held | 29.6% (stake 30%) |
+| All honest | 75 (1 block) | held | n/a |
+| 30% private-chain attack | 39 (1 block) | held | 0% (stake 30%) |
+| 30% equivocating | 66 (1 block) | held | 3.0% (stake 30%; 128 equivocations, see below) |
+| 30% coordinating equivocation (`cross=200`) | 27 (1 block) | **VIOLATED** | 47.3% (stake 30%; 91 equivocations, see below) |
+| 30% grinding the nonce | 79 (1 block) | held | 29.1% (stake 30%) |
 
 **The private-chain attack** (`mode=withhold`, the default mode) forks from
 its best tip, extends a private chain while ignoring honest blocks, and
@@ -327,7 +340,7 @@ vary the registration order, and since the mempool drains on inclusion it
 almost never fired: 0 equivocations in the default run.) Now it fires on
 every led slot: 128 equivocations in the default run, 118 and 126 with
 `seed=1` and `seed=2`. Common prefix held in all three, and the
-equivocator's share of the honest chain collapsed to 3.2% (0.4% with both
+equivocator's share of the honest chain collapsed to 3.0% (0.4% with both
 other seeds) against its 30% stake: under longest-chain selection its
 blocks split across two forks and mostly land on the losing one. That is
 one adversary shape at one stake level, not a bound on equivocation.
@@ -345,18 +358,19 @@ result depends on it sharply (default run, `seed=0`):
 
 | `cross` | Honest rollbacks (deepest) | Common prefix at 20 | Adversary share |
 |---|---|---|---|
-| 20 slots | 350 (4 blocks) | held | 35.1% (130 equivocations) |
-| 50 slots | 265 (8 blocks) | held | 38.3% (127 equivocations) |
-| 200 slots | 22 (1 block) | **VIOLATED** | 46.6% (91 equivocations) |
+| 20 slots | 362 (4 blocks) | held | 35.5% (131 equivocations) |
+| 50 slots | 279 (8 blocks) | held | 36.3% (129 equivocations) |
+| 200 slots | 27 (1 block) | **VIOLATED** | 47.3% (91 equivocations) |
 
 At `cross=200` common prefix at depth 20 was violated in all three seeds
 tried (0, 1, 2): the halves' pruned chains disagreed for 6,396–6,659 of
 the 7,200 slots, and the adversary's share of the reported honest chain
-was 45.1–46.6% against its 30% stake. The violation is a *persistent
+was 44.7–47.3% against its 30% stake. The violation is a *persistent
 split*, not a deep reorg — the deepest single rollback across the three
 seeds was 8 blocks (1 in the default seed): once the halves diverge,
-longest-chain tie-breaking keeps each half on its own branch and neither
-ever rolls back onto the other within the run. At shorter windows the
+the slot-tie rule cannot heal them (the twins carry the *same* leader
+output, so neither ever wins the tie), each half keeps its own branch,
+and neither ever rolls back onto the other within the run. At shorter windows the
 fork heals, but at a cost the plain equivocator never imposed: hundreds
 of rollbacks and an adversary share above its stake. One adversary
 shape, one stake level, one delay model — not a bound on equivocation,
@@ -370,7 +384,7 @@ is re-broadcast, unless the same registration also landed on the chain that
 replaced the block (the equivocating twin case). A re-submitted commitment
 that misses rule 7.1's settlement window is still lost. No default run
 above needed a re-submission; a `mode=equivocate delay=6` run did —
-10 re-submissions, one epoch's full commitment set, across 94 rollbacks
+10 re-submissions, one epoch's full commitment set, across 96 rollbacks
 (deepest 2) — and common prefix still held. The simulator's mempool is a single shared gossip
 layer (any node's rollback re-broadcasts for everyone), which idealises each
 pool re-submitting its own registrations.
@@ -378,8 +392,8 @@ pool re-submitting its own registrations.
 The grinding adversary (`mode=grind`) prices each block it leads before the
 nonce cutoff: its next-epoch iVRF key is already committed (rule 7.1) and
 its stake already snapshotted (rule 7.0), so it can only choose whether its
-nonce contribution counts. It dropped 34 blocks and finished just under its
-stake share. In this configuration the greedy one-block-at-a-time grinder
+nonce contribution counts. It dropped 36 blocks and finished just under its
+stake share (29.1%). In this configuration the greedy one-block-at-a-time grinder
 does not pay; that is one strategy at one stake level, not a bound on
 grinding in general.
 

@@ -14,19 +14,25 @@
 //!   fails to decode.
 //! * **Fuzzing.** Random bytes and structure-aware mutations (byte sets,
 //!   inserts, deletes, splices, length-field rewrites) never panic a
-//!   decoder, and anything that does decode re-encodes to the same bytes.
+//!   decoder, anything that does decode re-encodes to the same bytes, and
+//!   the verifier it then reaches, the parallel sync path included, neither
+//!   panics nor accepts it.
+//! * **Midnight AURA seals** get the same sweep, truncation and fuzzing
+//!   against Substrate's header checks (`src/aura.rs`).
 //!
 //! The fuzz loop runs `TESSERACT_FUZZ_ITERS` cases per target (default
 //! 3,000); set it higher for a long run.
 
 use tesseract::block::{Block, Header, Registration};
 use tesseract::forge::Forger;
+use tesseract::grandpa::{DigestItem, SubstrateHeader};
 use tesseract::hashkes::{HashKesSecret, PeriodAnchor};
 use tesseract::ledger::Ledger;
 use tesseract::params::{Era, EraSchedule, KesScheme, Params};
 use tesseract::vote::{
-    anchor_for, cast, choose_telescope, prove_telescope, verify_telescope, verify_telescope_short,
-    verify_vote, AnchorBook, Committee, ShortVote, TelescopeCert, TelescopeParams, Vote,
+    anchor_for, cast, choose_telescope, prove_telescope, verify_short_vote, verify_telescope,
+    verify_telescope_short, verify_vote, AnchorBook, Committee, ShortVote, TelescopeCert,
+    TelescopeParams, Vote,
 };
 use tesseract::wire::{self, WireError};
 
@@ -346,24 +352,28 @@ fn mutate(rng: &mut Rng, seed: &[u8], corpus: &[Vec<u8>]) -> Vec<u8> {
 }
 
 /// Feed `n` hostile inputs to a decoder. Any input it accepts must
-/// re-encode to exactly the same bytes (one encoding per value). A panic
-/// fails the test with the case number, reproducible from the fixed seed.
+/// re-encode to exactly the same bytes (one encoding per value), and must
+/// then be rejected by `accepts`, the verifier a node runs next, given the
+/// index of the corpus entry the input was mutated from (0 for random
+/// bytes). A panic in either fails the test with the case number,
+/// reproducible from the fixed seed.
 fn fuzz<T>(
     name: &str,
     seed: u64,
     corpus: &[Vec<u8>],
     decode: impl Fn(&[u8]) -> Result<T, WireError>,
     encode: impl Fn(&T) -> Vec<u8>,
+    accepts: impl Fn(usize, &T) -> bool,
 ) -> usize {
     let mut rng = Rng(seed);
     let mut decoded = 0;
     for case in 0..iters() {
-        let input = if rng.below(8) == 0 || corpus.is_empty() {
+        let (k, input) = if rng.below(8) == 0 || corpus.is_empty() {
             let n = rng.below(512);
-            (0..n).map(|_| rng.byte()).collect()
+            (0, (0..n).map(|_| rng.byte()).collect::<Vec<u8>>())
         } else {
             let k = rng.below(corpus.len());
-            mutate(&mut rng, &corpus[k], corpus)
+            (k, mutate(&mut rng, &corpus[k], corpus))
         };
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode(&input)));
         match out {
@@ -375,6 +385,14 @@ fn fuzz<T>(
                     "{name}: case {case} decoded but is not canonical"
                 );
                 decoded += 1;
+                if corpus.contains(&input) {
+                    continue; // an unchanged valid message
+                }
+                let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| accepts(k, &v)))
+                    .unwrap_or_else(|_| {
+                        panic!("{name}: verifier panicked on case {case} (seed {seed})")
+                    });
+                assert!(!ok, "{name}: case {case} (seed {seed}) was accepted");
             }
             Ok(Err(_)) => {}
         }
@@ -468,7 +486,10 @@ fn no_mutated_block_is_accepted() {
                     Err(_) => false,
                     Ok(x) => {
                         assert_ne!(x, b, "two encodings of one block");
+                        // The parallel sync path pre-checks the block
+                        // before applying it, and must agree.
                         state.clone().apply_block(&x).is_ok()
+                            || state.clone().apply_blocks(&[x], 1).is_ok()
                     }
                 }
             });
@@ -592,6 +613,7 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
             &headers,
             |b| wire::decode_header(b, params),
             Header::encode,
+            |k, h| blocks[k].0.clone().apply(h).is_ok(),
         );
         decoded += fuzz(
             "block",
@@ -599,6 +621,14 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
             &block_bytes,
             |b| wire::decode_block(b, params),
             wire::encode_block,
+            |k, x| {
+                let state = &blocks[k].0;
+                state.clone().apply_block(x).is_ok()
+                    || state
+                        .clone()
+                        .apply_blocks(std::slice::from_ref(x), 2)
+                        .is_ok()
+            },
         );
     }
 
@@ -610,6 +640,7 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
         &vote_corpus,
         |b| wire::decode_vote(b, &v.c),
         enc_vote,
+        |_, x| verify_vote(&v.c, ROUND, &BLOCK, x),
     );
     let short_corpus: Vec<Vec<u8>> = v
         .votes
@@ -623,6 +654,7 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
         &short_corpus,
         |b| wire::decode_short_vote(b, &v.c),
         enc_short,
+        |_, x| verify_short_vote(&v.c, &v.book, ROUND, &BLOCK, x),
     );
     let anchor_corpus: Vec<Vec<u8>> = v.anchors.iter().take(8).map(enc_anchor).collect();
     decoded += fuzz(
@@ -631,6 +663,13 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
         &anchor_corpus,
         |b| wire::decode_anchor(b, &v.c),
         enc_anchor,
+        // Corpus entry k is seat k's anchor; on a fresh book a changed
+        // anchor must not register for that seat.
+        |k, a| {
+            AnchorBook::default()
+                .register(&v.c, k as u32, a.clone())
+                .is_ok()
+        },
     );
     let cert_corpus = vec![wire::encode_telescope(&v.cert)];
     decoded += fuzz(
@@ -639,6 +678,7 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
         &cert_corpus,
         |b| wire::decode_telescope(b, &v.p, &v.c),
         wire::encode_telescope,
+        |_, x| verify_telescope(&v.c, &v.p, ROUND, &BLOCK, x),
     );
     let short_cert_corpus = vec![wire::encode_telescope(&v.short_cert)];
     decoded += fuzz(
@@ -647,6 +687,7 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
         &short_cert_corpus,
         |b| wire::decode_telescope_short(b, &v.p, &v.c),
         wire::encode_telescope,
+        |_, x| verify_telescope_short(&v.c, &v.book, &v.p, ROUND, &BLOCK, x),
     );
     // Some mutations (a changed hash byte) are still well-formed: the
     // fuzzer must reach the decoders' success paths, not only their errors.
@@ -681,4 +722,136 @@ fn certificate_votes_must_follow_the_chain() {
         wire::decode_telescope(&b, &v.p, &v.c).err(),
         Some(WireError::OutOfRange("seat"))
     );
+}
+
+// ------------------------------------------------------------ Midnight AURA
+
+/// A Midnight chain of AURA headers sealed with hash KES: four authorities,
+/// a full seal for each one's first turn of a period and short seals after,
+/// each header with the AURA state of its parent.
+struct Aura {
+    cfg: tesseract::aura::AuraConfig,
+    headers: Vec<(tesseract::aura::AuraChainState, SubstrateHeader)>,
+}
+
+fn aura_chain() -> Aura {
+    use tesseract::aura::{seal, AuraChainState, AuraConfig, AURA_ENGINE_ID};
+    use tesseract::profile::{demo_chain, vote_key_seed, Protocol};
+    let chain = demo_chain("midnight");
+    let mut keys: Vec<HashKesSecret> = (0..4)
+        .map(|i| {
+            let seed = vote_key_seed(&[i as u8 + 1; 32], &chain, Protocol::MidnightAura, 0);
+            HashKesSecret::generate(&seed, 4, 8)
+        })
+        .collect();
+    let cfg = AuraConfig {
+        chain,
+        authorities: keys.iter().map(|k| k.public_key()).collect(),
+        first_slot: 1_000,
+        turns_per_period: 8,
+        max_periods: 4,
+        allowed_drift: 2,
+    };
+    let mut state = AuraChainState::default();
+    let mut tip = SubstrateHeader {
+        parent_hash: [0; 32],
+        number: 0,
+        state_root: [1; 32],
+        extrinsics_root: [2; 32],
+        digest: vec![],
+    };
+    let mut headers = Vec::new();
+    for slot in 1_000..1_040u64 {
+        let unsealed = SubstrateHeader {
+            parent_hash: tip.hash(),
+            number: tip.number + 1,
+            state_root: [slot as u8; 32],
+            extrinsics_root: [3; 32],
+            digest: vec![DigestItem::PreRuntime(
+                AURA_ENGINE_ID,
+                slot.to_le_bytes().to_vec(),
+            )],
+        };
+        let a = cfg.author_of(slot);
+        let h = seal(&cfg, unsealed, &mut keys[a], state.anchored_for(&cfg, slot)).unwrap();
+        headers.push((state.clone(), h.clone()));
+        state.check_header(&cfg, &h, slot).unwrap();
+        tip = h;
+    }
+    Aura { cfg, headers }
+}
+
+fn seal_bytes(h: &SubstrateHeader) -> Vec<u8> {
+    match h.digest.last() {
+        Some(DigestItem::Seal(_, b)) => b.clone(),
+        _ => panic!("unsealed"),
+    }
+}
+
+fn slot_of(h: &SubstrateHeader) -> u64 {
+    tesseract::aura::slot_of(h).unwrap()
+}
+
+/// Would a node accept `h` with its seal replaced by `seal`?
+fn aura_accepts(
+    a: &Aura,
+    state: &tesseract::aura::AuraChainState,
+    h: &SubstrateHeader,
+    seal: &[u8],
+) -> bool {
+    let mut m = h.clone();
+    *m.digest.last_mut().unwrap() = DigestItem::Seal(*b"aura", seal.to_vec());
+    state
+        .clone()
+        .check_header(&a.cfg, &m, slot_of(h) + a.cfg.allowed_drift)
+        .is_ok()
+}
+
+#[test]
+fn no_mutated_aura_seal_or_slot_is_accepted() {
+    let a = aura_chain();
+    let (mp, tp) = (a.cfg.max_periods, a.cfg.turns_per_period);
+    // A full seal (the first header) and a short one (an author's second turn).
+    for (state, h) in [&a.headers[0], &a.headers[4]] {
+        let seal = seal_bytes(h);
+        sweep(
+            &seal,
+            &MASKS,
+            usize::MAX,
+            |m| match wire::decode_aura_seal(m, mp, tp) {
+                Err(_) => false,
+                Ok(s) => {
+                    assert_eq!(s.encode(), m, "two encodings of one seal");
+                    aura_accepts(&a, state, h, m)
+                }
+            },
+        );
+        truncations_and_padding(&seal, |x| wire::decode_aura_seal(x, mp, tp));
+        // Every bit of the slot digest: another slot, another author or turn.
+        let slot = slot_of(h).to_le_bytes();
+        sweep(&slot, &MASKS, usize::MAX, |m| {
+            let mut x = h.clone();
+            x.digest[0] = DigestItem::PreRuntime(*b"aura", m.to_vec());
+            state.clone().check_header(&a.cfg, &x, u64::MAX).is_ok()
+        });
+    }
+}
+
+#[test]
+fn fuzzed_aura_seals_never_panic_or_verify() {
+    let a = aura_chain();
+    let (mp, tp) = (a.cfg.max_periods, a.cfg.turns_per_period);
+    let corpus: Vec<Vec<u8>> = a.headers.iter().map(|(_, h)| seal_bytes(h)).collect();
+    let decoded = fuzz(
+        "aura seal",
+        0xa07a,
+        &corpus,
+        |b| wire::decode_aura_seal(b, mp, tp),
+        |s| s.encode(),
+        |k, s| {
+            let (state, h) = &a.headers[k];
+            aura_accepts(&a, state, h, &s.encode())
+        },
+    );
+    assert!(decoded > 0, "fuzzer never produced a decodable seal");
 }

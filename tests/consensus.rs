@@ -1,6 +1,8 @@
-use tesseract::block::Header;
+use std::time::{Duration, Instant};
+
+use tesseract::block::{Block, Header};
 use tesseract::forge::Forger;
-use tesseract::ledger::{Error, Ledger};
+use tesseract::ledger::{Error, Ledger, COMMITMENT_HORIZON_EPOCHS};
 use tesseract::params::{KesScheme, Params};
 
 fn setup(n: usize) -> (Ledger, Vec<Forger>) {
@@ -80,6 +82,49 @@ fn late_commitment_is_rejected() {
     ));
     // Committing for epoch 3 is on time.
     pools[0].commit(&mut ledger, 3, Some(slots + 5)).unwrap();
+}
+
+/// Found by `tests/fuzz.rs`. A header's epoch nonce is folded forward
+/// epoch by epoch, so a commitment for a far epoch, which rule 7.1 used to
+/// accept as "early", let one pool stall every node with one header for that
+/// epoch: about 2^30 hashes and map entries before the leader proof was
+/// even read. The parallel sync path folded nonces the same way with no
+/// commitment at all.
+#[test]
+fn a_far_future_commitment_or_header_cannot_stall_a_node() {
+    let (mut ledger, mut pools) = setup(1);
+    let far = 1u64 << 30;
+    assert!(matches!(
+        pools[0].commit(&mut ledger, far, Some(5)),
+        Err(Error::EarlyCommitment { target, slot: 5 }) if target == far
+    ));
+    let h = COMMITMENT_HORIZON_EPOCHS;
+    assert!(matches!(
+        pools[0].commit(&mut ledger, h + 1, Some(5)),
+        Err(Error::EarlyCommitment { .. })
+    ));
+    pools[0].commit(&mut ledger, h, Some(5)).unwrap();
+
+    // An honest header moved to a far slot is refused before any nonce work,
+    // by `apply` and by the parallel sync path.
+    let mut hd = forge_at(&mut ledger, &mut pools, 0, 0);
+    hd.body.slot = far * ledger.params.slots_per_epoch;
+    let start = Instant::now();
+    assert!(matches!(
+        ledger.clone().apply(&hd),
+        Err(Error::TooFarAhead { epoch, .. }) if epoch == far
+    ));
+    let block = Block {
+        header: hd,
+        registrations: vec![],
+        payload: vec![],
+    };
+    assert!(ledger.clone().apply_blocks(&[block], 2).is_err());
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
 }
 
 #[test]

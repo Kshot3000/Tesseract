@@ -295,7 +295,10 @@ lattice schemes have more leakage surface than Ed25519 (rejection sampling, Gaus
 NTTs). Phones are the most exposed platform. Mitigations: constant-time implementations; masking
 for signing on devices an attacker can get near; hedged/randomized ML-DSA signing; only the
 fixed-point FN-DSA signer; keep pool signing keys off general-purpose phones unless they live in
-a secure element or TEE; key-usage rate limits.
+a secure element or TEE; key-usage rate limits; erase key material from memory once it is no
+longer needed, so a later memory image, cold-boot read or core dump holds less (done in the
+prototype: every secret-holding type zeroes on drop and on KES evolution; see SPEC §12 and
+`docs/side-channel-review.md` F3).
 
 ### A6. Social engineering and governance manipulation at scale
 

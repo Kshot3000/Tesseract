@@ -361,7 +361,7 @@
             <thead><tr><th>Where AI helps attackers</th><th>Status in Tesseract</th></tr></thead>
             <tbody>
               <tr><td data-l="Risk">Bugs found by automated audit and fuzzing</td><td data-l="Status">Every peer message goes through a strict decoder that cannot panic, over-allocate or accept two encodings of one value. CI flips every byte of valid headers, votes and certificates and checks none gets through, and fuzzes every decoder. No external audit yet.</td></tr>
-              <tr><td data-l="Risk">Side channels on post-quantum signing, especially on phones</td><td data-l="Status">ML-DSA signing is constant time per attempt in the crate used. Every path that touches keys has had a code-level review: no secret-dependent branching found. Open: nothing erases secrets from memory (fix recommended, awaiting a decision); no timing measurements.</td></tr>
+              <tr><td data-l="Risk">Side channels on post-quantum signing, especially on phones</td><td data-l="Status">ML-DSA signing is constant time per attempt in the crate used. Every path that touches keys has had a code-level review: no secret-dependent branching found. Keys are now erased from memory when dropped or evolved. Open: no timing measurements.</td></tr>
               <tr><td data-l="Risk">Strategies that push parameters to the edge of the assumptions</td><td data-l="Status">Keep margins on &Delta; and the stake condition. The simulator now runs an optimising attacker that plans its withholding from its own leader schedule: at 30% stake it gains 1 to 4 points of chain share, and settlement held in all 18 runs.</td></tr>
               <tr><td data-l="Risk">Targeted denial of service on predicted leaders</td><td data-l="Status">Leaders stay private until they publish (Lemma 2).</td></tr>
             </tbody>
@@ -394,14 +394,14 @@
               <tr><td data-l="Gap">Hash KES proof and audit</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Vote certificates for Peras and GRANDPA</td><td data-l="Status"><span class="st mid">Prototype in each chain's format</span></td></tr>
               <tr><td data-l="Gap">Smallest safe threshold for a compressed Peras certificate</td><td data-l="Status"><span class="st open">Open</span></td></tr>
-              <tr><td data-l="Gap">Erasing secret keys from memory after use</td><td data-l="Status"><span class="st mid">Reviewed, fix awaiting decision</span></td></tr>
-              <tr><td data-l="Gap">Phone measurements; &Delta; under 1.6 KB headers</td><td data-l="Status"><span class="st open">Open</span></td></tr>
+                            <tr><td data-l="Gap">Phone measurements; &Delta; under 1.6 KB headers</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Anti-grinding (Phalanx) uses class-group VDFs that a quantum computer can shortcut</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Funds and pools whose owners never migrate</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">An attacker that plans from its own leader schedule</td><td data-l="Status"><span class="st mid">Measured, no mitigation</span></td></tr>
               <tr><td data-l="Gap">A finality round that uses the vote certificate</td><td data-l="Status"><span class="st done">Closed, PR #64</span></td></tr>
               <tr><td data-l="Gap">Finality certificates stalled under a network split</td><td data-l="Status"><span class="st done">Closed, draft 0.6</span></td></tr>
               <tr><td data-l="Gap">Finality certificates needed the verifier's own chain</td><td data-l="Status"><span class="st done">Closed, draft 0.7</span></td></tr>
+              <tr><td data-l="Gap">Secret keys left in memory after use</td><td data-l="Status"><span class="st done">Closed, draft 0.7</span></td></tr>
               <tr><td data-l="Gap">Registration mempool had no size limit</td><td data-l="Status"><span class="st done">Closed, PR #58</span></td></tr>
               <tr><td data-l="Gap">Hash KES last signed slot lost on restart</td><td data-l="Status"><span class="st done">Closed, PRs #30, #31</span></td></tr>
               <tr><td data-l="Gap">Registrations lost when their block rolls back</td><td data-l="Status"><span class="st done">Closed, PR #26</span></td></tr>

@@ -2,8 +2,13 @@
 //!
 //!     cargo run --release --example bench
 //!     cargo run --release --example bench -- wots-verify   # issue #57: verify throughput
+//!     cargo run --release --example bench -- wots-verify-w256  # issue #117: same protocol at w=256
 
 use std::time::Instant;
+
+#[path = "wots_w256.rs"]
+#[allow(dead_code)]
+mod w256;
 
 use tesseract::block::{ColdKey, Registration};
 use tesseract::forge::Forger;
@@ -27,6 +32,10 @@ fn time<T>(label: &str, iters: u32, mut f: impl FnMut() -> T) -> T {
 fn main() {
     if std::env::args().any(|a| a == "wots-verify") {
         wots_verify();
+        return;
+    }
+    if std::env::args().any(|a| a == "wots-verify-w256") {
+        wots_verify_w256();
         return;
     }
     let p = Params::cardano_mainnet_like();
@@ -300,4 +309,78 @@ fn wots_verify() {
     assert_eq!(ok_c, n_c);
     assert_eq!(ok_d, n_d);
     assert_eq!(ok_e, n_e);
+}
+
+/// Issue #117: rows (a) and (c) of the `wots-verify` protocol (packet #57 /
+/// PR #86) re-run at Winternitz w=256. The production `hashkes` path cannot
+/// run w=256 (production `W` is 16 and unchanged), so this goes through the
+/// bench-only prototype in `examples/wots_w256.rs`, which mirrors the
+/// `src/hashkes.rs` chain functions with `w` parameterised — same domain
+/// tags, same tweakable hash, same key derivation. Same shape as the rows
+/// above: one fixed key, one fixed 1,500-byte message, addr [1, 0, 0],
+/// period 0, offset 0; every verify asserted true.
+fn wots_verify_w256() {
+    let p = Params::cardano_mainnet_like();
+    let msg: &[u8] = &[0u8; 1500];
+    println!(
+        "WOTS+ verify throughput at w=256 (issue #117)\n\
+         parameters: WOTS+ w=256 n=16 B (len1=16, len2=2, 288 B signature); \
+         {} slots/epoch, {} KES periods, {} slots/period otherwise unchanged\n\
+         bench-only prototype (examples/wots_w256.rs); production W=16 unchanged\n\
+         single-threaded, release build\n",
+        p.slots_per_epoch, p.max_kes_periods, p.slots_per_kes_period
+    );
+
+    let secret: tesseract::hash::Hash =
+        tesseract::hash::h("tesseract/wots-w256-bench/secret", &[b"bench"]);
+    let ps: w256::Node = tesseract::hash::h("tesseract/hkes/pub-seed", &[&secret])
+        [..tesseract::hashkes::N]
+        .try_into()
+        .unwrap();
+    let addr: [u64; 3] = [1, 0, 0];
+    let digest = w256::th("tesseract/hkes/msg", &ps, &[0, 0], &[msg]);
+    let pk = w256::wots_pk(&w256::W256, &secret, &ps, &addr);
+    let (sig, _) = w256::wots_sign(&w256::W256, &secret, &ps, &addr, &digest);
+
+    // (a) one WOTS+ verify: header digest + public-key recovery — the same
+    // primitive row (a) of the w=16 protocol measures, at w=256.
+    let n_a = 10_000u64;
+    let t = Instant::now();
+    let mut ok_a = 0u64;
+    for _ in 0..n_a {
+        let d = w256::th("tesseract/hkes/msg", &ps, &[0, 0], &[msg]);
+        let (rec, _) = w256::wots_pk_from_sig(&w256::W256, &sig, &ps, &addr, &d);
+        if rec == Some(pk) {
+            ok_a += 1;
+        }
+    }
+    let us_a = t.elapsed().as_secs_f64() * 1e6 / n_a as f64;
+    println!(
+        "(a) single WOTS+ verify (digest + pk recovery)  {us_a:>9.1} µs/op  {:>10.0} ops/s  (N={n_a}, ok={ok_a})",
+        1e6 / us_a
+    );
+
+    // (c) sequential batch of N WOTS+ verifies — the sequential loop a
+    // relay or indexer would run. Note: row (c) of the w=16 protocol
+    // batched full header verifies (two recoveries plus the Merkle path);
+    // at w=256 the prototype has no KES tree, so this batch is bare WOTS+
+    // verifies and the batch ratio against row (c) above is indicative.
+    let n_c = 1_000u64;
+    let t = Instant::now();
+    let mut ok_c = 0u64;
+    for _ in 0..n_c {
+        let d = w256::th("tesseract/hkes/msg", &ps, &[0, 0], &[msg]);
+        let (rec, _) = w256::wots_pk_from_sig(&w256::W256, &sig, &ps, &addr, &d);
+        if rec == Some(pk) {
+            ok_c += 1;
+        }
+    }
+    let total_c = t.elapsed().as_secs_f64() * 1e3;
+    println!(
+        "(c) batch of {n_c} sequential WOTS+ verifies        {total_c:>9.1} ms total  {:>10.0} ops/s  (ok={ok_c})",
+        n_c as f64 / (total_c / 1e3)
+    );
+
+    assert_eq!(ok_a, n_a);
+    assert_eq!(ok_c, n_c);
 }

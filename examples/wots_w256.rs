@@ -13,13 +13,13 @@ use std::time::Instant;
 use tesseract::hash::{h, Hash};
 use tesseract::hashkes::N;
 
-type Node = [u8; N];
+pub type Node = [u8; N];
 
 #[derive(Clone, Copy)]
-struct Params {
-    w: u32,
-    len1: usize,
-    len2: usize,
+pub struct Params {
+    pub w: u32,
+    pub len1: usize,
+    pub len2: usize,
 }
 
 impl Params {
@@ -40,13 +40,13 @@ const W16: Params = Params {
 /// Candidate vote-only parameters: n=16, w=256.
 /// LEN1 = 128 bits / 8 bits per digit = 16. Checksum: max sum is
 /// 16 * 255 = 4080 < 256^2, so LEN2 = 2.
-const W256: Params = Params {
+pub const W256: Params = Params {
     w: 256,
     len1: 16,
     len2: 2,
 };
 
-fn th(tag: &str, pub_seed: &Node, addr: &[u64], data: &[&[u8]]) -> Node {
+pub fn th(tag: &str, pub_seed: &Node, addr: &[u64], data: &[&[u8]]) -> Node {
     let mut a = Vec::with_capacity(addr.len() * 8);
     for x in addr {
         a.extend_from_slice(&x.to_le_bytes());
@@ -110,7 +110,7 @@ fn wots_compress(ends: &[Node], ps: &Node, addr: &[u64; 3]) -> Node {
     th("tesseract/hkes/wots-pk", ps, addr, &[&flat])
 }
 
-fn wots_pk(p: &Params, secret: &Hash, ps: &Node, addr: &[u64; 3]) -> Node {
+pub fn wots_pk(p: &Params, secret: &Hash, ps: &Node, addr: &[u64; 3]) -> Node {
     let ends: Vec<Node> = (0..p.len())
         .map(|i| chain(wots_sk(secret, addr, i), 0, p.w - 1, ps, addr, i).0)
         .collect();
@@ -118,7 +118,7 @@ fn wots_pk(p: &Params, secret: &Hash, ps: &Node, addr: &[u64; 3]) -> Node {
 }
 
 /// Returns the signature nodes and the chain-hash count.
-fn wots_sign(
+pub fn wots_sign(
     p: &Params,
     secret: &Hash,
     ps: &Node,
@@ -139,7 +139,7 @@ fn wots_sign(
 
 /// Returns the recovered public key (if the length is right) and the
 /// chain-hash count.
-fn wots_pk_from_sig(
+pub fn wots_pk_from_sig(
     p: &Params,
     sig: &[Node],
     ps: &Node,

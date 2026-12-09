@@ -302,7 +302,10 @@ comparison is this note's analysis of the abstracts' own statements.
   slot signature from 560 to 288 B, at 9.0 times the verification hashing
   (2,365 vs 264 chain hashes per verify; sign hashing rises 8.6 times too).
   Measured 2026-12-09, bench-only prototype, production `W` unchanged:
-  `bench/results/wots-w256.md`.
+  `bench/results/wots-w256.md`. The verify cost side is now measured on
+  alien hardware too (issue #117, 2026-12-09): a single w=256 verify runs
+  463.0–467.9 µs single-threaded, 8.7×–9.7× the w=16 figure on the same
+  machine (`bench/results/wots-verify.md`).
 - Size the committee down. An iVRF-sampled committee reduces certificate size
   on every route; check it against the threat model's adversary-stake
   assumption.

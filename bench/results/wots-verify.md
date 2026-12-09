@@ -120,14 +120,65 @@ in `src/hashkes.rs` is unchanged.
 
 | row | operation | N | run 1 | run 2 |
 |---|---|---|---|---|
-| (a) | single WOTS+ verify (digest + pk recovery), w=256 | 10,000 | PENDING | PENDING |
-| (c) | batch: 1,000 sequential WOTS+ verifies, w=256 | 1,000 | PENDING | PENDING |
+| (a) | single WOTS+ verify (digest + pk recovery), w=256 | 10,000 | 467.9 µs/op (2,137 ops/s) | 463.0 µs/op (2,160 ops/s) |
+| (c) | batch: 1,000 sequential WOTS+ verifies, w=256 | 1,000 | 464.1 ms total (2,155 ops/s) | 527.2 ms total (1,897 ops/s) |
 
-Label: Measured (alien hardware, this packet) once rows are filled.
+Label: Measured (alien hardware, this packet). Every verify asserted true
+(ok=10000 and ok=1000 in both runs). Run-to-run spread is small on this
+pair (~1–13%); both runs are reported as observed.
 
 ## Ratios against existing figures (separate rows, hardware classes not merged)
 
-PENDING — filled after the runs: ratio vs the w=16 alien rows above
-(PR #86, production path, same machine) and vs PR #60's VM figures
-(`bench/results/wots-w256.md`, ~0.75 ms sign/verify at w=256, AMD EPYC 9D25
-shared VM) as a separate hardware class.
+| comparison | figure | source |
+|---|---|---|
+| w=256 vs w=16 single verify, same alien machine | **8.7×–9.7×** (467.9/53.1 … 463.0/48.3 µs) | this packet vs PR #86 row (a) |
+| deterministic chain-hash ratio (machine-independent anchor) | 9.0× (2,365 vs 264 hashes/verify) | PR #60, `wots-w256.md` — Cited |
+| w=256 batch vs w=16 batch row (c) — indicative only: bare WOTS+ vs full header verify | 3.9×–4.8× (464.1–527.2 vs 109.7–119.6 ms/1,000) | this packet vs PR #86 row (c) |
+| w=256 single verify, alien vs PR #60 VM (AMD EPYC 9D25 shared VM) | alien 463.0–467.9 µs vs VM 753.1–781.1 µs — VM ~1.6–1.7× slower; different hardware class, rows kept separate | this packet vs PR #60 |
+| context: w=256 bare WOTS+ verify vs w=16 full hash-KES header verify (row b), same machine | 3.6×–4.2× (463.0–467.9 vs 110.6–130.2 µs) | this packet vs PR #86 row (b) |
+
+## Verdict
+
+- **A single w=256 WOTS+ verify (digest + recovery) costs ~0.46–0.47 ms
+  single-threaded on the alien core** — 8.7×–9.7× the w=16 figure measured
+  on the same machine (48.3–53.1 µs, PR #86). The measured range brackets
+  the deterministic 9.0× chain-hash ratio from PR #60, so the VM estimate
+  "9.0× the verification hashing" holds on real hardware too. Measured.
+- **The batch holds per-op cost**: 1,000 back-to-back verifies run at
+  464.1–527.2 µs/op, consistent with the single row — no per-op
+  setup/teardown inflation at batch scale. Measured.
+- **Tradeoff side of the 560 B → 288 B estimate**: the 272 B saved per vote
+  slot signature costs ~0.41–0.42 ms per verify on this machine over w=16
+  (463.0–467.9 µs vs 48.3–53.1 µs); a bare w=256 WOTS+ verify is still
+  ~3.6×–4.2× the full w=16 hash-KES header verify (row b), which does two
+  recoveries plus the Merkle path. Whether the 272 B is worth that remains
+  a protocol decision, not made here.
+- Hardware classes are kept separate: the PR #60 VM figures (~0.75–0.78 ms
+  at w=256) sit in a different class from these alien numbers and are not
+  merged with them.
+
+## Raw output
+
+Run 1:
+
+```
+WOTS+ verify throughput at w=256 (issue #117)
+parameters: WOTS+ w=256 n=16 B (len1=16, len2=2, 288 B signature); 432000 slots/epoch, 64 KES periods, 129600 slots/period otherwise unchanged
+bench-only prototype (examples/wots_w256.rs); production W=16 unchanged
+single-threaded, release build
+
+(a) single WOTS+ verify (digest + pk recovery)      467.9 µs/op        2137 ops/s  (N=10000, ok=10000)
+(c) batch of 1000 sequential WOTS+ verifies            464.1 ms total        2155 ops/s  (ok=1000)
+```
+
+Run 2:
+
+```
+WOTS+ verify throughput at w=256 (issue #117)
+parameters: WOTS+ w=256 n=16 B (len1=16, len2=2, 288 B signature); 432000 slots/epoch, 64 KES periods, 129600 slots/period otherwise unchanged
+bench-only prototype (examples/wots_w256.rs); production W=16 unchanged
+single-threaded, release build
+
+(a) single WOTS+ verify (digest + pk recovery)      463.0 µs/op        2160 ops/s  (N=10000, ok=10000)
+(c) batch of 1000 sequential WOTS+ verifies            527.2 ms total        1897 ops/s  (ok=1000)
+```

@@ -61,6 +61,21 @@ fn honest_network_finalizes_with_pq_votes() {
 }
 
 #[test]
+fn honest_network_certifies_blocks_with_peras() {
+    // Peras's fast path must actually engage with no adversary: honest
+    // nodes record certificates and the tip chain's weight exceeds its
+    // length. (At 30% adversary the coordinating equivocator keeps
+    // every branch under the 3/4 quorum — see SPEC §8a — so no such
+    // pin is made there; that outcome is reported, not asserted.)
+    let out = run(&["epochs=1", "peras=1"]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    assert!(
+        !out.contains("certificates recorded by honest nodes: 0;"),
+        "honest nodes must certify blocks: {out}"
+    );
+}
+
+#[test]
 fn equivocating_voter_below_the_bound_cannot_break_finality() {
     // 30% stake, equivocating both blocks and votes across the two halves.
     // The larger half plus the adversary passes 2/3 and finalizes; the

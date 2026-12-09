@@ -310,6 +310,55 @@ call, the simulator does not call it, and no simulator number measures
 its effect; the tip-state invariant it relies on is argued in the
 `chain.rs` docs, not machine-checked.
 
+**Peras weight (fast settlement, opt-in).** Ouroboros Peras answers slow
+settlement not with a finality gadget but with *weight*: a block a quorum
+of voters certifies counts extra in chain selection, so a certified chain
+is hard to displace long before it is `k` deep. `ChainStore` implements
+the selection half of that design: `record_boost` notes a certificate a
+node has observed, `chain_weight` sums length + boosts along a chain,
+and both `add` and the explicit `adopt_heaviest` follow the *heaviest*
+chain, still bounded by the finalized block and the `k` rollback limit.
+With no boosts recorded, weight is exactly length and every number below
+is reproduced bit for bit — Peras is a layer on the rule above, not a
+replacement for it. Boosts are sticky (a certificate once seen is not
+un-seen), so weight switching does not flip-flop the way the
+unrestricted leader-output rule did. The simulator's `peras=1` mode runs
+the voting half with the repo's hash-KES votes: every pool votes each
+round for the block `vdepth` behind its tip, a block whose exact-target
+votes reach 3/4 of stake (Peras's quorum; the finality gadget uses 2/3)
+is certified with a boost of 15 (the CIP-140 example value), and a node
+that observes no quorum in a round enters a 3-round cooldown in which it
+neither votes nor certifies. Simplifications, stated plainly: no
+committee sortition (with 10 pools the committee is everyone), support
+counts votes for the exact target block only, rounds are evaluated at
+the next round boundary, and certificates are not carried in blocks — a
+node's boost view is exactly the certificates its own delivered votes
+formed.
+
+Measured on the default configuration below (seed 0, 30% adversary where
+present): all-honest Peras records 1,460 certificates across honest nodes
+and the tip chain ends at weight 2,513 against length 323, with the
+chain outcome unchanged (75 rollbacks, common prefix held). Against the
+private-chain attack the outcome is likewise unchanged (39 rollbacks,
+adversary 0% — that attack already fails at 30% without Peras, so this
+configuration cannot show a Peras gain there). The decisive case is the
+coordinating equivocator: **Peras does not rescue it.** Honest nodes
+record only 4 certificates in the whole run (792 cooldown entries):
+each network half plus the adversary's equivocated vote for that half's
+branch sums to roughly 65% of stake, short of the 75% quorum on *either*
+branch, so the fast path stays off and the protocol falls back to plain
+Praos — exactly the behaviour Peras's own analysis predicts above its
+25%-adversary fast-path threshold (at 30%, only the <50% fallback
+guarantee applies). Common prefix at depth 20 is violated identically
+(seed 0: 6,400 disagreeing slots, adversary share 47.3%; seeds 1 and 2
+repeat it — 6,396 and 6,659 disagreeing slots, shares 44.7% and 45.7%,
+4 certificates each). Labelled: this closes
+the Peras question for the *settlement* weakness measured in §8a's
+tables as "not the fix at 30%, by the design's own terms" — Peras-style
+certification remains a candidate for faster settlement in the regime
+it claims (adversary below 25%), which this simulator has not yet
+measured separately.
+
 **Network simulation** (`src/bin/netsim.rs`, `Params::small()`: 10 pools,
 3 epochs of 2,400 slots, f = 1/20, k = 20, stability window 3k/f = 1,200
 slots; blocks arrive 2 slots after they're forged). Common prefix is checked

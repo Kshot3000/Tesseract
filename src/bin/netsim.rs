@@ -68,6 +68,29 @@
 //! certificate: ALBA certificates need committees far larger than
 //! `pools`, so this tests the voting rule, not certificate sizes.
 //!
+//! `peras=1` runs the same votes through Ouroboros Peras instead of
+//! the finality gadget (the two are alternatives here; `fin` wins if
+//! both are set). A block whose round votes reach a quorum — 3/4 of
+//! stake, Peras's threshold, against the gadget's 2/3 — is *certified*
+//! in the observing node's view: the node records a boost of `boost`
+//! (default 15, the CIP-140 example value) for it, and chain selection
+//! follows chain *weight* (length + boosts, `ChainStore::chain_weight`)
+//! from then on. Unlike the gadget, certification never pins a block:
+//! a heavier rival can still displace a certified block's chain,
+//! subject to `k`. A round in which a node observes no quorum puts
+//! that node into cooldown for `cooldown` rounds (default 3): it
+//! neither votes nor certifies, Peras's fall-back to plain Praos while
+//! the network is unsettled. Simplifications, stated plainly: every
+//! pool votes every round (no committee sortition — with `pools`
+//! this small the committee is everyone), support counts votes for
+//! the exact target block only (Peras votes name one block; the
+//! gadget's ancestor counting is not Peras), a round is evaluated at
+//! the next round boundary (all its votes have long arrived at these
+//! delays), and certificates are not carried in blocks — a node's
+//! boost view is exactly the certificates its own delivered votes
+//! formed. The adversary's vote equivocation under `mode=coordinate`
+//! applies unchanged, so each half can be shown a different "quorum".
+//!
 //! Registrations travel in block bodies, not out of band: at each epoch
 //! boundary every pool's iVRF commitment for two epochs ahead is submitted
 //! to a shared mempool, and a block forged while a pending registration can
@@ -231,6 +254,10 @@ fn main() {
     let cross = arg(&args, "cross", 200.0) as u64;
     let seed = arg(&args, "seed", 0.0) as u64;
     let fin = arg(&args, "fin", 0.0) > 0.0;
+    let peras = !fin && arg(&args, "peras", 0.0) > 0.0;
+    let voting = fin || peras;
+    let boost = arg(&args, "boost", 15.0) as u64;
+    let cooldown_rounds = arg(&args, "cooldown", 3.0) as u64;
     let round_len = (arg(&args, "round", 20.0) as u64).max(1);
     let vdepth = arg(&args, "vdepth", 2.0) as usize;
     let adv = (alpha > 0.0).then_some(0usize);
@@ -304,7 +331,7 @@ fn main() {
     let rounds_per_period = 64u64;
     let vote_periods = (slots_total / round_len / rounds_per_period + 1) as u32;
     let vote_seed = |i: usize| h("netsim/vote-key", &[&(i as u64).to_le_bytes()]);
-    let mut vote_keys: Vec<tesseract::hashkes::HashKesSecret> = if fin {
+    let mut vote_keys: Vec<tesseract::hashkes::HashKesSecret> = if voting {
         (0..n)
             .map(|i| {
                 tesseract::hashkes::HashKesSecret::generate(
@@ -317,7 +344,7 @@ fn main() {
     } else {
         Vec::new()
     };
-    let mut twin_vote = (fin && adv.is_some()).then(|| {
+    let mut twin_vote = (voting && adv.is_some()).then(|| {
         tesseract::hashkes::HashKesSecret::generate(&vote_seed(0), vote_periods, rounds_per_period)
     });
     let committee = Committee {
@@ -334,6 +361,11 @@ fn main() {
     let (mut votes_cast, mut bad_votes, mut vote_equivocations) = (0u64, 0u64, 0u64);
     let (mut fin_conflict_slots, mut fin_refused, mut fin_events) = (0u64, 0u64, 0u64);
     let mut fin_rollbacks = 0u64;
+    // Peras state: the first round at which each node votes again
+    // after a cooldown (it is cooling in round r iff r < cool_until),
+    // and the report counters (honest nodes only).
+    let mut cool_until = vec![0u64; n];
+    let (mut certs_formed, mut cooldowns, mut weight_switches) = (0u64, 0u64, 0u64);
 
     for slot in 0..epochs * params.slots_per_epoch {
         // Commitments for two epochs ahead enter the mempool.
@@ -372,7 +404,7 @@ fn main() {
             }
         }
 
-        if fin {
+        if voting {
             // A node whose store gained a block may now support more.
             for i in 0..n {
                 let c = nodes[i].block_count();
@@ -405,40 +437,86 @@ fn main() {
             vote_inbox = keep;
             // Finalize from the last three rounds' votes.
             let cur = slot / round_len;
-            for &i in &honest {
-                if !dirty[i] {
-                    continue;
-                }
-                dirty[i] = false;
-                for r in cur.saturating_sub(2)..=cur {
-                    let Some(vs) = seen[i].get(&r) else { continue };
-                    let Some(best) = best_supported(&nodes[i], vs, &stakes, stake_total) else {
-                        continue;
-                    };
-                    if nodes[i].height_of(&best) <= Some(nodes[i].finalized_height()) {
+            if fin {
+                for &i in &honest {
+                    if !dirty[i] {
                         continue;
                     }
-                    match nodes[i].finalize(&best) {
-                        Ok(rb) => {
-                            fin_events += 1;
-                            if rb > 0 {
-                                fin_rollbacks += 1;
-                            }
+                    dirty[i] = false;
+                    for r in cur.saturating_sub(2)..=cur {
+                        let Some(vs) = seen[i].get(&r) else { continue };
+                        let Some(best) = best_supported(&nodes[i], vs, &stakes, stake_total) else {
+                            continue;
+                        };
+                        if nodes[i].height_of(&best) <= Some(nodes[i].finalized_height()) {
+                            continue;
                         }
-                        Err(FinalizeError::Conflict) => fin_refused += 1,
-                        Err(FinalizeError::Unknown) => {}
-                        // netsim never prunes, so a pruned target
-                        // cannot occur here; count it as refused.
-                        Err(FinalizeError::PrunedTarget) => fin_refused += 1,
+                        match nodes[i].finalize(&best) {
+                            Ok(rb) => {
+                                fin_events += 1;
+                                if rb > 0 {
+                                    fin_rollbacks += 1;
+                                }
+                            }
+                            Err(FinalizeError::Conflict) => fin_refused += 1,
+                            Err(FinalizeError::Unknown) => {}
+                            // netsim never prunes, so a pruned target
+                            // cannot occur here; count it as refused.
+                            Err(FinalizeError::PrunedTarget) => fin_refused += 1,
+                        }
                     }
                 }
             }
             seen.iter_mut().for_each(|m| m.retain(|&r, _| r + 3 > cur));
 
+            // Peras: at a round boundary, certify from the round that
+            // just ended. A node that was cooling during that round
+            // ignores its votes (Peras's rule); a node that observes
+            // no quorum enters cooldown for `cooldown_rounds` rounds.
+            if peras && slot > 0 && slot % round_len == 0 {
+                let r = slot / round_len;
+                if r >= 2 {
+                    for i in 0..n {
+                        if cool_until[i] > r - 1 {
+                            continue; // was cooling during round r-1
+                        }
+                        let Some(vs) = seen[i].get(&(r - 1)) else {
+                            continue;
+                        };
+                        let mut support: HashMap<Hash, u64> = HashMap::new();
+                        for (&seat, target) in vs {
+                            *support.entry(*target).or_default() += stakes[seat as usize];
+                        }
+                        let mut certified = false;
+                        for (block, st) in &support {
+                            if 4 * *st >= 3 * stake_total && nodes[i].record_boost(block, boost) {
+                                certified = true;
+                                if honest.contains(&i) {
+                                    certs_formed += 1;
+                                }
+                            }
+                        }
+                        if certified {
+                            if nodes[i].adopt_heaviest() && honest.contains(&i) {
+                                weight_switches += 1;
+                            }
+                        } else {
+                            cool_until[i] = r + cooldown_rounds;
+                            if honest.contains(&i) {
+                                cooldowns += 1;
+                            }
+                        }
+                    }
+                }
+            }
+
             // Cast this round's votes.
             if slot > 0 && slot % round_len == 0 {
                 let r = slot / round_len;
                 for i in 0..n {
+                    if peras && r < cool_until[i] {
+                        continue; // cooling down: Peras casts no votes
+                    }
                     let send = |inbox: &mut Vec<VoteMsg>,
                                 to_half: Option<usize>,
                                 block: Hash,
@@ -844,6 +922,17 @@ fn main() {
             "finalized height over honest nodes: min {} max {} (longest honest chain {tip}); finalizations {fin_events}, of which forced a rollback {fin_rollbacks}",
             fh.iter().min().unwrap(),
             fh.iter().max().unwrap()
+        );
+    }
+    if peras {
+        let tip0 = nodes[honest[0]].tip_hash();
+        println!(
+            "peras: boost {boost} per certificate, quorum 3/4 of stake, cooldown {cooldown_rounds} rounds; certificates recorded by honest nodes: {certs_formed}; cooldowns entered by honest nodes: {cooldowns}; tip switches by weight at certification: {weight_switches}"
+        );
+        println!(
+            "peras: first honest node's tip chain weight {} vs length {}",
+            nodes[honest[0]].chain_weight(&tip0).unwrap_or(0),
+            nodes[honest[0]].height()
         );
     }
     if adv.is_some() {

@@ -550,9 +550,32 @@ stake share (29.1%). In this configuration the greedy one-block-at-a-time grinde
 does not pay; that is one strategy at one stake level, not a bound on
 grinding in general.
 
-These are tests of the implementation, not security proofs. Selfish-mining
-variants that release part of a private chain, and adaptive corruption, are
-future work.
+The lookahead-aware adversary (`mode=lam`, threat model A7, issue #65)
+computes its withholding from its own known epoch schedule instead of a
+fixed heuristic: once the epoch nonce is fixed it enumerates its own
+leader slots, and weighted interval scheduling picks the non-overlapping
+set of withholding segments (fork at one own slot, release at a later
+one) with the highest expected displaced honest blocks, publishing
+honestly outside segments. Measured on the default configuration above
+(`bench/results/lam-withholding.md`, seeds 0–2 at each stake): at 30%
+stake it finished above its stake in all three seeds (31.0%, 34.0%,
+31.5%; 29–32 segments per run) against the private-chain baseline's
+0.0%, 0.0% and 18.5%; at 20%, above stake in two of three (22.0%,
+19.3%, 25.2%); at 5%, within noise of its stake (6.5%, 4.3%, 4.7%) —
+Cai's 5% headline is not reproduced in this model. Common prefix at
+depth 20 held in all nine LAM runs: at these parameters the edge is a
+chain-quality effect, not a settlement break, and its cost shows up as
+honest rollbacks (123–159 at 30%, against 75 all-honest). Two labels:
+the plan prices honest production at its expected rate — a documented
+adaptation of Cai's mapping, not his exact optimal strategy — and the
+baseline comparison is not floor-symmetric (the private-chain attacker
+is all-or-nothing and usually scores 0%, while LAM's floor is honest
+publication), so LAM's margin over *its own stake* is the
+like-for-like figure.
+
+These are tests of the implementation, not security proofs.
+Partial-release selfish-mining variants beyond the LAM plan above, and
+adaptive corruption, are future work.
 
 ### 8b. Finality gadget with post-quantum votes (`netsim fin=1`)
 

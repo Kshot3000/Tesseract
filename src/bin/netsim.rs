@@ -617,13 +617,16 @@ fn gossip_recipients(
 /// registration at most once per propagation) plus the propagation
 /// counter that mints fresh ids. Queue events are (arrival slot,
 /// recipient node, registration, hop number, propagation id); the
-/// originating send is hop 1.
+/// originating send is hop 1. `regoss_props` records the propagation
+/// ids minted by rollback re-gossips, so the forward-once suppressions
+/// inside them can be attributed (issue #102).
 struct Gossip {
     queue: Vec<(u64, usize, Registration, u64, u64)>,
     rng: u64,
     deliveries: u64,
     forwarded: HashSet<(usize, mempool::Identity, u64)>,
     next_prop: u64,
+    regoss_props: HashSet<u64>,
 }
 
 /// The delivery rules for registration gossip: the gossip-layer
@@ -969,6 +972,7 @@ fn main() {
         deliveries: 0,
         forwarded: HashSet::new(),
         next_prop: 0,
+        regoss_props: HashSet::new(),
     };
     let gossip_policy = GossipPolicy { eclipse, fanout };
     // Rollback re-queues that restored a registration to the mempool of
@@ -981,6 +985,21 @@ fn main() {
     let mut all_blocks: HashMap<Hash, Block> = HashMap::new();
     let mut prev_chains: Vec<Vec<Hash>> = nodes.iter().map(|nd| nd.chain()).collect();
     let mut resubmitted = 0u64;
+    // Issue #102: why rollback re-submissions collapse as hops rise —
+    // one counter per candidate mechanism, printed only under `hops`
+    // so the control run's report stays byte-identical. (a) the two
+    // reasons a re-submission is suppressed at the rollback scan: the
+    // registration landed on the chain that replaced the block, or it
+    // was already pending on the rolling-back node (delivered before
+    // the rollback — under `hops`, by the relay); (b) a rollback
+    // re-gossip that fired with every recipient already holding the
+    // registration; (c) a relay re-send the forward-once key
+    // suppressed inside a rollback re-gossip propagation.
+    let mut sup_landed = 0u64;
+    let mut sup_pending = 0u64;
+    let mut sup_norecord = 0u64;
+    let mut regossip_all_holders = 0u64;
+    let mut fwd_once_suppressed = 0u64;
     // late=<pool>:<epoch> bookkeeping: the deferred submission waiting
     // for its slot, the block that first carried the commitment (hash
     // and landing slot), the first post-deadline rollback of that
@@ -1277,19 +1296,27 @@ fn main() {
                         }
                     }
                     mempools[to].submit(reg.clone());
-                    if hop < hop_limit
-                        && gossip.forwarded.insert((to, mempool::identity(&reg), prop))
-                    {
-                        let recipients = gossip_recipients(
-                            n,
-                            to,
-                            gossip_policy.eclipse,
-                            gossip_policy.fanout,
-                            &mut gossip.rng,
-                        );
-                        gossip.deliveries += recipients.len() as u64;
-                        for to2 in recipients {
-                            keep.push((slot + delay, to2, reg.clone(), hop + 1, prop));
+                    if hop < hop_limit {
+                        if gossip
+                            .forwarded
+                            .insert((to, mempool::identity(&reg), prop))
+                        {
+                            let recipients = gossip_recipients(
+                                n,
+                                to,
+                                gossip_policy.eclipse,
+                                gossip_policy.fanout,
+                                &mut gossip.rng,
+                            );
+                            gossip.deliveries += recipients.len() as u64;
+                            for to2 in recipients {
+                                keep.push((slot + delay, to2, reg.clone(), hop + 1, prop));
+                            }
+                        } else if gossip.regoss_props.contains(&prop) {
+                            // Issue #102 (c): the forward-once key
+                            // suppressed a relay re-send inside a
+                            // rollback re-gossip propagation.
+                            fwd_once_suppressed += 1;
                         }
                     }
                 } else {
@@ -1767,7 +1794,16 @@ fn main() {
                 .collect();
             let before: Vec<Registration> = mempools[i].pending().to_vec();
             for h in &prev_chains[i][common..] {
-                resubmitted += mempools[i].rolled_back(h, &surviving) as u64;
+                // Issue #102: rolled_back_detail splits the
+                // registrations a rollback did NOT re-queue by reason;
+                // `resubmitted` keeps its exact old meaning.
+                let out = mempools[i].rolled_back_detail(h, &surviving);
+                resubmitted += out.requeued as u64;
+                sup_landed += out.landed as u64;
+                sup_pending += out.already_pending as u64;
+                if out.no_record {
+                    sup_norecord += 1;
+                }
             }
             // What this node's scan just re-queued: count recoveries by
             // the submitting pool's own node, note the `late` scenario's
@@ -1828,6 +1864,10 @@ fn main() {
                     // #95): fresh hop budget, fresh forward-once budget.
                     let prop = gossip.next_prop;
                     gossip.next_prop += 1;
+                    // Issue #102 (c): record the re-gossip's propagation
+                    // id so forward-once suppressions inside it can be
+                    // attributed in the drain loop.
+                    gossip.regoss_props.insert(prop);
                     let recipients = if own_anchor {
                         Vec::new()
                     } else {
@@ -1839,6 +1879,30 @@ fn main() {
                             &mut gossip.rng,
                         )
                     };
+                    // Issue #102 (b): a re-gossip whose every recipient
+                    // already holds the registration — pending, in
+                    // flight, or on the recipient's chain — is a no-op;
+                    // counted here, not conjectured (only under `hops`,
+                    // where the instrumentation is on).
+                    if hops.is_some() && !recipients.is_empty() {
+                        let id = mempool::identity(&reg);
+                        let all_hold = recipients.iter().all(|&to| {
+                            mempools[to].holds(&id)
+                                || nodes[to].chain().iter().any(|h| {
+                                    all_blocks
+                                        .get(h)
+                                        .map(|b| {
+                                            b.registrations
+                                                .iter()
+                                                .any(|r| mempool::identity(r) == id)
+                                        })
+                                        .unwrap_or(false)
+                                })
+                        });
+                        if all_hold {
+                            regossip_all_holders += 1;
+                        }
+                    }
                     gossip.deliveries += recipients.len() as u64;
                     for to in recipients {
                         gossip.queue.push((slot + delay, to, reg.clone(), 1, prop));
@@ -2512,6 +2576,9 @@ fn main() {
         println!(
             "gossip relay: at most {hop_limit} send events per registration propagation (one hop per delay step; a node re-sends a registration it received at most once per propagation; relay sends take the same recipient rule as originating sends; hops={h}); registration gossip deliveries scheduled: {}",
             gossip.deliveries
+        );
+        println!(
+            "relay suppression counters (issue #102): rolled-back registrations not re-queued — landed on the replacing chain: {sup_landed}, already pending on the rolling-back node: {sup_pending}, carrying block with no in-flight record: {sup_norecord}; rollback re-gossips fired with every recipient already holding the registration: {regossip_all_holders}; relay re-sends suppressed by the forward-once key within rollback re-gossip propagations: {fwd_once_suppressed}"
         );
     }
     if invalid > 0 {

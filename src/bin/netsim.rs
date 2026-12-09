@@ -50,6 +50,24 @@
 //! A block reaches other nodes at the start of slot `s + 1 + delay`, so
 //! `delay=0` means the next slot.
 //!
+//! `fin=1` adds a GRANDPA-style finality gadget with real post-quantum
+//! votes (`tesseract::vote`, hash KES). Every `round` slots (default 20)
+//! each pool votes for the block `vdepth` blocks behind its tip (default
+//! 2); votes travel with the same delay as blocks and every recipient
+//! verifies them. A node finalizes the highest block whose voters — a
+//! vote for a descendant counts for every ancestor — hold more than 2/3
+//! of stake, among the last three rounds' votes; its chain selection then
+//! never leaves that block (`ChainStore::finalize`). The simulator reports
+//! finality safety (no two honest nodes ever finalize conflicting blocks,
+//! checked every slot) and the finality lag. Under `mode=coordinate` the
+//! adversary also equivocates its votes: each network half gets a vote
+//! for its own branch, the second signed by a cloned vote key, and the
+//! other half sees it only after the `cross` window. Honest nodes count
+//! a seat's first vote per round and record later conflicting ones as
+//! equivocation evidence. With full votes rather than a compact
+//! certificate: ALBA certificates need committees far larger than
+//! `pools`, so this tests the voting rule, not certificate sizes.
+//!
 //! Registrations travel in block bodies, not out of band: at each epoch
 //! boundary every pool's iVRF commitment for two epochs ahead is submitted
 //! to a shared mempool, and a block forged while a pending registration can
@@ -71,12 +89,72 @@
 use std::collections::HashMap;
 
 use tesseract::block::{Block, Registration};
-use tesseract::chain::ChainStore;
+use tesseract::chain::{ChainStore, FinalizeError};
 use tesseract::forge::Forger;
 use tesseract::hash::{h, Hash};
 use tesseract::ledger::Ledger;
 use tesseract::mempool::Mempool;
 use tesseract::params::Params;
+use tesseract::vote::{self, Committee, Vote};
+
+const GENESIS: Hash = [0; 32];
+
+struct VoteMsg {
+    at: u64,
+    to: usize,
+    round: u64,
+    vote: Vote,
+    block: Hash,
+}
+
+/// True if `a` is `b` or an ancestor of it, over every block forged in the
+/// run (all nodes' blocks together).
+fn global_ancestor(all: &HashMap<Hash, Block>, a: &Hash, b: &Hash) -> bool {
+    let mut h = *b;
+    loop {
+        if &h == a {
+            return true;
+        }
+        if h == GENESIS {
+            return a == &GENESIS;
+        }
+        match all.get(&h) {
+            Some(blk) => h = blk.header.body.prev,
+            None => return false,
+        }
+    }
+}
+
+/// The block a node votes for: `depth` blocks behind its tip.
+fn vote_target(store: &ChainStore, depth: usize) -> Option<Hash> {
+    let c = store.chain();
+    (c.len() > depth).then(|| c[c.len() - 1 - depth])
+}
+
+/// The highest block, among those the node holds above its finalized
+/// height, whose supporters hold more than 2/3 of `total` stake. A vote for
+/// a block supports it and all its ancestors.
+fn best_supported(
+    store: &ChainStore,
+    votes: &HashMap<u32, Hash>,
+    stakes: &[u64],
+    total: u64,
+) -> Option<Hash> {
+    let floor = store.finalized_height();
+    let mut support: HashMap<Hash, u64> = HashMap::new();
+    for (&seat, target) in votes {
+        let mut h = *target;
+        while h != GENESIS && store.height_of(&h).is_some_and(|ht| ht > floor) {
+            *support.entry(h).or_default() += stakes[seat as usize];
+            h = store.header(&h).unwrap().body.prev;
+        }
+    }
+    support
+        .into_iter()
+        .filter(|(_, st)| 3 * *st > 2 * total)
+        .max_by_key(|(h, _)| (store.height_of(h).unwrap(), std::cmp::Reverse(*h)))
+        .map(|(h, _)| h)
+}
 
 struct Msg {
     at: u64,
@@ -152,6 +230,9 @@ fn main() {
     let give_up = arg(&args, "give_up", 3.0) as u64;
     let cross = arg(&args, "cross", 200.0) as u64;
     let seed = arg(&args, "seed", 0.0) as u64;
+    let fin = arg(&args, "fin", 0.0) > 0.0;
+    let round_len = (arg(&args, "round", 20.0) as u64).max(1);
+    let vdepth = arg(&args, "vdepth", 2.0) as usize;
     let adv = (alpha > 0.0).then_some(0usize);
     let mode = match args.get("mode").map(String::as_str) {
         None | Some("withhold") => Mode::Withhold,
@@ -179,12 +260,14 @@ fn main() {
     // signs. It never registers; pool 0's registration covers both.
     let mut twin = adv.map(|_| Forger::new(&[101u8; 32], &params));
     let total = 1_000_000u64;
+    let mut stakes = vec![0u64; n];
     for (i, p) in pools.iter_mut().enumerate() {
         let stake = match adv {
             Some(a) if i == a => (alpha * total as f64) as u64,
             Some(_) => ((1.0 - alpha) * total as f64) as u64 / (n as u64 - 1),
             None => total / n as u64,
         };
+        stakes[i] = stake;
         p.register(&mut genesis, stake).unwrap();
         p.commit(&mut genesis, 0, None).unwrap();
         p.commit(&mut genesis, 1, None).unwrap();
@@ -213,6 +296,44 @@ fn main() {
     let mut all_blocks: HashMap<Hash, Block> = HashMap::new();
     let mut prev_chains: Vec<Vec<Hash>> = nodes.iter().map(|nd| nd.chain()).collect();
     let mut resubmitted = 0u64;
+
+    // Finality gadget state (fin=1). Vote keys are separate hash-KES keys,
+    // one KES slot per round; the adversary's twin is a clone of pool 0's.
+    let stake_total: u64 = stakes.iter().sum();
+    let slots_total = epochs * params.slots_per_epoch;
+    let rounds_per_period = 64u64;
+    let vote_periods = (slots_total / round_len / rounds_per_period + 1) as u32;
+    let vote_seed = |i: usize| h("netsim/vote-key", &[&(i as u64).to_le_bytes()]);
+    let mut vote_keys: Vec<tesseract::hashkes::HashKesSecret> = if fin {
+        (0..n)
+            .map(|i| {
+                tesseract::hashkes::HashKesSecret::generate(
+                    &vote_seed(i),
+                    vote_periods,
+                    rounds_per_period,
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut twin_vote = (fin && adv.is_some()).then(|| {
+        tesseract::hashkes::HashKesSecret::generate(&vote_seed(0), vote_periods, rounds_per_period)
+    });
+    let committee = Committee {
+        keys: vote_keys.iter().map(|k| k.public_key()).collect(),
+        max_periods: vote_periods,
+        rounds_per_period,
+        scheme_id: 0x03,
+    };
+    let mut vote_inbox: Vec<VoteMsg> = Vec::new();
+    // Per node: round -> seat -> first voted block.
+    let mut seen: Vec<HashMap<u64, HashMap<u32, Hash>>> = vec![HashMap::new(); n];
+    let mut dirty = vec![false; n];
+    let mut known = vec![0usize; n];
+    let (mut votes_cast, mut bad_votes, mut vote_equivocations) = (0u64, 0u64, 0u64);
+    let (mut fin_conflict_slots, mut fin_refused, mut fin_events) = (0u64, 0u64, 0u64);
+    let mut fin_rollbacks = 0u64;
 
     for slot in 0..epochs * params.slots_per_epoch {
         // Commitments for two epochs ahead enter the mempool.
@@ -248,6 +369,129 @@ fn main() {
             inbox = keep;
             if !progressed {
                 break;
+            }
+        }
+
+        if fin {
+            // A node whose store gained a block may now support more.
+            for i in 0..n {
+                let c = nodes[i].block_count();
+                if c != known[i] {
+                    known[i] = c;
+                    dirty[i] = true;
+                }
+            }
+            // Deliver due votes. Every recipient verifies the signature.
+            let mut keep = Vec::new();
+            for m in vote_inbox.drain(..) {
+                if m.at > slot {
+                    keep.push(m);
+                    continue;
+                }
+                if !vote::verify_vote(&committee, m.round, &m.block, &m.vote) {
+                    bad_votes += 1;
+                    continue;
+                }
+                let r = seen[m.to].entry(m.round).or_default();
+                match r.get(&m.vote.seat) {
+                    None => {
+                        r.insert(m.vote.seat, m.block);
+                        dirty[m.to] = true;
+                    }
+                    Some(b) if *b != m.block => vote_equivocations += 1,
+                    Some(_) => {}
+                }
+            }
+            vote_inbox = keep;
+            // Finalize from the last three rounds' votes.
+            let cur = slot / round_len;
+            for &i in &honest {
+                if !dirty[i] {
+                    continue;
+                }
+                dirty[i] = false;
+                for r in cur.saturating_sub(2)..=cur {
+                    let Some(vs) = seen[i].get(&r) else { continue };
+                    let Some(best) = best_supported(&nodes[i], vs, &stakes, stake_total) else {
+                        continue;
+                    };
+                    if nodes[i].height_of(&best) <= Some(nodes[i].finalized_height()) {
+                        continue;
+                    }
+                    match nodes[i].finalize(&best) {
+                        Ok(rb) => {
+                            fin_events += 1;
+                            if rb > 0 {
+                                fin_rollbacks += 1;
+                            }
+                        }
+                        Err(FinalizeError::Conflict) => fin_refused += 1,
+                        Err(FinalizeError::Unknown) => {}
+                    }
+                }
+            }
+            seen.iter_mut().for_each(|m| m.retain(|&r, _| r + 3 > cur));
+
+            // Cast this round's votes.
+            if slot > 0 && slot % round_len == 0 {
+                let r = slot / round_len;
+                for i in 0..n {
+                    let send = |inbox: &mut Vec<VoteMsg>,
+                                to_half: Option<usize>,
+                                block: Hash,
+                                v: &Vote,
+                                extra: u64| {
+                        for to in 0..n {
+                            let late = to_half.is_some_and(|h| to % 2 != h);
+                            inbox.push(VoteMsg {
+                                at: if to == i {
+                                    slot
+                                } else {
+                                    slot + 1 + delay + if late { extra } else { 0 }
+                                },
+                                to,
+                                round: r,
+                                vote: v.clone(),
+                                block,
+                            });
+                        }
+                    };
+                    if Some(i) == adv && mode == Mode::Coordinate {
+                        // One vote per half, each for that half's branch.
+                        let reps = [
+                            honest.iter().copied().find(|t| t % 2 == 0),
+                            honest.iter().copied().find(|t| t % 2 == 1),
+                        ];
+                        let targets: Vec<Option<Hash>> = reps
+                            .iter()
+                            .map(|rep| rep.and_then(|rp| vote_target(&nodes[rp], vdepth)))
+                            .collect();
+                        if let Some(b0) = targets[0] {
+                            if let Some(v) =
+                                vote::cast(&mut vote_keys[i], &committee, i as u32, r, &b0)
+                            {
+                                votes_cast += 1;
+                                send(&mut vote_inbox, Some(0), b0, &v, cross);
+                            }
+                        }
+                        if let (Some(b1), Some(tw)) = (targets[1], twin_vote.as_mut()) {
+                            if targets[0] != Some(b1) {
+                                if let Some(v) = vote::cast(tw, &committee, i as u32, r, &b1) {
+                                    votes_cast += 1;
+                                    send(&mut vote_inbox, Some(1), b1, &v, cross);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    let Some(b) = vote_target(&nodes[i], vdepth) else {
+                        continue;
+                    };
+                    if let Some(v) = vote::cast(&mut vote_keys[i], &committee, i as u32, r, &b) {
+                        votes_cast += 1;
+                        send(&mut vote_inbox, None, b, &v, 0);
+                    }
+                }
             }
         }
 
@@ -512,6 +756,18 @@ fn main() {
         {
             prefix_broken_slots += 1;
         }
+
+        // Finality safety: no two honest nodes hold conflicting finalized blocks.
+        if fin {
+            let f: Vec<Hash> = honest.iter().map(|&i| nodes[i].finalized()).collect();
+            if f.iter().any(|a| {
+                f.iter().any(|b| {
+                    !global_ancestor(&all_blocks, a, b) && !global_ancestor(&all_blocks, b, a)
+                })
+            }) {
+                fin_conflict_slots += 1;
+            }
+        }
     }
 
     // Report from honest nodes' point of view.
@@ -568,6 +824,25 @@ fn main() {
         "common prefix at depth {settle}: {} (slots with honest chains disagreeing: {prefix_broken_slots})",
         if prefix_held { "held" } else { "VIOLATED" }
     );
+    if fin {
+        let fh: Vec<u64> = honest
+            .iter()
+            .map(|&i| nodes[i].finalized_height())
+            .collect();
+        let tip = honest.iter().map(|&i| nodes[i].height()).max().unwrap();
+        println!(
+            "finality: round {round_len} slots, vote depth {vdepth}; votes cast {votes_cast}, invalid votes rejected {bad_votes}, equivocating votes seen {vote_equivocations}"
+        );
+        println!(
+            "finality safety: {} (slots with conflicting finalized blocks across honest nodes: {fin_conflict_slots}; finalizations refused as conflicting: {fin_refused})",
+            if fin_conflict_slots == 0 { "held" } else { "VIOLATED" }
+        );
+        println!(
+            "finalized height over honest nodes: min {} max {} (longest honest chain {tip}); finalizations {fin_events}, of which forced a rollback {fin_rollbacks}",
+            fh.iter().min().unwrap(),
+            fh.iter().max().unwrap()
+        );
+    }
     if adv.is_some() {
         match mode {
             Mode::Withhold => println!(

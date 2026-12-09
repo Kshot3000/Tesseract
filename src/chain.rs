@@ -51,6 +51,9 @@ pub struct ChainStore {
     /// Deepest rollback this store has performed.
     pub max_rollback: u64,
     pub rollbacks: u64,
+    /// Latest block a finality gadget finalized (genesis until one does).
+    /// The tip always descends from it.
+    finalized: Hash,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -63,6 +66,19 @@ pub enum Added {
     TooDeep,
     /// Already stored.
     Duplicate,
+    /// Valid and longer, but not a descendant of the finalized block:
+    /// kept on a side branch and never followed.
+    ConflictsWithFinal,
+}
+
+/// Why [`ChainStore::finalize`] refused a block.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FinalizeError {
+    /// The block is not in the store.
+    Unknown,
+    /// The block does not descend from the already finalized block: a
+    /// finality safety violation as seen by this node.
+    Conflict,
 }
 
 impl ChainStore {
@@ -74,7 +90,80 @@ impl ChainStore {
             k,
             max_rollback: 0,
             rollbacks: 0,
+            finalized: GENESIS,
         }
+    }
+
+    /// Number of stored blocks, on every branch.
+    pub fn block_count(&self) -> usize {
+        self.blocks.len()
+    }
+
+    /// The latest finalized block (the all-zero genesis marker if none).
+    pub fn finalized(&self) -> Hash {
+        self.finalized
+    }
+
+    /// Chain length up to and including the finalized block.
+    pub fn finalized_height(&self) -> u64 {
+        self.height_of(&self.finalized).unwrap_or(0)
+    }
+
+    /// True if `a` is `b` or one of its ancestors. Both must be stored
+    /// (genesis counts as stored and is everyone's ancestor).
+    pub fn is_ancestor(&self, a: &Hash, b: &Hash) -> bool {
+        if a == &GENESIS {
+            return true;
+        }
+        let Some(a_no) = self.blocks.get(a).map(|e| e.block_no) else {
+            return false;
+        };
+        let mut h = *b;
+        while h != GENESIS {
+            if &h == a {
+                return true;
+            }
+            let Some(e) = self.blocks.get(&h) else {
+                return false;
+            };
+            if e.block_no <= a_no {
+                return false;
+            }
+            h = e.parent;
+        }
+        false
+    }
+
+    /// Mark `h` final. It must descend from the current finalized block. If
+    /// the tip does not descend from `h`, the store switches to the longest
+    /// stored chain through `h` (ties: smallest hash), whatever the rollback
+    /// limit `k`: finality overrides longest-chain selection. Returns the
+    /// number of blocks rolled back.
+    pub fn finalize(&mut self, h: &Hash) -> Result<u64, FinalizeError> {
+        if !self.contains(h) {
+            return Err(FinalizeError::Unknown);
+        }
+        if !self.is_ancestor(&self.finalized, h) {
+            return Err(FinalizeError::Conflict);
+        }
+        self.finalized = *h;
+        if self.is_ancestor(h, &self.tip) {
+            return Ok(0);
+        }
+        let best = self
+            .blocks
+            .iter()
+            .filter(|(b, _)| self.is_ancestor(h, b))
+            .max_by(|(ha, ea), (hb, eb)| ea.block_no.cmp(&eb.block_no).then(hb.cmp(ha)))
+            .map(|(b, _)| *b)
+            .unwrap_or(*h);
+        let rolled_back = self.rollback_depth(&best);
+        if rolled_back > 0 {
+            self.rollbacks += 1;
+            self.max_rollback = self.max_rollback.max(rolled_back);
+        }
+        self.tip = best;
+        Ok(rolled_back)
     }
 
     /// Ledger state at the current tip.
@@ -193,6 +282,9 @@ impl ChainStore {
             if !wins {
                 return Ok(Added::SideBranch);
             }
+        }
+        if !self.is_ancestor(&self.finalized, &hash) {
+            return Ok(Added::ConflictsWithFinal);
         }
         let rolled_back = self.rollback_depth(&hash);
         if rolled_back > self.k {

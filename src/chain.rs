@@ -13,6 +13,16 @@
 //! tripling honest rollbacks (59 → 180 in the default run) as nodes
 //! flip-flopped between forks that a single longer block would have
 //! settled anyway (SPEC §8a).
+//!
+//! A node syncing from scratch cannot trust length alone — an adversary
+//! can present a long chain that is sparse where it matters — so the
+//! store also implements Ouroboros Genesis's *density rule* as an
+//! explicit bootstrap selection (`adopt_genesis`): two chains are
+//! compared by how many blocks each has in the `s` slots after their
+//! fork point (`s` = the stability window, 3k/f), the denser chain wins,
+//! and length breaks a density tie. The online rule above is unchanged;
+//! the density rule is a separate decision a syncing node makes when it
+//! adopts a chain wholesale (SPEC §8a).
 
 use std::collections::HashMap;
 
@@ -194,6 +204,82 @@ impl ChainStore {
         }
         self.tip = hash;
         Ok(Added::NewTip { rolled_back })
+    }
+
+    /// Slot of a stored block (0 for genesis, which precedes slot 0's
+    /// blocks conceptually but anchors the window arithmetic).
+    fn slot_of(&self, h: &Hash) -> u64 {
+        if h == &GENESIS {
+            0
+        } else {
+            self.blocks[h].header.body.slot
+        }
+    }
+
+    /// Deepest block shared by the chains ending at `a` and `b`
+    /// (genesis when they share nothing else).
+    fn fork_point(&self, a: &Hash, b: &Hash) -> Hash {
+        let ours = self.ancestry(a);
+        let theirs = self.ancestry(b);
+        let common = ours.iter().zip(&theirs).take_while(|(x, y)| x == y).count();
+        if common == 0 {
+            GENESIS
+        } else {
+            ours[common - 1]
+        }
+    }
+
+    /// Number of blocks on the chain ending at `tip` that descend from
+    /// `fork` and land within `window` slots after the fork block's slot
+    /// — the chain's density in the Genesis comparison window.
+    pub fn density_after(&self, tip: &Hash, fork: &Hash, window: u64) -> u64 {
+        let limit = self.slot_of(fork) + window;
+        let chain = self.ancestry(tip);
+        let start = chain.iter().position(|h| h == fork).map_or(0, |i| i + 1);
+        chain[start..]
+            .iter()
+            .filter(|h| self.slot_of(h) <= limit)
+            .count() as u64
+    }
+
+    /// Would the Genesis density rule prefer the chain ending at
+    /// `candidate` over the current tip's chain? Compared from their
+    /// fork point over `s` slots (the stability window, 3k/f): denser
+    /// wins, a density tie goes to the longer chain, and a full tie
+    /// keeps the current chain.
+    pub fn genesis_prefers(&self, candidate: &Hash, s: u64) -> bool {
+        if candidate == &self.tip || !self.contains(candidate) {
+            return false;
+        }
+        let fork = self.fork_point(&self.tip, candidate);
+        let ours = self.density_after(&self.tip, &fork, s);
+        let theirs = self.density_after(candidate, &fork, s);
+        if theirs != ours {
+            return theirs > ours;
+        }
+        self.height_of(candidate).unwrap_or(0) > self.height()
+    }
+
+    /// Adopt the chain ending at `candidate` if the Genesis density
+    /// rule (window `s`) prefers it and switching rolls back at most
+    /// `k` blocks, as with any other switch. Returns whether the tip
+    /// moved. This is the bootstrap decision of a node syncing from
+    /// scratch; online nodes keep following the longest-chain rule in
+    /// `add` (SPEC §8a).
+    pub fn adopt_genesis(&mut self, candidate: &Hash, s: u64) -> bool {
+        if !self.genesis_prefers(candidate, s) {
+            return false;
+        }
+        let rolled_back = self.rollback_depth(candidate);
+        if rolled_back > self.k {
+            return false;
+        }
+        if rolled_back > 0 {
+            self.rollbacks += 1;
+            self.max_rollback = self.max_rollback.max(rolled_back);
+        }
+        self.tip = *candidate;
+        true
     }
 
     /// Hashes from genesis to the tip.

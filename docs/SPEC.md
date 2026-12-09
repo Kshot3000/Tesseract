@@ -268,8 +268,25 @@ essentially unchanged) — that is the measured price of making slot battles
 resolve by output rather than by arrival order, which an adversary who
 influences delivery order could otherwise pick the winner of.
 
-Not yet modelled: Ouroboros Genesis's density rule for nodes syncing from
-scratch, and pruning of states older than `k`.
+**Genesis density rule (bootstrap only).** A node syncing from scratch
+cannot trust length alone: an adversary can present a long chain that is
+sparse in the slots right after the fork. `ChainStore::adopt_genesis`
+therefore implements Ouroboros Genesis's density rule as an explicit
+bootstrap decision, separate from the online rule above: two chains are
+compared from their fork point over the `s` slots that follow it (`s` =
+the stability window, 3k/f), the chain with more blocks in that window
+wins, and a density tie goes to the longer chain; a full tie keeps the
+current chain, and adoption still refuses a rollback deeper than `k`.
+Unit tests pin the three behaviours (a shorter-but-denser chain is
+adopted over a longer sparse one, a density tie falls back to length,
+and adoption respects `k`). Labelled honestly: this is the selection
+rule a syncing node applies to chains it already holds — the network
+simulator's nodes still sync by the online longest-chain rule, so no
+simulator number in this section measures the density rule's effect,
+and the bootstrapping *protocol* (how a fresh node obtains candidate
+chains) is out of scope for the prototype.
+
+Not yet modelled: pruning of states older than `k`.
 
 **Network simulation** (`src/bin/netsim.rs`, `Params::small()`: 10 pools,
 3 epochs of 2,400 slots, f = 1/20, k = 20, stability window 3k/f = 1,200

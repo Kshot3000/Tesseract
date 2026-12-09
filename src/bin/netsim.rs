@@ -98,9 +98,18 @@
 //! node holds it and, in each node's own view, it is either settled as
 //! above or carries a recorded certificate boost — Peras's claim is
 //! exactly that certification settles a block long before it is
-//! `settle` deep. The report gives mean/median/max latency (settlement
-//! slot minus the block's own slot) over the blocks of the final honest
-//! chain, plus how many of them a certificate settled before depth did.
+//! `settle` deep. Under `fin=1` a block is *fin-settled* at the first
+//! slot where every honest node's finalized block is that block or one
+//! of its descendants — the gadget's claim is the same shape: a 2/3
+//! vote finalizes a block long before it is `settle` deep, and unlike
+//! depth settlement or a Peras certificate, finalization is meant to
+//! be irreversible. The report gives mean/median/max latency
+//! (settlement slot minus the block's own slot) over the blocks of the
+//! final honest chain, plus how many of them the fast path (certificate
+//! or finalization) settled before depth did. Fin-settled is the
+//! simulator's operational definition — every honest node has finalized
+//! a descendant — not a proof that no conflicting finalization exists;
+//! that is what the finality-safety check above is for.
 //!
 //! Registrations travel in block bodies, not out of band: at each epoch
 //! boundary every pool's iVRF commitment for two epochs ahead is submitted
@@ -382,6 +391,7 @@ fn main() {
     // for every honest node at once.
     let mut settled_at: HashMap<Hash, u64> = HashMap::new();
     let mut cert_settled_at: HashMap<Hash, u64> = HashMap::new();
+    let mut fin_settled_at: HashMap<Hash, u64> = HashMap::new();
 
     for slot in 0..epochs * params.slots_per_epoch {
         // Commitments for two epochs ahead enter the mempool.
@@ -885,6 +895,27 @@ fn main() {
             }
         }
 
+        // Finality latency tracking: a block is fin-settled once every
+        // honest node's finalized block is that block or a descendant of
+        // it. A node's chain never leaves its finalized block, so the
+        // finalized prefix of its current chain — the first
+        // `finalized_height` entries — is exactly what it has finalized.
+        if fin {
+            let mut fin_ok: HashMap<Hash, usize> = HashMap::new();
+            for &i in &honest {
+                let c = nodes[i].chain();
+                let fh = (nodes[i].finalized_height() as usize).min(c.len());
+                for h in c.iter().take(fh) {
+                    *fin_ok.entry(*h).or_default() += 1;
+                }
+            }
+            for (h, cnt) in fin_ok {
+                if cnt == honest.len() {
+                    fin_settled_at.entry(h).or_insert(slot);
+                }
+            }
+        }
+
         // Finality safety: no two honest nodes hold conflicting finalized blocks.
         if fin {
             let f: Vec<Hash> = honest.iter().map(|&i| nodes[i].finalized()).collect();
@@ -1024,6 +1055,18 @@ fn main() {
             .count();
         println!(
             "peras settlement latency (depth {settle} or certificate): {cn} of {chain_blocks} final-chain blocks settled for every honest node; mean {cmean:.1} slots, median {cmedian}, max {cmax}; settled by certificate before depth: {by_cert}"
+        );
+    }
+    if fin {
+        let (fn_, fmean, fmedian, fmax) = latency(&fin_settled_at);
+        let by_fin = fin_settled_at
+            .iter()
+            .filter(|(&h, &fs)| {
+                final_chain.contains(&h) && settled_at.get(&h).is_none_or(|&ds| fs < ds)
+            })
+            .count();
+        println!(
+            "finality latency (finalized for every honest node): {fn_} of {chain_blocks} final-chain blocks; mean {fmean:.1} slots, median {fmedian}, max {fmax}; finalized before depth-{settle} settlement: {by_fin}"
         );
     }
     if adv.is_some() {

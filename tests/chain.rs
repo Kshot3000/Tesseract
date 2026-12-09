@@ -179,6 +179,122 @@ fn exact_leader_output_tie_keeps_the_current_chain() {
 }
 
 #[test]
+fn genesis_density_prefers_the_denser_early_chain() {
+    let (genesis, mut pools) = setup(2);
+    let mut store = ChainStore::new(genesis.clone(), 10);
+
+    // Branch A: pool 0's first three blocks, all in the early slots.
+    let a1 = forge_on(&genesis, &mut pools, 0, 0);
+    let sa = after(&genesis, &a1);
+    let a2 = forge_on(&sa, &mut pools, 0, a1.body.slot + 1);
+    let a3 = forge_on(&after(&sa, &a2), &mut pools, 0, a2.body.slot + 1);
+
+    // Branch B: pool 1 forges four blocks but only from slots after a3 —
+    // a longer chain that is empty in the window where A is dense (the
+    // long-range shape the Genesis rule exists to reject).
+    let b1 = forge_on(&genesis, &mut pools, 1, a3.body.slot + 1);
+    let sb = after(&genesis, &b1);
+    let b2 = forge_on(&sb, &mut pools, 1, b1.body.slot + 1);
+    let sb = after(&sb, &b2);
+    let b3 = forge_on(&sb, &mut pools, 1, b2.body.slot + 1);
+    let b4 = forge_on(&after(&sb, &b3), &mut pools, 1, b3.body.slot + 1);
+
+    // The longest-chain rule alone follows B (4 blocks over 3).
+    for b in [&b1, &b2, &b3, &b4] {
+        store.add(b).unwrap();
+    }
+    for a in [&a1, &a2, &a3] {
+        store.add(a).unwrap();
+    }
+    assert_eq!(store.tip_hash(), b4.hash());
+    assert_eq!(store.height(), 4);
+
+    // In the window ending at a3's slot, A has density 3 and B has 0:
+    // a syncing node adopts A despite being shorter.
+    assert_eq!(
+        store.density_after(&a3.hash(), &genesis_hash(), a3.body.slot),
+        3
+    );
+    assert_eq!(
+        store.density_after(&b4.hash(), &genesis_hash(), a3.body.slot),
+        0
+    );
+    assert!(store.adopt_genesis(&a3.hash(), a3.body.slot));
+    assert_eq!(store.tip_hash(), a3.hash());
+    assert_eq!(store.chain(), vec![a1.hash(), a2.hash(), a3.hash()]);
+}
+
+#[test]
+fn genesis_density_tie_falls_back_to_length() {
+    let (genesis, mut pools) = setup(2);
+
+    // A: pool 0's first two blocks. B: pool 1's first three blocks, the
+    // third forged only after the window closes — so in the window
+    // both chains have density 2 and length must decide.
+    let a1 = forge_on(&genesis, &mut pools, 0, 0);
+    let a2 = forge_on(&after(&genesis, &a1), &mut pools, 0, a1.body.slot + 1);
+    let b1 = forge_on(&genesis, &mut pools, 1, 0);
+    let sb = after(&genesis, &b1);
+    let b2 = forge_on(&sb, &mut pools, 1, b1.body.slot + 1);
+    let small = a2.body.slot.max(b2.body.slot); // window covers a1,a2,b1,b2
+    let b3 = forge_on(&after(&sb, &b2), &mut pools, 1, small + 1);
+
+    // With k = 0 the longer B chain cannot displace A online (switching
+    // would roll back), so the tip stays A — but the Genesis comparison
+    // prefers B: density ties 2-2 and B is longer.
+    let mut store = ChainStore::new(genesis.clone(), 0);
+    store.add(&a1).unwrap();
+    store.add(&a2).unwrap();
+    store.add(&b1).unwrap();
+    store.add(&b2).unwrap();
+    assert_eq!(store.add(&b3), Ok(Added::TooDeep));
+    assert_eq!(store.tip_hash(), a2.hash());
+    assert_eq!(store.density_after(&a2.hash(), &genesis_hash(), small), 2);
+    assert_eq!(store.density_after(&b3.hash(), &genesis_hash(), small), 2);
+    assert!(store.genesis_prefers(&b3.hash(), small));
+
+    // From B's tip the reverse is not preferred: A ties on density but
+    // is shorter, so neither the comparison nor adoption switches.
+    let mut store = ChainStore::new(genesis.clone(), 10);
+    store.add(&b1).unwrap();
+    store.add(&b2).unwrap();
+    store.add(&b3).unwrap();
+    store.add(&a1).unwrap();
+    store.add(&a2).unwrap();
+    assert_eq!(store.tip_hash(), b3.hash());
+    assert!(!store.genesis_prefers(&a2.hash(), small));
+    assert!(!store.adopt_genesis(&a2.hash(), small));
+    assert_eq!(store.tip_hash(), b3.hash());
+}
+
+#[test]
+fn genesis_adoption_respects_k() {
+    let (genesis, mut pools) = setup(2);
+    // Current chain: three pool-1 blocks. Candidate: pool 0's first
+    // block only, but the window is its own slot, where the current
+    // chain (forged later) has density 0 — the density rule prefers
+    // the candidate, yet switching rolls back 3 > k = 1.
+    let a1 = forge_on(&genesis, &mut pools, 0, 0);
+    let b1 = forge_on(&genesis, &mut pools, 1, a1.body.slot + 1);
+    let sb = after(&genesis, &b1);
+    let b2 = forge_on(&sb, &mut pools, 1, b1.body.slot + 1);
+    let b3 = forge_on(&after(&sb, &b2), &mut pools, 1, b2.body.slot + 1);
+
+    let mut store = ChainStore::new(genesis.clone(), 1);
+    store.add(&b1).unwrap();
+    store.add(&b2).unwrap();
+    store.add(&b3).unwrap();
+    store.add(&a1).unwrap();
+    assert!(store.genesis_prefers(&a1.hash(), a1.body.slot));
+    assert!(!store.adopt_genesis(&a1.hash(), a1.body.slot));
+    assert_eq!(store.tip_hash(), b3.hash());
+}
+
+fn genesis_hash() -> tesseract::hash::Hash {
+    [0; 32]
+}
+
+#[test]
 fn orphan_is_rejected() {
     let (genesis, mut pools) = setup(1);
     let mut store = ChainStore::new(genesis.clone(), 10);

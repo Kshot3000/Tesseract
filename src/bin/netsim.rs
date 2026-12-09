@@ -229,6 +229,21 @@
 //! had never registered, except that the loss went through the
 //! re-submission path. The report prints the landing slot, the
 //! rollback slot and the deadline so the ordering is checkable.
+//!
+//! `eclipse=<pool>` models the gossip-layer eclipse of SPEC §12: that
+//! pool's node never gossips its submissions or rollback re-queues to
+//! peers, and drops all inbound registration gossip. Block propagation
+//! is unaffected — a registration carried in a block body still reaches
+//! every node with the block, and every node that saw a block roll back
+//! re-queues its registrations independently (issue #76) — so the
+//! eclipse cuts only the mempool-to-mempool path. The report counts
+//! gossip deliveries of the eclipsed pool's registrations to peers
+//! (zero under eclipse; the same run without `eclipse=` shows what was
+//! cut), the re-queues of its registrations split by its own node vs
+//! peers, its invalid blocks, and its blocks on the final honest chain
+//! per epoch. KES period anchors are not gossiped in this simulator at
+//! all (they ride a global known-anchor list offered to every forger),
+//! so the eclipse does not touch them — a remaining idealisation.
 
 use std::collections::HashMap;
 
@@ -438,9 +453,21 @@ fn arg(args: &HashMap<String, String>, key: &str, default: f64) -> f64 {
         .unwrap_or(default)
 }
 
+/// The pool a registration belongs to, whichever kind it is.
+fn reg_pool(reg: &Registration) -> Hash {
+    match reg {
+        Registration::Commitment { pool, .. }
+        | Registration::OpCert { pool, .. }
+        | Registration::Anchor { pool, .. } => *pool,
+    }
+}
+
 /// Submit `reg` to node `from`'s own mempool at once and gossip it to
 /// every peer, arriving after `delay` slots (block messages take
-/// 1 + delay; registration gossip takes delay).
+/// 1 + delay; registration gossip takes delay). Under `eclipse=<pool>`
+/// that pool's node gossips nothing out and receives no gossip in —
+/// the cut is applied here, at the send side, so an eclipsed node's
+/// registrations can reach peers only inside block bodies.
 fn submit_reg(
     mempools: &mut [Mempool],
     gossip: &mut Vec<(u64, usize, Registration)>,
@@ -448,10 +475,14 @@ fn submit_reg(
     reg: Registration,
     slot: u64,
     delay: u64,
+    eclipse: Option<usize>,
 ) {
     mempools[from].submit(reg.clone());
+    if Some(from) == eclipse {
+        return;
+    }
     for to in 0..mempools.len() {
-        if to != from {
+        if to != from && Some(to) != eclipse {
             gossip.push((slot + delay, to, reg.clone()));
         }
     }
@@ -577,6 +608,20 @@ fn main() {
     // displaced (if at all) within a block-time or two of landing, so
     // landing in the deadline's last slots is what puts the rollback
     // on the far side of it.
+    // eclipse=<pool> — that pool's node is cut off from registration
+    // gossip in both directions (SPEC §12 gossip eclipse; see module
+    // docs). Block delivery is unaffected.
+    let eclipse: Option<usize> = args
+        .get("eclipse")
+        .map(|v| v.parse().expect("eclipse=<pool index>"));
+    // The report's eclipse counters are attributed to the eclipsed
+    // pool; `watch=<pool>` attributes them to a pool WITHOUT cutting
+    // its gossip, so a control run produces the numbers the eclipse
+    // run is compared against.
+    let watch: Option<usize> = eclipse.or_else(|| {
+        args.get("watch")
+            .map(|v| v.parse().expect("watch=<pool index>"))
+    });
     let late_deadline =
         late.map(|(_, e)| e.saturating_sub(1) * params.slots_per_epoch - params.stability_window);
     let late_submit_slot = late_deadline.map(|d| d.saturating_sub(10));
@@ -677,6 +722,15 @@ fn main() {
     let mut late_rolled_back_at: Option<u64> = None;
     let mut late_resubmitted = false;
     let mut late_invalid = 0u64;
+    // eclipse=<pool> bookkeeping: gossip deliveries of the eclipsed
+    // pool's registrations to peers (structurally zero under eclipse —
+    // the same run without it shows what was cut), rollback re-queues
+    // of its registrations by its own node vs by peers, and its blocks
+    // rejected for want of a registration on the forger's branch.
+    let mut watch_arrivals = 0u64;
+    let mut watch_own_requeues = 0u64;
+    let mut watch_peer_requeues = 0u64;
+    let mut watch_invalid = 0u64;
 
     // Finality gadget state (fin=1). Vote keys are separate hash-KES keys,
     // one KES slot per round; the adversary's twin is a clone of pool 0's.
@@ -858,6 +912,7 @@ fn main() {
                     },
                     slot,
                     delay,
+                    eclipse,
                 );
             }
             if let Some(t) = twin.as_mut() {
@@ -904,6 +959,7 @@ fn main() {
                 reg,
                 slot,
                 delay,
+                eclipse,
             );
         }
 
@@ -914,6 +970,11 @@ fn main() {
             let mut keep = Vec::new();
             for (at, to, reg) in gossip.drain(..) {
                 if at <= slot {
+                    if let Some(w) = watch {
+                        if reg_pool(&reg) == pools[w].pool_id() {
+                            watch_arrivals += 1;
+                        }
+                    }
                     mempools[to].submit(reg);
                 } else {
                     keep.push((at, to, reg));
@@ -1331,6 +1392,15 @@ fn main() {
                         own_recoveries += 1;
                     }
                 }
+                if let Some(w) = watch {
+                    if reg_pool(&reg) == pools[w].pool_id() {
+                        if i == w {
+                            watch_own_requeues += 1;
+                        } else {
+                            watch_peer_requeues += 1;
+                        }
+                    }
+                }
                 if let (Some((ch, _)), Some((lp, le))) = (late_carrying, late) {
                     if matches!(&reg, Registration::Commitment { pool, epoch, .. }
                         if *pool == pools[lp].pool_id() && *epoch == le)
@@ -1342,9 +1412,11 @@ fn main() {
                         late_resubmitted = true;
                     }
                 }
-                for to in 0..n {
-                    if to != i {
-                        gossip.push((slot + delay, to, reg.clone()));
+                if Some(i) != eclipse {
+                    for to in 0..n {
+                        if to != i && Some(to) != eclipse {
+                            gossip.push((slot + delay, to, reg.clone()));
+                        }
                     }
                 }
             }
@@ -1462,6 +1534,9 @@ fn main() {
                     let mut check = nodes[rep].state_at(&base).unwrap().clone();
                     if check.apply_block(&block).is_err() {
                         invalid += 1;
+                        if watch == Some(i) {
+                            watch_invalid += 1;
+                        }
                         continue;
                     }
                     produced += 1;
@@ -1526,6 +1601,9 @@ fn main() {
             // registrations stay in the mempool — no block carries them.
             if nodes[i].add_block(&block).is_err() {
                 invalid += 1;
+                if watch == Some(i) {
+                    watch_invalid += 1;
+                }
                 if late == Some((i, params.epoch_of(slot))) {
                     late_invalid += 1;
                 }
@@ -1893,6 +1971,31 @@ fn main() {
                 );
             }
         }
+    }
+    if let Some(e) = watch {
+        let store = &nodes[honest[0]];
+        let eid = pools[e].pool_id();
+        let per_epoch: Vec<usize> = (0..epochs)
+            .map(|ep| {
+                final_chain
+                    .iter()
+                    .filter(|h| {
+                        block_pool(store, h) == Some(eid)
+                            && store
+                                .header(h)
+                                .is_some_and(|hd| params.epoch_of(hd.body.slot) == ep)
+                    })
+                    .count()
+            })
+            .collect();
+        let cut = if eclipse.is_some() {
+            "registration gossip cut in both directions (block delivery unaffected)"
+        } else {
+            "watched, gossip not cut (control run)"
+        };
+        println!(
+            "gossip eclipse: pool {e} node's {cut}; gossip deliveries of pool {e} registrations to peers: {watch_arrivals}; re-queues of pool {e} registrations after rollbacks: {watch_own_requeues} by its own node, {watch_peer_requeues} by peers; pool {e} blocks forged on a branch missing a registration (invalid, never published): {watch_invalid}; pool {e} blocks on the honest chain by epoch: {per_epoch:?}"
+        );
     }
     if invalid > 0 {
         println!("blocks forged on a branch missing one of the pool's registrations (invalid, never published): {invalid}");

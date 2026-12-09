@@ -245,6 +245,143 @@ fn submitting_pools_own_node_recovers_its_registration() {
 }
 
 #[test]
+fn eclipsed_pool_recovers_only_through_its_own_node() {
+    // Issue #79, gossip-layer eclipse: in the equivocate recovery
+    // scenario (delay=6, seed=1 — the seed where rollback re-queues
+    // fire), cutting pool 1's node off from registration gossip in
+    // both directions does not stop its recovery, but reverses who
+    // performs it. In the control run (bench/results/gossip-eclipse.md)
+    // pool 1's 2 re-queues both came from peers and its registrations
+    // were delivered to peers 45 times; eclipsed, both re-queues are
+    // by pool 1's own node, peers re-queue none of its registrations,
+    // and its re-queues demonstrably reach nobody (0 gossip
+    // deliveries) — while it still forges in every epoch.
+    let out = run(&[
+        "epochs=3",
+        "adv=0.3",
+        "mode=equivocate",
+        "delay=6",
+        "seed=1",
+        "eclipse=1",
+    ]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    let line = out
+        .lines()
+        .find(|l| l.contains("gossip eclipse: pool 1"))
+        .expect("eclipse report line");
+    assert!(
+        line.contains("registration gossip cut in both directions"),
+        "{out}"
+    );
+    let parse = |marker: &str| -> u64 {
+        line.split(marker)
+            .nth(1)
+            .unwrap()
+            .split([',', ';', ' '])
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    assert_eq!(
+        parse("registrations to peers: "),
+        0,
+        "an eclipsed pool's registrations must reach no peer by gossip: {out}"
+    );
+    assert!(
+        parse("after rollbacks: ") > 0,
+        "the eclipsed pool's own node must still re-queue its registrations: {out}"
+    );
+    assert_eq!(
+        parse("by its own node, "),
+        0,
+        "peers must re-queue none of the eclipsed pool's registrations: {out}"
+    );
+    // Recovery worked: pool 1 forges on the honest chain in every epoch.
+    let epochs_line = line.split("by epoch: [").nth(1).unwrap();
+    let per_epoch: Vec<u64> = epochs_line
+        .split(']')
+        .next()
+        .unwrap()
+        .split(", ")
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert!(
+        per_epoch.iter().all(|&c| c > 0),
+        "pool 1 must forge in every epoch under eclipse: {out}"
+    );
+}
+
+#[test]
+fn eclipsed_late_commitment_never_leaves_the_pools_node() {
+    // Issue #79 + SPEC §12 (forks): the `late=` scenario's timely
+    // carrier was another pool's block — the withholder's private
+    // block carried pool 1's commitment because gossip had delivered
+    // it there. Eclipsing pool 1's node removes that channel: the
+    // commitment sits only in pool 1's own mempool, pool 1 leads no
+    // slot in the 10 slots before rule 7.1's deadline, and the
+    // commitment never lands at all — nothing carries it and nothing
+    // can re-queue it (0 re-submissions in the run). Pool 1's epoch-2
+    // blocks are then invalid against the parent state (no commitment
+    // on the branch) and never published: the `miss=` starvation
+    // outcome, reached through the gossip layer. A node that never
+    // receives a commitment treats the pool's blocks exactly as it
+    // treats a never-registered pool's.
+    let out = run(&[
+        "pools=3",
+        "epochs=3",
+        "late=1:2",
+        "adv=0.3",
+        "seed=0",
+        "eclipse=1",
+    ]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    assert!(
+        out.contains("did not complete the scripted path"),
+        "the late path must not complete under eclipse: {out}"
+    );
+    assert!(
+        out.contains("registrations re-submitted after rollbacks: 0"),
+        "nothing was ever in flight, so nothing can be re-queued: {out}"
+    );
+    let line = out
+        .lines()
+        .find(|l| l.contains("gossip eclipse: pool 1"))
+        .expect("eclipse report line");
+    let parse = |marker: &str| -> u64 {
+        line.split(marker)
+            .nth(1)
+            .unwrap()
+            .split([',', ';', ' '])
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    assert_eq!(parse("registrations to peers: "), 0, "{out}");
+    assert!(
+        parse("never published): ") > 0,
+        "pool 1's epoch-2 blocks must be counted invalid: {out}"
+    );
+    let epochs_line = line.split("by epoch: [").nth(1).unwrap();
+    let per_epoch: Vec<u64> = epochs_line
+        .split(']')
+        .next()
+        .unwrap()
+        .split(", ")
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert!(
+        per_epoch[0] > 0 && per_epoch[1] > 0,
+        "pool 1 forges normally before epoch 2: {out}"
+    );
+    assert_eq!(
+        per_epoch[2], 0,
+        "pool 1 must forge nothing in epoch 2: {out}"
+    );
+}
+
+#[test]
 fn honest_network_finalizes_with_pq_votes() {
     let out = run(&["epochs=1", "fin=1"]);
     assert!(out.contains("finality safety: held"), "{out}");

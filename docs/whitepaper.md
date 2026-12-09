@@ -22,7 +22,8 @@ Draft 0.7 fits the post-quantum finality evidence to each chain:
   56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in
   the simulator, which changes no chain outcome (PR #85, section 8.3). An eclipse of a pool's
   KES period anchors did lock that pool out (PR #92); headers that carry their own anchor when
-  their branch lacks it now remove the lockout (section 8.3).
+  their branch lacks it now remove the lockout (section 8.3). A syncing node now checks headers on
+  several cores, 2.3 to 2.7 times faster on four (section 8.2).
 
 ## Abstract
 
@@ -760,8 +761,14 @@ From the README (`cargo run --release --example bench`) and `bench/results/xeon-
 (7,680 to 9,045 per second), the same order as on the Xeon; with the period anchor cached, the
 steady-state per-header check is 56 to 60 µs, because the anchor is verified once per pool per
 period instead of in every header; and 1,000 verifies back to back keep the single-verify rate.
-The crate has no parallel or batched verify path, so a node catching up verifies one core's worth
-of about 7,700 to 18,000 headers a second **[Gap]** if sync needs more.
+A node catching up can now spread this work across cores (SPEC §7c, `bench/results/parallel-sync.md`).
+It runs the leader-proof and signature checks of a run of blocks ahead, in parallel, against the
+inputs each header will meet, then applies the run in order and reuses a check only where its
+inputs match exactly. So it accepts and rejects exactly the blocks that checking one at a time
+does. On a 4-core cloud VM, 2,000 mainnet-parameter headers go from 15,500 to 35,000 a second with
+anchored hash KES (×2.3), and from 8,300 to 21,900 with full hash KES (×2.7), with every check
+reused. The in-order pass that remains costs about 4 µs a header, which caps the gain at roughly
+200,000 headers a second.
 
 `scripts/check_evidence.py` (PR #15) checks every row of the published benchmark tables against
 the raw JSON in CI, so the numbers in the docs cannot drift from the measurements.
@@ -1071,7 +1078,6 @@ finding the gaps *between* the model and the deployed system:
 | Finality protocol: prevote/precommit, catch-up, slashing, authority-set handover | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
 | The vote threshold $n_f$ a compressed Peras certificate may prove | Section 8.6; SPEC §8a | Peras certificate size |
 | Substrate encoding not checked against a running Midnight node | Section 11; `bench/results/chains.md` | Midnight integration |
-| No parallel or batched header verification | Section 8.2; `bench/results/wots-verify.md` | Sync speed |
 | Own-schedule lookahead: LAM gains above its stake at 20% to 30%; no mitigation adopted | Section 8.3; `docs/threat-model.md` A7 | Chain quality and rewards |
 | Funds and pools whose owners never migrate | Section 5; `docs/threat-model.md` §8 | Cutover policy |
 | Committee sampling for vote certificates | Section 4.9 | Certificate soundness inside a protocol |
@@ -1096,7 +1102,8 @@ finality latency measurements (PRs #47 to #49). Closed in draft 0.7: shipping th
 with descendant certificates (issue #88), and post-quantum finality evidence in each chain's own
 format, GRANDPA justifications for Midnight and Peras certificates for Cardano (PR #91), and the
 end-to-end side-channel review at code level (PR #84), with its one gap fixed: secrets are erased
-from memory when dropped or evolved.
+from memory when dropped or evolved; the period-anchor lockout under eclipse (PR #98); and
+single-core header sync, now pre-checked in parallel (SPEC §7c).
 
 ## 11. Midnight
 

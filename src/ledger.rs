@@ -1,6 +1,6 @@
 //! Chain state and header validation (the consensus rules).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use crate::block::{pool_id, Block, Header, HeaderBody, OpCert, Registration};
@@ -420,6 +420,10 @@ impl Ledger {
             return Err(Error::WrongBodyHash);
         }
         self.apply(&block.header)?;
+        self.apply_registrations(block)
+    }
+
+    fn apply_registrations(&mut self, block: &Block) -> Result<(), Error> {
         let slot = block.header.body.slot;
         for r in &block.registrations {
             match r {
@@ -441,7 +445,51 @@ impl Ledger {
 
     /// Validate `header` against the current tip and apply it.
     pub fn apply(&mut self, header: &Header) -> Result<(), Error> {
+        self.apply_inner(header, None).map(|_| ())
+    }
+
+    /// `apply`, reusing the leader-proof and signature checks that
+    /// `preverify` already ran on exactly the inputs this state gives the
+    /// header. Accepts and rejects exactly the headers `apply` does, with
+    /// the same errors. Returns whether the cache was used.
+    pub fn apply_with(&mut self, header: &Header, cache: &VerifyCache) -> Result<bool, Error> {
+        self.apply_inner(header, Some(cache))
+    }
+
+    /// `apply_block`, with the header checked as by `apply_with`.
+    pub fn apply_block_with(&mut self, block: &Block, cache: &VerifyCache) -> Result<bool, Error> {
+        if block.header.body.body_hash != block.body_hash() {
+            return Err(Error::WrongBodyHash);
+        }
+        let hit = self.apply_with(&block.header, cache)?;
+        self.apply_registrations(block)?;
+        Ok(hit)
+    }
+
+    /// Apply a run of blocks that extend this state in order, as a
+    /// syncing node does: the expensive checks of every header run first
+    /// on `threads` threads (`preverify`), then each block is applied in
+    /// order. On success returns how many headers reused a parallel
+    /// check; on failure, the index of the first failing block and its
+    /// error, with the blocks before it applied.
+    pub fn apply_blocks(
+        &mut self,
+        blocks: &[Block],
+        threads: usize,
+    ) -> Result<usize, (usize, Error)> {
+        let cache = self.preverify_blocks(blocks, threads);
+        let mut hits = 0;
+        for (i, b) in blocks.iter().enumerate() {
+            if self.apply_block_with(b, &cache).map_err(|e| (i, e))? {
+                hits += 1;
+            }
+        }
+        Ok(hits)
+    }
+
+    fn apply_inner(&mut self, header: &Header, cache: Option<&VerifyCache>) -> Result<bool, Error> {
         let b = &header.body;
+        let header_hash = header.hash();
         let p = &self.params;
         let epoch = p.epoch_of(b.slot);
         let index = p.slot_in_epoch(b.slot);
@@ -537,8 +585,31 @@ impl Ledger {
 
         // Leader election.
         let nonce = self.nonce_for(epoch);
-        let out = ivrf::verify(&commitment, depth, index, &nonce, &b.leader_proof)
-            .ok_or(Error::BadLeaderProof)?;
+        // A parallel pre-check of exactly these inputs, if one passed.
+        let cached = cache.and_then(|c| {
+            let rel = kes_period
+                .checked_sub(oc.start_period)
+                .filter(|&r| r < max_kes)?;
+            let inputs = CryptoInputs {
+                header,
+                header_hash,
+                commitment,
+                depth,
+                index,
+                nonce,
+                kes: def.kes,
+                oc: &oc,
+                rel,
+                offset: self.params.slot_in_kes_period(b.slot),
+                anchor: anchor.as_ref(),
+            };
+            c.entries.get(&inputs.key(&self.params))
+        });
+        let out = match cached {
+            Some(v) => v.out,
+            None => ivrf::verify(&commitment, depth, index, &nonce, &b.leader_proof)
+                .ok_or(Error::BadLeaderProof)?,
+        };
         if !self.is_leader(&b.pool_id, epoch, &out.leader) {
             return Err(Error::NotLeader);
         }
@@ -554,13 +625,7 @@ impl Ledger {
         let signed = b.signed_bytes();
         if let Some(sig) = &header.classical_sig {
             let vk = oc.classical_vk.ok_or(Error::CredentialMismatch)?;
-            let ok = VerifyingKey::from_bytes(&vk)
-                .map(|vk| {
-                    vk.verify_strict(&signed, &Signature::from_bytes(sig))
-                        .is_ok()
-                })
-                .unwrap_or(false);
-            if !ok {
+            if cached.is_none() && !verify_classical(&vk, &signed, sig) {
                 return Err(Error::BadClassicalSignature);
             }
         }
@@ -571,27 +636,22 @@ impl Ledger {
             }
             let rel = kes_period - start;
             let offset = self.params.slot_in_kes_period(b.slot);
-            let ok = match (sig, &anchor) {
-                (KesSig::Slot(s), Some(a)) => {
-                    kes::verify_anchored(&self.params, a, rel, offset, &signed, s)
-                }
-                (KesSig::Hash(s), None) if def.kes == Some(KesScheme::HashAnchored) => {
-                    self_anchor = kes::verify_self_anchored(
-                        &self.params,
-                        &oc.kes_pk,
-                        rel,
-                        offset,
-                        &signed,
-                        s,
-                    );
-                    self_anchor.is_some()
-                }
-                _ => kes::verify_any(&self.params, &oc.kes_pk, rel, offset, &signed, sig),
+            self_anchor = match cached {
+                Some(v) => v.self_anchor.clone(),
+                None => verify_kes(
+                    &self.params,
+                    def.kes,
+                    &oc.kes_pk,
+                    anchor.as_ref(),
+                    rel,
+                    offset,
+                    &signed,
+                    sig,
+                )
+                .ok_or(Error::BadKesSignature)?,
             };
-            if !ok {
-                return Err(Error::BadKesSignature);
-            }
         }
+        let hit = cached.is_some();
 
         // All checks passed: update state. A self-anchoring header
         // registers the anchor it proved, so the pool's later headers in
@@ -605,7 +665,383 @@ impl Ledger {
         if index < cutoff {
             self.acc = h("tesseract/nonce/acc", &[&self.acc, &out.nonce]);
         }
-        self.tip = Some((header.hash(), b.block_no, b.slot));
-        Ok(())
+        self.tip = Some((header_hash, b.block_no, b.slot));
+        Ok(hit)
+    }
+}
+
+/// The results of one header's leader-proof and signature checks, which
+/// are most of the cost of validating it (§7c).
+#[derive(Clone, Debug)]
+struct Verified {
+    out: ivrf::IvrfOutput,
+    self_anchor: Option<PeriodAnchor>,
+}
+
+/// Leader-proof and signature checks that `Ledger::preverify` ran ahead of
+/// time and that passed, each stored under a digest of every input the
+/// checks read (`CryptoInputs::key`). Only `preverify` creates entries, so
+/// a cache can make `apply_with` skip a check only where that exact check,
+/// on those exact inputs, has already passed.
+#[derive(Clone, Debug, Default)]
+pub struct VerifyCache {
+    entries: HashMap<Hash, Verified>,
+}
+
+impl VerifyCache {
+    /// Number of headers whose checks passed ahead of time.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Everything the leader-proof and signature checks of one header read.
+/// The header itself is covered by its hash, which commits to the leader
+/// proof, both signatures and the signed body.
+struct CryptoInputs<'a> {
+    header: &'a Header,
+    header_hash: Hash,
+    commitment: Hash,
+    depth: usize,
+    index: u64,
+    nonce: Hash,
+    kes: Option<KesScheme>,
+    oc: &'a OpCert,
+    rel: u32,
+    offset: u64,
+    anchor: Option<&'a PeriodAnchor>,
+}
+
+impl CryptoInputs<'_> {
+    fn key(&self, params: &Params) -> Hash {
+        // A short-form header's check reads three fields of its anchor
+        // (`hashkes::verify_slot`); the rest was checked at registration.
+        let mut anchor = Vec::new();
+        if let Some(a) = self.anchor {
+            anchor.push(1);
+            anchor.extend_from_slice(&a.period.to_le_bytes());
+            anchor.extend_from_slice(&a.pub_seed);
+            anchor.extend_from_slice(&a.bottom_root);
+        }
+        let kes = match self.kes {
+            None => 0u8,
+            Some(KesScheme::MlDsa44) => 1,
+            Some(KesScheme::HashWots) => 2,
+            Some(KesScheme::HashAnchored) => 3,
+        };
+        let vk = match &self.oc.classical_vk {
+            Some(vk) => [&[1u8][..], &vk[..]].concat(),
+            None => vec![0],
+        };
+        h(
+            "tesseract/preverify",
+            &[
+                &self.header_hash,
+                &self.commitment,
+                &(self.depth as u64).to_le_bytes(),
+                &self.index.to_le_bytes(),
+                &self.nonce,
+                &[kes],
+                &vk,
+                &self.oc.kes_pk,
+                &self.rel.to_le_bytes(),
+                &self.offset.to_le_bytes(),
+                &params.max_kes_periods.to_le_bytes(),
+                &params.slots_per_kes_period.to_le_bytes(),
+                &anchor,
+            ],
+        )
+    }
+
+    /// Run the checks `apply` runs on these inputs, in the same order.
+    fn check(&self, params: &Params) -> Option<Verified> {
+        let b = &self.header.body;
+        let out = ivrf::verify(
+            &self.commitment,
+            self.depth,
+            self.index,
+            &self.nonce,
+            &b.leader_proof,
+        )?;
+        let signed = b.signed_bytes();
+        if let Some(sig) = &self.header.classical_sig {
+            if !verify_classical(&self.oc.classical_vk?, &signed, sig) {
+                return None;
+            }
+        }
+        let self_anchor = match &self.header.kes_sig {
+            Some(sig) => verify_kes(
+                params,
+                self.kes,
+                &self.oc.kes_pk,
+                self.anchor,
+                self.rel,
+                self.offset,
+                &signed,
+                sig,
+            )?,
+            None => None,
+        };
+        Some(Verified { out, self_anchor })
+    }
+}
+
+fn verify_classical(vk: &[u8; 32], signed: &[u8], sig: &[u8; 64]) -> bool {
+    VerifyingKey::from_bytes(vk)
+        .map(|vk| {
+            vk.verify_strict(signed, &Signature::from_bytes(sig))
+                .is_ok()
+        })
+        .unwrap_or(false)
+}
+
+/// Check a header's KES signature: `None` if it fails, else the anchor a
+/// self-anchoring header proves (SPEC §7b), if it is one.
+#[allow(clippy::too_many_arguments)]
+fn verify_kes(
+    params: &Params,
+    scheme: Option<KesScheme>,
+    kes_pk: &Hash,
+    anchor: Option<&PeriodAnchor>,
+    rel: u32,
+    offset: u64,
+    signed: &[u8],
+    sig: &KesSig,
+) -> Option<Option<PeriodAnchor>> {
+    match (sig, anchor) {
+        (KesSig::Slot(s), Some(a)) => {
+            kes::verify_anchored(params, a, rel, offset, signed, s).then_some(None)
+        }
+        (KesSig::Hash(s), None) if scheme == Some(KesScheme::HashAnchored) => {
+            kes::verify_self_anchored(params, kes_pk, rel, offset, signed, s).map(Some)
+        }
+        _ => kes::verify_any(params, kes_pk, rel, offset, signed, sig).then_some(None),
+    }
+}
+
+/// What `preverify` assumes about the state each header of a run will be
+/// applied to: the starting state, plus the commitments and anchors the
+/// run's own blocks register and the nonces its own headers produce. Only
+/// a guess: a wrong guess yields a key `apply_with` never computes.
+struct Speculation<'a> {
+    commitments: HashMap<(Hash, u64), Hash>,
+    anchors: HashMap<(Hash, u32), &'a PeriodAnchor>,
+    self_anchors: HashMap<(Hash, u32), PeriodAnchor>,
+}
+
+impl Ledger {
+    /// Run the leader-proof and signature checks of `headers` ahead of
+    /// time, on `threads` threads (§7c). Each header is checked against
+    /// the inputs this state, followed in order by the headers before it,
+    /// would give it: its pool's commitment and certificate, its epoch's
+    /// nonce (from the headers' own leader outputs) and its period anchor
+    /// (including anchors that earlier headers in the run prove). Headers
+    /// whose checks fail, or whose inputs cannot be worked out ahead, get
+    /// no entry and are checked again in order. Changes nothing.
+    pub fn preverify(&self, headers: &[&Header], threads: usize) -> VerifyCache {
+        self.preverify_run(headers, &[], threads)
+    }
+
+    /// `preverify` for whole blocks: also counts on the commitments and
+    /// anchors the blocks' bodies register.
+    pub fn preverify_blocks(&self, blocks: &[Block], threads: usize) -> VerifyCache {
+        let headers: Vec<&Header> = blocks.iter().map(|b| &b.header).collect();
+        let regs: Vec<&Registration> = blocks.iter().flat_map(|b| &b.registrations).collect();
+        self.preverify_run(&headers, &regs, threads)
+    }
+
+    fn preverify_run(
+        &self,
+        headers: &[&Header],
+        regs: &[&Registration],
+        threads: usize,
+    ) -> VerifyCache {
+        let p = &self.params;
+        let mut spec = Speculation {
+            commitments: HashMap::new(),
+            anchors: HashMap::new(),
+            self_anchors: HashMap::new(),
+        };
+        for r in regs {
+            match r {
+                Registration::Commitment {
+                    pool,
+                    epoch,
+                    commitment,
+                } => {
+                    spec.commitments
+                        .entry((*pool, *epoch))
+                        .or_insert(*commitment);
+                }
+                Registration::Anchor { pool, anchor } => {
+                    spec.anchors.entry((*pool, anchor.period)).or_insert(anchor);
+                }
+                Registration::OpCert { .. } => {}
+            }
+        }
+        let mut entries: HashMap<Hash, Verified> = HashMap::new();
+        // Nonce bookkeeping, as `nonce_for` and `apply` would do it.
+        let mut epoch = self.epoch;
+        let mut acc = self.acc;
+        let mut nonce = self.nonces[&self.epoch];
+        let mut i = 0;
+        while i < headers.len() {
+            let e = p.epoch_of(headers[i].body.slot);
+            let mut j = i;
+            while j < headers.len() && p.epoch_of(headers[j].body.slot) == e {
+                j += 1;
+            }
+            let group = &headers[i..j];
+            i = j;
+            let nonce_e = if e < self.epoch {
+                self.nonces.get(&e).copied()
+            } else {
+                if epoch > e {
+                    break; // headers out of order: stop guessing
+                }
+                while epoch < e {
+                    nonce = h("tesseract/nonce/epoch", &[&nonce, &acc]);
+                    acc = [0; 32];
+                    epoch += 1;
+                }
+                Some(nonce)
+            };
+            let Some(nonce_e) = nonce_e else { continue };
+            // Pass 1: every header of the epoch; pass 2: the short-form
+            // headers whose anchor only a self-anchoring header of pass 1
+            // proved.
+            let mut results = self.precheck_all(group, nonce_e, &spec, threads);
+            for (hd, r) in group.iter().zip(&results) {
+                if let Some((
+                    _,
+                    Verified {
+                        self_anchor: Some(a),
+                        ..
+                    },
+                )) = r
+                {
+                    spec.self_anchors
+                        .entry((hd.body.pool_id, a.period))
+                        .or_insert_with(|| a.clone());
+                }
+            }
+            let missed: Vec<usize> = (0..group.len())
+                .filter(|&k| {
+                    results[k].is_none() && matches!(group[k].kes_sig, Some(KesSig::Slot(_)))
+                })
+                .collect();
+            if !missed.is_empty() {
+                let again: Vec<&Header> = missed.iter().map(|&k| group[k]).collect();
+                let redo = self.precheck_all(&again, nonce_e, &spec, threads);
+                for (k, r) in missed.into_iter().zip(redo) {
+                    results[k] = r;
+                }
+            }
+            // Fold this epoch's leader outputs into the accumulator, in
+            // order, as `apply` will; stop guessing later nonces at the
+            // first contributing header without a passed check.
+            let mut complete = true;
+            for (hd, r) in group.iter().zip(&results) {
+                if e >= self.epoch && p.slot_in_epoch(hd.body.slot) < p.nonce_cutoff {
+                    match r {
+                        Some((_, v)) => acc = h("tesseract/nonce/acc", &[&acc, &v.out.nonce]),
+                        None => complete = false,
+                    }
+                }
+            }
+            entries.extend(results.into_iter().flatten());
+            if !complete {
+                break;
+            }
+        }
+        VerifyCache { entries }
+    }
+
+    /// Check `group` on `threads` threads: per header, in order, its
+    /// entry if its inputs can be worked out and its checks pass.
+    fn precheck_all(
+        &self,
+        group: &[&Header],
+        nonce: Hash,
+        spec: &Speculation,
+        threads: usize,
+    ) -> Vec<Option<(Hash, Verified)>> {
+        let one = |hd: &&Header| {
+            let inp = self.inputs_for(hd, nonce, spec)?;
+            let v = inp.check(&self.params)?;
+            Some((inp.key(&self.params), v))
+        };
+        let threads = threads.max(1);
+        let chunk = group.len().div_ceil(threads).max(1);
+        let mut parts = group.chunks(chunk);
+        // The calling thread checks the first part itself.
+        let first = parts.next().unwrap_or(&[]);
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = parts
+                .map(|part| scope.spawn(move || part.iter().map(one).collect::<Vec<_>>()))
+                .collect();
+            let mut out: Vec<_> = first.iter().map(one).collect();
+            for w in workers {
+                out.extend(w.join().expect("preverify worker panicked"));
+            }
+            out
+        })
+    }
+
+    /// The inputs `apply` would give `header` if the run so far went as
+    /// `spec` guesses, or `None` if they cannot be worked out.
+    fn inputs_for<'a>(
+        &'a self,
+        header: &'a Header,
+        nonce: Hash,
+        spec: &'a Speculation,
+    ) -> Option<CryptoInputs<'a>> {
+        let b = &header.body;
+        let p = &self.params;
+        let epoch = p.epoch_of(b.slot);
+        if b.scheme_id != p.scheme_id_at(b.slot) {
+            return None;
+        }
+        let def = scheme::lookup(b.scheme_id)?;
+        let pool = self.pools.get(&b.pool_id)?;
+        let commitment = match pool.commitments.get(&epoch) {
+            Some(c) => *c,
+            None => *spec.commitments.get(&(b.pool_id, epoch))?,
+        };
+        // The certificate `apply` would promote at this slot, if any.
+        let oc = match pool.pending_opcerts.get(&b.scheme_id) {
+            Some((oc, activation)) if b.slot >= *activation => oc,
+            _ => pool.opcerts.get(&b.scheme_id)?,
+        };
+        let rel = p
+            .kes_period_of(b.slot)
+            .checked_sub(oc.start_period)
+            .filter(|&r| r < p.max_kes_periods)?;
+        let anchor = match &header.kes_sig {
+            Some(KesSig::Slot(_)) => Some(
+                pool.anchors
+                    .get(&(oc.kes_pk, rel))
+                    .or_else(|| spec.anchors.get(&(b.pool_id, rel)).copied())
+                    .or_else(|| spec.self_anchors.get(&(b.pool_id, rel)))?,
+            ),
+            _ => None,
+        };
+        Some(CryptoInputs {
+            header,
+            header_hash: header.hash(),
+            commitment,
+            depth: ivrf::depth_for(p.slots_per_epoch),
+            index: p.slot_in_epoch(b.slot),
+            nonce,
+            kes: def.kes,
+            oc,
+            rel,
+            offset: p.slot_in_kes_period(b.slot),
+            anchor,
+        })
     }
 }

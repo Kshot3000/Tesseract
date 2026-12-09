@@ -210,6 +210,10 @@ fn rebroadcasts_survive_eviction_pressure_ahead_of_fresh_submissions() {
     assert!(mp.pending().contains(&reg));
     assert!(!mp.pending().contains(&raw_commitment(&pools, 10)));
     assert_eq!(mp.evicted(), 1);
+    // Issue #93 counters pin the survival edge: the protection held
+    // without reaching the re-broadcast fallback or refusing anything.
+    assert_eq!(mp.evicted_rebroadcast(), 0);
+    assert_eq!(mp.refused_fresh(), 0);
 }
 
 #[test]
@@ -242,6 +246,10 @@ fn a_full_pool_of_rebroadcasts_refuses_fresh_but_not_rebroadcasts() {
     assert!(!mp.submit(raw_commitment(&pools, 9)));
     assert_eq!(mp.pending().len(), 2);
     assert_eq!(mp.evicted(), 0);
+    // Issue #93 counters pin the break edge: the refusal is counted,
+    // and no eviction happened (nothing was displaced).
+    assert_eq!(mp.refused_fresh(), 1);
+    assert_eq!(mp.evicted_rebroadcast(), 0);
 
     // A third re-broadcast still gets in, evicting the oldest
     // re-broadcast (FIFO among equals): carry a out, queue and carry
@@ -271,6 +279,10 @@ fn a_full_pool_of_rebroadcasts_refuses_fresh_but_not_rebroadcasts() {
     assert!(mp.pending().contains(&a));
     assert!(!mp.pending().contains(&b));
     assert_eq!(mp.evicted(), 1);
+    // The FIFO-among-equals eviction is counted as a protected
+    // re-broadcast eviction: the bound discarded a recovery path.
+    assert_eq!(mp.evicted_rebroadcast(), 1);
+    assert_eq!(mp.refused_fresh(), 1);
 }
 
 #[test]

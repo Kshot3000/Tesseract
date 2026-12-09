@@ -52,7 +52,16 @@
 //!   refusing it would lose that registration with no record anywhere.
 //!
 //! Evictions are counted ([`Mempool::evicted`]) so callers and tests can
-//! observe the bound biting instead of guessing.
+//! observe the bound biting instead of guessing. Two further counters
+//! separate the two pressure outcomes:
+//!
+//! * [`Mempool::evicted_rebroadcast`] — evictions where the victim was a
+//!   protected rollback re-broadcast: the FIFO-among-equals fallback
+//!   path. A re-broadcast evicted here is a registration whose only
+//!   recovery route the bound discarded.
+//! * [`Mempool::refused_fresh`] — fresh submissions refused because the
+//!   pending set was full of protected re-broadcasts. A refused
+//!   registration never entered the queue at all.
 
 use std::collections::{HashMap, HashSet};
 
@@ -117,6 +126,12 @@ pub struct Mempool {
     in_flight: HashMap<Hash, Vec<Registration>>,
     /// How many pending registrations the capacity bound has evicted.
     evicted: u64,
+    /// Evictions whose victim was a protected rollback re-broadcast
+    /// (the FIFO-among-equals fallback path).
+    evicted_rebroadcast: u64,
+    /// Fresh submissions refused because the pending set was full of
+    /// protected re-broadcasts.
+    refused_fresh: u64,
     /// The pending-set bound this mempool enforces.
     capacity: usize,
 }
@@ -140,6 +155,8 @@ impl Mempool {
             rebroadcast: HashSet::new(),
             in_flight: HashMap::new(),
             evicted: 0,
+            evicted_rebroadcast: 0,
+            refused_fresh: 0,
             capacity,
         }
     }
@@ -147,6 +164,19 @@ impl Mempool {
     /// How many pending registrations the capacity bound has evicted.
     pub fn evicted(&self) -> u64 {
         self.evicted
+    }
+
+    /// Evictions whose victim was a protected rollback re-broadcast:
+    /// the FIFO-among-equals fallback path, reached only when every
+    /// pending entry is a re-broadcast.
+    pub fn evicted_rebroadcast(&self) -> u64 {
+        self.evicted_rebroadcast
+    }
+
+    /// Fresh submissions refused because the pending set was full of
+    /// protected re-broadcasts (a refused registration never queued).
+    pub fn refused_fresh(&self) -> u64 {
+        self.refused_fresh
     }
 
     /// Queue a registration. Returns false if a registration with the
@@ -186,9 +216,15 @@ impl Mempool {
                     None
                 });
             let Some(victim) = victim else {
+                // Only a fresh submission can reach here: a re-broadcast
+                // always has the FIFO fallback once the set is full.
+                self.refused_fresh += 1;
                 return false;
             };
             let gone = self.pending.remove(victim);
+            if self.rebroadcast.contains(&identity(&gone)) {
+                self.evicted_rebroadcast += 1;
+            }
             self.rebroadcast.remove(&identity(&gone));
             self.evicted += 1;
         }

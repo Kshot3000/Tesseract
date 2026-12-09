@@ -217,7 +217,15 @@ fn wots_verify() {
     let t = Instant::now();
     let mut ok_b = 0u64;
     for _ in 0..n_b {
-        if hashkes::verify(&pk, p.max_kes_periods, p.slots_per_kes_period, 0, 0, &msg, &hsig) {
+        if hashkes::verify(
+            &pk,
+            p.max_kes_periods,
+            p.slots_per_kes_period,
+            0,
+            0,
+            &msg,
+            &hsig,
+        ) {
             ok_b += 1;
         }
     }
@@ -234,7 +242,15 @@ fn wots_verify() {
     let t = Instant::now();
     let mut ok_c = 0u64;
     for _ in 0..n_c {
-        if hashkes::verify(&pk, p.max_kes_periods, p.slots_per_kes_period, 0, 0, &msg, &hsig) {
+        if hashkes::verify(
+            &pk,
+            p.max_kes_periods,
+            p.slots_per_kes_period,
+            0,
+            0,
+            &msg,
+            &hsig,
+        ) {
             ok_c += 1;
         }
     }

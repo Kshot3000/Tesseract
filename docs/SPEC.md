@@ -354,10 +354,38 @@ guarantee applies). Common prefix at depth 20 is violated identically
 repeat it — 6,396 and 6,659 disagreeing slots, shares 44.7% and 45.7%,
 4 certificates each). Labelled: this closes
 the Peras question for the *settlement* weakness measured in §8a's
-tables as "not the fix at 30%, by the design's own terms" — Peras-style
-certification remains a candidate for faster settlement in the regime
-it claims (adversary below 25%), which this simulator has not yet
-measured separately.
+tables as "not the fix at 30%, by the design's own terms".
+
+**Peras settlement latency (the regime it claims).** The simulator now
+measures settlement latency directly: a block is *settled* at the first
+slot where every honest node holds it with at least `settle` (20)
+blocks on top of it, and *cert-settled* under `peras=1` at the first
+slot where every honest node holds it and each node's own view has it
+either that deep or carrying a certificate boost. Latency is that slot
+minus the block's own slot, averaged over the final honest chain's
+blocks (the last 20 are unsettled by construction at run end in every
+configuration, plain runs included). In the regime Peras claims —
+adversary below 25%, honest nodes converging on one chain — the fast
+path pays as designed (3 epochs, depth 20): all-honest, depth-only
+mean latency 450.2 slots (median 455) falls to 272.6 (median 310)
+with certification, and 146 of 323 final-chain blocks are cert-settled
+before reaching depth (seeds 1–2: 412.7→249.1 and 434.7→265.1, 162
+and 153 early). Against a 20% private-chain adversary the gain holds:
+551.7 (median 552) → 306.0 (median 168), 130 blocks early (seeds 1–2:
+555.7→307.6 and 524.9→309.2, 132 and 129 early); outcomes are
+otherwise unchanged (common prefix held, adversary share 0%). The
+boundary is the network, not just the stake: a 20% *coordinating*
+equivocator still splits the honest nodes into halves whose branches
+each reach only ~60% of stake with the adversary's equivocated vote —
+under the 75% quorum — so only 54 certificates form, 6 blocks are
+cert-settled early (mean 671.8 → 626.7), and common prefix at depth 20
+is violated anyway (4,001 disagreeing slots, seed 0). Labelled: the
+latency gain is measured for converging networks inside Peras's
+claimed regime; certification is not a partition defence at any stake
+measured here, and "cert-settled" is this simulator's operational
+definition (depth-or-boost in every honest view), not a proof that a
+certified block can never be displaced — chain selection still bounds
+every switch by `k`.
 
 **Network simulation** (`src/bin/netsim.rs`, `Params::small()`: 10 pools,
 3 epochs of 2,400 slots, f = 1/20, k = 20, stability window 3k/f = 1,200

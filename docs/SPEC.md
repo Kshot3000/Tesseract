@@ -418,7 +418,10 @@ run in order (`Ledger::apply_blocks`, `preverify_blocks`, `apply_block_with`).
   order to about 35,000 on 4 threads (×2.3). With full hash KES it goes
   from 8,300 to 21,900 (×2.7). Every header's check was reused. The in-order
   pass that remains costs about 4 µs per header, which caps the speed-up
-  as cores are added.
+  as cores are added. At catch-up batch scale — 4,000 anchored headers on a
+  16-core desktop CPU, threads 1/2/4/8 — scaling still improves at 8
+  threads (×3.8–3.9) but the ~4.2 µs/header in-order floor caps the
+  speed-up near ×15 for that batch (`bench/results/preverify.md`).
 - Tests: `tests/sync.rs`. A three-epoch chain with commitments and anchors
   in blocks and self-anchoring headers applies to the same tip and nonce
   state at 1, 2 and 4 threads, reusing every check. A tampered signature

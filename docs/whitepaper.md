@@ -3,13 +3,16 @@
 
 White paper, draft 0.5, 9 December 2026. Research prototype, not audited.
 
-Draft 0.5 adds five results the paper had not yet reported:
+Draft 0.5 adds six results the paper had not yet reported:
 - **An attacker that plans from its own leader schedule gains a little, and settlement holds.** A
   lookahead-aware withholding adversary, after Cai's LAM, takes 1 to 4 points more than its stake at
   30%, and common prefix held in all 18 runs; honest nodes pay in rollbacks (section 8.3).
 - **Finality runs on post-quantum certificates in the simulator.** With no partition, Telescope
   certificates finalize exactly what vote tallies do, and none of 8,837 proofs failed. Under a
   partition they stall where tallies do not: a new finding (section 8.5).
+- **The finality certificate gets half as expensive.** A certificate built over short votes
+  reproduces the full-vote certificate's outcomes to the printed digit in every measured scenario,
+  at about 6.5 KB of evidence per finalization against about 12.5 KB (section 8.5).
 - **Smaller votes have a measured price.** Winternitz $w = 256$ cuts a vote's one-time signature
   from 560 to 288 bytes, for 9 times the hashing (section 8.4).
 - **The open proof is mapped.** Of the nine assumptions the iVRF argument makes, five are proven or
@@ -62,7 +65,7 @@ claim below carries one of these labels:
 | **[Gap]** | A known missing piece in the design or code, with where it is tracked. |
 
 "The prototype" means the Rust code at github.com/Kshot3000/Tesseract. Where a result depends on
-code in a pull request, the PR number is given. Every PR this draft cites (up to #72) has merged
+code in the repository, the PR number is given. Every PR this draft cites (up to #74) has merged
 to `main`.
 
 **Short answer to "is Tesseract provably secure?"** Not yet. Its building blocks are, under
@@ -886,6 +889,9 @@ behaviour, not the soundness.
 | 20% private chain | certificate | 257 | 70.8 | 0 of 1,737 |
 | 30% coordinating equivocator | tally | 3 to 243 | 112.3 | n/a |
 | 30% coordinating equivocator | certificate | 2 to 6 | 131.0 | 1,655 of 1,678 |
+| No adversary, seeds 0 to 2 | short-vote certificate | 319, 353, 331 | 60.3, 55.6, 58.5 | 0 of 7,100 |
+| 20% private chain | short-vote certificate | 257 | 70.8 | 0 of 1,737 |
+| 30% coordinating equivocator | short-vote certificate | 2 to 6 | 131.0 | 1,655 of 1,678 |
 
 Without a partition the two paths finalize the same blocks, and the certificate is about 3%
 smaller than the round's votes; the large saving of section 8.4 needs a large committee. Under the
@@ -895,6 +901,17 @@ finalizes the larger half's branch by counting votes for descendants. Finality s
 paths. At this committee size, certificates for an exact block are strictly more fragile under
 partition than tallies. Whether certificates in which a vote for a descendant also certifies its
 ancestors close that gap is not modelled.
+
+**Certificates over short votes [Measured, weak evidence].** With `netsim finsv=1` (PR #74,
+issue #67), the same certificate is built from short votes, each checked against its seat's period
+anchor; in the simulator every seat's anchor for every vote period is registered before slot 0,
+and where anchors live in a deployment is the open item of section 10. In every scenario the
+short-vote path reproduces the full-vote certificate's finalized heights, fin-settled counts and
+latency means exactly, to the printed digit, including the partition stall: the same 1,678 proof
+attempts, the same 1,655 failures, the same heights. Evidence per finalization falls from about
+12.5 KB to about 6.5 KB at ten seats — the per-vote saving section 8.4 measured, carried through
+the certificate. The 500-seat compression of section 8.4 still does not appear at this committee
+size and is not claimed here.
 
 **[Gap]** GRANDPA's prevote and precommit phases and catch-up messages are not modelled, so a
 stalled half never recovers, and recorded equivocations are not slashed.
@@ -950,7 +967,8 @@ with mempool re-submission (PR #26), the operational-certificate activation dela
 implemented vote certificate (PRs #39, #41). Closed in draft 0.4: strict wire decoding with an
 adversarial test harness (PR #69), and anchored hash KES, which takes headers from 2,280 to 1,598
 bytes (issue #33, PR #71). Closed in draft 0.5: finality by Telescope certificate in the simulator
-(PR #64), a lookahead-aware attacker (PR #70), a bounded registration mempool (PR #58), simulator
+(PR #64), finality certificates over short votes (issue #67, PR #74), a lookahead-aware attacker
+(PR #70), a bounded registration mempool (PR #58), simulator
 tests for missed and late registrations (PRs #52, #56), the $w = 256$ vote-signature measurement
 (PR #60), and the iVRF assumption map (PR #54).
 
@@ -1015,6 +1033,7 @@ In order:
 | 21 | A lookahead-aware withholding adversary takes 1 to 4 points more than its 30% stake, without breaking common prefix, in the simulator | Measured, weak evidence |
 | 22 | Finality by Telescope certificate matches vote tallies without a partition and stalls under one, in the simulator | Measured, weak evidence |
 | 23 | A $w = 256$ vote signature is 288 B and costs 9.0 times the verification hashes of $w = 16$ | Measured |
+| 24 | A finality certificate over short votes reproduces the full-vote certificate's simulator outcomes at about half the evidence per finalization | Measured, weak evidence |
 
 ## References
 

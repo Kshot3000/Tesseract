@@ -675,6 +675,17 @@ unchanged; the late scenario's re-submission is now a real re-queue by
 the one node that held the carrying block, where the shared mempool's
 was pending-presence only.
 
+A gossip-layer eclipse of one pool's node (`eclipse=<pool>`, issue
+#79; bench/results/gossip-eclipse.md) leaves both scenarios' chain
+outcomes unchanged — the eclipsed pool carries its own registrations
+in its own blocks, and its own node performs the re-queues that
+peers performed under gossip (2 of pool 1's registrations in the
+equivocate scenario, 0 gossip deliveries) — but combined with
+`late=` it removes the recovery path entirely: the withholder's
+timely carrying block existed only because gossip had delivered the
+commitment to it, and eclipsed, the commitment never lands at all
+(0 re-queues; the pool's 50 epoch-2 blocks invalid, as under `miss=`).
+
 The grinding adversary (`mode=grind`) prices each block it leads before the
 nonce cutoff: its next-epoch iVRF key is already committed (rule 7.1) and
 its stake already snapshotted (rule 7.0), so it can only choose whether its
@@ -914,9 +925,24 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   the PR #26 and PR #56 recovery scenarios hold under per-node mempools
   with every outcome figure unchanged — the late scenario's re-submission
   is now a real re-queue by the one node that held the carrying block,
-  where the shared mempool's was pending-presence only. Still idealised:
-  gossip is uniform (every peer receives every registration after the
-  same delay; no peer selection, no eclipse of the gossip layer). The pending set is bounded
+  where the shared mempool's was pending-presence only. A gossip-layer
+  eclipse is also modelled (issue #79): netsim `eclipse=<pool>` cuts
+  that pool's node off from registration gossip in both directions
+  (block delivery is unaffected, so a registration still reaches every
+  node inside a block body). Measured (bench/results/gossip-eclipse.md):
+  in an honest run and in the equivocate recovery scenario the chain
+  outcome is unchanged — the eclipsed pool's own blocks carry its
+  registrations and its own node re-queues them after its own
+  rollbacks, where with gossip the re-queues came from peers — but in
+  the `late=` scenario the eclipse is decisive: the commitment never
+  leaves the pool's own node, the pool leads no slot in the window,
+  nothing ever carries or re-queues it, and the pool is starved for
+  the epoch exactly as under `miss=`. Still idealised: peer selection
+  itself (among non-eclipsed nodes every peer still receives every
+  registration after the same delay), and KES period anchors are not
+  gossiped at all in the simulator (a global known-anchor list is
+  offered to every forger), so no eclipse of the anchor path is
+  modelled. The pending set is bounded
   (`MAX_PENDING` = 1,024) with a stated eviction policy — an
   implementation choice, not a security proof, and with no fee-based
   eviction (fees are out of scope): on overflow the oldest pending

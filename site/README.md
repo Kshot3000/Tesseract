@@ -9,7 +9,12 @@ ultramarine and a night variant via `prefers-color-scheme`. It replaces the
 earlier Gemini design. Fig. 1 is a canvas tesseract (drag to rotate, static under
 reduced motion); the hash demo runs real Blake2b-256 (RFC 7693) in the browser,
 checked against Python's hashlib. Every number on the page comes from
-`docs/whitepaper.md` (draft 0.2): update both together. Asset links carry `?v=`
+`docs/whitepaper.md` (draft 0.2): update both together. The exception is the
+Votes section (added 2026-12-09), whose sizes come from
+`bench/results/vote-cert.md` and `docs/vote-aggregation.md`; its data table
+sits at the top of the vote block in `app.js`.
+On phones the section links become a scrolling strip under the header, and the
+link for the section in view is underlined on every width. Asset links carry `?v=`
 cache-bust keys; bump them when styles.css or app.js changes. `style.css` styles
 the white paper page in the same look and loads its own fonts, so regenerating
 `whitepaper.html` keeps it.

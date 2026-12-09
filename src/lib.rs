@@ -17,3 +17,4 @@ pub mod mempool;
 pub mod merkle;
 pub mod params;
 pub mod scheme;
+pub mod vote;

@@ -137,6 +137,22 @@
 //! state and never published, and the report counts the pool's blocks
 //! in that epoch on the final honest chain (zero) against the other
 //! pools' (nonzero).
+//!
+//! `late=<pool>:<epoch>` models the neighbouring SPEC §12 forks case:
+//! the pool submits its commitment only shortly before rule 7.1's
+//! window closes (10 slots before the last on-time landing slot), so
+//! the carrying block lands in the window's last slots, while a fork
+//! can still displace it after the window has closed — in the pinned
+//! scenario the carrier is a block on the withholder adversary's
+//! private fork, which is abandoned once the honest chain outgrows
+//! it, rolling the carrying block back after the deadline. The mempool then
+//! re-broadcasts the commitment for real (the rollback scan above),
+//! but the carrying filter never carries it again — a block landing
+//! after the deadline would be invalid — so the commitment is lost
+//! and the pool leads no valid block in that epoch, exactly as if it
+//! had never registered, except that the loss went through the
+//! re-submission path. The report prints the landing slot, the
+//! rollback slot and the deadline so the ordering is checkable.
 
 use std::collections::HashMap;
 
@@ -300,6 +316,27 @@ fn main() {
             e.parse().expect("miss epoch"),
         )
     });
+    // late=<pool>:<epoch> — that pool's commitment for that epoch is
+    // submitted only 10 slots before rule 7.1's last on-time landing
+    // slot for the epoch (SPEC §12 forks case; see module docs).
+    let late: Option<(usize, u64)> = args.get("late").map(|v| {
+        let (p, e) = v
+            .split_once(':')
+            .expect("late=<pool>:<epoch>, e.g. late=1:2");
+        (
+            p.parse().expect("late pool index"),
+            e.parse().expect("late epoch"),
+        )
+    });
+    // Rule 7.1's last on-time landing slot for the late epoch, and the
+    // slot at which the deferred submission enters the mempool. The
+    // submission is only 10 slots before the deadline: a block is
+    // displaced (if at all) within a block-time or two of landing, so
+    // landing in the deadline's last slots is what puts the rollback
+    // on the far side of it.
+    let late_deadline =
+        late.map(|(_, e)| e.saturating_sub(1) * params.slots_per_epoch - params.stability_window);
+    let late_submit_slot = late_deadline.map(|d| d.saturating_sub(10));
     let adv = (alpha > 0.0).then_some(0usize);
     let mode = match args.get("mode").map(String::as_str) {
         None | Some("withhold") => Mode::Withhold,
@@ -363,6 +400,18 @@ fn main() {
     let mut all_blocks: HashMap<Hash, Block> = HashMap::new();
     let mut prev_chains: Vec<Vec<Hash>> = nodes.iter().map(|nd| nd.chain()).collect();
     let mut resubmitted = 0u64;
+    // late=<pool>:<epoch> bookkeeping: the deferred submission waiting
+    // for its slot, the block that first carried the commitment (hash
+    // and landing slot), the first post-deadline rollback of that
+    // block, whether the rollback scan re-queued the commitment, and
+    // how many of the pool's blocks in the target epoch were invalid
+    // for want of it.
+    let mut late_stash: Option<Registration> = None;
+    let mut late_carrying: Option<(Hash, u64)> = None;
+    let mut late_carrier_pool: Option<usize> = None;
+    let mut late_rolled_back_at: Option<u64> = None;
+    let mut late_resubmitted = false;
+    let mut late_invalid = 0u64;
 
     // Finality gadget state (fin=1). Vote keys are separate hash-KES keys,
     // one KES slot per round; the adversary's twin is a clone of pool 0's.
@@ -424,6 +473,16 @@ fn main() {
                     // its key but no commitment lands for this epoch.
                     continue;
                 }
+                if late == Some((i, e)) {
+                    // Deferred: the pool submits only shortly before
+                    // rule 7.1's window closes (see `late_stash` below).
+                    late_stash = Some(Registration::Commitment {
+                        pool: p.pool_id(),
+                        epoch: e,
+                        commitment: c,
+                    });
+                    continue;
+                }
                 mempool.submit(Registration::Commitment {
                     pool: p.pool_id(),
                     epoch: e,
@@ -433,6 +492,12 @@ fn main() {
             if let Some(t) = twin.as_mut() {
                 t.prepare_commitment(e, params.slots_per_epoch);
             }
+        }
+
+        // The deferred `late` submission enters the mempool at its slot.
+        if late_stash.is_some() && Some(slot) == late_submit_slot {
+            let reg = late_stash.take().unwrap();
+            mempool.submit(reg);
         }
 
         // Deliver due blocks. A block whose parent hasn't arrived waits.
@@ -654,7 +719,29 @@ fn main() {
             for h in &prev_chains[i][common..] {
                 resubmitted += mempool.rolled_back(h, &surviving) as u64;
             }
+            // The `late` scenario's event: the carrying block leaves a
+            // chain after rule 7.1's window has closed.
+            if let (Some((ch, _)), Some(d)) = (late_carrying, late_deadline) {
+                if slot > d
+                    && late_rolled_back_at.is_none()
+                    && prev_chains[i][common..].contains(&ch)
+                {
+                    late_rolled_back_at = Some(slot);
+                }
+            }
             prev_chains[i] = now;
+        }
+        // If that rollback just happened, the scan above has already
+        // run `rolled_back` for the block: record whether the
+        // commitment is back in the pending set (re-broadcast).
+        if late_rolled_back_at == Some(slot) && !late_resubmitted {
+            if let Some((lp, le)) = late {
+                let pid = pools[lp].pool_id();
+                late_resubmitted = mempool.pending().iter().any(|r| {
+                    matches!(r, Registration::Commitment { pool, epoch, .. }
+                        if *pool == pid && *epoch == le)
+                });
+            }
         }
 
         // The pending set rides in a block only while it can still settle:
@@ -781,10 +868,28 @@ fn main() {
             // registrations stay in the mempool — no block carries them.
             if nodes[i].add_block(&block).is_err() {
                 invalid += 1;
+                if late == Some((i, params.epoch_of(slot))) {
+                    late_invalid += 1;
+                }
                 continue;
             }
             produced += 1;
             mempool.include_block(&block);
+            // The `late` scenario: remember the block that currently
+            // carries the deferred commitment, and the slot it lands.
+            // (An in-window rollback re-queues the commitment and a
+            // later block carries it again; the latest carrier is the
+            // one whose rollback can lose it.)
+            if let Some((lp, le)) = late {
+                let pid = pools[lp].pool_id();
+                if block.registrations.iter().any(|r| {
+                    matches!(r, Registration::Commitment { pool, epoch, .. }
+                        if *pool == pid && *epoch == le)
+                }) {
+                    late_carrying = Some((block.header.hash(), slot));
+                    late_carrier_pool = Some(i);
+                }
+            }
             all_blocks.insert(block.header.hash(), block.clone());
             if Some(i) != adv {
                 for to in (0..n).filter(|&t| t != i) {
@@ -1011,6 +1116,37 @@ fn main() {
         println!(
             "missed registration: pool {mp} submitted no commitment for epoch {me}; blocks in epoch {me} on the honest chain: pool {mp} {missed_blocks}, all other pools {other_blocks}"
         );
+    }
+    if let Some((lp, le)) = late {
+        let store = &nodes[honest[0]];
+        let lid = pools[lp].pool_id();
+        let in_epoch = |h: &Hash| {
+            store
+                .header(h)
+                .is_some_and(|hd| params.epoch_of(hd.body.slot) == le)
+        };
+        let late_blocks = final_chain
+            .iter()
+            .filter(|h| in_epoch(h) && block_pool(store, h) == Some(lid))
+            .count();
+        let other_blocks = final_chain
+            .iter()
+            .filter(|h| in_epoch(h) && block_pool(store, h) != Some(lid))
+            .count();
+        let deadline = late_deadline.unwrap();
+        match (late_carrying, late_rolled_back_at) {
+            (Some((_, landed)), Some(rb)) => println!(
+                "late re-submission: pool {lp} commitment for epoch {le} landed at slot {landed} in a block forged by pool {}; its carrying block rolled back at slot {rb}, after rule 7.1's window closed (last on-time landing slot {deadline}); re-submitted by the mempool: {late_resubmitted}; pool {lp} blocks in epoch {le} invalid for want of the commitment: {late_invalid}; blocks in epoch {le} on the honest chain: pool {lp} {late_blocks}, all other pools {other_blocks}",
+                late_carrier_pool.unwrap()
+            ),
+            _ => {
+                let landed = late_carrying.map_or("none".into(), |(_, s)| s.to_string());
+                let rb = late_rolled_back_at.map_or("none".into(), |s| s.to_string());
+                println!(
+                    "late re-submission: pool {lp} commitment for epoch {le} did not complete the scripted path (landed at slot {landed}, rolled back after the deadline at slot {rb})"
+                );
+            }
+        }
     }
     if invalid > 0 {
         println!("blocks forged on a branch missing the pool's epoch commitment (invalid, never published): {invalid}");

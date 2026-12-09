@@ -752,7 +752,13 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   (a rollback observed by any node re-broadcasts for everyone, standing in
   for each pool re-submitting its own), there is no mempool size limit or
   fee-based eviction, and a commitment re-submitted after rule 7.1's
-  window has closed is lost — the pool does not lead in that epoch.
+  window has closed is lost — the pool does not lead in that epoch
+  (pinned by a simulator test: netsim `late=<pool>:<epoch>` submits
+  10 slots before the deadline, the carrying block is rolled back
+  after the window closes, the mempool re-submits the commitment, and
+  it never lands again — the pool's blocks that epoch are invalid
+  against the parent state and never published, while a pool whose
+  commitment survived forges normally).
 - **Proof of the iVRF in the Praos model.** The ePrint paper proves its
   security for Algorand-style election. The assumption-by-assumption map to
   Praos's dynamic-stake, semi-synchronous setting is written in

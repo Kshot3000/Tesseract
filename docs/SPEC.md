@@ -757,7 +757,10 @@ fork heals, but at a cost the plain equivocator never imposed: hundreds
 of rollbacks and an adversary share above its stake. One adversary
 shape, one stake level, one delay model — not a bound on equivocation,
 and the 200-slot cross-release capability is an assumption, not a
-measurement of any real network.
+measurement of any real network. Adding slashing over recorded evidence
+would not by itself change these results either: §8c maps a cited result
+(arXiv:2609.30509) in which a rational coalition at the monopoly
+threshold coordinates risk-free equivocation under algorithmic slashing.
 
 **Mempool and re-submission** (`src/mempool.rs`): registrations reach block
 bodies through a mempool. A pool submits a registration once; the first
@@ -939,7 +942,135 @@ Gaps:
   messages are not modelled.
 - Finalization uses full votes, not an ALBA certificate: 10 pools are far too
   few for ALBA at 128 bits.
-- There is no slashing for the recorded equivocation evidence.
+- There is no slashing for the recorded equivocation evidence — and adding
+  one would not by itself close the measured results above; see §8c for the
+  cited mapping (arXiv:2609.30509) and its limits.
+
+### 8c. Equivocation evidence and slashing — what arXiv:2609.30509 does and does not show
+
+Issue #140. A labelled mapping, not a mechanism: this section adopts no
+slashing design, parameter or economic claim (those are Kyle gates), and it
+changes no Measured number or label elsewhere in this spec. Its only job is
+to keep a future reader from treating recorded equivocation evidence plus
+algorithmic slashing as by itself closing the coordinating-equivocator
+results measured in §8a and §8b.
+
+**The source (Cited).** Hao Chung and Chen-Da Liu-Zhang, "Too Late to
+Slash: Coordinating a Risk-Free Equivocation Attack" (arXiv:2609.30509,
+cs.GT/cs.CR, v1 2026-09-24, https://arxiv.org/abs/2609.30509). The model,
+as stated in the paper: validators are honest or rational — rational means
+utility-maximising, with no prior over types (§3.1); a slashing mechanism
+makes the double-signing rule explicit — evidence is a validator's
+signatures on two conflicting blocks, and the penalty takes effect only
+when a transaction invoking it executes in a finalized block (Def 2.1);
+the monopoly threshold q_M is the smallest coalition weight that can with
+probability one finalize any conflicting pair of valid blocks and censor
+transactions (Def 2.2; computational variant, Remark 2.3). Rational
+validators coordinate through a public contract: registration signs only a
+statement of intent — no evidence, no collateral — and at the deadline the
+contract aborts below q_M and activates at or above it (§3.2). An activated
+coalition equivocates, censors every transaction that would confiscate its
+stake, and withdraws its full stake (§3.2). Under a timely-execution
+assumption (Assumption 3.2), the prescribed profile is an ex post Nash
+equilibrium for every type profile: utility is 0 below the threshold and
+ε for any ε > 0 at or above it, no rational validator is ever slashed on a
+finalized history, and the attack succeeds with full withdrawal (Theorem
+3.3; negligible-error variant, Remark 3.4). Joining strictly beats staying
+honest (Corollary 3.5). Reporting rewards do not unravel it under
+collateralised deposits (Theorem 4.1), and slashing rules that never
+convict an honest validator are met by anonymous enrollment with
+collateral (Theorem 4.4). The authors' own scope limits (§1.1): an
+idealised construction requiring a monopoly-threshold coalition; slashing
+may still deter honest but careless operators; social slashing and token
+toxicity are out of scope; no deployable attack is intended.
+
+**Mapping to §8a (Praos-style block equivocation).** Point by point:
+
+- **The equivocation shape — Cited correspondence, different adversary
+  model.** §8a's `mode=equivocate`/`mode=coordinate` forges two
+  conflicting blocks per led slot (a cloned KES state, since hash KES
+  refuses a second signature); the paper's evidence is exactly signatures
+  on two conflicting blocks (§3.1). But the simulator's adversary is a
+  fixed-strategy Byzantine shape with no utility and no stake at risk,
+  while the paper's is a rational maximiser choosing among admissible
+  strategies. The paper's equilibrium neither describes nor predicts the
+  measured runs, and the measured runs do not test the equilibrium.
+- **Stake at risk and slashing — Gap.** Tesseract states no stake amounts,
+  has no slashing path, and applies no penalty to recorded evidence; the
+  repo does not state Cardano's or Midnight's economic rules, so none are
+  assumed here. The paper's entire result is conditional on a slashing
+  mechanism existing (Def 2.1); Tesseract instantiates none.
+- **Risk-free solicitation — Gap.** The paper's key step: intent
+  registration is risk-free (no evidence), so rational validators can learn
+  whether enough others will join before any equivocates (§3.2). The
+  simulator's coordinate mode pre-splits the network by node index and a
+  `cross` window — coordination is assumed, never revealed risk-free. No
+  counterpart channel exists in the repo.
+- **The monopoly threshold — Gap; the §8a violation is not an instance
+  of it.** The §8a `cross=200` result (common prefix violated in all three
+  seeds, adversary share 44.7–47.3% against 30% stake; Measured, under an
+  assumed 200-slot cross-release capability) shows a coalition sustaining
+  conflicting branches, but q_M is defined via joint finalization of
+  conflicting blocks plus censorship of penalty transactions (Def 2.2),
+  and no monopoly threshold is computed for Tesseract's parameters. The
+  violation is Measured under an assumed capability, not an equilibrium
+  outcome.
+- **Censorship and withdrawal — not applicable.** The paper's coalition
+  censors stake-confiscating transactions and withdraws before the episode
+  boundary (§3.2 steps 4–5). Tesseract has no penalty transactions to
+  censor and no stake-withdrawal path; nothing in the repo corresponds.
+- **What follows for a reader — Cited.** Theorem 3.3 and Corollary 3.5:
+  for any ε > 0, recorded evidence plus algorithmic slashing does not
+  deter a rational coalition at or above the monopoly threshold — the
+  penalty is "too late" once the coalition exists. The §8a
+  coordinating-equivocator results must not be cited as closable by adding
+  slashing; and the paper changes no Measured number here, being a claim
+  about a different adversary model.
+
+**Mapping to §8b (GRANDPA-style vote gadget).** Point by point:
+
+- **The evidence — Cited correspondence.** §8b records later conflicting
+  votes per round as equivocation evidence, with the hash-KES one-time
+  guard as the first line of defence (`src/vote.rs`). Two conflicting votes
+  in one round are the direct analogue of the paper's double-signing
+  evidence — two conflicting authenticated messages in one context (§3.1)
+  — and the paper explicitly instantiates BFT-style quorum-certificate
+  finalization (§2.1).
+- **The §8b gap bullet — Cited.** "There is no slashing for the recorded
+  equivocation evidence" is exactly the mechanism the paper analyses. The
+  consequence of the mapping: filling that gap with algorithmic slashing
+  would not by itself restore economic security proportional to bonded
+  stake (Theorem 3.3), and neither reporting rewards (Theorem 4.1) nor
+  broader never-convict-honest rules (Theorem 4.4) close it under the
+  paper's assumptions.
+- **Threshold arithmetic — not applicable as an equality.** §8b's measured
+  safety break at 41–45% adversary stake is the 2/3 quorum arithmetic of
+  the vote rule under an uneven honest split (Measured, §8b table). The
+  paper's q_M is a minimum weight for equivocation-plus-censorship power
+  (Def 2.2). Related quantities, different definitions; no numerical
+  equivalence is claimed.
+- **Rational vs Byzantine — Gap.** netsim's `mode=coordinate` adversary is
+  a fixed strategy; the paper's equilibrium requires rational validators
+  choosing among admissible strategies under a utility function (§3.1,
+  §3.3). The repo models no validator utility or stake.
+- **Timely coordinated execution — Gap.** Assumption 3.2 (prescribed
+  transactions finalize on time on every branch) is a premise of Theorem
+  3.3; nothing in the repo tests or instantiates it.
+
+**Applicability limits.** The paper is about economic security under
+algorithmic slashing, not consensus safety: every Measured number,
+parameter and label in §8a and §8b stands unchanged. The mapping is
+model-level — the paper instantiates in any synchronous, partially
+synchronous or asynchronous protocol with verifiable finality (§2.1), and
+its thresholds and assumptions are not Tesseract's parameters (10 pools,
+f = 1/20, k = 20 are simulator objects, not the paper's). The paper's own
+limits apply with it (Cited, §1.1): idealised construction,
+monopoly-threshold coalition required, no token toxicity, social slashing
+out of scope, no deployable attack intended; the authors still allow
+slashing a role against honest but careless operators. Any slashing
+mechanism, penalty amount, deposit or economic parameter for Tesseract or
+Midnight would be a design choice — a Kyle gate — and this section adopts
+none. Research-seat note: issue #138 records the same source.
 
 ## 9. Midnight
 

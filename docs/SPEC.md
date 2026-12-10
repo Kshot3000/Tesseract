@@ -187,9 +187,15 @@ signature covers it, together with the domain string.
 
 ## 6a. Wire decoding (`src/wire.rs`)
 
-Everything a node receives from a peer (headers, blocks, votes, period anchors,
-Telescope certificates, Midnight AURA seals) is decoded by `src/wire.rs` before
-any validity rule runs. Automated, increasingly AI-assisted, bug-hunting goes after this code
+The peer-message forms decoded so far — headers, blocks, votes, period
+anchors, Telescope certificates in their plain and descendant-support forms,
+the justification headers shipped with a descendant-support certificate, and
+Midnight AURA seals — are decoded by `src/wire.rs` before any validity rule
+runs. Not yet decoded there: standalone registration gossip (registrations
+decode only inside a block), Substrate headers (AURA decodes only the seal,
+not the header carrying it), GRANDPA justifications, and the Peras,
+full-collection and lottery certificate envelopes, which still have encoded
+lengths but no wire decoder. Automated, increasingly AI-assisted, bug-hunting goes after this code
 first, so the decoders follow three rules:
 
 1. **Total.** Every decoder returns `Result`; no input panics.
@@ -198,13 +204,22 @@ first, so the decoders follow three rules:
    are refused unread. Every count byte must equal the length the parameters
    fix (iVRF path `depth_for(slots_per_epoch)`, WOTS+ `LEN` = 35, Merkle paths
    `log2` of the tree width), and every length is compared with the bytes
-   left *before* anything is allocated. A node never allocates more than the
-   message it received.
+   left *before* it drives an allocation, with one exception: a Telescope
+   certificate's votes vector is sized from the distinct seats in the chain
+   already received, before the ballot bytes are shown to be present.
+   Decoded allocation is linear in the message received, never driven by an
+   unchecked length prefix; work is linear too, except for sorting a
+   Telescope chain, which adds an `n log n` term in its length. A
+   justification has no total cap beyond its `u16` header count
+   and the per-header cap, and no rule that every shipped header be used;
+   a transport-level message cap is future work.
 3. **Canonical.** One encoding per value. Flags are 0 or 1, tags are known
    (KES: `0xff` none, `0` ML-DSA, `1` hash, `2` anchored slot signature;
    registration: `0` commitment, `1` opcert, `2` period anchor), KES periods and slot offsets are in range, seats are below the
    committee size, a certificate's votes appear once per distinct chain seat in
-   increasing seat order, and trailing bytes are an error. So
+   increasing seat order, a justification's headers arrive strictly increasing
+   in `(block_no, hash)` order with no slack inside a length prefix, and
+   trailing bytes are an error. So
    `decode(b) = Ok(x)` implies `encode(x) = b`, and the header hash names
    exactly one byte string.
 
@@ -217,24 +232,49 @@ Vote       = seat u32 | HashKesSignature
 ShortVote  = seat u32 | wots (count u8 = 35 | 16·35) | bottom path (count u8 | 16·depth)
 Anchor     = period u32 | pub_seed 16 | bottom_root 16 | top wots | top path
 Telescope  = start u32 | chain seat u16 · u | one vote per distinct chain seat, by seat
+Support    = voted block 32 | Vote or ShortVote (the ballot a descendant
+             certificate carries in place of a plain vote)
+Justification = header count u16 | (header length u16 | Header)*
+AuraSeal   = 1 | HashKesSignature
+             | 2 | SlotSig
 ```
+
+The layouts carry no in-band tag for a certificate's form (plain or
+descendant-support, full or short votes), and a certificate does not name
+its round or certified target. Caller framing chooses the decoder and
+pairs a justification with the certificate, round and target it belongs to.
 
 Decoding says nothing about validity: a decoded header still goes through §7.
 
-`tests/adversarial.rs` checks the rules in CI. Every message kind round-trips
-in every era and KES scheme. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
+`tests/adversarial.rs` checks the rules in CI. Headers and blocks round-trip
+in every era and KES scheme; votes, anchors, plain and descendant-support
+certificates and justifications round-trip in their own fixtures. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
 every byte of a valid header, vote, anchor and short-vote certificate, at 4,000
 spread positions of a full-vote certificate, and the low bit at 1,500 spread
 positions of a block body, never yields an input the node accepts: the decoder refuses it, or it decodes to a different
-value that the ledger or vote verifier rejects. Every truncation and padding
-fails. A seeded fuzzer feeds random bytes and structure-aware mutations
-(byte sets, length-field rewrites, inserts, deletes, splices across message
-kinds) to every decoder and checks that nothing panics, that anything that
-decodes re-encodes to the same bytes, and that the verifier a node runs next
-(`apply`, the parallel sync path `apply_blocks`, vote, anchor and certificate
-verification, AURA `check_header`) neither panics nor accepts it.
-`TESSERACT_FUZZ_ITERS` sets its length (default 3,000 per target; 3,000,000
-per target run clean before merging, in release and, at 100,000, in a debug
+value that the ledger or vote verifier rejects. Truncations and padding fail
+for the messages pinned that way (headers, votes, short votes, anchors, short
+plain and support certificates, justifications and AURA seals). Blocks get
+only the prefixes shorter than the header plus the complete payload-length
+field, and no padding case. A seeded fuzzer feeds random bytes and structure-aware mutations
+(byte sets, length-field rewrites, inserts, deletes, splices within each
+target's corpus — headers and blocks mix schemes, the other corpora are one
+message kind) to every decoder and checks that nothing panics, that anything
+that decodes re-encodes to the same bytes, and that the test predicate for
+that target (`apply`, the parallel sync path `apply_blocks`, vote, anchor and
+certificate verification in the plain and descendant-support forms, the
+justification ancestry oracle, AURA `check_header`) neither panics nor
+accepts a changed generated case. The predicates are the tests' own:
+descendant-support fuzzing checks votes against target equality (the decoded
+justification path is the clean round trip below), and justification fuzzing
+pins its two-header chain, since a canonical superset would legitimately
+justify the same ancestry. A
+descendant-support certificate and its justification also round-trip
+end to end from bytes: votes sign a real chain's tip, the decoded
+certificate certifies an ancestor through the decoded headers alone.
+`TESSERACT_FUZZ_ITERS` sets its length (default 3,000 per target; the targets
+that existed at §6a's merge ran 3,000,000 per target clean before merging, in
+release and, at 100,000, in a debug
 build that traps integer overflow). AURA seals get the same bit sweep,
 truncation and fuzzing, and so does every bit of the AURA slot digest.
 

@@ -4,21 +4,32 @@
 //! parses untrusted input. These tests do the same, deterministically, so a
 //! regression shows up in CI:
 //!
-//! * **Round trip.** Every message kind decodes back to what was encoded,
-//!   in every era and KES scheme.
-//! * **Every byte matters.** Flipping bits at every byte position of a
-//!   valid header, block, vote, anchor or certificate never yields
-//!   something the node accepts: the decoder refuses it, or it decodes to a
-//!   *different* value that validation rejects.
-//! * **Truncation and padding.** Every proper prefix and every extension
-//!   fails to decode.
+//! * **Round trip.** Headers and blocks decode back to what was encoded
+//!   in every era and KES scheme; votes, anchors, plain and
+//!   descendant-support certificates and justifications do so in their own
+//!   fixtures.
+//! * **Bit sweeps.** Masks `0x01`, `0x80` and `0xff` at every byte of a
+//!   valid header, vote, anchor and short plain certificate, at a spread
+//!   sample (limit 4,000 positions) of a full plain certificate, and the
+//!   low bit at a spread sample (limit 1,500) of an encoded block, never
+//!   yield something the node accepts: the decoder refuses it, or it
+//!   decodes to a *different* value that validation rejects.
+//!   Descendant-support certificates and justifications are not bit-swept.
+//! * **Truncation and padding**, for the messages pinned that way: headers,
+//!   votes, short votes, anchors, short plain and support certificates,
+//!   justifications and AURA seals. Blocks get only the prefixes shorter
+//!   than the header plus the complete payload-length field, and no padding
+//!   case.
 //! * **Fuzzing.** Random bytes and structure-aware mutations (byte sets,
-//!   inserts, deletes, splices, length-field rewrites) never panic a
-//!   decoder, anything that does decode re-encodes to the same bytes, and
-//!   the verifier it then reaches, the parallel sync path included, neither
-//!   panics nor accepts it.
-//! * **Midnight AURA seals** get the same sweep, truncation and fuzzing
-//!   against Substrate's header checks (`src/aura.rs`).
+//!   inserts, deletes, splices within each target's corpus, length-field
+//!   rewrites) never panic a decoder, anything that does decode re-encodes
+//!   to the same bytes, and the test predicate for that target, the parallel
+//!   sync path included, neither panics nor accepts a changed generated
+//!   case. The predicates are the tests' own (see SPEC §6a), not uniformly
+//!   the verifier a node runs next.
+//! * **Midnight AURA seals** get a byte sweep with those masks, truncation
+//!   and padding, and fuzzing against Substrate's header checks
+//!   (`src/aura.rs`), as does the AURA slot digest under the same masks.
 //!
 //! The fuzz loop runs `TESSERACT_FUZZ_ITERS` cases per target (default
 //! 3,000); set it higher for a long run.
@@ -27,12 +38,13 @@ use tesseract::block::{Block, Header, Registration};
 use tesseract::forge::Forger;
 use tesseract::grandpa::{DigestItem, SubstrateHeader};
 use tesseract::hashkes::{HashKesSecret, PeriodAnchor};
+use tesseract::justification::Justification;
 use tesseract::ledger::Ledger;
 use tesseract::params::{Era, EraSchedule, KesScheme, Params};
 use tesseract::vote::{
     anchor_for, cast, choose_telescope, prove_telescope, verify_short_vote, verify_telescope,
-    verify_telescope_short, verify_vote, AnchorBook, Committee, ShortVote, TelescopeCert,
-    TelescopeParams, Vote,
+    verify_telescope_short, verify_telescope_support, verify_telescope_support_short, verify_vote,
+    AnchorBook, Committee, ShortVote, Support, TelescopeCert, TelescopeParams, Vote,
 };
 use tesseract::wire::{self, WireError};
 
@@ -147,6 +159,10 @@ struct Votes {
 }
 
 fn votes() -> Votes {
+    votes_for(&BLOCK)
+}
+
+fn votes_for(block: &[u8; 32]) -> Votes {
     let (c, mut ks) = committee(60, 8);
     let p = choose_telescope(54, 20, 16, 8, 64).expect("feasible");
     let mut book = AnchorBook::default();
@@ -156,18 +172,18 @@ fn votes() -> Votes {
         let a = anchor_for(k, &c, ROUND).unwrap();
         book.register(&c, i as u32, a.clone()).unwrap();
         anchors.push(a);
-        votes.push(cast(k, &c, i as u32, ROUND, &BLOCK).unwrap());
+        votes.push(cast(k, &c, i as u32, ROUND, block).unwrap());
     }
-    let cert = prove_telescope(&p, ROUND, &BLOCK, &votes).expect("certifies");
+    let cert = prove_telescope(&p, ROUND, block, &votes).expect("certifies");
     let shorts: Vec<ShortVote> = votes.iter().map(ShortVote::from).collect();
-    let short_cert = prove_telescope(&p, ROUND, &BLOCK, &shorts).expect("certifies");
-    assert!(verify_telescope(&c, &p, ROUND, &BLOCK, &cert));
+    let short_cert = prove_telescope(&p, ROUND, block, &shorts).expect("certifies");
+    assert!(verify_telescope(&c, &p, ROUND, block, &cert));
     assert!(verify_telescope_short(
         &c,
         &book,
         &p,
         ROUND,
-        &BLOCK,
+        block,
         &short_cert
     ));
     Votes {
@@ -689,6 +705,61 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
         wire::encode_telescope,
         |_, x| verify_telescope_short(&v.c, &v.book, &v.p, ROUND, &BLOCK, x),
     );
+    let supports: Vec<Support> = v
+        .votes
+        .iter()
+        .map(|x| Support {
+            block: BLOCK,
+            vote: x.clone(),
+        })
+        .collect();
+    let support_cert = prove_telescope(&v.p, ROUND, &BLOCK, &supports).expect("certifies");
+    let support_corpus = vec![wire::encode_telescope(&support_cert)];
+    decoded += fuzz(
+        "support telescope",
+        0x5099,
+        &support_corpus,
+        |b| wire::decode_telescope_support(b, &v.p, &v.c),
+        wire::encode_telescope,
+        |_, x| verify_telescope_support(&v.c, &v.p, ROUND, &BLOCK, x, |a, b| a == b),
+    );
+    let short_supports: Vec<Support<ShortVote>> = v
+        .votes
+        .iter()
+        .map(|x| Support {
+            block: BLOCK,
+            vote: ShortVote::from(x),
+        })
+        .collect();
+    let short_support_cert =
+        prove_telescope(&v.p, ROUND, &BLOCK, &short_supports).expect("certifies");
+    let short_support_corpus = vec![wire::encode_telescope(&short_support_cert)];
+    decoded += fuzz(
+        "short support telescope",
+        0x5599,
+        &short_support_corpus,
+        |b| wire::decode_telescope_support_short(b, &v.p, &v.c),
+        wire::encode_telescope,
+        |_, x| verify_telescope_support_short(&v.c, &v.book, &v.p, ROUND, &BLOCK, x, |a, b| a == b),
+    );
+    // The first three blocks are one hash-KES chain: the last two headers
+    // justify the tip against the first block. A canonical superset would
+    // legitimately justify the same ancestry, so the predicate pins the
+    // two-header chain: two headers that still link the tip to the target
+    // must be those two.
+    let (target, tip) = (blocks[0].1.header.hash(), blocks[2].1.header.hash());
+    let justification = Justification {
+        headers: vec![blocks[1].1.header.clone(), blocks[2].1.header.clone()],
+    };
+    let justification_corpus = vec![wire::encode_justification(&justification).unwrap()];
+    decoded += fuzz(
+        "justification",
+        0x1057,
+        &justification_corpus,
+        |b| wire::decode_justification(b, &blocks[0].0.params),
+        |j| wire::encode_justification(j).unwrap(),
+        |_, j| j.headers.len() == 2 && j.oracle()(&target, &tip),
+    );
     // Some mutations (a changed hash byte) are still well-formed: the
     // fuzzer must reach the decoders' success paths, not only their errors.
     assert!(decoded > 0, "fuzzer never produced a decodable input");
@@ -854,4 +925,168 @@ fn fuzzed_aura_seals_never_panic_or_verify() {
         },
     );
     assert!(decoded > 0, "fuzzer never produced a decodable seal");
+}
+
+#[test]
+fn descendant_support_and_justification_round_trip_from_bytes() {
+    // One real chain: votes sign the tip, the certificate certifies the
+    // first block, and the justification ships the headers in between.
+    // Everything the verifier uses arrives through the wire decoders.
+    let blocks = era_blocks(KesScheme::HashWots);
+    let params = &blocks[0].0.params;
+    let target = blocks[0].1.header.hash();
+    let tip = blocks[2].1.header.hash();
+    assert_eq!(blocks[1].1.header.body.prev, target);
+    assert_eq!(blocks[2].1.header.body.prev, blocks[1].1.header.hash());
+    let justification = Justification {
+        headers: vec![blocks[1].1.header.clone(), blocks[2].1.header.clone()],
+    };
+    let jb = wire::encode_justification(&justification).unwrap();
+    assert_eq!(jb.len(), justification.encoded_len());
+    let justification = wire::decode_justification(&jb, params).unwrap();
+    assert_eq!(wire::encode_justification(&justification).unwrap(), jb);
+    let descends = justification.oracle();
+    assert!(descends(&target, &tip));
+
+    let v = votes_for(&tip);
+    let supports: Vec<Support> = v
+        .votes
+        .iter()
+        .map(|x| Support {
+            block: tip,
+            vote: x.clone(),
+        })
+        .collect();
+    let cert = prove_telescope(&v.p, ROUND, &target, &supports).expect("certifies");
+    let cb = wire::encode_telescope(&cert);
+    assert_eq!(cb.len(), cert.encoded_len());
+    let back = wire::decode_telescope_support(&cb, &v.p, &v.c).unwrap();
+    assert_eq!(wire::encode_telescope(&back), cb);
+    assert!(verify_telescope_support(
+        &v.c, &v.p, ROUND, &target, &back, &descends
+    ));
+
+    let shorts: Vec<Support<ShortVote>> = v
+        .votes
+        .iter()
+        .map(|x| Support {
+            block: tip,
+            vote: ShortVote::from(x),
+        })
+        .collect();
+    let short_cert = prove_telescope(&v.p, ROUND, &target, &shorts).expect("certifies");
+    let sb = wire::encode_telescope(&short_cert);
+    assert_eq!(sb.len(), short_cert.encoded_len());
+    let back = wire::decode_telescope_support_short(&sb, &v.p, &v.c).unwrap();
+    assert_eq!(wire::encode_telescope(&back), sb);
+    assert!(verify_telescope_support_short(
+        &v.c, &v.book, &v.p, ROUND, &target, &back, &descends
+    ));
+
+    truncations_and_padding(&sb, |x| wire::decode_telescope_support_short(x, &v.p, &v.c));
+    truncations_and_padding(&jb, |x| wire::decode_justification(x, params));
+}
+
+#[test]
+fn justification_headers_must_be_canonical_and_bounded() {
+    let blocks = era_blocks(KesScheme::HashWots);
+    let params = &blocks[0].0.params;
+    let (a, b) = (blocks[1].1.header.clone(), blocks[2].1.header.clone());
+
+    // The empty justification (every vote signs the target itself).
+    let empty = Justification::default();
+    assert_eq!(wire::encode_justification(&empty).unwrap(), vec![0, 0]);
+    assert!(wire::decode_justification(&[0, 0], params)
+        .unwrap()
+        .headers
+        .is_empty());
+
+    // The layout with none of the encoder's refusals, for bytes a peer
+    // could send that this node would never produce.
+    fn raw(headers: &[Header]) -> Vec<u8> {
+        let mut out = (headers.len() as u16).to_le_bytes().to_vec();
+        for h in headers {
+            let bytes = h.encode();
+            out.extend_from_slice(&(bytes.len() as u16).to_le_bytes());
+            out.extend_from_slice(&bytes);
+        }
+        out
+    }
+
+    // Reversed and duplicated headers are a second encoding of a set: the
+    // encoder will not produce them and the decoder will not take them.
+    for headers in [vec![b.clone(), a.clone()], vec![a.clone(), a.clone()]] {
+        assert_eq!(
+            wire::encode_justification(&Justification {
+                headers: headers.clone()
+            }),
+            None
+        );
+        assert_eq!(
+            wire::decode_justification(&raw(&headers), params).err(),
+            Some(WireError::NotCanonical("justification headers"))
+        );
+    }
+    // Same height, different hash: votes on different descendant forks can
+    // ship both, so the hash tiebreak must accept the pair in hash order
+    // and refuse it the other way round.
+    let mut fork = a.clone();
+    fork.body.body_hash = [99; 32];
+    assert_eq!(fork.body.block_no, a.body.block_no);
+    assert_ne!(fork.hash(), a.hash());
+    let mut pair = vec![a.clone(), fork];
+    pair.sort_by_key(|h| (h.body.block_no, h.hash()));
+    let bytes = wire::encode_justification(&Justification {
+        headers: pair.clone(),
+    })
+    .unwrap();
+    assert_eq!(
+        wire::decode_justification(&bytes, params).unwrap().headers,
+        pair
+    );
+    pair.reverse();
+    assert_eq!(
+        wire::encode_justification(&Justification {
+            headers: pair.clone()
+        }),
+        None
+    );
+    assert_eq!(
+        wire::decode_justification(&raw(&pair), params).err(),
+        Some(WireError::NotCanonical("justification headers"))
+    );
+    // A header over the cap does not encode either.
+    let mut huge = a.clone();
+    huge.body.leader_proof.path = vec![[0; 32]; 200];
+    assert!(huge.encode().len() > wire::MAX_HEADER_BYTES);
+    assert_eq!(
+        wire::encode_justification(&Justification {
+            headers: vec![huge]
+        }),
+        None
+    );
+    // A count the bytes cannot carry, and a header over the cap, are
+    // refused with these errors. This pins the error variants, not the
+    // decoder's allocation behaviour.
+    assert_eq!(
+        wire::decode_justification(&u16::MAX.to_le_bytes(), params).err(),
+        Some(WireError::Truncated)
+    );
+    let mut big = 1u16.to_le_bytes().to_vec();
+    big.extend_from_slice(&((wire::MAX_HEADER_BYTES + 1) as u16).to_le_bytes());
+    assert_eq!(
+        wire::decode_justification(&big, params).err(),
+        Some(WireError::TooLarge)
+    );
+    // Slack inside a header's length prefix is trailing bytes, not padding
+    // the next header can hide in.
+    let hb = a.encode();
+    let mut slack = 1u16.to_le_bytes().to_vec();
+    slack.extend_from_slice(&((hb.len() + 1) as u16).to_le_bytes());
+    slack.extend_from_slice(&hb);
+    slack.push(0);
+    assert_eq!(
+        wire::decode_justification(&slack, params).err(),
+        Some(WireError::TrailingBytes)
+    );
 }

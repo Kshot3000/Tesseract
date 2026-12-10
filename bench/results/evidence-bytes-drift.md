@@ -106,3 +106,20 @@ eclipse matrix is not re-run.
   possibilities. No published figure or label changes beyond what the trace
   proves.
 - Step 5: `cargo test --release` on the exact head; record the observed count.
+
+## Step 2 — reproduction before instrumenting (Measured)
+
+Command (the published finality-cert.md setup, as #142 step 2 ran it):
+`netsim pools=10 epochs=3 delay=2 fin=1 finsv=1 seed=0`, release build,
+rustc 1.100.0 on this host (Windows). Trees: 21bb73f (the tree the published
+table was measured on), 91ffeba (PR #78 merge), origin/main b1f076d.
+
+| tree | mean evidence / finalization | finalizations | finalized height | latency mean (median) | proofs failed/attempts |
+|---|---|---|---|---|---|
+| 21bb73f | 6,485 B | 2,270 | 319 / 319 | 60.3 (52) | 0 / 2,270 |
+| 91ffeba | 6,447 B | 2,270 | 319 / 319 | 60.3 (52) | 0 / 2,270 |
+| main b1f076d | 6,447 B | 2,270 | 319 / 319 | 60.3 (52) | 0 / 2,270 |
+
+The drift reproduces exactly: -38 B from 21bb73f to 91ffeba, stable on main
+(matches #142 step 2's bisect record and the published finality-cert.md
+table). Every recorded chain outcome is identical across the three trees.

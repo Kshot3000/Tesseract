@@ -1547,7 +1547,17 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   modes publish and release blocks on their own paths and are not
   modelled — a ring/rand `blocktopo=` with `adv>0` exits 2, and votes,
   global anchors and the eclipse/fanout cuts are not topology-bound
-  block channels either). The one
+  block channels either). The rollback rise is now decomposed by
+  counters (issue #177; bench/results/block-topology-arrival.md): in
+  the same four topology cells, late arrivals account for 74.8–83.9%
+  of the recorded rollbacks, tie-break wins 11.6–24.3% and stale-tip
+  forgeries 0–4.4%, with a residual bucket of 0 — the split sums to
+  the store-reported total exactly in every cell — while arrival
+  delays (mean 4.3–6.6 slots, max 7–11 over first-accept copies) grow
+  with hop count. The stale-tip mechanism #162 conjectured is real
+  but minor in these cells; the decomposition is measured for these
+  honest cells only, with the finality/boost rollback paths not
+  exercised. The one
   configuration that matrix left out is measured too (issue #144;
   bench/results/rand3-f1-cell-144.md): `fanoutadv=1` at `topo=rand:3`
   changed none of the checked recorded chain figures in its six honest /

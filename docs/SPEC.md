@@ -190,13 +190,13 @@ signature covers it, together with the domain string.
 The peer-message forms decoded so far — headers, blocks, standalone
 registrations, votes, period anchors, Telescope certificates in their plain
 and descendant-support forms, the justification headers shipped with a
-descendant-support certificate, Substrate headers, and Midnight AURA seals —
+descendant-support certificate, the full-collection and ALBA lottery
+certificate envelopes, Substrate headers, and Midnight AURA seals —
 are decoded by `src/wire.rs` before any validity rule runs. A standalone
 registration goes through the same decoder as a block body's, so the gossip
 and in-block forms cannot drift apart. Not yet decoded there: GRANDPA
-justifications, and the Peras,
-full-collection and lottery certificate envelopes, which still have encoded
-lengths but no wire decoder. Automated, increasingly AI-assisted, bug-hunting goes after this code
+justifications and the Peras certificate envelopes, which still have
+encoded lengths but no wire decoder. Automated, increasingly AI-assisted, bug-hunting goes after this code
 first, so the decoders follow three rules:
 
 1. **Total.** Every decoder returns `Result`; no input panics.
@@ -222,12 +222,20 @@ first, so the decoders follow three rules:
    classical key, nearly all of it the SLH-DSA cold signature; anchor fixed
    by the KES period-tree depth), no length prefix drives an allocation,
    and trailing bytes are an error, so a longer input costs no more work
-   than a valid one.
+   than a valid one. The full-collection and lottery envelopes have no
+   total cap of their own either, and no count prefix: a vote is
+   fixed-size under the committee, so a full collection's count is the
+   bytes present, bounded by the committee's seats because its seats
+   strictly increase below the committee size, and a lottery certificate
+   is exactly the `u` votes its parameters fix.
 3. **Canonical.** One encoding per value. Flags are 0 or 1, tags are known
    (KES: `0xff` none, `0` ML-DSA, `1` hash, `2` anchored slot signature;
    registration: `0` commitment, `1` opcert, `2` period anchor), KES periods and slot offsets are in range, seats are below the
-   committee size, a certificate's votes appear once per distinct chain seat in
-   increasing seat order, a justification's headers arrive strictly increasing
+   committee size, a Telescope certificate's votes appear once per distinct
+   chain seat in increasing seat order, a full-collection or lottery
+   certificate's votes arrive strictly increasing in seat (a lottery
+   attempt below `r_max`, exactly `u` votes), a justification's headers
+   arrive strictly increasing
    in `(block_no, hash)` order with no slack inside a length prefix, a
    Substrate header's SCALE compact integers are in the encoder's minimal
    form, its block number fits `u32`, and only the digest tags the prototype
@@ -249,6 +257,8 @@ Telescope  = start u32 | chain seat u16 · u | one vote per distinct chain seat,
 Support    = voted block 32 | Vote or ShortVote (the ballot a descendant
              certificate carries in place of a plain vote)
 Justification = header count u16 | (header length u16 | Header)*
+FullCert   = Vote* (no count: a vote is fixed-size under the committee)
+AlbaCert   = attempt u32 | Vote · u
 AuraSeal   = 1 | HashKesSignature
              | 2 | SlotSig
 SubstrateHeader = parent 32 | compact number | state root 32
@@ -257,10 +267,15 @@ DigestItem = 0 | compact length | bytes
              | 4, 5 or 6 | engine id 4 | compact length | bytes
 ```
 
-The layouts carry no in-band tag for a certificate's form (plain or
-descendant-support, full or short votes), and a certificate does not name
-its round or certified target. Caller framing chooses the decoder and
-pairs a justification with the certificate, round and target it belongs to.
+The layouts carry no in-band tag for a certificate's form (Telescope,
+full-collection or lottery; plain or descendant-support; full or short
+votes), and a certificate does not name its round or certified target.
+Caller framing chooses the decoder and pairs a justification with the
+certificate, round and target it belongs to. The count-free full
+collection has consequences, kept rather than papered over: the empty
+input is the empty certificate, a prefix ending on a vote boundary is a
+smaller certificate, and an extra in-order vote a larger one — whether
+enough votes are present is the verifier's quorum, not the decoder's.
 
 Decoding says nothing about validity: a decoded header still goes through
 §7, and a decoded Substrate header through AURA's checks (§9). Nor about
@@ -275,15 +290,23 @@ against a running Midnight node, and no compatibility is claimed.
 in every era and KES scheme; standalone registrations (all three forms,
 each equal to the same registration decoded inside its block, plus an
 opcert without a classical key), votes, anchors, plain and
-descendant-support certificates, justifications and Substrate headers
-round-trip in their own fixtures. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
+descendant-support certificates, justifications, full-collection and
+lottery certificates and Substrate headers round-trip in their own
+fixtures, the two envelopes into `verify_full` and `verify_alba` from
+bytes. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
 every byte of a valid header, vote, anchor and short-vote certificate, at 4,000
 spread positions of a full-vote certificate, and the low bit at 1,500 spread
 positions of a block body, never yields an input the node accepts: the decoder refuses it, or it decodes to a different
 value that the ledger or vote verifier rejects. Truncations and padding fail
 for the messages pinned that way (headers, standalone registrations, votes,
 short votes, anchors, short plain and support certificates, justifications,
-Substrate headers and AURA seals). Standalone registrations are not
+lottery certificates, Substrate headers and AURA seals); a full
+collection's non-boundary prefixes and partial trailing votes fail, its
+vote-boundary prefixes decoding to smaller certificates as above.
+Full-collection and lottery certificates are not bit-swept; their
+fixtures also pin duplicate and out-of-order seats, a seat at the
+committee bound, and a lottery attempt at and past `r_max` and a vote
+count other than `u`. Standalone registrations are not
 bit-swept; their fixture also pins an unknown tag, trailing bytes, a
 non-canonical classical-key flag, an anchor period at the parameter bound
 and a WOTS+ count the parameters do not fix. Blocks get
@@ -294,8 +317,9 @@ target's corpus — headers and blocks mix schemes, the other corpora are one
 message kind) to every decoder and checks that nothing panics, that anything
 that decodes re-encodes to the same bytes, and that the test predicate for
 that target (`apply`, the parallel sync path `apply_blocks`, vote, anchor and
-certificate verification in the plain and descendant-support forms, the
-justification ancestry oracle, AURA `check_header`) neither panics nor
+certificate verification in the plain, descendant-support,
+full-collection and lottery forms, the justification ancestry oracle,
+AURA `check_header`) neither panics nor
 accepts a changed generated case. Standalone registrations are the
 exception, fuzzed for panics and canonical re-encoding only, with no
 verifier predicate: a commitment is unauthenticated (§12 Gap), so no
@@ -304,7 +328,10 @@ the credentialed forms there either. The predicates are the tests' own:
 descendant-support fuzzing checks votes against target equality (the decoded
 justification path is the clean round trip below), and justification fuzzing
 pins its two-header chain, since a canonical superset would legitimately
-justify the same ancestry. A
+justify the same ancestry, and full-collection fuzzing pins the quorum to
+its corpus's vote count, the corpus holding no further valid vote, since
+a boundary prefix or an extra valid vote would legitimately be a smaller
+or larger certificate. A
 descendant-support certificate and its justification also round-trip
 end to end from bytes: votes sign a real chain's tip, the decoded
 certificate certifies an ancestor through the decoded headers alone.

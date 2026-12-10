@@ -1,9 +1,10 @@
 //! Strict wire decoding for the peer-message forms decoded so far
 //! (SPEC §6a): headers, blocks, standalone registrations, votes, period
 //! anchors, Telescope certificates, the justification headers shipped
-//! with a descendant-support certificate, Substrate headers, and AURA
-//! seals. Not yet decoded here: GRANDPA justifications, and the Peras,
-//! full-collection and lottery certificate envelopes.
+//! with a descendant-support certificate, the full-collection and ALBA
+//! lottery certificate envelopes, Substrate headers, and AURA seals.
+//! Not yet decoded here: GRANDPA justifications and the Peras certificate
+//! envelopes.
 //!
 //! The rest of the crate validates in-memory values. A real node first has
 //! to turn untrusted bytes into those values, and that step is where
@@ -40,7 +41,10 @@ use crate::ivrf::{self, IvrfProof};
 use crate::justification::Justification;
 use crate::kes::{self, KesSig, KesSignature};
 use crate::params::Params;
-use crate::vote::{Ballot, Committee, ShortVote, Support, TelescopeCert, TelescopeParams, Vote};
+use crate::vote::{
+    AlbaCert, AlbaParams, Ballot, Committee, FullCert, ShortVote, Support, TelescopeCert,
+    TelescopeParams, Vote,
+};
 
 /// Largest header a node will try to decode. The biggest header any scheme
 /// produces is 4,757 bytes (hybrid, ML-DSA-44 KES); Cardano's constitution
@@ -707,6 +711,94 @@ pub fn decode_telescope_support_short(
         },
         |s: &Support<ShortVote>| s.vote.seat,
     )
+}
+
+/// One more vote of a certificate whose votes arrive once per seat in
+/// increasing seat order, the order `verify_full` and `verify_alba`
+/// require. The seat bound is the vote decoder's; a duplicate or a
+/// reordering is refused here rather than decoded to a second encoding
+/// of the same set.
+fn ordered_vote(r: &mut Reader, c: &Committee, votes: &mut Vec<Vote>) -> R<()> {
+    let v = vote(r, c)?;
+    if votes.last().is_some_and(|prev| prev.seat >= v.seat) {
+        return Err(WireError::NotCanonical("certificate votes"));
+    }
+    votes.push(v);
+    Ok(())
+}
+
+/// Wire form of a full-collection certificate, the layout
+/// `FullCert::encoded_len` states: the votes back to back, with no count
+/// prefix. None is needed: a vote is fixed-size under the committee
+/// (every hash-KES count byte must equal the length the parameters fix),
+/// so the votes are self-delimiting and the count is the bytes present.
+/// The votes are written in the order held; the decoder accepts only
+/// increasing seat order.
+pub fn encode_full_cert(cert: &FullCert) -> Vec<u8> {
+    let mut out = Vec::with_capacity(cert.encoded_len());
+    for v in &cert.votes {
+        v.encode(&mut out);
+    }
+    out
+}
+
+/// Decode a full-collection certificate. The inverse of
+/// [`encode_full_cert`] for votes in increasing seat order.
+///
+/// The count-free layout has consequences, kept rather than papered
+/// over: the empty input is the empty certificate, a prefix ending on a
+/// vote boundary is a smaller certificate, and an extra in-order vote is
+/// a larger one. Decoding is not validity — whether enough votes are
+/// present is `verify_full`'s quorum, and the signatures are its check
+/// too. No total cap of its own: no length prefix drives an allocation,
+/// and strictly increasing seats below the committee size bound the
+/// votes held by the committee's seats, work stopping at the first vote
+/// past that.
+/// A transport-level message cap is future work, as for justifications.
+pub fn decode_full_cert(bytes: &[u8], c: &Committee) -> R<FullCert> {
+    let mut r = Reader::new(bytes);
+    let mut votes = Vec::new();
+    while r.remaining() > 0 {
+        ordered_vote(&mut r, c, &mut votes)?;
+    }
+    Ok(FullCert { votes })
+}
+
+/// Wire form of an ALBA lottery certificate, the layout
+/// `AlbaCert::encoded_len` states: attempt (4 bytes), then the revealed
+/// votes back to back, with no count prefix — the parameters fix the
+/// count at `u`. The votes are written in the order held; the decoder
+/// accepts only increasing seat order.
+pub fn encode_alba_cert(cert: &AlbaCert) -> Vec<u8> {
+    let mut out = Vec::with_capacity(cert.encoded_len());
+    out.extend_from_slice(&cert.attempt.to_le_bytes());
+    for v in &cert.votes {
+        v.encode(&mut out);
+    }
+    out
+}
+
+/// Decode an ALBA lottery certificate. The inverse of
+/// [`encode_alba_cert`] for an attempt in range and `u` votes in
+/// increasing seat order: the attempt must be below `r_max` and exactly
+/// `u` votes must be present, as a Telescope certificate's start and
+/// chain are decoder rules, and trailing bytes are an error. No total
+/// cap of its own: `u` fixed-size votes, and no length prefix drives an
+/// allocation. Decoding is not validity — that the votes win the
+/// lottery for the attempt, and that their signatures verify, stays
+/// `verify_alba`'s check.
+pub fn decode_alba_cert(bytes: &[u8], p: &AlbaParams, c: &Committee) -> R<AlbaCert> {
+    let mut r = Reader::new(bytes);
+    let attempt = r.u32()?;
+    if attempt >= p.r_max {
+        return Err(WireError::OutOfRange("alba attempt"));
+    }
+    let mut votes = Vec::new();
+    for _ in 0..p.u {
+        ordered_vote(&mut r, c, &mut votes)?;
+    }
+    r.finish()?;
+    Ok(AlbaCert { attempt, votes })
 }
 
 // ------------------------------------------------------------ justifications

@@ -13,6 +13,14 @@ fn run(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// The report with the conditional fanout rule line removed, for
+/// comparing two selection modes whose reports differ only there.
+fn strip_fanout_line(s: &str) -> Vec<&str> {
+    s.lines()
+        .filter(|l| !l.contains("gossip fanout:"))
+        .collect()
+}
+
 #[test]
 fn honest_network_keeps_common_prefix() {
     let out = run(&["epochs=2", "settle=6"]);
@@ -1043,6 +1051,118 @@ fn adversarial_fanout_keeps_the_equivocate_recovery_outcome() {
     assert!(
         out.contains("registration gossip deliveries scheduled: 114"),
         "{out}"
+    );
+}
+
+#[test]
+fn fanoutknow_at_or_above_peer_count_reproduces_unbounded_gossip() {
+    // Issue #124: `fanoutknow=<f>` with f at least the peer count must
+    // take the unbounded path — the whole report is identical to the
+    // same run without the flag, apart from the fanout report line
+    // itself (the same contract `fanout=`/`fanoutadv=` have).
+    let plain = run(&["pools=10", "epochs=2", "watch=1"]);
+    let wide = run(&["pools=10", "epochs=2", "watch=1", "fanoutknow=99"]);
+    let stripped: Vec<&str> = wide
+        .lines()
+        .filter(|l| !l.contains("gossip fanout:"))
+        .collect();
+    assert_eq!(plain.lines().collect::<Vec<_>>(), stripped, "{wide}");
+    assert!(
+        wide.contains("adversarial selection with full local knowledge"),
+        "{wide}"
+    );
+}
+
+#[test]
+fn knowledge_fanout_matches_pending_only_adversary_in_the_honest_run() {
+    // Issue #124, honest baseline (bench/results/
+    // adversarial-fanout-knowledge.md): giving the adversary in-flight
+    // and settled knowledge on top of pending-set membership changes
+    // no figure at all — the full report at fanoutknow=2 is the
+    // fanoutadv=2 report apart from the fanout rule line (66 scheduled
+    // deliveries, 3 re-submissions, pool 1 [9, 18, 10], chain 323,
+    // common prefix held).
+    let adv = run(&["pools=10", "epochs=3", "watch=1", "fanoutadv=2"]);
+    let know = run(&["pools=10", "epochs=3", "watch=1", "fanoutknow=2"]);
+    let strip = strip_fanout_line;
+    assert_eq!(strip(&adv), strip(&know), "{know}");
+    assert!(know.contains("common prefix at depth 20: held"), "{know}");
+    assert!(know.contains("honest chain length: 323 blocks"), "{know}");
+    assert!(
+        know.contains("registration gossip deliveries scheduled: 66"),
+        "{know}"
+    );
+}
+
+#[test]
+fn knowledge_fanout_matches_pending_only_adversary_in_equivocate_recovery() {
+    // Issue #124, equivocate recovery scenario (delay=6, seed=1): the
+    // full-knowledge report at fanoutknow=2 is again the fanoutadv=2
+    // report apart from the rule line — 114 scheduled deliveries, 27
+    // re-submissions, pool 1 [6, 9, 6], chain 294, common prefix held.
+    let adv = run(&[
+        "epochs=3",
+        "adv=0.3",
+        "mode=equivocate",
+        "delay=6",
+        "seed=1",
+        "watch=1",
+        "fanoutadv=2",
+    ]);
+    let know = run(&[
+        "epochs=3",
+        "adv=0.3",
+        "mode=equivocate",
+        "delay=6",
+        "seed=1",
+        "watch=1",
+        "fanoutknow=2",
+    ]);
+    let strip = strip_fanout_line;
+    assert_eq!(strip(&adv), strip(&know), "{know}");
+    assert!(know.contains("common prefix at depth 20: held"), "{know}");
+    assert!(know.contains("honest chain length: 294 blocks"), "{know}");
+    assert!(
+        know.contains("registration gossip deliveries scheduled: 114"),
+        "{know}"
+    );
+}
+
+#[test]
+fn knowledge_fanout_matches_pending_only_adversary_under_relay() {
+    // Issue #124, equivocate recovery with relay gossip (hops=3) —
+    // the configuration where the settled and in-flight classes
+    // actually fire (an instrumented build counted 13 settled and 186
+    // in-flight peer rankings at fanoutknow=2): even there the
+    // full-knowledge report is the fanoutadv=2 report apart from the
+    // rule line — 384 scheduled deliveries, 18 re-submissions, chain
+    // 294, common prefix held.
+    let adv = run(&[
+        "epochs=3",
+        "adv=0.3",
+        "mode=equivocate",
+        "delay=6",
+        "seed=1",
+        "watch=1",
+        "hops=3",
+        "fanoutadv=2",
+    ]);
+    let know = run(&[
+        "epochs=3",
+        "adv=0.3",
+        "mode=equivocate",
+        "delay=6",
+        "seed=1",
+        "watch=1",
+        "hops=3",
+        "fanoutknow=2",
+    ]);
+    let strip = strip_fanout_line;
+    assert_eq!(strip(&adv), strip(&know), "{know}");
+    assert!(know.contains("common prefix at depth 20: held"), "{know}");
+    assert!(
+        know.contains("registration gossip deliveries scheduled: 384"),
+        "{know}"
     );
 }
 

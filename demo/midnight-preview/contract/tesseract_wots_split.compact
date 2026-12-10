@@ -1,0 +1,198 @@
+// Tesseract WOTS+ on Midnight, split verification: the same check as
+// verifyWots in tesseract_wots.compact, spread over 14 transactions so that
+// no circuit needs the k = 23 proving key (findings F2 and F7 in
+// ../README.md).
+//
+//   1. beginVerify    computes the message digest and its 35 base-16 digits
+//                     and opens a session holding 12 chain groups.
+//   2. verifyChains   x 12, one per group g = 0..11: takes the signature
+//                     values of chains 3g..3g+2 as private inputs, walks each
+//                     chain to its end, and records the 3 ends.
+//   3. finishVerify   compresses the 35 recorded ends into the one-time
+//                     public key, checks its commitment against the
+//                     registrant's key in force, applies the one-time rule,
+//                     and records the verification.
+//
+// What the split changes, and what it does not. The checks are the ones
+// verifyWots makes, on the same digits and the same chain addresses, so a
+// signature passes all 14 steps iff it passes verifyWots. Two things
+// differ, and the README reports both:
+//
+//  * The 35 chain ends become public in the ledger between steps; in
+//    verifyWots they stay inside one proof. A chain end is part of the
+//    public key (wots::public_key computes the same 35 values), not of the
+//    signature, so this reveals nothing the public key does not. Signature
+//    values stay private: they are inputs to verifyChains and never stored.
+//  * A verification is 14 transactions, not one, so it is not atomic. A
+//    session belongs to the caller that opened it (derived from the same
+//    wallet secret as a registrant id), so no one else can overwrite its
+//    groups; a caller that abandons a session leaves it open until it
+//    begins another one.
+//
+// Why 3 chains a group. A chain costs about 157,000 circuit rows (15
+// SHA-256 steps of 2 blocks each). With 3 chains verifyChains is k = 19
+// (484,107 rows); with 5 it is k = 20, whose proof did not fit in a 16 GB
+// machine (F7). 35 chains make 12 groups: the last group's third slot is
+// padding, chain index 35 with digit 15, which selects no hash step, and
+// finishVerify ignores its end.
+//
+// Like tesseract_wots.compact, this proves the primitive executes on
+// Midnight's stack. It does not deploy Tesseract consensus.
+
+pragma language_version >= 0.29.0;
+
+import CompactStandardLibrary;
+
+include "wots_core";
+include "pq_registry";
+
+constructor(delaySeconds: Uint<64>) {
+  activationDelay = disclose(delaySeconds);
+}
+
+// ---------------------------------------------------------------------------
+// Sessions.
+
+export struct VerifySession {
+  registrant: Bytes<32>,
+  ps: Bytes<16>,
+  layer: Uint<64>,
+  period: Uint<64>,
+  offset: Uint<64>,      // the WOTS+ key index, as in verifyWots
+  digest: Bytes<16>,
+  message: Bytes<32>,
+}
+
+// One group of 3 chains: chain indices first..first+2 with their digits,
+// and the ends once verifyChains has computed them.
+export struct ChainGroup {
+  first: Uint<64>,
+  digits: Vector<3, Uint<8>>,
+  ends: Vector<3, Bytes<16>>,
+  done: Boolean,
+}
+
+// Session id -> session, and hash(session id, g) -> group g.
+export ledger sessions: Map<Bytes<32>, VerifySession>;
+export ledger groups: Map<Bytes<32>, ChainGroup>;
+
+// The session a caller has open for a registrant.
+export circuit sessionId(caller: Bytes<32>, registrant: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<3, Bytes<32>>>(
+    [pad(32, "tesseract/demo/verify-session"), caller, registrant]);
+}
+
+export circuit groupKey(session: Bytes<32>, g: Uint<8>): Bytes<32> {
+  return persistentHash<[Bytes<32>, Bytes<32>, Uint<8>]>(
+    [pad(32, "tesseract/demo/chain-group"), session, g]);
+}
+
+circuit openGroup(session: Bytes<32>, g: Uint<8>, first: Uint<64>,
+                  digits: Vector<3, Uint<8>>): [] {
+  groups.insert(disclose(groupKey(session, g)),
+                ChainGroup { first: first, digits: disclose(digits),
+                             ends: default<Vector<3, Bytes<16>>>, done: false });
+}
+
+// Open a session to verify a signature on `message` at (layer, period,
+// offset) under the key `registrant` has in force. Beginning again replaces
+// the caller's open session for that registrant.
+export circuit beginVerify(registrant: Bytes<32>, ps: Bytes<16>, layer: Uint<64>,
+                           period: Uint<64>, offset: Uint<64>,
+                           message: Bytes<32>): [] {
+  const id = disclose(registrant);
+  assert(keys.member(id), "unknown registrant");
+  assert(promoted(keys.lookup(id)).hasCurrent, "registrant has no active key yet");
+  const s = disclose(sessionId(registrantId(registrantSecret()), id));
+  const digest = disclose(messageDigest(ps, period, offset, message));
+  sessions.insert(s, VerifySession { registrant: id, ps: disclose(ps),
+                                     layer: disclose(layer), period: disclose(period),
+                                     offset: disclose(offset), digest: digest,
+                                     message: disclose(message) });
+  // The 35 digits in chain order: chains 2k and 2k+1 are the nibbles of
+  // digest byte k, chains 32..34 the checksum (as in impliedPublicKey).
+  const ds = msgDigits(digest);
+  const cs = csumDigits(ds);
+  openGroup(s, 0,  0,  [ds[0][0],  ds[0][1],  ds[1][0]]);
+  openGroup(s, 1,  3,  [ds[1][1],  ds[2][0],  ds[2][1]]);
+  openGroup(s, 2,  6,  [ds[3][0],  ds[3][1],  ds[4][0]]);
+  openGroup(s, 3,  9,  [ds[4][1],  ds[5][0],  ds[5][1]]);
+  openGroup(s, 4,  12, [ds[6][0],  ds[6][1],  ds[7][0]]);
+  openGroup(s, 5,  15, [ds[7][1],  ds[8][0],  ds[8][1]]);
+  openGroup(s, 6,  18, [ds[9][0],  ds[9][1],  ds[10][0]]);
+  openGroup(s, 7,  21, [ds[10][1], ds[11][0], ds[11][1]]);
+  openGroup(s, 8,  24, [ds[12][0], ds[12][1], ds[13][0]]);
+  openGroup(s, 9,  27, [ds[13][1], ds[14][0], ds[14][1]]);
+  openGroup(s, 10, 30, [ds[15][0], ds[15][1], cs[0]]);
+  openGroup(s, 11, 33, [cs[1],     cs[2],     15]);       // slot 3: padding
+}
+
+// Walk the 3 chains of group g from the signature values `sigs` (private)
+// to their ends, and record the ends.
+export circuit verifyChains(registrant: Bytes<32>, g: Uint<8>,
+                            sigs: Vector<3, Bytes<16>>): [] {
+  const s = disclose(sessionId(registrantId(registrantSecret()), disclose(registrant)));
+  assert(sessions.member(s), "no open session");
+  const v = sessions.lookup(s);
+  const gk = disclose(groupKey(s, disclose(g)));
+  assert(groups.member(gk), "no such chain group");
+  const t = groups.lookup(gk);
+  const ends = map((x: Bytes<16>, d: Uint<8>, j: Uint<64>): Bytes<16> =>
+                     chainEnd(v.ps, v.layer, v.period, v.offset,
+                              (t.first + j) as Uint<64>, d, x),
+                   sigs, t.digits, [0, 1, 2]);
+  groups.insert(gk, ChainGroup { ...t, ends: disclose(ends), done: true });
+}
+
+circuit endsOf(s: Bytes<32>, g: Uint<8>): Vector<3, Bytes<16>> {
+  const gk = groupKey(s, g);
+  assert(groups.member(gk), "no such chain group");
+  const t = groups.lookup(gk);
+  assert(t.done, "a chain group has not been verified yet");
+  groups.remove(gk);
+  return t.ends;
+}
+
+// th("tesseract/hkes/wots-pk", ps, [layer, period, key], [ends]): the same
+// bytes as compress in wots_core, with the 35 ends as 11 groups of 3 and
+// the first 2 ends of the last group.
+circuit compressGroups(ps: Bytes<16>, layer: Uint<64>, period: Uint<64>, key: Uint<64>,
+                       ends: Vector<11, Vector<3, Bytes<16>>>,
+                       last: Vector<2, Bytes<16>>): Bytes<16> {
+  const h = persistentHash<[Uint<32>, Bytes<22>,
+                            Uint<64>, Bytes<16>,
+                            Uint<64>, Uint<64>, Uint<64>, Uint<64>,
+                            Uint<64>, Vector<11, Vector<3, Bytes<16>>>, Vector<2, Bytes<16>>]>(
+    [22, pad(22, "tesseract/hkes/wots-pk"),
+     16, ps,
+     24, layer, period, key,
+     560, ends, last]);
+  return slice<16>(h, 0);
+}
+
+// Compress the 35 recorded ends, check the key, apply the one-time rule,
+// record the verification and close the session.
+export circuit finishVerify(registrant: Bytes<32>): [] {
+  const id = disclose(registrant);
+  const s = disclose(sessionId(registrantId(registrantSecret()), id));
+  assert(sessions.member(s), "no open session");
+  const v = sessions.lookup(s);
+  assert(keys.member(id), "unknown registrant");
+  const r = promoted(keys.lookup(id));
+  assert(r.hasCurrent, "registrant has no active key yet");
+  const ends = [endsOf(s, 0), endsOf(s, 1), endsOf(s, 2), endsOf(s, 3),
+                endsOf(s, 4), endsOf(s, 5), endsOf(s, 6), endsOf(s, 7),
+                endsOf(s, 8), endsOf(s, 9), endsOf(s, 10)];
+  const e11 = endsOf(s, 11);
+  const pk = compressGroups(v.ps, v.layer, v.period, v.offset, ends, [e11[0], e11[1]]);
+  const k = keyCommitment(v.ps, pk);
+  assert(k == r.current, "signature does not verify under the registrant's active key");
+  assert(!signed.member(k) || signed.lookup(k) == v.digest,
+         "this one-time key has already signed a different digest");
+  signed.insert(k, v.digest);
+  sessions.remove(s);
+  verifications.increment(1);
+  lastRegistrant = id;
+  lastDigest = v.digest;
+  lastMessage = v.message;
+}

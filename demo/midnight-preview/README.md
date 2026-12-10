@@ -21,17 +21,80 @@ Tracking issue: [#126](https://github.com/Kshot3000/Tesseract/issues/126).
 | Contract layouts and logic agree with the Rust reference (`npm run crosscheck`) | done: all 6 vectors, all 256 byte values, checksum extremes |
 | Contract compiles with compactc 0.37.0 (`compactc --skip-zk`) | done |
 | Local execution of the compiled contract (`npm run simulate`) | done: all 30 checks pass |
+| Split contract (14 transactions, largest circuit k=19): compiles, `npm run simulate:split` | done: all 38 checks pass (the 30 above, run through the 14 steps, plus 8 on sessions and groups) |
+| Split contract proving keys | done: 238 s, peak 5.1 GB; sizes in F2 |
 | `registerPqKey` proving keys | done: k=13 (4,186 rows); prover key 11,278,778 B, verifier key 2,121 B |
-| `verifyWots` proving keys | **not produced.** k=23 circuit (~8.4M rows); see F2. Handed to a local machine |
-| Proof time and size (`npm run prove-local`) | not measured yet |
-| Preview run script (`npm run demo`): deploy, register, verify, record tx ids, proof times, sizes | written and typechecked against Midnight.js 6.0.0 / wallet SDK 2.0.1; **not yet run** |
-| Deploy to Preview; land a registration and a WOTS+ verification | not done; handed to a local machine (see "Running on a local machine") |
-| Transaction links | none yet: **no transaction has been submitted** |
+| `verifyWots` proving keys | **not produced.** k=23 circuit (~8.4M rows); see F2 and F7. Handed to a local machine |
+| Proof time and size, split contract (`npm run prove-local:split`) | done, every circuit and all 12 groups: each proof 5,420 B; `registerPqKey` 1.3–1.5 s, `beginVerify` 18–24 s, `verifyChains` 76–80 s per group, `finishVerify` 19–23 s (`results/local-proving-split.json`) |
+| Proof time and size, `verifyWots` | not measured: no keys (F7 predicts it cannot be proven with this stack) |
+| Deploy to Preview; land a registration and a WOTS+ verification | **done with the split contract** (`npm run demo:split`): deploy, registration and a 14-transaction verification, all 16 `SucceedEntirely`; see "On Midnight Preview" |
+| One-transaction `verifyWots` on Preview | not done: no keys (F2, F7) |
 
-No on-chain number has been measured yet. The cost table in F2 is computed
-from the contract's source. The circuit sizes and key-generation results
-under it were measured with compactc 0.37.0 in a cloud session (4 vCPU,
-16 GB RAM).
+Everything here was measured with compactc 0.37.0 and proof server 9.0.2 in
+a cloud session (4 vCPU, 16 GB RAM), except the cost table at the top of F2,
+which is computed from the contract's source.
+
+## On Midnight Preview
+
+On 10 December 2026, `npm run demo:split` deployed the split contract,
+registered the "valid" vector's one-time key commitment, waited out the
+activation delay, and verified that vector's signature in 14 transactions.
+Afterwards the contract's ledger read `verifications = 1`, with
+`lastDigest` equal to the Rust reference's digest
+(`e662589c63c90aec139e361b87514040`). The public indexer independently
+places `finishVerify` in block 476178. Full record:
+`results/preview-run-split.json`.
+
+Contract address: `2862f6d296512835c2ea169cee4e01adbaedc863cc75f8f57b70e4b46c917152`
+
+| Transaction | Block | Proof (s) | Size (B) | Transaction id |
+|---|---|---|---|---|
+| `deploy` | 475860 | none | 12,526 | `00d0535278c8b7e141c135701ed735faa327fc46067e1d6600c97cc513eea2ca67` |
+| `registerPqKey` | 475864 | 1.5 | 9,406 | `008577c40c85fb18ab7e712f4ae4d8ab2232141fd432585cecdd489b92988f222c` |
+| `beginVerify` | 475980 | 17.7 | 10,677 | `000bff3ac50499c738fff6587fb304390846594fb3853a4fe339bb385a88734006` |
+| `verifyChains[0]` | 475996 | 76.5 | 9,583 | `004cd51d240eff3fc749e97b69833c8f95e1aed56bc7ee4b861f90f6a918eb8d66` |
+| `verifyChains[1]` | 476012 | 77.3 | 9,583 | `004d408a79ff59c7c51609ac534c9077ed9f24d67b80a6f64f9b8c771c2746a2bd` |
+| `verifyChains[2]` | 476028 | 75.6 | 9,583 | `00eb240ebfd15e47b2540be8883975df7df2c9376fb9ecc5e379773dc0e835ad98` |
+| `verifyChains[3]` | 476044 | 74.5 | 9,583 | `00ceeac08bd5a55c67093c2ffc945feda48ac51f08b8a30f3f321b7211c1d6703e` |
+| `verifyChains[4]` | 476060 | 74.9 | 9,583 | `00d6afb7874626e076f4b9bf8ddac2d460fedd0a044febe4aca63c8d8891c5b7cc` |
+| `verifyChains[5]` | 476076 | 76.0 | 9,583 | `00ca56912d631c2341d21c8730401a77f7419904b9380c8c1dd6fd1d41cf3fa1eb` |
+| `verifyChains[6]` | 476092 | 73.4 | 9,583 | `0063f13726a3c061cb6a8ee2a82e74551253808ec4876dffa6a4cec6c5e2378383` |
+| `verifyChains[7]` | 476108 | 74.7 | 9,583 | `0006c6e468e2726f4cbfe6722da563292afbe927d5f5c6998dcfbb3d4e70f130c8` |
+| `verifyChains[8]` | 476124 | 77.5 | 9,582 | `008448f89f0d7555b92eb6ce59ef6fcacd03b6492102373aa99fafd178cac16310` |
+| `verifyChains[9]` | 476140 | 76.3 | 9,583 | `00e5e0a12f3a65ac8a8d0af08d3258b3feced43bfa1445aa540f49b2c5bf019132` |
+| `verifyChains[10]` | 476156 | 74.2 | 9,583 | `00e07b6cf9138c6ee53687afd442cf96d3c7e9aa878a85322f373d0f311d6575ba` |
+| `verifyChains[11]` | 476172 | 72.9 | 9,568 | `009cb33a1e22501e6f257e337d81176966a3fab8afd8f6cb011962c3561c053224` |
+| `finishVerify` | 476178 | 18.0 | 12,526 | `00c8757ec10b201db77cab5e8ae48841b32d0342afa07a620ccd12652801887447` |
+
+Size is the finalized transaction as submitted, proof and fee balancing
+included. The indexer's raw transactions for `deploy`, `beginVerify` and
+`finishVerify` have the same sizes; `deploy` and `finishVerify` are both
+12,526 B by coincidence (their proven parts are 9,271 and 9,249 B). A
+deploy carries no proof. The ids can be looked up on the Preview explorers
+(preview.midnightexplorer.com, midnight-preview.subscan.io,
+explorer.1am.xyz).
+
+One verification costs 14 transactions, 138,183 B on chain and 939 s of
+proving on this machine (12 groups at 73–78 s, `beginVerify` 18 s,
+`finishVerify` 18 s). It took 20 minutes from the first proof to the last
+block. The ledger also kept the 35 chain ends between steps, as F2 says.
+Registration is one transaction of 9,406 B with a 1.5 s proof.
+
+The run did not submit a tampered signature: in the split contract only
+`finishVerify` can refuse one, after 13 paid transactions. Local execution
+of the same compiled contract refuses it (`npm run simulate:split`).
+
+A 57-second video of this run, in the project site's style, is on the
+site's Midnight section (`site/media/tesseract-midnight-preview.mp4`). Its
+transaction ids, blocks, sizes and proof times come from
+`results/preview-run-split.json`; the soundtrack is synthesized by
+`video/music.mjs`, with no samples. To render it again (needs ffmpeg and
+the pre-installed Playwright):
+
+```
+node video/render.mjs ../../site/media/tesseract-midnight-preview.mp4
+node video/render.mjs --stills /tmp/stills    # one PNG per section, to check layout
+```
 
 ## Findings
 
@@ -91,16 +154,44 @@ is unmeasured until a deploy carries the verifier key. Also note that
 `compactc` deletes its outputs when key generation fails, leaving only
 `zkir/*.bzkir`. Re-run with `--skip-zk` to restore the contract module.
 
-If `verifyWots` does not fit, on key generation, on the proof server's
-memory at proving time, or on chain, the fallback is to split
-verification across transactions. `beginVerify` fixes the digest and its
-digits. Seven `verifyChains` calls each check 5 of the 35 chains (about
-150 SHA-256 blocks, roughly k=19), reading their digits from the ledger.
-`finishVerify` compresses the 35 ends and compares the result with the
-registered key. That keeps the signature private and the security the same,
-at the cost of 9 transactions per verification. It is not written yet. If
-it is needed, the README will report it as a constraint of Midnight's
-current stack.
+**The split verification (`contract/tesseract_wots_split.compact`).** The
+same check, spread over 14 transactions so that no circuit is larger than
+k=19:
+
+1. `beginVerify` computes the message digest and its 35 digits, and opens a
+   session of 12 chain groups.
+2. `verifyChains`, once per group g = 0..11, takes the signature values of
+   chains 3g..3g+2 as private inputs, walks each chain to its end, and
+   records the 3 ends. The last group's third slot is padding: chain 35
+   does not exist, its digit is 15, so no hash step is selected, and
+   `finishVerify` ignores it.
+3. `finishVerify` compresses the 35 ends, checks the key commitment against
+   the registrant's key in force, applies the one-time rule (F5) and records
+   the verification.
+
+The checks, digits and chain addresses are `verifyWots`'s, so a signature
+passes all 14 steps iff it passes `verifyWots`. Two things differ. The 35
+chain ends become public in the ledger between steps. They are the public
+key's values (`wots::public_key` computes the same 35), not the
+signature's, so this reveals nothing the public key does not, and the
+signature values stay private. And a verification is not atomic. A session
+belongs to the caller that opened it, so no one else can overwrite its
+groups (`npm run simulate:split` checks this, along with every
+`verifyWots` rule).
+
+Measured with compactc 0.37.0 (a chain costs about 157,000 rows; the
+circuit around them about 12,600):
+
+| Circuit | Circuit size | Prover key | Key generation (all circuits) |
+|---|---|---|---|
+| `beginVerify` | k=17, 73,259 rows | 180,422,392 B | |
+| `verifyChains`, 3 chains | k=19, 484,107 rows | 721,532,281 B | 238 s, peak 5.1 GB |
+| `finishVerify` | k=17, 84,962 rows | 180,372,592 B | |
+| `verifyChains`, 5 chains (first version) | k=20, 799,127 rows | 1,443,024,741 B | 670 s, peak 10.1 GB |
+
+Every verifier key is 2,121 B. The first version used 7 groups of 5 chains
+(9 transactions). Its keys generated, but its proof did not fit (F7), so
+the groups are now 3 chains.
 
 **F3. Midnight's proof system is classical.** The contract proves "this
 WOTS+ signature verifies" with Midnight's zk-SNARK, which rests on
@@ -138,23 +229,84 @@ its Merkle paths.
 
 **F6. The signature stays private.** The signature is a private input of the
 proof. The ledger records only the registrant, the message, the digest and
-that the check passed. That is a property Tesseract's own chain does not
-have, where signatures are in headers.
+that the check passed. The split contract also records the 35 chain ends
+while a verification is open. Those are public-key values, not signature
+values (F2). That is a property Tesseract's own chain does not have, where
+signatures are in headers.
+
+**F7. Proving is bounded by memory, and by Midnight.js below 1 GiB of
+prover key.** Two limits, measured on a 4 vCPU, 16 GB cloud session with
+proof server 9.0.2:
+
+* *Midnight.js cannot send a prover key over about 1 GiB.* It sends the
+  circuit's prover key to the proof server in every `/prove` request and
+  builds that request in 32-bit WebAssembly (`createProvingPayload`). With
+  stand-in keys, 1,024 MiB builds and 1,280 MiB fails with `RuntimeError:
+  unreachable`. The 5-chain `verifyChains` key (1.34 GiB) failed this way.
+  `src/large-key-proving.ts` builds the same request outside WebAssembly. It
+  checks the result is byte-identical to `createProvingPayload`'s on keys up
+  to 2^30 bytes (`npm run selftest:large-key`), and `npm run prove-local`
+  uses it for keys at or over 1 GiB. The 3-chain circuits' keys are under
+  1 GiB, so the Preview run uses Midnight.js unchanged.
+* *The proof server's memory grows with k.* Proving one 5-chain group (k=20)
+  with the request built as above, the proof server passed 14.6 GB and the
+  kernel killed it. A 3-chain group (k=19) proved alone in 86.6 s with a
+  peak of 9.06 GB, so the groups are 3 chains. With the client running
+  beside it, the proof server must have that memory free.
+
+* *Midnight.js cannot read a prover key over 2 GiB.* Its
+  `NodeZkConfigProvider` loads keys with `fs.readFile`, which refuses files
+  over 2 GiB (`ERR_FS_FILE_TOO_LARGE`, Node 22.23.5). No key in this demo
+  reaches that; a k=23 key would. `src/large-key-loader.ts`
+  (`LargeFileZkConfigProvider`) serves the same directory and delegates to
+  `NodeZkConfigProvider`, except a prover key of 2 GiB or more, which it
+  reads in chunks and puts through Midnight.js's own integrity check (size
+  and SHA-256 against compactc's manifest, default mode `require`).
+  `prove-local` and `demo` use it. `npm run selftest:large-key-loader`
+  checks it on a synthetic bundle with a random key of 2.2 GiB
+  (`LOADER_TEST_BYTES` sets the size), and it passed at 2.2 GiB and at
+  4.4 GB, past 2^32:
+  `NodeZkConfigProvider` refuses the key; the loader returns it byte for
+  byte; a flipped byte and an unlisted key are refused; and the whole
+  `/prove` request, built and sent by `src/large-key-proving.ts`, reaches a
+  stand-in proof server intact (4,400,004,798 B). At 4.4 GB that took 24 s
+  to load and verify, 40 s to load, build and send, and peaked at 13.7 GB
+  of memory. Node's own `crypto` hash also refuses inputs over 2 GiB, so
+  any code hashing a key must do it in chunks; Midnight.js's check uses a
+  pure-JavaScript SHA-256 and does not hit this.
+
+Prover keys double with each k (11 MB at k=13, 90 MB at 16, 180 MB at 17,
+722 MB at 19, 1.44 GB at 20). Extrapolated, `verifyWots`'s k=23 key would be
+about 11.5 GB: past both Midnight.js limits above, and its proof would need
+far more memory than k=20's, on the order of 100 GB if proof-server memory
+also doubles per k. That is an extrapolation, not a measurement. Proving it
+would take a machine with that memory, plus `src/large-key-loader.ts` and
+`src/large-key-proving.ts`, which both scripts already use; that path is
+tested to 4.4 GB of key, not to 11.5 GB. It is why this demo verifies on
+Preview with the split contract.
 
 ## Layout
 
 ```
-contract/tesseract_wots.compact   the contract (not yet compiled)
+contract/tesseract_wots.compact   the contract: registration and one-transaction verifyWots (k=23)
+contract/tesseract_wots_split.compact  the same check over 14 transactions (largest circuit k=19)
+contract/wots_core.compact        WOTS+ circuits, included by both contracts
+contract/pq_registry.compact      registration and the shared ledger, included by both contracts
 scripts/crosscheck.mjs            circuit-by-circuit model over compact-runtime's persistentHash
 vectors/wots-sha256.json          what the contract must agree with (from examples/wots_vectors.rs)
 vectors/wots-blake2b.json         the same cases under Tesseract's BLAKE2b
 src/simulate.ts                   local execution of the compiled contract: every rule, no network
-src/demo.ts                       the Preview run; writes results/preview-run.json
+src/demo.ts                       the Preview run; writes results/preview-run.json (-split.json)
+src/prove-local.ts                proof time and size per circuit, no network; results/local-proving(-split).json
+src/large-key-proving.ts          /prove requests for prover keys over 1 GiB (F7)
+src/large-key-loader.ts           loads prover keys over 2 GiB, with Midnight.js's integrity check (F7)
+src/contract.ts                   picks the contract: DEMO_VARIANT=single (default) or split
 src/sync.ts                       sync the Preview wallet and print its balances
 src/config.ts                     Preview endpoints; refuses any chain but "Midnight Preview"
 src/keys.ts, src/wallet.ts        wallet from an environment secret (after Midnight's Node.js wallet guide)
 src/measure.ts                    proof timing and transaction-size recording
 src/witnesses.ts                  the registrant secret, kept in the encrypted private state store
+video/                            the run as a video: scene.html (frames), music.mjs (soundtrack), render.mjs
 ```
 
 The vectors are six cases: two valid signatures under different keys, a
@@ -184,7 +336,14 @@ GitHub release):
 ```sh
 npm run compile      # managed/tesseract_wots: contract module, keys, zkir
 npm run simulate     # every contract rule, locally, no network
+
+npm run compile:split     # managed/tesseract_wots_split (about 4 minutes, 5 GB)
+npm run simulate:split    # the same rules, plus sessions and groups
 ```
+
+`tesseract_wots` and `tesseract_wots_split` include the same
+`wots_core.compact` and `pq_registry.compact`. Moving that code out of
+`tesseract_wots.compact` left its ZKIR byte-identical.
 
 Proving and the Preview run need Midnight's proof server, pinned to the
 version the compatibility matrix gives for ledger 9, on localhost:6300. It
@@ -197,8 +356,16 @@ docker run -d --name proof-server --network host \
   -e HTTPS_PROXY="$HTTPS_PROXY" -e NO_PROXY=localhost,127.0.0.1 \
   -v /root/.ccr/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro \
   midnightntwrk/proof-server:9.0.2
-npm run prove-local  # proof time and size per circuit; nothing submitted
+npm run prove-local        # proof time and size per circuit; nothing submitted
+npm run prove-local:split  # the split contract's circuits, every group
 ```
+
+The proof server's memory is the limit (F7): a k=19 `verifyChains` proof
+peaks at about 9 GB in the proof server, beside the client's own copies of
+the 722 MB key. If the container's parameter downloads fail after a session
+restart (its proxy settings are fixed when it is created), recreate it, and
+mount the host's parameter cache so it needs no download:
+`-v ~/.cache/midnight/zk-params:/var/cache/midnight/zk-params`.
 
 The Preview run (testnet only) also needs the Preview wallet's secret in
 the environment:
@@ -208,7 +375,13 @@ export WALLET_MNEMONIC=...            # from a secret store; never in a file her
 export PRIVATE_STATE_PASSWORD=...     # encrypts midnight-level-db/
 npm run sync                          # balances only
 npm run demo                          # deploy, register, wait, verify; results/preview-run.json
+npm run demo:split                    # the same with the split contract; results/preview-run-split.json
 ```
+
+`demo:split` submits 16 transactions: deploy, register, `beginVerify`, 12
+`verifyChains` and `finishVerify`. Interrupted, it resumes with
+`CONTRACT_ADDRESS`: it continues an open session on the same digest and
+skips groups already verified.
 
 `demo` checks over RPC that the node is `Midnight Preview` before it builds
 a wallet. It shows a tampered signature refused in local execution, before
@@ -229,7 +402,15 @@ from the same Compact release), Node.js 22.12 or later, Docker, git, about
 16 GB machine (F2). Give it 24 GB or more if the machine has it. Key
 generation runs mostly on one core and takes about 40 minutes before it
 reaches the memory-heavy step. If it is killed with 24 GB or more, record
-that as the finding, and use the split verification described in F2.
+that as the finding. Even if its keys generate, F7 predicts the proof will
+not on a small machine: the key should be about 11.5 GB, beyond what
+Midnight.js can read or send (`prove-local` and `demo` load and send such
+keys themselves, tested to 4.4 GB), and the proof server needed 9 GB at k=19
+and over 14.6 GB at k=20. Before proving, run `LOADER_TEST_BYTES=12000000000
+npm run selftest:large-key-loader` (needs about 40 GB free and 12 GB of
+temporary disk) to check the key path at that size. Record where it stops.
+The split contract (`npm run compile:split`, `prove-local:split`,
+`demo:split`) is the path that runs on a 16 GB machine.
 
 ```sh
 git clone https://github.com/Kshot3000/Tesseract && cd Tesseract

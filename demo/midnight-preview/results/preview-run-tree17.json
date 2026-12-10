@@ -57,5 +57,53 @@
       }
     ]
   },
-  "keyActivatesAt": 1796908797
+  "keyActivatesAt": 1796908797,
+  "tamperedSignature": "refused locally: ContractExecutionError: failed assert: signature does not verify under the registrant's active key",
+  "verifyWotsTree": {
+    "txId": "00aa9aba2dd01570f5339558dc715cbd9d0827a8b83493de75436f8ee16638f462",
+    "txHash": "69ebd5a4feb07be4c8534aba19a0cc61edb2ea2ae9b865a28526c40d0b00d227",
+    "blockHeight": 481373,
+    "blockTimestamp": 1796908854000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 19080,
+        "unprovenBytes": 3491,
+        "provenBytes": 6379
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00aa9aba2dd01570f5339558dc715cbd9d0827a8b83493de75436f8ee16638f462",
+        "finalizedBytes": 9645
+      }
+    ]
+  },
+  "verifyWotsTree[second leaf]": {
+    "txId": "00988666b83f2899bb9881044d37432487f565f6f71e7fe9fe9a096a8ef348bf58",
+    "txHash": "7ecf6ce817d8cf2c7be98c53b7f57d3814663349afd4d32bb0b1676a239e55b2",
+    "blockHeight": 481380,
+    "blockTimestamp": 1796908896000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 19369,
+        "unprovenBytes": 3497,
+        "provenBytes": 6375
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00988666b83f2899bb9881044d37432487f565f6f71e7fe9fe9a096a8ef348bf58",
+        "finalizedBytes": 9640
+      }
+    ]
+  },
+  "ledgerAfter": {
+    "verifications": "2",
+    "lastDigest": "406a4881e515ad3d142a978715950a83",
+    "lastMessage": "6c617374206f66203133312c303732206f6e652d74696d65206b657973000000",
+    "expectedDigest": "406a4881e515ad3d142a978715950a83"
+  },
+  "finished": "2026-12-10T13:21:52.603Z"
 }

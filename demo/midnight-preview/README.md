@@ -33,6 +33,7 @@ Tracking issue: [#126](https://github.com/Kshot3000/Tesseract/issues/126).
 | Field-hash `verifyWotsField` proving keys and proofs | done: k=17, prover key 180,529,074 B; proof 18.7–24.5 s, 5,420 B (`results/local-proving-field.json`) |
 | Many-time field-hash key, a tree of 2^10 keys (F9): `vectors:tree`, `simulate:tree`, proving | done: the circuits agree with `src/wots-tree.ts` on 9 cases; all 41 checks pass; one k=17 proof in 19.8–24.8 s (`results/local-proving-tree.json`) |
 | Tesseract's bottom-tree size, 2^17 keys (F10): `native`, `vectors:tree17`, `simulate:tree17`, proving | done: native trees in 812–818 s on 4 cores, every node rechecked; the circuits agree on 9 cases; all 41 checks pass; one k=17 proof in 19.3–23.9 s (`results/local-proving-tree17.json`) |
+| Bottom-tree-size key on Preview (`npm run demo:tree17`) | **done**: one registration, then leaves 7 and 131,071 verified in one transaction each, 9,645 B and 9,640 B, 19.1 s and 19.4 s of proving; all 4 transactions `SucceedEntirely` |
 | Many-time key on Preview (`npm run demo:tree`) | **done**: one registration, then two signatures (leaves 7 and 8) verified in one transaction each, 9,645 B and 18.6 s of proving apiece; all 4 transactions `SucceedEntirely` |
 | Field-hash verification on Preview (`npm run demo:field`) | **done in one transaction**: 9,646 B, 19.5 s of proving; all 3 transactions `SucceedEntirely`; see "On Midnight Preview" |
 
@@ -132,6 +133,27 @@ Contract address: `05e5d6e1e446de81dc964d02baa8ada30d0301a633bf748028ce09c38a046
 | `registerPqKey` | 480505 | 1.6 | 9,399 | `00827e09a1a33480b00db5129af93ae6080e3d67c23453f9a16720f2851f54c39d` |
 | `verifyWotsTree`, leaf 7 | 480623 | 18.6 | 9,645 | `00228159a8e08f9309162d94f3052efc7d39269779e867a1cf79af99dd0441cf71` |
 | `verifyWotsTree`, leaf 8 | 480629 | 18.6 | 9,645 | `00936d5b9200dd929c9ce7965d775e9069dbd16b797a17a8500bd04e4fe199a3bf` |
+
+**The bottom-tree contract (F10): one registration, leaves 7 and
+131,071.** `npm run demo:tree17` deployed
+`tesseract_wots_tree17` and registered the root of the period-0 tree of
+2^17 keys. After the activation delay it verified leaf 7 on the demo
+message, then leaf 131,071, the tree's last, on the demo's own message
+(`last of 131,072 one-time keys`): two transactions under one
+registration, 9,645 B and 9,640 B, with 19.1 s and 19.4 s proofs. The
+ledger then read `verifications = 2`, with `lastDigest` equal to the
+expected `406a4881e515ad3d142a978715950a83`. The tampered signature was refused in local
+execution by the signature check. Full record:
+`results/preview-run-tree17.json`.
+
+Contract address: `1e7dbc79d4629e2eafa3f08fc67fb18e53ca89f31aab3065a0058ce02d40445e`
+
+| Transaction | Block | Proof (s) | Size (B) | Transaction id |
+|---|---|---|---|---|
+| `deploy` | 481251 | none | 8,165 | `00fe07b868dc8e52e04d772a55e5d42c145f6b69fc8824c658b690868fbb502538` |
+| `registerPqKey` | 481255 | 1.5 | 9,399 | `008b364c1569b68e3253eac82c32746e5ce16ba528ff3658562d568c294b2ed308` |
+| `verifyWotsTree` (leaf 7) | 481373 | 19.1 | 9,645 | `00aa9aba2dd01570f5339558dc715cbd9d0827a8b83493de75436f8ee16638f462` |
+| `verifyWotsTree` (leaf 131,071) | 481380 | 19.4 | 9,640 | `00988666b83f2899bb9881044d37432487f565f6f71e7fe9fe9a096a8ef348bf58` |
 
 A 57-second video of this run, in the project site's style, is on the
 site's Midnight section (`site/media/tesseract-midnight-preview.mp4`). Its
@@ -459,11 +481,15 @@ signature is by the tree's last leaf, 131,071, which only a path through
 all 17 levels reaches. Its message is the demo's own (`last of 131,072
 one-time keys`), and its digest comes from a `node:crypto` copy of
 `wots::message_digest` that is first checked against the Rust reference's
-6 digests. `npm run simulate:tree17` runs F9's 41 checks; all pass.
+6 digests. `npm run simulate:tree17` runs F9's 41 checks; all pass. On Preview, one
+registration was followed by two verifications, of leaf 7 and the last
+leaf, each one transaction of about 9.6 KB with a 19 s proof ("On
+Midnight Preview").
 
-For comparison, `src/hashkes.rs` builds Tesseract's own BLAKE2b bottom
-tree in about 15 s on one core. This one takes about 3,260 core-seconds,
-some 200 times more. Once a period (36 hours at mainnet parameters),
+For comparison, Tesseract's own BLAKE2b bottom tree takes 14.3 s on one
+core of this machine (`cargo run --release --example bench`, "Hash KES:
+build period tree"). This one takes 812 to 818 s on four, about 3,250
+core-seconds, some 230 times more. Once a period (36 hours at mainnet parameters),
 about 14 minutes on 4 cores fits, but the field hash is the costly part
 of a Midnight many-time key, off chain as well as on.
 
@@ -588,6 +614,7 @@ npm run demo                          # deploy, register, wait, verify; results/
 npm run demo:split                    # the same with the split contract; results/preview-run-split.json
 npm run demo:field                    # the field-hash contract (F8); results/preview-run-field.json
 npm run demo:tree                     # one registration, two leaves verified (F9); results/preview-run-tree.json
+npm run demo:tree17                   # the same at height 17: leaves 7 and 131,071 (F10); results/preview-run-tree17.json
 ```
 
 `demo:split` submits 16 transactions: deploy, register, `beginVerify`, 12

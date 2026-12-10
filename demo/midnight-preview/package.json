@@ -20,7 +20,7 @@
   },
   "scripts": {
     "crosscheck": "node scripts/crosscheck.mjs",
-    "compile": "compact compile +0.37.0 contract/tesseract_wots.compact managed/tesseract_wots",
+    "compile": "compactc contract/tesseract_wots.compact managed/tesseract_wots",
     "simulate": "tsx src/simulate.ts",
     "typecheck": "tsc -p .",
     "sync": "tsx src/sync.ts",

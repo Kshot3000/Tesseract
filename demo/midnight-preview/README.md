@@ -149,15 +149,31 @@ it hashes and computes every hash with `@midnight-ntwrk/compact-runtime`
 agrees with the Rust reference on all six vectors. It does not replace
 compiling the contract, and it cannot catch a Compact type error.
 
-Once the contract compiles (compact CLI with toolchain 0.37.0):
+Compile and simulate (needs `compactc` 0.37.0: the "tesseract" cloud
+environment's setup script installs it, checksum-pinned, from Midnight's
+GitHub release):
 
 ```sh
 npm run compile      # managed/tesseract_wots: contract module, keys, zkir
 npm run simulate     # every contract rule, locally, no network
 ```
 
-The Preview run (testnet only) needs a proof server on port 6300 matching
-ledger 9, and the existing Preview wallet's secret in the environment:
+Proving and the Preview run need Midnight's proof server, pinned to the
+version the compatibility matrix gives for ledger 9, on localhost:6300. It
+downloads public proving parameters from `srs.midnight.network`. In a cloud
+session, where outbound traffic goes through the session's proxy:
+
+```sh
+dockerd > /tmp/dockerd.log 2>&1 &
+docker run -d --name proof-server --network host \
+  -e HTTPS_PROXY="$HTTPS_PROXY" -e NO_PROXY=localhost,127.0.0.1 \
+  -v /root/.ccr/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro \
+  midnightntwrk/proof-server:9.0.2
+npm run prove-local  # proof time and size per circuit; nothing submitted
+```
+
+The Preview run (testnet only) also needs the Preview wallet's secret in
+the environment:
 
 ```sh
 export WALLET_MNEMONIC=...            # from a secret store; never in a file here
@@ -174,8 +190,8 @@ records each transaction's id, block, proving time and serialized size.
 
 ## Toolchain (Preview, per Midnight's compatibility matrix)
 
-compact CLI 0.5.3, compiler 0.37.0 (language 0.29.0), compact-runtime
-0.22.0, midnight-js 6.0.0, wallet SDK 2.0.1, proof server matching ledger 9.
+compiler 0.37.0 (language 0.29.0), compact-runtime
+0.22.0, midnight-js 6.0.0, wallet SDK 2.0.1, proof server 9.0.2 (ledger 9).
 Preview was relaunched as a new chain on 7 November 2026. A wallet funded
 before then may hold no tDUST on the new chain.
 

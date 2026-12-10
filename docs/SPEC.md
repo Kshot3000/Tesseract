@@ -339,11 +339,15 @@ point — no mutation was accepted, and everything that decoded
 re-encoded to its own bytes. The two Telescope envelope forms are swept
 again at the 64-bit parameters of `peras.rs`'s own test (issue #207):
 `choose_telescope(30, 13, 64, 20, 1 << 16)` picks u=57, starts=821 and
-threshold 2^59 (q = 2^-5), and that fixture's certificates carry a
-57-reference chain over 26 distinct votes — 31,782 bytes full and
-16,130 bytes short, 143,736 mutations, again no mutation accepted and
-everything that decoded re-encoded to its own bytes. That is one deterministic fixture per
-form and three XOR masks per byte, not each bit individually: the
+threshold 2^59 (q = 2^-5; the test asserts those parameters), proved
+from 30 votes of 40 equal-weight seats, and that fixture's certificates
+carry a 57-reference chain over 26 distinct votes — 31,782 bytes full
+and 16,130 bytes short, 143,736 mutations, again no mutation accepted
+and everything that decoded re-encoded to its own bytes (the short form
+verified against the fixture's registered anchors, for the decoded
+round and point as above). That is one deterministic fixture per form
+per parameter set and three XOR masks per byte, not each bit
+individually: the
 plain forms carry 6 votes from 8 equal-weight seats, exactly the 3/4
 quorum, and the 16-bit Telescope forms are proved from 30 votes of 40
 equal-weight seats, each certificate carrying a 17-reference chain over

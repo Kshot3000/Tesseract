@@ -314,7 +314,7 @@ fn peras() -> Peras {
 
 /// Peras Telescope proofs over 30 of 40 seats, full and short, at the
 /// 64-bit parameters of `peras.rs`'s own test — `choose_telescope(30, 13,
-/// 64, 20, 1 << 16)`, which picks a 57-reference chain over 26 distinct
+/// 64, 20, 1 << 16)` (u=57); this fixture's chain references 26 distinct
 /// votes. Issue #207 bit-sweeps these two envelopes; the 16-bit `peras()`
 /// fixture above stays for the other forms.
 fn peras64() -> Peras {
@@ -1662,8 +1662,8 @@ fn peras_telescope_certificates_decode_strictly() {
 /// Telescope forms are proved from 30 votes of 40 equal-weight seats
 /// at the fixture's loose 16-bit parameters, each certificate carrying
 /// a 17-reference chain over 13 distinct votes. The 64-bit parameters
-/// of `peras.rs`'s own test, unequal weights and above-quorum plain
-/// certificates are not swept here.
+/// of `peras.rs`'s own test are swept separately below (issue #207);
+/// unequal weights and above-quorum plain certificates are not swept.
 #[test]
 fn no_mutated_peras_certificate_envelope_is_accepted() {
     // Plain forms: 8 equal-weight seats, 6 votes — exactly the 3/4
@@ -1763,12 +1763,16 @@ fn no_mutated_peras_certificate_envelope_is_accepted() {
 /// and 16,130 B, a 57-reference chain over 26 distinct votes proved from
 /// 30 votes of 40 equal-weight seats — through the PR #186 decoders into
 /// `PerasTelescopeCert::verify` and `verify_short` for the decoded round
-/// and point. Everything that decodes must re-encode to its own bytes.
-/// The prediction (issue #207, step 1): zero accepted mutations — head
-/// and start flips fail the chain's first bin check, chain-seat and vote
-/// seat flips are refused at decode or break the bin/target or the
-/// increasing-seat rule, and signature-byte flips break the hash-KES
-/// check. Observed (issue #207, 2026-12-10, release, this host): the
+/// and point (the short form against the fixture's registered anchors, so
+/// a mutated head is judged as the certificate it now names, not the
+/// original). Everything that decodes must re-encode to its own bytes.
+/// The prediction (issue #207, step 1, checkpointed before the sweep was
+/// written): zero accepted mutations — out-of-range starts and seats and
+/// vote seats other than the chain's distinct seats are refused at decode,
+/// and what decodes was expected to fail the chain's bin/target, coverage
+/// or final-filter checks or the hash-KES signature check; the sweep
+/// observes acceptance only, not which check refused each mutation.
+/// Observed (issue #207, 2026-12-10, release, this host): the
 /// prediction held — zero accepted mutations in both forms; everything
 /// that decoded re-encoded to its own bytes. Encoded sizes swept at every
 /// byte, asserted below so the claim cannot drift from the fixtures.
@@ -1782,6 +1786,12 @@ fn no_mutated_peras_telescope_envelope_at_64bit_params_is_accepted() {
     // carries only its chain's distinct votes, asserted below. The
     // fixture asserts both originals verify.
     let f = peras64();
+    // The parameters SPEC §6a quotes, pinned so a `choose_telescope`
+    // change cannot leave the claim describing a different sweep.
+    assert_eq!(
+        (f.p.n_p, f.p.n_f, f.p.u, f.p.starts, f.p.threshold),
+        (30, 13, 57, 821, 1 << 59)
+    );
     let c2 = &f.pc.committee;
     let tf = wire::encode_peras_telescope_cert(&f.telescope);
     assert_eq!(f.telescope.cert.chain.len(), 57);

@@ -1,7 +1,7 @@
 // The compiled contract module, loaded at run time so the rest of the demo
 // typechecks before the contract has been compiled.
 //
-// Three variants of the same contract, chosen with DEMO_VARIANT:
+// Four variants of the same contract, chosen with DEMO_VARIANT:
 //   single (default)  managed/tesseract_wots: verifyWots checks a signature in
 //                     one transaction (one k = 23 circuit).
 //   split             managed/tesseract_wots_split: beginVerify, 12 x
@@ -10,18 +10,22 @@
 //   field             managed/tesseract_wots_field: verifyWotsField checks
 //                     a signature whose chains run over transientHash, in
 //                     one transaction (k = 17). Different keys (F8).
+//   tree              managed/tesseract_wots_tree: verifyWotsTree, the same
+//                     under a tree of 2^10 one-time keys, one registration
+//                     for 1,024 signatures (k = 17).
 import { existsSync } from 'node:fs';
 
-export type Variant = 'single' | 'split' | 'field';
+export type Variant = 'single' | 'split' | 'field' | 'tree';
 const v = process.env.DEMO_VARIANT ?? 'single';
-if (v !== 'single' && v !== 'split' && v !== 'field') throw new Error(`DEMO_VARIANT must be single, split or field, not ${v}`);
+if (v !== 'single' && v !== 'split' && v !== 'field' && v !== 'tree') throw new Error(`DEMO_VARIANT must be single, split, field or tree, not ${v}`);
 export const VARIANT: Variant = v;
 
-const NAMES = { single: 'tesseract_wots', split: 'tesseract_wots_split', field: 'tesseract_wots_field' } as const;
+const NAMES = { single: 'tesseract_wots', split: 'tesseract_wots_split', field: 'tesseract_wots_field', tree: 'tesseract_wots_tree' } as const;
 const ALL_CIRCUITS = {
   single: ['registerPqKey', 'verifyWots'],
   split: ['registerPqKey', 'beginVerify', 'verifyChains', 'finishVerify'],
   field: ['registerPqKey', 'verifyWotsField'],
+  tree: ['registerPqKey', 'verifyWotsTree'],
 } as const;
 
 export const CONTRACT_NAME = NAMES[VARIANT];
@@ -29,7 +33,7 @@ export const MANAGED_DIR = new URL(`../managed/${CONTRACT_NAME}`, import.meta.ur
 export const CIRCUITS: readonly string[] = ALL_CIRCUITS[VARIANT];
 export type DemoCircuit = string;
 /** The one-transaction verification circuit (not used by the split variant). */
-export const VERIFY_CIRCUIT = VARIANT === 'field' ? 'verifyWotsField' : 'verifyWots';
+export const VERIFY_CIRCUIT = { single: 'verifyWots', split: 'verifyWots', field: 'verifyWotsField', tree: 'verifyWotsTree' }[VARIANT];
 /** Suffix of this variant's results files and npm scripts. */
 export const SUFFIX = VARIANT === 'single' ? '' : `-${VARIANT}`;
 

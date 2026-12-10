@@ -1,0 +1,109 @@
+{
+  "note": "Midnight Preview testnet run of demo/midnight-preview. Proves Tesseract WOTS+ (field-hash instance, a tree of 2^10 one-time keys: hashes over transientHash, which is not guaranteed to persist between Midnight upgrades) executes on Midnight; does not deploy Tesseract consensus.",
+  "network": "preview",
+  "chain": "Midnight Preview",
+  "started": "2026-12-10T11:53:39.316Z",
+  "activationDelaySeconds": 60,
+  "variant": "tree",
+  "contract": "tesseract_wots_tree",
+  "circuits": [
+    "registerPqKey",
+    "verifyWotsTree"
+  ],
+  "explorers": [
+    "https://preview.midnightexplorer.com/",
+    "https://midnight-preview.subscan.io/",
+    "https://explorer.1am.xyz/?network=preview"
+  ],
+  "deploy": {
+    "txId": "00a17fe7477ea26fa0e0df29b38f45439c9d1780ba29a76bf2e98586f3888c39c9",
+    "txHash": "cb71259594bd187a6339532edcd3b07918dac473882c3288a250804dc335834e",
+    "blockHeight": 480501,
+    "blockTimestamp": 1796903622001,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 15,
+        "unprovenBytes": 4919,
+        "provenBytes": 4910
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00a17fe7477ea26fa0e0df29b38f45439c9d1780ba29a76bf2e98586f3888c39c9",
+        "finalizedBytes": 8167
+      }
+    ]
+  },
+  "contractAddress": "05e5d6e1e446de81dc964d02baa8ada30d0301a633bf748028ce09c38a046721",
+  "registrantId": "f6d5bc9e23e4857e96baed7f941f1ca85ab40f34b52502bc2877b0efcf16f8e2",
+  "registerPqKey": {
+    "txId": "00827e09a1a33480b00db5129af93ae6080e3d67c23453f9a16720f2851f54c39d",
+    "txHash": "3f1ca8d2faff8ca2d0b34a6c5a97338da76c82233d2c05f16d28334089584d2e",
+    "blockHeight": 480505,
+    "blockTimestamp": 1796903646000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 1621,
+        "unprovenBytes": 1284,
+        "provenBytes": 6133
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00827e09a1a33480b00db5129af93ae6080e3d67c23453f9a16720f2851f54c39d",
+        "finalizedBytes": 9399
+      }
+    ]
+  },
+  "keyActivatesAt": 1796904298,
+  "tamperedSignature": "refused locally: ContractExecutionError: failed assert: signature does not verify under the registrant's active key",
+  "verifyWotsTree": {
+    "txId": "00228159a8e08f9309162d94f3052efc7d39269779e867a1cf79af99dd0441cf71",
+    "txHash": "8c740275c3233f9796173ece9d1666787ccdd3e3be2b32daa8f916c8a9b85515",
+    "blockHeight": 480623,
+    "blockTimestamp": 1796904354000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 18568,
+        "unprovenBytes": 3254,
+        "provenBytes": 6379
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00228159a8e08f9309162d94f3052efc7d39269779e867a1cf79af99dd0441cf71",
+        "finalizedBytes": 9645
+      }
+    ]
+  },
+  "verifyWotsTree[second leaf]": {
+    "txId": "00936d5b9200dd929c9ce7965d775e9069dbd16b797a17a8500bd04e4fe199a3bf",
+    "txHash": "2fd035a3b8c25371dfe3be5174bf68d5551c9cbc245bad087af5bf7841ed1593",
+    "blockHeight": 480629,
+    "blockTimestamp": 1796904390000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 18628,
+        "unprovenBytes": 3252,
+        "provenBytes": 6379
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00936d5b9200dd929c9ce7965d775e9069dbd16b797a17a8500bd04e4fe199a3bf",
+        "finalizedBytes": 9645
+      }
+    ]
+  },
+  "ledgerAfter": {
+    "verifications": "2",
+    "lastDigest": "1fd33b7f00980f72ff0de18b0853956c",
+    "lastMessage": "54657373657261637420574f54532b206f6e204d69646e696768742064656d6f",
+    "expectedDigest": "1fd33b7f00980f72ff0de18b0853956c"
+  },
+  "finished": "2026-12-10T12:06:46.909Z"
+}

@@ -134,7 +134,7 @@ const compiledContract: any = CompiledContract.make(CONTRACT_NAME, Contract).pip
   CompiledContract.withCompiledFileAssets(MANAGED_DIR),
 );
 const results: Record<string, unknown> = {
-  note: `Midnight Preview testnet run of demo/midnight-preview. Proves Tesseract WOTS+ (${VARIANT === 'field' ? 'field-hash instance: chains over transientHash, which is not guaranteed to persist between Midnight upgrades' : 'SHA-256 instance'}) executes on Midnight; does not deploy Tesseract consensus.`,
+  note: `Midnight Preview testnet run of demo/midnight-preview. Proves Tesseract WOTS+ (${VARIANT === 'field' || VARIANT === 'tree' ? `field-hash instance${VARIANT === 'tree' ? ', a tree of 2^10 one-time keys' : ''}: hashes over transientHash, which is not guaranteed to persist between Midnight upgrades` : 'SHA-256 instance'}) executes on Midnight; does not deploy Tesseract consensus.`,
   network: NETWORK_ID,
   chain: 'Midnight Preview',
   started: new Date().toISOString(),
@@ -235,6 +235,13 @@ if (VARIANT !== 'split') {
   const m = mark();
   const ver = await contract.callTx[VERIFY_CIRCUIT](id, ...verifyArgs(v, valid));
   record(VERIFY_CIRCUIT, ver.public, m);
+  if (VARIANT === 'tree') {
+    // A second leaf of the same tree: a second signature, no new registration.
+    save();
+    const m2 = mark();
+    const other = await contract.callTx[VERIFY_CIRCUIT](id, ...verifyArgs(v, caseNamed(v, 'valid-other-leaf')));
+    record(`${VERIFY_CIRCUIT}[second leaf]`, other.public, m2);
+  }
 } else {
   // 14 transactions. A resumed run (CONTRACT_ADDRESS) continues an open
   // session on the same digest and skips the groups already verified.
@@ -271,7 +278,7 @@ results.ledgerAfter = {
   verifications: ledgerNow.verifications,
   lastDigest: hex(ledgerNow.lastDigest),
   lastMessage: hex(ledgerNow.lastMessage),
-  expectedDigest: valid.digest,
+  expectedDigest: VARIANT === 'tree' ? caseNamed(v, 'valid-other-leaf').digest : valid.digest,
 };
 results.finished = new Date().toISOString();
 save();

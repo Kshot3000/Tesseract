@@ -685,9 +685,17 @@ back more than `k`. Unit tests pin the boundary on both sides
 (exactly-`k`-behind states stay live and a fork from one still
 validates and switches; older states are dropped and children on them
 are rejected). Labelled honestly: pruning is an explicit operator
-call, the simulator does not call it, and no simulator number measures
-its effect; the tip-state invariant it relies on is argued in the
-`chain.rs` docs, not machine-checked.
+call, so the simulator does not call it by default and the default run
+never measures it. An opt-in control (`prune=<slots>`, issue #200) makes
+every node call `prune_settled()` on a cadence; measured over matched
+honest and private-chain runs at `Params::small()` (k = 20), pruning
+dropped 2,440–2,830 of 3,601 stored states (honest) and 1,681–2,011 of
+2,657 (30% stake) with chain and finality outcomes identical to the
+no-pruning control, tip states intact, and zero pruning refusals
+(`bench/results/settled-pruning.md`; Measured, not a storage proof). The
+tip-state invariant it relies on is argued in the `chain.rs` docs, not
+machine-checked, and `FinalizeError::PrunedTarget` has no test pinning it
+(a Gap, noted there).
 
 **Peras certificates (`src/peras.rs`).** A Peras certificate with
 post-quantum votes: hash-KES votes for one block point in one round, bound

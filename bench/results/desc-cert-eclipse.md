@@ -31,9 +31,15 @@ Base: `netsim pools=10 epochs=3 delay=2 k=20 settle=20 round=20 vdepth=2
 fin=1 seats=40 findesc=1`, plus one variant flag (`finsv=1` short votes /
 `fincert=1` full votes), one cut flag (`watch=1` control / `eclipse=1`),
 one scenario (none / `adv=0.2` / `adv=0.3 mode=coordinate`) and one seed
-(0/1/2): 2 variants x 3 scenarios x 3 seeds x 2 cuts = 36 runs. Decision
-figures are identical between the full- and short-vote variants in every
-cell; the tables below quote the decision once and both variants' evidence.
+(0/1/2): 2 variants x 3 scenarios x 3 seeds x 2 cuts = 36 runs — 9
+scenario x seed cells, or 18 control/eclipse pairs counting both variants.
+Decision figures are identical between the full- and short-vote variants in
+every cell; the tables below quote the decision once and both variants'
+evidence. Finalized height is min / max over honest nodes. Fin latency is
+the simulator's latency for blocks finalized for *every* honest node, not
+an average over all per-node finalizations. Block identities were not
+recorded, so unchanged heights, counts and latency below are claims about
+those recorded figures, not proof that the same block hashes finalized.
 
 ## Step 2 — the control reproduces the published figures exactly
 
@@ -101,9 +107,9 @@ contributes 0 epoch-2 blocks ([6, 12, 0] vs [6, 12, 10]); chain 236; 901
 finalizations; max finalized height 234.
 
 What did NOT change at this seed: finality safety held in both runs; 0 of
-901 / 0 of 926 proofs failed; the finality latency of the blocks that do
-finalize is identical (mean 295.1, median 342, max 431 slots in both);
-fin-settled count identical (14 of the final chain); common prefix VIOLATED
+901 / 0 of 926 proofs failed; 14 blocks finalized for every honest node in
+both runs (of 236 eclipsed / 246 control), with identical latency for those
+blocks (mean 295.1, median 342, max 431 slots); common prefix VIOLATED
 in both, as in every coordinating run (the certificate changes the
 finality evidence, not the Praos split underneath — `finality-desc.md`);
 votes cast and equivocating votes seen identical (18,528 / 4,248);
@@ -114,43 +120,57 @@ the certificate rule. Under the coordinating adversary's rollback pressure
 (42-43 rollbacks, deepest 8 blocks) the gossip path was pool 1's only
 timely carrier for its epoch-2 commitment; cut, the commitment misses rule
 7.1's window and pool 1 forgoes epoch 2 — the `gossip-eclipse.md` late
-scenario's mechanism, reached from a finality scenario. The certificate
-path then finalizes exactly what the shorter chain supports, with the same
-safety verdict and zero proof failures.
+scenario's mechanism, reached from a finality scenario. On the shorter
+chain the certificate path kept the same safety verdict and zero proof
+failures. This grid did not rerun the tally path, so it does not by itself
+establish certificate-versus-tally identity under eclipse.
 
 ## Evidence bytes
 
-- Justification figures are identical control vs eclipse in every cell
-  compared (e.g. honest s0 short: 0.10 headers per finalization (max 1),
-  189 B, all-supporting-votes+justification 53,309 B in both runs).
-- Mean evidence per finalization drifted by at most 0.82%, in both
+- In the eight scenario x seed cells whose recorded decision figures were
+  unchanged, the justification figures matched control vs eclipse (e.g.
+  honest s0 short: 0.10 headers per finalization (max 1), 189 B,
+  all-supporting-votes+justification 53,309 B in both runs). In the
+  divergent 30% coordinating seed-1 cell they moved with the chain: mean
+  justification 244 to 240 B, 0.13 to 0.12 headers per finalization
+  (max 13 in both).
+- Mean evidence per finalization drifted by at most 0.83%, in both
   directions (largest: 20% private chain s0 full 47,343 to 47,733; honest
-  s0 full 47,828 to 47,617). Proof attempts are identical in every cell,
-  so the drift sits in the certificate's bundled contents, which track the
-  exact block identities in the deciding node's store — those differ when
-  the registration landing path differs (Conjectured; the runs do not
-  attribute it further).
+  s0 full 47,828 to 47,617). Proof attempts were identical in the eight
+  unchanged cells, but not in the divergent cell (926 control / 901
+  eclipse). The unchanged-cell drift therefore sits in the certificate's
+  bundled contents rather than its attempt count; those contents tracking
+  exact block identities in the deciding node's store, and those identities
+  differing when the registration landing path differs, is Conjectured —
+  block identities were not recorded and the runs do not attribute it
+  further.
 
 ## Findings
 
-- **In 17 of the 18 scenario x seed cells, the eclipse changes nothing
-  about what finalizes**: identical finalized heights (min/max),
-  identical finalization counts, identical fin latency (mean/median/max),
-  identical safety verdicts, identical common-prefix verdicts, and 0 of
-  61,506 certificate proofs failed across all 36 runs. Only the counters moved,
-  by construction: gossip deliveries of pool 1's registrations 27 (36 at
-  priv20 s1) to 0, and rollback re-queues 0 to 1 by pool 1's own node at
-  honest seeds 0 and 2 — matching `gossip-eclipse.md`'s honest baseline.
-- **In the 30% coordinating seed-1 cell the eclipse costs pool 1 its whole
-  epoch 2** (11 invalid blocks, [6, 12, 0] vs [6, 12, 10]), which moves the
-  chain (236 vs 246), the finalization count (901 vs 926) and the max
-  finalized height (234 vs 244) — but not what the certificate rule
-  decides: safety held, zero proof failures, latency of the finalized
-  blocks unchanged. A registration eclipse is a liveness cost to one pool
-  under adversarial rollbacks, not a finality-safety effect, in this model.
-- The descendant-support certificate path adds no eclipse sensitivity
-  beyond the chain underneath it: it finalizes what the tally's chain
-  supports, with or without gossip.
+- **In 8 of the 9 scenario x seed cells (16 of 18 control/eclipse pairs
+  counting both vote variants), the recorded decision figures were
+  unchanged**: identical finalized heights (min/max), identical
+  finalization counts, identical fin latency for blocks finalized for
+  every honest node (mean/median/max), identical safety verdicts and
+  identical common-prefix verdicts. Across all 36 runs, 0 of 61,506
+  certificate proofs failed. Gossip counters and mean evidence bytes did
+  move: deliveries of pool 1's registrations 27 (36 at priv20 s1) to 0,
+  pool-1 rollback re-queues 0 to 1 by its own node at honest seeds 0 and 2
+  and 1 peer re-queue to 0 at priv20 s1, and evidence by at most 0.83%
+  (above). Block identities were not recorded.
+- **In the 30% coordinating seed-1 cell — in both vote variants — the
+  eclipse costs pool 1 its whole epoch 2** (11 invalid blocks,
+  [6, 12, 0] vs [6, 12, 10]), which moves the chain (236 vs 246), the
+  finalization count (901 vs 926) and the max finalized height (234 vs
+  244). Safety still held, zero proofs failed, and latency for the 14
+  blocks finalized for every honest node was unchanged. In this model the
+  observed effect is a registration-channel liveness cost to one pool
+  under adversarial rollbacks, with no finality-safety violation in these
+  runs.
+- No certificate proof failed in this grid, and the one decision
+  divergence accompanied the registration/chain change above. That is not
+  a tally comparison: whether the certificate and tally decide identically
+  under eclipse remains unmeasured by this packet.
 
 Labels: Measured, in this simulator, on one network model (full mesh,
 uniform peer selection), one pool eclipsed at a time, seeds 0-2. Not

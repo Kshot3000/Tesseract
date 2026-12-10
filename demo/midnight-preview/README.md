@@ -242,12 +242,19 @@ proof server 9.0.2:
   peak of 9.06 GB, so the groups are 3 chains. With the client running
   beside it, the proof server must have that memory free.
 
+* *Midnight.js cannot read a prover key over 2 GiB.* Its
+  `NodeZkConfigProvider` loads keys with `fs.readFile`, which refuses files
+  over 2 GiB (`ERR_FS_FILE_TOO_LARGE`, Node 22.23.5, checked with a 2.15 GiB
+  file). No key in this demo reaches that; a k=23 key would.
+
 Prover keys double with each k (11 MB at k=13, 90 MB at 16, 180 MB at 17,
 722 MB at 19, 1.44 GB at 20). Extrapolated, `verifyWots`'s k=23 key would be
-about 11.5 GB, beyond the Midnight.js limit, and its proof would need far
-more memory than k=20's: on the order of 100 GB if proof-server memory also
-doubles per k. That is an extrapolation, not a measurement. It is why this
-demo verifies on Preview with the split contract.
+about 11.5 GB: past both Midnight.js limits above, and its proof would need
+far more memory than k=20's, on the order of 100 GB if proof-server memory
+also doubles per k. That is an extrapolation, not a measurement. Proving it
+would take a machine with that memory, a key loader that reads files over
+2 GiB (not written), and `src/large-key-proving.ts`. It is why this demo
+verifies on Preview with the split contract.
 
 ## Layout
 

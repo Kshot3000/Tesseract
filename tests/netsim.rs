@@ -1477,7 +1477,13 @@ fn blocktopo_rand_graph_is_a_pure_function_of_seed_and_config() {
         s0.contains("honest rollbacks: 124 total, deepest 2"),
         "{s0}"
     );
-    let s1 = run(&["pools=10", "epochs=3", "watch=1", "seed=1", "blocktopo=rand:3"]);
+    let s1 = run(&[
+        "pools=10",
+        "epochs=3",
+        "watch=1",
+        "seed=1",
+        "blocktopo=rand:3",
+    ]);
     assert!(
         s1.contains("19 links, mean degree 3.80")
             && s1.contains("first-hop deliveries 1487, relayed deliveries 9755"),
@@ -1505,5 +1511,26 @@ fn blocktopo_rejects_adversary_modes() {
     assert!(
         msg.contains("covers the honest block-delivery path only"),
         "the rejection must state why: {msg}"
+    );
+}
+
+/// `blocktopo=mesh` is the default model, so unlike ring/rand it stays
+/// allowed with an adversary and reproduces the absent-flag report;
+/// and a malformed blocktopo value is refused under its own flag name,
+/// not `topo=`'s (the adjacency builder is shared).
+#[test]
+fn blocktopo_mesh_with_adversary_is_the_default_and_errors_name_the_flag() {
+    let plain = run(&["pools=10", "epochs=1", "adv=0.3"]);
+    let mesh = run(&["pools=10", "epochs=1", "adv=0.3", "blocktopo=mesh"]);
+    assert_eq!(plain, mesh);
+    let out = Command::new(env!("CARGO_BIN_EXE_netsim"))
+        .args(["pools=10", "epochs=1", "blocktopo=ring:0"])
+        .output()
+        .expect("run netsim");
+    assert_eq!(out.status.code(), Some(2));
+    let msg = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        msg.contains("blocktopo=ring:0 needs"),
+        "the error must name blocktopo: {msg}"
     );
 }

@@ -395,8 +395,8 @@
 //! absent) is the default direct-delivery model, byte-identical
 //! (pinned by a regression test); the report line prints only under a
 //! ring/rand graph. Adversary modes publish and release blocks on
-//! their own paths and are not modelled: `blocktopo=` with `adv>0`
-//! exits 2 (bench/results/block-topology.md).
+//! their own paths and are not modelled: a ring/rand `blocktopo=` with `adv>0`
+//! exits 2 (`blocktopo=mesh` is the default model and stays allowed) (bench/results/block-topology.md).
 
 use std::collections::{HashMap, HashSet};
 
@@ -680,9 +680,11 @@ impl Topo {
 /// the draw is the first 4 bytes of h("netsim/topo", [nonce, i, j])
 /// read as u32, below round(deg/(n−1)·2^32) — derived from the run
 /// nonce, never from the splitmix64 stream. Connectivity is computed
-/// over the topology itself; the `eclipse=` cut applies on top at send
-/// time, so it is not part of these figures.
-fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
+/// over the topology itself; the `eclipse=` cut applies on top at
+/// registration send time only (it does not cut the block channel),
+/// so it is not part of these figures. `label` names the flag in
+/// error messages (`topo` or `blocktopo`).
+fn build_topo(label: &str, flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
     enum Kind {
         Mesh,
         Ring(usize),
@@ -692,26 +694,28 @@ fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
         None | Some("mesh") => Kind::Mesh,
         Some(v) => {
             let (name, arg) = v.split_once(':').unwrap_or_else(|| {
-                eprintln!("topo={v} — expected topo=mesh, topo=ring:<k> or topo=rand:<deg>");
+                eprintln!(
+                    "{label}={v} — expected {label}=mesh, {label}=ring:<k> or {label}=rand:<deg>"
+                );
                 std::process::exit(2);
             });
             match name {
                 "ring" => match arg.parse() {
                     Ok(k) => Kind::Ring(k),
                     Err(_) => {
-                        eprintln!("topo={v} — ring expects an integer k (topo=ring:<k>)");
+                        eprintln!("{label}={v} — ring expects an integer k ({label}=ring:<k>)");
                         std::process::exit(2);
                     }
                 },
                 "rand" => match arg.parse() {
                     Ok(deg) => Kind::Rand(deg),
                     Err(_) => {
-                        eprintln!("topo={v} — rand expects an integer deg (topo=rand:<deg>)");
+                        eprintln!("{label}={v} — rand expects an integer deg ({label}=rand:<deg>)");
                         std::process::exit(2);
                     }
                 },
                 other => {
-                    eprintln!("unknown topo={other} (mesh, ring:<k>, rand:<deg>)");
+                    eprintln!("unknown {label}={other} (mesh, ring:<k>, rand:<deg>)");
                     std::process::exit(2);
                 }
             }
@@ -726,7 +730,9 @@ fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
         Kind::Mesh => return Topo::mesh(n),
         Kind::Ring(k) => {
             if !(1..n).contains(&k) {
-                eprintln!("topo=ring:{k} needs 1 ≤ k < {n} (k ≥ (n−1)/2 degenerates to the mesh)");
+                eprintln!(
+                    "{label}=ring:{k} needs 1 ≤ k < {n} (k ≥ (n−1)/2 degenerates to the mesh)"
+                );
                 std::process::exit(2);
             }
             let mut pairs: HashSet<(usize, usize)> = HashSet::new();
@@ -745,7 +751,7 @@ fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
         }
         Kind::Rand(deg) => {
             if !(1..n).contains(&deg) {
-                eprintln!("topo=rand:{deg} needs 1 ≤ deg < {n} (deg = n−1 is the mesh)");
+                eprintln!("{label}=rand:{deg} needs 1 ≤ deg < {n} (deg = n−1 is the mesh)");
                 std::process::exit(2);
             }
             // threshold = round(deg/(n−1) · 2^32), exact in u64
@@ -1273,8 +1279,9 @@ fn main() {
     // run nonce, so the graph is a pure function of (seed, config));
     // registration gossip is untouched (`topo=` stays independent).
     // Adversary modes publish and release blocks on their own paths,
-    // which this flag does not model: combined with `adv>0` it exits 2
-    // rather than silently claiming coverage.
+    // which this flag does not model: a ring/rand value combined with
+    // `adv>0` exits 2 rather than silently claiming coverage
+    // (`blocktopo=mesh` is the default model, so it stays allowed).
     let blocktopo_flag: Option<&str> = args.get("blocktopo").map(String::as_str);
     // hops=<h> — the relay model (issue #95): a registration advances
     // one hop per delay step and dies after h send events. Absent, or
@@ -1285,7 +1292,7 @@ fn main() {
         late.map(|(_, e)| e.saturating_sub(1) * params.slots_per_epoch - params.stability_window);
     let late_submit_slot = late_deadline.map(|d| d.saturating_sub(10));
     let adv = (alpha > 0.0).then_some(0usize);
-    if blocktopo_flag.is_some() && adv.is_some() {
+    if blocktopo_flag.is_some_and(|f| f != "mesh") && adv.is_some() {
         eprintln!(
             "blocktopo={} covers the honest block-delivery path only; with adv>0 the adversary modes publish and release blocks on their own paths (withhold release, LAM segment release, grind publish, equivocate twins, coordinate halves), which this flag does not model — run blocktopo= without adv, or leave the block channel topology-free",
             blocktopo_flag.unwrap()
@@ -1311,13 +1318,14 @@ fn main() {
     };
     // The gossip candidate peer set (issue #122): a pure function of
     // the run nonce and the flag — the mesh when `topo` is absent.
-    let topo = build_topo(topo_flag, n, &nonce);
+    let topo = build_topo("topo", topo_flag, n, &nonce);
     // The topology-bound block channel (issue #162): the same
     // adjacency construction over the same nonce — a pure function of
     // (seed, config). `None` or the mesh is the default model (direct
     // delivery to every other node, no relay); ring/rand activate the
     // hop-by-hop channel with first-receipt forwarding.
-    let blocktopo: Option<Topo> = blocktopo_flag.map(|f| build_topo(Some(f), n, &nonce));
+    let blocktopo: Option<Topo> =
+        blocktopo_flag.map(|f| build_topo("blocktopo", Some(f), n, &nonce));
     let blocktopo_active: Option<&Topo> = blocktopo.as_ref().filter(|t| !t.is_mesh);
     let mut genesis = Ledger::new(params.clone(), nonce);
     let mut pools: Vec<Forger> = (0..n)

@@ -26,7 +26,7 @@ import {
 } from '@midnightntwrk/midnight-js-types';
 import { ttlOneHour } from '@midnightntwrk/midnight-js-utils';
 import { CONFIG, EXPLORERS, NETWORK_ID, assertPreview } from './config.js';
-import { CIRCUITS, CONTRACT_NAME, MANAGED_DIR, VARIANT, loadContract, type DemoCircuit } from './contract.js';
+import { CIRCUITS, CONTRACT_NAME, MANAGED_DIR, SUFFIX, VARIANT, VERIFY_CIRCUIT, loadContract, type DemoCircuit } from './contract.js';
 import { deriveWalletKeys, readSeed } from './keys.js';
 import { largeKeyProofProvider } from './large-key-proving.js';
 import { selfTestOnContract } from './selftest-large-key.js';
@@ -134,7 +134,7 @@ const compiledContract: any = CompiledContract.make(CONTRACT_NAME, Contract).pip
   CompiledContract.withCompiledFileAssets(MANAGED_DIR),
 );
 const results: Record<string, unknown> = {
-  note: 'Midnight Preview testnet run of demo/midnight-preview. Proves Tesseract WOTS+ (SHA-256 instance) executes on Midnight; does not deploy Tesseract consensus.',
+  note: `Midnight Preview testnet run of demo/midnight-preview. Proves Tesseract WOTS+ (${VARIANT === 'field' ? 'field-hash instance: chains over transientHash, which is not guaranteed to persist between Midnight upgrades' : 'SHA-256 instance'}) executes on Midnight; does not deploy Tesseract consensus.`,
   network: NETWORK_ID,
   chain: 'Midnight Preview',
   started: new Date().toISOString(),
@@ -148,7 +148,7 @@ const record = (what: string, tx: { txId: string; txHash: string; blockHeight: n
   results[what] = { txId: tx.txId, txHash: tx.txHash, blockHeight: tx.blockHeight, blockTimestamp: tx.blockTimestamp, status: tx.status, ...since(m) };
   log(`${what}: tx ${tx.txId} in block ${tx.blockHeight} (${JSON.stringify(since(m))})`);
 };
-const RESULTS_FILE = `results/preview-run${VARIANT === 'split' ? '-split' : ''}.json`;
+const RESULTS_FILE = `results/preview-run${SUFFIX}.json`;
 const save = () => {
   mkdirSync('results', { recursive: true });
   writeFileSync(RESULTS_FILE, JSON.stringify(results, (_, x) => (typeof x === 'bigint' ? x.toString() : x), 2) + '\n');
@@ -207,14 +207,20 @@ if (existing && (hex(existing.pending) === valid.key_commitment || hex(existing.
 results.keyActivatesAt = activatesAt;
 save();
 
-// 6. A tampered signature is refused before anything is proven or paid:
-// the circuit's assertion fails in local execution. In the split contract
-// a tampered chain value is only caught by finishVerify, after eight paid
-// transactions, so this run does not spend them; `npm run simulate:split`
-// checks that refusal.
-if (VARIANT === 'single') {
+// 6. Wait out the activation delay (block time, with a margin).
+while (nowSeconds() < activatesAt + 30) {
+  log(`key activates at ${new Date(activatesAt * 1000).toISOString()}; waiting`);
+  await sleep(Math.min(60_000, (activatesAt + 30 - nowSeconds()) * 1000));
+}
+// 7. Once the key is active, a tampered signature is refused before
+// anything is proven or paid: the signature check's assertion fails in
+// local execution. (Checked earlier, it would be refused by the activation
+// rule instead.) In the split contract a tampered chain value is only
+// caught by finishVerify, after 13 paid transactions, so this run does not
+// spend them; `npm run simulate:split` checks that refusal.
+if (VARIANT !== 'split') {
   try {
-    await contract.callTx.verifyWots(id, ...verifyArgs(v, caseNamed(v, 'tampered-signature')));
+    await contract.callTx[VERIFY_CIRCUIT](id, ...verifyArgs(v, caseNamed(v, 'tampered-signature')));
     results.tamperedSignature = 'ACCEPTED (unexpected)';
   } catch (e) {
     results.tamperedSignature = `refused locally: ${String(e).slice(0, 200)}`;
@@ -224,15 +230,11 @@ if (VARIANT === 'single') {
 }
 log(`tampered signature: ${results.tamperedSignature}`);
 
-// 7. Wait out the activation delay (block time, with a margin), then verify.
-while (nowSeconds() < activatesAt + 30) {
-  log(`key activates at ${new Date(activatesAt * 1000).toISOString()}; waiting`);
-  await sleep(Math.min(60_000, (activatesAt + 30 - nowSeconds()) * 1000));
-}
-if (VARIANT === 'single') {
+// 8. Verify.
+if (VARIANT !== 'split') {
   const m = mark();
-  const ver = await contract.callTx.verifyWots(id, ...verifyArgs(v, valid));
-  record('verifyWots', ver.public, m);
+  const ver = await contract.callTx[VERIFY_CIRCUIT](id, ...verifyArgs(v, valid));
+  record(VERIFY_CIRCUIT, ver.public, m);
 } else {
   // 14 transactions. A resumed run (CONTRACT_ADDRESS) continues an open
   // session on the same digest and skips the groups already verified.

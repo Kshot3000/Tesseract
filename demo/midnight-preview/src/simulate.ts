@@ -4,6 +4,7 @@
 //
 //     npm run compile && npm run simulate
 //     npm run compile:split && npm run simulate:split
+//     npm run compile:field && npm run vectors:field && npm run simulate:field
 //
 // The split variant runs every verification as beginVerify, 12 x
 // verifyChains and finishVerify, and adds checks of its own (sessions,
@@ -12,7 +13,7 @@
 // Block time is set explicitly for each call (seconds), so the activation
 // delay can be tested without waiting.
 import * as RT from '@midnight-ntwrk/compact-runtime';
-import { VARIANT, loadContract } from './contract.js';
+import { VARIANT, VERIFY_CIRCUIT, loadContract } from './contract.js';
 import { caseNamed, hex, loadVectors, splitArgs, unhex, verifyArgs, type VectorCase } from './vectors.js';
 import { newPrivateState, witnesses, type DemoPrivateState } from './witnesses.js';
 
@@ -67,7 +68,7 @@ const L = () => ledger(state);
 // Verify case `c` under `registrant`: one verifyWots call, or the
 // 14 calls of the split contract.
 const verify = async (who: DemoPrivateState, time: number, registrant: Uint8Array, c: VectorCase) => {
-  if (VARIANT === 'single') return call(who, 'verifyWots', time, registrant, ...verifyArgs(v, c));
+  if (VARIANT !== 'split') return call(who, VERIFY_CIRCUIT, time, registrant, ...verifyArgs(v, c));
   const { begin, groups } = splitArgs(v, c);
   await call(who, 'beginVerify', time, registrant, ...begin);
   for (const [g, sigs] of groups.entries()) await call(who, 'verifyChains', time, registrant, BigInt(g), sigs);
@@ -78,15 +79,25 @@ const valid = caseNamed(v, 'valid');
 const second = caseNamed(v, 'valid-second-key');
 const kc = (c: VectorCase) => unhex(c.key_commitment);
 
-// The contract's pure circuits compute the Rust reference's values.
+// The contract's pure circuits compute the reference's values (the Rust
+// reference; for the field variant, src/wots-field.ts, which
+// vectors-field.ts checks circuit by circuit).
 const ps = unhex(v.pub_seed);
-for (const c of v.cases) {
+if (VARIANT === 'field') {
+  for (const c of v.cases) {
+    const digest = pureCircuits.messageDigest(ps, BigInt(c.period), BigInt(c.offset), unhex(c.message));
+    check(hex(digest) === c.digest, `messageDigest matches the Rust reference (${c.name})`);
+    const root = pureCircuits.fhImpliedPublicKey(ps, BigInt(c.layer), BigInt(c.period), BigInt(c.offset), digest, verifyArgs(v, c)[5]);
+    check((root.toString() === c.public_key) === c.valid, `fhImpliedPublicKey ${c.valid ? 'is' : 'is not'} the key (${c.name})`);
+  }
+  check(hex(pureCircuits.fhKeyCommitment(ps, BigInt(valid.public_key))) === valid.key_commitment, 'fhKeyCommitment matches the reference');
+} else for (const c of v.cases) {
   const digest = pureCircuits.messageDigest(ps, BigInt(c.period), BigInt(c.offset), unhex(c.message));
   check(hex(digest) === c.digest, `messageDigest matches the Rust reference (${c.name})`);
   const pk = pureCircuits.impliedPublicKey(ps, BigInt(c.layer), BigInt(c.period), BigInt(c.offset), digest, verifyArgs(v, c)[5]);
   check((hex(pk) === c.public_key) === c.valid, `impliedPublicKey ${c.valid ? 'is' : 'is not'} the key (${c.name})`);
 }
-check(hex(pureCircuits.keyCommitment(ps, unhex(valid.public_key))) === valid.key_commitment, 'keyCommitment matches the Rust reference');
+if (VARIANT !== 'field') check(hex(pureCircuits.keyCommitment(ps, unhex(valid.public_key))) === valid.key_commitment, 'keyCommitment matches the Rust reference');
 
 // Registration: a future notBefore is required; the key is pending until
 // notBefore + DELAY.

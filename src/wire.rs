@@ -1,8 +1,8 @@
 //! Strict wire decoding for the peer-message forms decoded so far
 //! (SPEC §6a): headers, blocks, votes, period anchors, Telescope
 //! certificates, the justification headers shipped with a
-//! descendant-support certificate, and AURA seals. Not yet decoded here:
-//! standalone registration gossip, Substrate headers, GRANDPA
+//! descendant-support certificate, Substrate headers, and AURA seals. Not
+//! yet decoded here: standalone registration gossip, GRANDPA
 //! justifications, and the Peras, full-collection and lottery certificate
 //! envelopes.
 //!
@@ -34,6 +34,7 @@
 //! through `Ledger::apply`, a vote through `vote::verify_vote`.
 
 use crate::block::{Block, Header, HeaderBody, OpCert, Registration, COLD_SIG_LEN};
+use crate::grandpa::{DigestItem, SubstrateHeader};
 use crate::hash::Hash;
 use crate::hashkes::{self, HashKesSignature, Node, PeriodAnchor, SlotSig, N};
 use crate::ivrf::{self, IvrfProof};
@@ -448,6 +449,119 @@ pub fn decode_aura_seal(
     };
     r.finish()?;
     Ok(seal)
+}
+
+// ------------------------------------------------------- Substrate headers
+
+/// A SCALE compact integer in the one form `grandpa::scale_compact`
+/// produces. A value carried in a wider mode than it needs, or in the
+/// big-integer mode with a zero top byte, is a second encoding of that
+/// value and is refused; so is a big integer wider than a `u64`.
+fn scale_compact(r: &mut Reader) -> R<u64> {
+    let first = r.u8()?;
+    match first & 3 {
+        0 => Ok(u64::from(first >> 2)),
+        1 => {
+            let v = u64::from(u16::from_le_bytes([first, r.u8()?]) >> 2);
+            if v < 1 << 6 {
+                return Err(WireError::NotCanonical("scale compact"));
+            }
+            Ok(v)
+        }
+        2 => {
+            let mut b = [first, 0, 0, 0];
+            b[1..].copy_from_slice(r.take(3)?);
+            let v = u64::from(u32::from_le_bytes(b) >> 2);
+            if v < 1 << 14 {
+                return Err(WireError::NotCanonical("scale compact"));
+            }
+            Ok(v)
+        }
+        _ => {
+            let len = usize::from(first >> 2) + 4;
+            if len > 8 {
+                return Err(WireError::OutOfRange("scale compact"));
+            }
+            let b = r.take(len)?;
+            if b[len - 1] == 0 {
+                return Err(WireError::NotCanonical("scale compact"));
+            }
+            let mut buf = [0u8; 8];
+            buf[..len].copy_from_slice(b);
+            let v = u64::from_le_bytes(buf);
+            if v < 1 << 30 {
+                return Err(WireError::NotCanonical("scale compact"));
+            }
+            Ok(v)
+        }
+    }
+}
+
+/// A SCALE byte string: a compact length, checked against the bytes
+/// remaining before it drives the allocation, then that many bytes.
+fn scale_bytes(r: &mut Reader) -> R<Vec<u8>> {
+    let n = scale_compact(r)?;
+    if n > r.remaining() as u64 {
+        return Err(WireError::Truncated);
+    }
+    Ok(r.take(n as usize)?.to_vec())
+}
+
+fn digest_item(r: &mut Reader) -> R<DigestItem> {
+    match r.u8()? {
+        0 => Ok(DigestItem::Other(scale_bytes(r)?)),
+        tag @ 4..=6 => {
+            let id: [u8; 4] = r.take(4)?.try_into().unwrap();
+            let b = scale_bytes(r)?;
+            Ok(match tag {
+                4 => DigestItem::Consensus(id, b),
+                5 => DigestItem::Seal(id, b),
+                _ => DigestItem::PreRuntime(id, b),
+            })
+        }
+        got => Err(WireError::BadTag {
+            what: "digest item",
+            got,
+        }),
+    }
+}
+
+/// Decode the prototype's Substrate header (`grandpa::SubstrateHeader::encode`):
+/// parent hash, compact block number, state and extrinsics roots, then a
+/// compact count of digest items. Only the digest tags the prototype
+/// models are accepted (0 other, 4 consensus, 5 seal, 6 pre-runtime); an
+/// unmodelled tag is refused, not skipped. The block number must fit the
+/// `u32` the struct carries, and the digest count is checked against the
+/// bytes remaining (the smallest item is two bytes) before it sizes the
+/// vector. `max_bytes` is the caller's cap, refused unread above it: no
+/// Midnight limit is claimed, and the layout has not been checked against
+/// a running Midnight node.
+pub fn decode_substrate_header(bytes: &[u8], max_bytes: usize) -> R<SubstrateHeader> {
+    if bytes.len() > max_bytes {
+        return Err(WireError::TooLarge);
+    }
+    let mut r = Reader::new(bytes);
+    let parent_hash = r.hash()?;
+    let number =
+        u32::try_from(scale_compact(&mut r)?).map_err(|_| WireError::OutOfRange("block number"))?;
+    let state_root = r.hash()?;
+    let extrinsics_root = r.hash()?;
+    let count = scale_compact(&mut r)?;
+    if count > (r.remaining() / 2) as u64 {
+        return Err(WireError::Truncated);
+    }
+    let mut digest = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        digest.push(digest_item(&mut r)?);
+    }
+    r.finish()?;
+    Ok(SubstrateHeader {
+        parent_hash,
+        number,
+        state_root,
+        extrinsics_root,
+        digest,
+    })
 }
 
 // ------------------------------------------------------------ certificates

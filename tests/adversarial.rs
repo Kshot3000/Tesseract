@@ -6,8 +6,8 @@
 //!
 //! * **Round trip.** Headers and blocks decode back to what was encoded
 //!   in every era and KES scheme; votes, anchors, plain and
-//!   descendant-support certificates and justifications do so in their own
-//!   fixtures.
+//!   descendant-support certificates, justifications and Substrate
+//!   headers do so in their own fixtures.
 //! * **Bit sweeps.** Masks `0x01`, `0x80` and `0xff` at every byte of a
 //!   valid header, vote, anchor and short plain certificate, at a spread
 //!   sample (limit 4,000 positions) of a full plain certificate, and the
@@ -17,9 +17,9 @@
 //!   Descendant-support certificates and justifications are not bit-swept.
 //! * **Truncation and padding**, for the messages pinned that way: headers,
 //!   votes, short votes, anchors, short plain and support certificates,
-//!   justifications and AURA seals. Blocks get only the prefixes shorter
-//!   than the header plus the complete payload-length field, and no padding
-//!   case.
+//!   justifications, Substrate headers and AURA seals. Blocks get only the
+//!   prefixes shorter than the header plus the complete payload-length
+//!   field, and no padding case.
 //! * **Fuzzing.** Random bytes and structure-aware mutations (byte sets,
 //!   inserts, deletes, splices within each target's corpus, length-field
 //!   rewrites) never panic a decoder, anything that does decode re-encodes
@@ -30,6 +30,9 @@
 //! * **Midnight AURA seals** get a byte sweep with those masks, truncation
 //!   and padding, and fuzzing against Substrate's header checks
 //!   (`src/aura.rs`), as does the AURA slot digest under the same masks.
+//!   Substrate headers are not bit-swept; real full- and short-seal AURA
+//!   headers go from bytes through the decoder into those checks, and the
+//!   header corpus is fuzzed against them.
 //!
 //! The fuzz loop runs `TESSERACT_FUZZ_ITERS` cases per target (default
 //! 3,000); set it higher for a long run.
@@ -925,6 +928,156 @@ fn fuzzed_aura_seals_never_panic_or_verify() {
         },
     );
     assert!(decoded > 0, "fuzzer never produced a decodable seal");
+}
+
+/// A test cap for Substrate headers, not a Midnight limit: the decoder's
+/// cap is the caller's.
+const SUBSTRATE_TEST_CAP: usize = 64 * 1024;
+
+#[test]
+fn substrate_headers_round_trip_and_refuse_non_canonical_scale() {
+    use tesseract::grandpa::scale_compact;
+    let digest = vec![
+        DigestItem::Other(vec![]),
+        DigestItem::Consensus(*b"gran", vec![7; 63]),
+        DigestItem::PreRuntime(*b"aura", vec![8; 64]),
+        // A byte-string length in the four-byte compact mode.
+        DigestItem::Seal(*b"aura", vec![9; 16_384]),
+    ];
+    // Every compact-mode edge the block number can sit on.
+    for number in [0, 63, 64, 16_383, 16_384, (1 << 30) - 1, 1 << 30, u32::MAX] {
+        let h = SubstrateHeader {
+            parent_hash: [1; 32],
+            number,
+            state_root: [2; 32],
+            extrinsics_root: [3; 32],
+            digest: digest.clone(),
+        };
+        let b = h.encode();
+        assert_eq!(
+            wire::decode_substrate_header(&b, SUBSTRATE_TEST_CAP).unwrap(),
+            h,
+            "number {number}"
+        );
+        assert_eq!(
+            wire::decode_substrate_header(&b, b.len() - 1),
+            Err(WireError::TooLarge)
+        );
+    }
+    let small = SubstrateHeader {
+        parent_hash: [1; 32],
+        number: 1,
+        state_root: [2; 32],
+        extrinsics_root: [3; 32],
+        digest: vec![
+            DigestItem::Other(b"x".to_vec()),
+            DigestItem::Consensus(*b"gran", vec![]),
+            DigestItem::PreRuntime(*b"aura", 5u64.to_le_bytes().to_vec()),
+            DigestItem::Seal(*b"aura", vec![9; 4]),
+        ],
+    };
+    truncations_and_padding(&small.encode(), |x| {
+        wire::decode_substrate_header(x, SUBSTRATE_TEST_CAP)
+    });
+
+    // A header whose number is the raw compact bytes given, no digest.
+    let with_number = |raw: &[u8]| {
+        let mut b = vec![1u8; 32];
+        b.extend_from_slice(raw);
+        b.extend_from_slice(&[2; 32]);
+        b.extend_from_slice(&[3; 32]);
+        b.push(0);
+        b
+    };
+    let decode = |b: &[u8]| wire::decode_substrate_header(b, SUBSTRATE_TEST_CAP);
+    // One in each wider mode than it needs, 2^30 - 1 in the big-integer
+    // mode, and 2^30 with a zero top byte: second encodings, all refused.
+    for raw in [
+        &[5, 0][..],
+        &[6, 0, 0, 0],
+        &[3, 1, 0, 0, 0],
+        &[3, 0xff, 0xff, 0xff, 0x3f],
+        &[7, 0, 0, 0, 0x40, 0],
+    ] {
+        assert_eq!(
+            decode(&with_number(raw)),
+            Err(WireError::NotCanonical("scale compact")),
+            "{raw:?}"
+        );
+    }
+    // A big integer wider than a u64, and a number past the u32 the
+    // struct carries.
+    assert_eq!(
+        decode(&with_number(&[23])),
+        Err(WireError::OutOfRange("scale compact"))
+    );
+    let mut raw = Vec::new();
+    scale_compact(u64::from(u32::MAX) + 1, &mut raw);
+    assert_eq!(
+        decode(&with_number(&raw)),
+        Err(WireError::OutOfRange("block number"))
+    );
+
+    // Digest tails after an otherwise valid prefix: an unmodelled tag is
+    // refused, not skipped, and counts or lengths the remaining bytes
+    // cannot hold are refused before they size an allocation.
+    let with_digest = |tail: &[u8]| {
+        let mut b = with_number(&[4]);
+        b.pop();
+        b.extend_from_slice(tail);
+        b
+    };
+    assert_eq!(
+        decode(&with_digest(&[4, 7, 0])),
+        Err(WireError::BadTag {
+            what: "digest item",
+            got: 7
+        })
+    );
+    let mut huge = Vec::new();
+    scale_compact(u64::MAX, &mut huge);
+    assert_eq!(decode(&with_digest(&huge)), Err(WireError::Truncated));
+    let mut tail = vec![4, 0];
+    tail.extend_from_slice(&huge);
+    assert_eq!(decode(&with_digest(&tail)), Err(WireError::Truncated));
+    // Two items claimed, room for one empty other.
+    assert_eq!(decode(&with_digest(&[8, 0, 0])), Err(WireError::Truncated));
+}
+
+#[test]
+fn aura_headers_decode_from_bytes_and_fuzzed_headers_never_verify() {
+    let a = aura_chain();
+    // A full seal (the first header) and a short one (an author's second
+    // turn): everything the verifier uses arrives through the decoder.
+    for (state, h) in [&a.headers[0], &a.headers[4]] {
+        let decoded = wire::decode_substrate_header(&h.encode(), SUBSTRATE_TEST_CAP).unwrap();
+        assert_eq!(decoded, *h);
+        let slot = slot_of(h);
+        assert_eq!(
+            state
+                .clone()
+                .check_header(&a.cfg, &decoded, slot + a.cfg.allowed_drift),
+            Ok((slot, a.cfg.author_of(slot)))
+        );
+    }
+    assert_eq!(seal_bytes(&a.headers[0].1)[0], 1, "full seal");
+    assert_eq!(seal_bytes(&a.headers[4].1)[0], 2, "short seal");
+    let corpus: Vec<Vec<u8>> = a.headers.iter().map(|(_, h)| h.encode()).collect();
+    let decoded = fuzz(
+        "substrate header",
+        0x5b57,
+        &corpus,
+        |b| wire::decode_substrate_header(b, SUBSTRATE_TEST_CAP),
+        |h| h.encode(),
+        |k, h| {
+            let (state, original) = &a.headers[k];
+            state
+                .clone()
+                .check_header(&a.cfg, h, slot_of(original) + a.cfg.allowed_drift)
+                .is_ok()
+        },
+    );
+    assert!(decoded > 0, "fuzzer never produced a decodable header");
 }
 
 #[test]

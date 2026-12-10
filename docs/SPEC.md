@@ -1382,7 +1382,12 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   rollback, per-epoch, prefix and adversary-share figures were unchanged,
   while gossip deliveries and re-submissions moved; block propagation
   remained topology-free, so this does not measure a topology-bound block
-  channel. Two pools
+  channel. The one configuration that matrix left out is measured too (issue #144;
+  bench/results/rand3-f1-cell-144.md): `fanoutadv=1` at `topo=rand:3`
+  changed none of the checked recorded chain figures in its six honest /
+  equivocate seed cells, while pool-1 deliveries fell and re-submissions
+  rose at every seed; block identities, convergence timing, per-send
+  recipients and a global invalid total were not recorded. Two pools
   eclipsed at once are now measured too (issue #100;
   bench/results/two-pool-eclipse.md): `eclipse=<p1>,<p2>` and
   `aeclipse=<p1>,<p2>` cut both pools simultaneously, and in the

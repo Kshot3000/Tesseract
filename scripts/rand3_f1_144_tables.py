@@ -68,7 +68,7 @@ def row(label, d, kind):
         return f"| {label} | (missing) |"
     cells = [label, d["deliv"], d["sched"], d["resub"]]
     if kind == "equiv":
-        cells += [d["ownrec"], d["rq"], d["equiv"], d["epoch"], d["chain"], d["prefix"]]
+        cells += [d["ownrec"], d["rq"], d["inv"], d["equiv"], d["epoch"], d["chain"], d["prefix"]]
     else:
         cells += [d["ownrec"], d["rq"], d["inv"], d["epoch"], d["chain"], d["prefix"]]
     return (
@@ -77,12 +77,13 @@ def row(label, d, kind):
 
 
 HDR = {
-    "honest": "| config | deliveries p1 | scheduled | re-sub | own-rec | re-queues own/peer | invalid | pool-1 blocks/epoch | chain/rollbacks | prefix |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    "equiv": "| config | deliveries p1 | scheduled | re-sub | own-rec | re-queues own/peer | equiv/adversary | pool-1 blocks/epoch | chain/rollbacks | prefix |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "honest": "| config | deliveries p1 | scheduled | re-sub | own-rec | re-queues own/peer | invalid p1 | pool-1 blocks/epoch | chain/rollbacks | prefix |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "equiv": "| config | deliveries p1 | scheduled | re-sub | own-rec | re-queues own/peer | invalid p1 | equiv/adversary | pool-1 blocks/epoch | chain/rollbacks | prefix |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
 }
 
 # chain-level fields that must not move if the PR #141 invariance holds
-CHAIN_FIELDS = ["chain", "rollbacks", "rollmax", "perepoch", "prefix"]
+CHAIN_FIELDS = ["chain", "rollbacks", "rollmax", "perepoch", "prefix",
+                "prefix_slots", "forged", "invalid_p1"]
 
 
 def chain_fields(m):
@@ -91,12 +92,16 @@ def chain_fields(m):
         "rollbacks": g(m, "rollbacks", 0),
         "rollmax": g(m, "rollbacks", 1),
         "perepoch": w(m, 8),
-        "prefix": g(m, "prefix", 1),
+        "prefix": m.get("prefix"),
+        "prefix_slots": m.get("prefix_slots"),
+        "forged": m.get("forged"),
+        "invalid_p1": w(m, 6),
     }
 
 
 def equiv_fields(m):
-    return {"equiv": g(m, "equiv", 0), "adversary": g(m, "equiv", 1)}
+    # Full tuple: equivocations, adversary blocks, denominator, share.
+    return {"equiv": m.get("equiv")}
 
 
 def table(kind):

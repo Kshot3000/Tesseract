@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Issue #144 runner: the one combined-gossip cell PR #141 left unmeasured —
-fanoutadv=1 at topo=rand:3 — plus its 12 same-seed rand:3 controls.
+fanoutadv=1 at topo=rand:3 — plus its 18 same-seed rand:3 controls.
 
 Extends scripts/combined_cuts_134.py's CONFIGS with the six f=1 rand:3 tags
 (honest and equivocate, seeds 0/1/2), re-runs the rand:3 controls of the #134
@@ -34,7 +34,7 @@ for s in (0, 1, 2):
         "args": base.E_BASE + [f"seed={s}", "topo=rand:3", "fanoutadv=1"],
     }
 
-# The 12 controls re-run on the current tree (same tags/invocations as #134).
+# The 18 controls re-run on the current tree (same tags/invocations as #134).
 CONTROLS = (
     [f"c-honest-rand3-s{s}" for s in (0, 1, 2)]
     + [f"x-honest-rand3-f{f}-s{s}" for f in (2, 3) for s in (0, 1, 2)]
@@ -111,8 +111,10 @@ def main():
         for tag in TAGS:
             if tag in all_recs:
                 f.write(json.dumps(all_recs[tag]) + "\n")
-    bad = [t for t in TAGS if recs.get(t, {}).get("rc") != 0]
-    print(f"done: {len(TAGS)} tags in {OUT}; nonzero rc this pass: {bad or 'none'}")
+    # Judge the merged file, not only this pass: on a resumed run the
+    # previously-done tags are absent from `recs` and are not failures.
+    bad = [t for t in TAGS if all_recs.get(t, {}).get("rc") != 0]
+    print(f"done: {sum(t in all_recs for t in TAGS)} tags in {OUT}; nonzero/missing rc: {bad or 'none'}")
     if bad:
         sys.exit(2)
 

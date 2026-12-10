@@ -1,6 +1,7 @@
 // The shared test vectors (examples/wots_vectors.rs) in the shapes the
 // contract takes.
 import { readFileSync } from 'node:fs';
+import { VARIANT } from './contract.js';
 
 export type VectorCase = {
   name: string;
@@ -15,13 +16,15 @@ export type VectorCase = {
   valid: boolean;
 };
 
-export type Vectors = { instance: string; pub_seed: string; cases: VectorCase[] };
+export type Vectors = { instance: string; pub_seed: string; test_secret: string; cases: VectorCase[] };
 
 export const unhex = (s: string): Uint8Array => Uint8Array.from(Buffer.from(s, 'hex'));
 export const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
-export const loadVectors = (): Vectors =>
-  JSON.parse(readFileSync(new URL('../vectors/wots-sha256.json', import.meta.url), 'utf8')) as Vectors;
+/** The vectors for this variant: SHA-256 chains, or field-hash chains
+ * (vectors/wots-field.json, from src/vectors-field.ts). */
+export const loadVectors = (instance: 'sha256' | 'field' = VARIANT === 'field' ? 'field' : 'sha256'): Vectors =>
+  JSON.parse(readFileSync(new URL(`../vectors/wots-${instance}.json`, import.meta.url), 'utf8')) as Vectors;
 
 export const caseNamed = (v: Vectors, name: string): VectorCase => {
   const c = v.cases.find((x) => x.name === name);
@@ -29,12 +32,13 @@ export const caseNamed = (v: Vectors, name: string): VectorCase => {
   return c;
 };
 
-/** The contract's WotsSig: chains 2k and 2k+1 paired, then 3 checksum chains. */
-export type WotsSig = { msg: Uint8Array[][]; csum: Uint8Array[] };
+/** The contract's WotsSig (or WotsFieldSig): chains 2k and 2k+1 paired, then
+ * 3 checksum chains. Field signatures are decimal strings in the vectors. */
+export type WotsSig = { msg: (Uint8Array | bigint)[][]; csum: (Uint8Array | bigint)[] };
 
-export const toWotsSig = (sig: string[]): WotsSig => {
+export const toWotsSig = (sig: string[], instance = 'sha256'): WotsSig => {
   if (sig.length !== 35) throw new Error('a WOTS+ signature has 35 chain values');
-  const xs = sig.map(unhex);
+  const xs = instance === 'field' ? sig.map(BigInt) : sig.map(unhex);
   return {
     msg: Array.from({ length: 16 }, (_, k) => [xs[2 * k], xs[2 * k + 1]]),
     csum: xs.slice(32, 35),
@@ -43,7 +47,7 @@ export const toWotsSig = (sig: string[]): WotsSig => {
 
 /** verifyWots's arguments after the registrant id, for one vector case. */
 export const verifyArgs = (v: Vectors, c: VectorCase) =>
-  [unhex(v.pub_seed), BigInt(c.layer), BigInt(c.period), BigInt(c.offset), unhex(c.message), toWotsSig(c.signature)] as const;
+  [unhex(v.pub_seed), BigInt(c.layer), BigInt(c.period), BigInt(c.offset), unhex(c.message), toWotsSig(c.signature, v.instance)] as const;
 
 /** The split contract's inputs for one case: beginVerify's arguments after
  * the registrant id, and verifyChains's 12 groups of 3 chain values (chains

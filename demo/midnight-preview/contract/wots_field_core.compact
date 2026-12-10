@@ -1,0 +1,75 @@
+// WOTS+ over Midnight's circuit-native field hash (transientHash): the same
+// scheme as wots_core.compact (w = 16, 35 chains of 15 steps, the same
+// message digest, digits and checksum), with chain values that are field
+// elements of BLS12-381's scalar field instead of 16-byte SHA-256 outputs.
+// Included by tesseract_wots_field.compact after wots_core.compact.
+//
+// Why: a SHA-256 chain of 15 steps is a k=17 circuit and the whole check
+// k=23; the same chain over transientHash is k=10. Two catches, reported
+// as finding F8 in the README:
+//
+//  * transientHash "is not guaranteed to persist between upgrades" and
+//    "should not be used to derive state data" (compact-runtime's own
+//    documentation). A public key is long-lived state. If Midnight changes
+//    the hash, every key registered under it stops verifying, and keys
+//    must be registered again. A change cannot make a forgery verify
+//    unless the new hash is itself weak.
+//  * The hash is algebraic, over the field (Midnight's runtime bundles a
+//    Poseidon implementation). Its security against classical and quantum
+//    attackers rests on less cryptanalysis than SHA-256's or BLAKE2b's.
+
+export struct WotsFieldSig {
+  msg: Vector<16, Vector<2, Field>>,
+  csum: Vector<3, Field>,
+}
+
+// th_F("tesseract/hkes-fh/f", ps, [layer, period, key, chain, step], x)
+export circuit fhStep(ps: Bytes<16>, layer: Uint<64>, period: Uint<64>, key: Uint<64>,
+                      chain: Uint<64>, step: Uint<64>, x: Field): Field {
+  return transientHash<[Bytes<32>, Bytes<16>, Uint<64>, Uint<64>, Uint<64>, Uint<64>, Uint<64>, Field]>(
+    [pad(32, "tesseract/hkes-fh/f"), ps, layer, period, key, chain, step, x]);
+}
+
+// Chain `chain` from its signature value to its end: step j runs iff j >= d.
+circuit fhChainEnd(ps: Bytes<16>, layer: Uint<64>, period: Uint<64>, key: Uint<64>,
+                   chain: Uint<64>, d: Uint<8>, x: Field): Field {
+  return fold((v: Field, j: Uint<8>): Field =>
+                (j >= d ? fhStep(ps, layer, period, key, chain, j as Uint<64>, v) : v),
+              x,
+              [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+}
+
+// The 35 chain ends, compressed: th_F("tesseract/hkes-fh/wots-pk", ps,
+// [layer, period, key], ends).
+export circuit fhCompress(ps: Bytes<16>, layer: Uint<64>, period: Uint<64>, key: Uint<64>,
+                          msgEnds: Vector<16, Vector<2, Field>>,
+                          csumEnds: Vector<3, Field>): Field {
+  return transientHash<[Bytes<32>, Bytes<16>, Uint<64>, Uint<64>, Uint<64>,
+                        Vector<16, Vector<2, Field>>, Vector<3, Field>]>(
+    [pad(32, "tesseract/hkes-fh/wots-pk"), ps, layer, period, key, msgEnds, csumEnds]);
+}
+
+// The public key a signature implies for a digest.
+export circuit fhImpliedPublicKey(ps: Bytes<16>, layer: Uint<64>, period: Uint<64>,
+                                  key: Uint<64>, digest: Bytes<16>,
+                                  sig: WotsFieldSig): Field {
+  const ds = msgDigits(digest);
+  const cs = csumDigits(ds);
+  const msgEnds = map((x: Vector<2, Field>, d: Vector<2, Uint<8>>, k: Uint<64>):
+                        Vector<2, Field> =>
+                        [fhChainEnd(ps, layer, period, key, (2 * k) as Uint<64>, d[0], x[0]),
+                         fhChainEnd(ps, layer, period, key, (2 * k + 1) as Uint<64>, d[1], x[1])],
+                      sig.msg, ds,
+                      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  const csumEnds = map((x: Field, d: Uint<8>, i: Uint<64>): Field =>
+                         fhChainEnd(ps, layer, period, key, i, d, x),
+                       sig.csum, cs, [32, 33, 34]);
+  return fhCompress(ps, layer, period, key, msgEnds, csumEnds);
+}
+
+// The 32 bytes a registration publishes for a field-hash public key: the
+// SHA-256 of its root, so the registry's commitments keep one format.
+export circuit fhKeyCommitment(ps: Bytes<16>, root: Field): Bytes<32> {
+  return persistentHash<[Bytes<32>, Bytes<16>, Bytes<32>]>(
+    [pad(32, "tesseract/hkes-fh/pk"), ps, upgradeFromTransient(root)]);
+}

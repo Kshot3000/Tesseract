@@ -29,6 +29,9 @@ Tracking issue: [#126](https://github.com/Kshot3000/Tesseract/issues/126).
 | Proof time and size, `verifyWots` | not measured: no keys (F7 predicts it cannot be proven with this stack) |
 | Deploy to Preview; land a registration and a WOTS+ verification | **done with the split contract** (`npm run demo:split`): deploy, registration and a 14-transaction verification, all 16 `SucceedEntirely`; see "On Midnight Preview" |
 | One-transaction `verifyWots` on Preview | not done: no keys (F2, F7) |
+| Field-hash contract (F8): compiles, `npm run vectors:field`, `npm run simulate:field` | done: the circuits agree with `src/wots-field.ts` on all 6 cases; all 30 checks pass |
+| Field-hash `verifyWotsField` proving keys and proofs | done: k=17, prover key 180,529,074 B; proof 18.7–24.5 s, 5,420 B (`results/local-proving-field.json`) |
+| Field-hash verification on Preview (`npm run demo:field`) | **done in one transaction**: 9,646 B, 19.5 s of proving; all 3 transactions `SucceedEntirely`; see "On Midnight Preview" |
 
 Everything here was measured with compactc 0.37.0 and proof server 9.0.2 in
 a cloud session (4 vCPU, 16 GB RAM), except the cost table at the top of F2,
@@ -83,6 +86,29 @@ Registration is one transaction of 9,406 B with a 1.5 s proof.
 The run did not submit a tampered signature: in the split contract only
 `finishVerify` can refuse one, after 13 paid transactions. Local execution
 of the same compiled contract refuses it (`npm run simulate:split`).
+
+**The field-hash contract (F8), in one transaction.** On the same day,
+`npm run demo:field` deployed `tesseract_wots_field`, registered the field
+vectors' "valid" key commitment and verified that vector's signature with
+one `verifyWotsField` transaction. Afterwards the ledger read
+`verifications = 1`, with the same `lastDigest`. Full record:
+`results/preview-run-field.json`.
+
+Contract address: `f7a0812efcc5b86c0a30df8bc40e40f251255645512da2ecf9d0aa2f7871ae4f`
+
+| Transaction | Block | Proof (s) | Size (B) | Transaction id |
+|---|---|---|---|---|
+| `deploy` | 480191 | none | 8,168 | `00e023ac688d8d85bee108f7e080da1c63e3a670b8d06ef8326e0a3f53e4dbf270` |
+| `registerPqKey` | 480195 | 1.8 | 9,399 | `003150591cdd77da76f7e5af3645242ee15077ce7582bd1d9bf07fa1c7bd127f3a` |
+| `verifyWotsField` | 480313 | 19.5 | 9,646 | `004eecf4c1fd7cc4f89118deb5362c41c72be84b8f16991a6aab7a3a1e41065104` |
+
+One verification: 1 transaction, 9,646 B and 19.5 s of proving, against
+14 transactions, 138,183 B and 939 s for the split contract. The key is a
+different one, with the catches F8 lists. This run checked its tampered
+signature before the key was active, so the local refusal it records is
+the activation rule's (`registrant has no active key yet`), not the
+signature check's; `demo` now makes that check after activation, and
+`npm run simulate:field` checks the signature refusal.
 
 A 57-second video of this run, in the project site's style, is on the
 site's Midnight section (`site/media/tesseract-midnight-preview.mp4`). Its
@@ -285,22 +311,84 @@ would take a machine with that memory, plus `src/large-key-loader.ts` and
 tested to 4.4 GB of key, not to 11.5 GB. It is why this demo verifies on
 Preview with the split contract.
 
+**F8. Over Midnight's field hash, the whole check fits in one
+transaction, but the key is not Tesseract's and may not outlive an
+upgrade.** Almost all of F2's cost is SHA-256 in a circuit. Compact also
+offers Keccak-256 and `transientHash`, a hash built for circuits whose
+output is a field element of BLS12-381's scalar field. One 15-step chain,
+compiled each way with compactc 0.37.0 (the same fold as `chainEnd`):
+
+| Chain hash | k, one chain | Prover key |
+|---|---|---|
+| SHA-256 (`persistentHash`) | 17 | 180,392,281 B |
+| Keccak-256 (`keccak256`) | 16 | 88,087,940 B |
+| `transientHash` | 10 | 889,304 B |
+
+`contract/tesseract_wots_field.compact` verifies a WOTS+ signature whose
+35 chains and key compression run over `transientHash`
+(`contract/wots_field_core.compact`). The message digest, the digits, the
+checksum, the registry and the one-time rule are the SHA-256 instance's,
+and the commitment a registration publishes is the SHA-256 of the key's
+root, so the registry is unchanged. `verifyWotsField` is one **k=17**
+circuit with a 180,529,074 B prover key: the size of the split contract's
+`beginVerify`, against k=23 for `verifyWots`. Proven locally, it takes
+18.7 to 24.5 s and one 5,420 B proof (`results/local-proving-field.json`),
+against 14 proofs and 939 s for the split contract. On Preview it verified
+in one transaction of 9,646 B with a 19.5 s proof (block 480313, "On
+Midnight Preview").
+
+Keys and signatures come from `src/wots-field.ts`, which computes the
+chains with compact-runtime's hash builtins, independently of the
+contract's circuits. `npm run vectors:field` signs the shared cases
+(same secret, key addresses, messages, and the Rust reference's digests)
+into `vectors/wots-field.json` and checks that the contract's pure
+circuits compute the same values; `npm run simulate:field` runs the 30
+checks of `npm run simulate` against them. All pass.
+
+Three catches:
+
+* *It is a different key.* A field-hash key is a third parameter set,
+  neither Tesseract's BLAKE2b nor F1's SHA-256. Its signature is 35 field
+  elements, about 1,120 B against 560 B, and no Tesseract code outside this
+  demo produces or checks it.
+* *`transientHash` may change.* compact-runtime's documentation says it
+  "is not guaranteed to persist between upgrades" and "should not be used
+  to derive state data". A registered public key is exactly such state. If
+  Midnight changes the hash, every key registered under it stops
+  verifying and must be registered again. That loses liveness, not
+  safety: a forgery still needs an attack on the new hash. Using this in
+  earnest needs Midnight to commit to the hash for this purpose, or keys
+  tagged with the hash version they were made under.
+* *It is less studied.* The hash is algebraic, over the field (Midnight's
+  runtime bundles a Poseidon implementation). Hash-based signatures rest on
+  the hash alone, and algebraic hashes have had far less cryptanalysis,
+  classical or quantum, than SHA-256 or BLAKE2b. The proof is also still
+  Midnight's classical SNARK (F3).
+
+So the field hash is the cheap way to check a post-quantum signature
+inside Midnight, and the SHA-256 split contract is the conservative one.
+
 ## Layout
 
 ```
 contract/tesseract_wots.compact   the contract: registration and one-transaction verifyWots (k=23)
 contract/tesseract_wots_split.compact  the same check over 14 transactions (largest circuit k=19)
-contract/wots_core.compact        WOTS+ circuits, included by both contracts
-contract/pq_registry.compact      registration and the shared ledger, included by both contracts
+contract/tesseract_wots_field.compact  registration and one-transaction verifyWotsField over transientHash (k=17, F8)
+contract/wots_core.compact        WOTS+ circuits, included by all three contracts
+contract/wots_field_core.compact  WOTS+ chains and key compression over transientHash (F8)
+contract/pq_registry.compact      registration and the shared ledger, included by all three contracts
 scripts/crosscheck.mjs            circuit-by-circuit model over compact-runtime's persistentHash
 vectors/wots-sha256.json          what the contract must agree with (from examples/wots_vectors.rs)
 vectors/wots-blake2b.json         the same cases under Tesseract's BLAKE2b
+vectors/wots-field.json           the same cases with field-hash chains (from src/vectors-field.ts)
+src/wots-field.ts                 field-hash WOTS+ off chain: keys, signing, verification (F8)
+src/vectors-field.ts              writes vectors/wots-field.json and checks the circuits against it
 src/simulate.ts                   local execution of the compiled contract: every rule, no network
-src/demo.ts                       the Preview run; writes results/preview-run.json (-split.json)
-src/prove-local.ts                proof time and size per circuit, no network; results/local-proving(-split).json
+src/demo.ts                       the Preview run; writes results/preview-run.json (-split, -field)
+src/prove-local.ts                proof time and size per circuit, no network; results/local-proving(-split, -field).json
 src/large-key-proving.ts          /prove requests for prover keys over 1 GiB (F7)
 src/large-key-loader.ts           loads prover keys over 2 GiB, with Midnight.js's integrity check (F7)
-src/contract.ts                   picks the contract: DEMO_VARIANT=single (default) or split
+src/contract.ts                   picks the contract: DEMO_VARIANT=single (default), split or field
 src/sync.ts                       sync the Preview wallet and print its balances
 src/config.ts                     Preview endpoints; refuses any chain but "Midnight Preview"
 src/keys.ts, src/wallet.ts        wallet from an environment secret (after Midnight's Node.js wallet guide)
@@ -339,6 +427,10 @@ npm run simulate     # every contract rule, locally, no network
 
 npm run compile:split     # managed/tesseract_wots_split (about 4 minutes, 5 GB)
 npm run simulate:split    # the same rules, plus sessions and groups
+
+npm run compile:field     # managed/tesseract_wots_field (under a minute)
+npm run vectors:field     # vectors/wots-field.json, checked against the circuits
+npm run simulate:field    # the same rules, field-hash signatures (F8)
 ```
 
 `tesseract_wots` and `tesseract_wots_split` include the same
@@ -358,6 +450,7 @@ docker run -d --name proof-server --network host \
   midnightntwrk/proof-server:9.0.2
 npm run prove-local        # proof time and size per circuit; nothing submitted
 npm run prove-local:split  # the split contract's circuits, every group
+npm run prove-local:field  # registerPqKey and verifyWotsField (F8)
 ```
 
 The proof server's memory is the limit (F7): a k=19 `verifyChains` proof
@@ -376,6 +469,7 @@ export PRIVATE_STATE_PASSWORD=...     # encrypts midnight-level-db/
 npm run sync                          # balances only
 npm run demo                          # deploy, register, wait, verify; results/preview-run.json
 npm run demo:split                    # the same with the split contract; results/preview-run-split.json
+npm run demo:field                    # the field-hash contract (F8); results/preview-run-field.json
 ```
 
 `demo:split` submits 16 transactions: deploy, register, `beginVerify`, 12

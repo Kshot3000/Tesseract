@@ -1,0 +1,39 @@
+// Tesseract WOTS+ on Midnight, field-hash instance: registration (as in
+// tesseract_wots.compact) and a one-transaction verification whose hash
+// chains run over transientHash instead of SHA-256. The message digest,
+// digits, checksum, one-time rule and registry are the SHA-256 instance's.
+// See wots_field_core.compact for why, and for the two catches.
+
+pragma language_version >= 0.29.0;
+
+import CompactStandardLibrary;
+
+include "wots_core";
+include "wots_field_core";
+include "pq_registry";
+
+constructor(delaySeconds: Uint<64>) {
+  activationDelay = disclose(delaySeconds);
+}
+
+export circuit verifyWotsField(registrant: Bytes<32>, ps: Bytes<16>, layer: Uint<64>,
+                               period: Uint<64>, offset: Uint<64>, message: Bytes<32>,
+                               sig: WotsFieldSig): [] {
+  const id = disclose(registrant);
+  assert(keys.member(id), "unknown registrant");
+  const r = promoted(keys.lookup(id));
+  assert(r.hasCurrent, "registrant has no active key yet");
+  const digest = messageDigest(ps, period, offset, message);
+  const root = fhImpliedPublicKey(ps, layer, period, offset, digest, sig);
+  const kc = fhKeyCommitment(ps, root);
+  assert(kc == r.current, "signature does not verify under the registrant's active key");
+  const d = disclose(digest);
+  const k = disclose(kc);
+  assert(!signed.member(k) || signed.lookup(k) == d,
+         "this one-time key has already signed a different digest");
+  signed.insert(k, d);
+  verifications.increment(1);
+  lastRegistrant = id;
+  lastDigest = d;
+  lastMessage = disclose(message);
+}

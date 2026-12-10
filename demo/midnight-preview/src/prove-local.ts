@@ -9,7 +9,9 @@
 //
 // With DEMO_VARIANT=split (npm run prove-local:split) it proves the split
 // contract's circuits instead: registerPqKey, beginVerify, verifyChains for
-// every group, and finishVerify; results/local-proving-split.json.
+// every group, and finishVerify; results/local-proving-split.json. With
+// DEMO_VARIANT=field (npm run prove-local:field) it proves the field-hash
+// contract's registerPqKey and verifyWotsField; results/local-proving-field.json.
 //
 // This measures the proof a Preview transaction would carry. It does not
 // submit anything; on-chain inclusion is measured by `npm run demo`.
@@ -18,7 +20,7 @@ import * as RT from '@midnight-ntwrk/compact-runtime';
 import { LargeFileZkConfigProvider } from './large-key-loader.js';
 import { CONFIG } from './config.js';
 import { largeKeyProvingProvider, selfTest } from './large-key-proving.js';
-import { CIRCUITS, MANAGED_DIR, VARIANT, loadContract, type DemoCircuit } from './contract.js';
+import { CIRCUITS, MANAGED_DIR, SUFFIX, VARIANT, VERIFY_CIRCUIT, loadContract, type DemoCircuit } from './contract.js';
 import { caseNamed, loadVectors, splitArgs, unhex, verifyArgs } from './vectors.js';
 import { newPrivateState, witnesses } from './witnesses.js';
 
@@ -96,9 +98,9 @@ const km = await zk.get('registerPqKey');
 const selfTestCases = selfTest(reg.preimage, { proverKey: km.proverKey, verifierKey: km.verifierKey, ir: km.zkir }, 64 * 2 ** 20);
 console.log(`large-key request builder agrees with createProvingPayload on ${selfTestCases} key sizes`);
 measured.registerPqKey = want('registerPqKey') ? await measure('registerPqKey', reg.preimage, reg.executeMs) : SKIPPED;
-if (VARIANT === 'single') {
-  const ver = await run('verifyWots', T0 + 20, id, ...verifyArgs(v, valid));
-  measured.verifyWots = want('verifyWots') ? await measure('verifyWots', ver.preimage, ver.executeMs) : SKIPPED;
+if (VARIANT !== 'split') {
+  const ver = await run(VERIFY_CIRCUIT, T0 + 20, id, ...verifyArgs(v, valid));
+  measured[VERIFY_CIRCUIT] = want(VERIFY_CIRCUIT) ? await measure(VERIFY_CIRCUIT, ver.preimage, ver.executeMs) : SKIPPED;
 } else {
   // Every group is proven (they share one circuit, so their times should
   // agree); RUNS applies to group 0 only, the others are proven once.
@@ -139,5 +141,5 @@ mkdirSync('results', { recursive: true });
 // A partial run (PROVE_CIRCUITS or a splice threshold) does not overwrite
 // the full results.
 const partial = process.env.PROVE_CIRCUITS || SPLICE_THRESHOLD !== undefined;
-writeFileSync(`results/local-proving${VARIANT === 'split' ? '-split' : ''}${partial ? '-partial' : ''}.json`, JSON.stringify(out, null, 2) + '\n');
+writeFileSync(`results/local-proving${SUFFIX}${partial ? '-partial' : ''}.json`, JSON.stringify(out, null, 2) + '\n');
 console.log(JSON.stringify(out, null, 2));

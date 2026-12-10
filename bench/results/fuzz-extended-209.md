@@ -60,3 +60,26 @@ issue #33 — merged after 89c34b2), and 12 singleton targets were added
   `src/`, `tests/`); `tests/consensus.rs` only references fuzzing in a comment.
 
 Next: calibrate the rate, pick the largest honest iteration count, run, record.
+
+## Step 2: calibration and chosen iteration count (observed)
+
+Machine: this host — Windows 11 Home, 11th Gen Intel Core i9-11900KF @ 3.50GHz
+(16 cores), 127.7 GB RAM, rustc 1.100.0, release profile,
+`--test-threads=1`. 2026-12-10.
+
+Command (both calibration runs): `TESSERACT_FUZZ_ITERS=<N> cargo test --release
+--test adversarial fuzzed -- --test-threads=1` — the `fuzzed` filter selects all
+3 fuzz tests (23 runtime target instances); 18 other adversarial tests filtered out.
+
+- N=3,000 (the harness default): 3 passed, 0 failed, finished in 6.81 s.
+- N=30,000 (10x): 3 passed, 0 failed, finished in 34.24 s.
+
+Two-point linear fit (fixed corpus setup + per-iteration cost):
+34.24 - 6.81 = 27.43 s over 27,000 extra iterations -> ~1.016 ms per iteration
+across all 19 fuzz calls; fixed overhead ~3.8 s. Projected wall for
+N=3,000,000: ~3.8 s + ~3,048 s ~= 51 min (projection; the run's own wall time
+is the observation in step 3).
+
+Chosen count: 3,000,000 per target — the §6a scale — release. Started
+2026-12-10 17:08:59 UTC on this host. If the run does not complete cleanly,
+the recorded count is whatever actually finished, never the target number.

@@ -21,9 +21,12 @@ Tracking issue: [#126](https://github.com/Kshot3000/Tesseract/issues/126).
 | Contract layouts and logic agree with the Rust reference (`npm run crosscheck`) | done: all 6 vectors, all 256 byte values, checksum extremes |
 | Contract compiles with compactc 0.37.0 (`compactc --skip-zk`) | done |
 | Local execution of the compiled contract (`npm run simulate`) | done: all 30 checks pass |
+| Split contract (14 transactions, largest circuit k=19): compiles, `npm run simulate:split` | done: all 38 checks pass (the 30 above, run through the 14 steps, plus 8 on sessions and groups) |
+| Split contract proving keys | done: 238 s, peak 5.1 GB; sizes in F2 |
 | `registerPqKey` proving keys | done: k=13 (4,186 rows); prover key 11,278,778 B, verifier key 2,121 B |
-| `verifyWots` proving keys | **not produced.** k=23 circuit (~8.4M rows); see F2. Handed to a local machine |
-| Proof time and size (`npm run prove-local`) | not measured yet |
+| `verifyWots` proving keys | **not produced.** k=23 circuit (~8.4M rows); see F2 and F7. Handed to a local machine |
+| Proof time and size, split contract (`npm run prove-local:split`) | done, every circuit and all 12 groups: each proof 5,420 B; `registerPqKey` 1.3–1.5 s, `beginVerify` 18–24 s, `verifyChains` 76–80 s per group, `finishVerify` 19–23 s (`results/local-proving-split.json`) |
+| Proof time and size, `verifyWots` | not measured: no keys (F7 predicts it cannot be proven with this stack) |
 | Preview run script (`npm run demo`): deploy, register, verify, record tx ids, proof times, sizes | written and typechecked against Midnight.js 6.0.0 / wallet SDK 2.0.1; **not yet run** |
 | Deploy to Preview; land a registration and a WOTS+ verification | not done; handed to a local machine (see "Running on a local machine") |
 | Transaction links | none yet: **no transaction has been submitted** |

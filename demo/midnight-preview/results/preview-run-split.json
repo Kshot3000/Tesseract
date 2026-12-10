@@ -1,0 +1,63 @@
+{
+  "note": "Midnight Preview testnet run of demo/midnight-preview. Proves Tesseract WOTS+ (SHA-256 instance) executes on Midnight; does not deploy Tesseract consensus.",
+  "network": "preview",
+  "chain": "Midnight Preview",
+  "started": "2026-12-10T04:08:29.538Z",
+  "activationDelaySeconds": 60,
+  "variant": "split",
+  "contract": "tesseract_wots_split",
+  "circuits": [
+    "registerPqKey",
+    "beginVerify",
+    "verifyChains",
+    "finishVerify"
+  ],
+  "explorers": [
+    "https://preview.midnightexplorer.com/",
+    "https://midnight-preview.subscan.io/",
+    "https://explorer.1am.xyz/?network=preview"
+  ],
+  "deploy": {
+    "txId": "00d0535278c8b7e141c135701ed735faa327fc46067e1d6600c97cc513eea2ca67",
+    "txHash": "fc2cc4ac8a966c9b85273bdebfe5f58d1e9285f1956951279f6d042d2ab9d528",
+    "blockHeight": 475860,
+    "blockTimestamp": 1796875716001,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 11,
+        "unprovenBytes": 9280,
+        "provenBytes": 9271
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00d0535278c8b7e141c135701ed735faa327fc46067e1d6600c97cc513eea2ca67",
+        "finalizedBytes": 12526
+      }
+    ]
+  },
+  "contractAddress": "2862f6d296512835c2ea169cee4e01adbaedc863cc75f8f57b70e4b46c917152",
+  "registrantId": "c517d79a5a4d4c450d918b277b3f0a017d29bb6d3d3ff8126f34673ec0f798ae",
+  "registerPqKey": {
+    "txId": "008577c40c85fb18ab7e712f4ae4d8ab2232141fd432585cecdd489b92988f222c",
+    "txHash": "42346fd8050bd845f60c844591d5d7db3881193ebaf0267032e8a95b1635c7ee",
+    "blockHeight": 475864,
+    "blockTimestamp": 1796875740000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 1472,
+        "unprovenBytes": 1287,
+        "provenBytes": 6133
+      }
+    ],
+    "submits": [
+      {
+        "txId": "008577c40c85fb18ab7e712f4ae4d8ab2232141fd432585cecdd489b92988f222c",
+        "finalizedBytes": 9406
+      }
+    ]
+  },
+  "keyActivatesAt": 1796876391
+}

@@ -1,7 +1,7 @@
 // The shared test vectors (examples/wots_vectors.rs) in the shapes the
 // contract takes.
 import { readFileSync } from 'node:fs';
-import { VARIANT } from './contract.js';
+import { VARIANT, IS_FIELD } from './contract.js';
 
 export type VectorCase = {
   name: string;
@@ -25,7 +25,7 @@ export const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
 /** The vectors for this variant: SHA-256 chains, or field-hash chains
  * (vectors/wots-field.json, from src/vectors-field.ts). */
-export const loadVectors = (instance: 'sha256' | 'field' | 'tree' = VARIANT === 'field' || VARIANT === 'tree' ? VARIANT : 'sha256'): Vectors =>
+export const loadVectors = (instance: 'sha256' | 'field' | 'tree' | 'tree17' = IS_FIELD ? (VARIANT as 'field' | 'tree' | 'tree17') : 'sha256'): Vectors =>
   JSON.parse(readFileSync(new URL(`../vectors/wots-${instance}.json`, import.meta.url), 'utf8')) as Vectors;
 
 export const caseNamed = (v: Vectors, name: string): VectorCase => {
@@ -51,7 +51,7 @@ export const toWotsSig = (sig: string[], instance = 'sha256'): WotsSig => {
 export const verifyArgs = (v: Vectors, c: VectorCase) => {
   const args = [unhex(v.pub_seed), BigInt(c.layer), BigInt(c.period), BigInt(c.offset), unhex(c.message), toWotsSig(c.signature, v.instance)] as const;
   // The tree variant also takes the leaf's authentication path.
-  if (v.instance !== 'tree') return args;
+  if (!v.instance.startsWith('tree')) return args;
   return [...args, (c.path ?? []).map((s) => ({ sibling: BigInt(s.sibling), parent: BigInt(s.parent) }))] as const;
 };
 

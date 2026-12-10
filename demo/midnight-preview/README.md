@@ -19,15 +19,19 @@ Tracking issue: [#126](https://github.com/Kshot3000/Tesseract/issues/126).
 |---|---|
 | WOTS+ reference with a SHA-256 instance (`src/wots.rs`), test vectors | done |
 | Contract layouts and logic agree with the Rust reference (`npm run crosscheck`) | done: all 6 vectors, all 256 byte values, checksum extremes |
-| Contract source (`contract/tesseract_wots.compact`) | written, **not yet compiled** |
-| Local execution harness (`npm run simulate`): every contract rule against the vectors, no network | written and typechecked; **not yet run** (needs the compiled contract) |
+| Contract compiles with compactc 0.37.0 (`compactc --skip-zk`) | done |
+| Local execution of the compiled contract (`npm run simulate`) | done: all 30 checks pass |
+| `registerPqKey` proving keys | done: k=13 (4,186 rows); prover key 11,278,778 B, verifier key 2,121 B |
+| `verifyWots` proving keys | **not produced.** k=23 circuit (~8.4M rows); see F2. Handed to a local machine |
+| Proof time and size (`npm run prove-local`) | not measured yet |
 | Preview run script (`npm run demo`): deploy, register, verify, record tx ids, proof times, sizes | written and typechecked against Midnight.js 6.0.0 / wallet SDK 2.0.1; **not yet run** |
-| Compile with compactc 0.37.0, generate keys, measure proving time and transaction size | **blocked**: running the downloaded compiler and proof server needs your permission in this environment |
-| Deploy to Preview; land a registration and a WOTS+ verification | **blocked**: this environment cannot reach Preview's RPC or indexer, and the wallet seed has not been provided |
+| Deploy to Preview; land a registration and a WOTS+ verification | not done; handed to a local machine (see "Running on a local machine") |
 | Transaction links | none yet: **no transaction has been submitted** |
 
-Nothing below this line claims a measured on-chain number. The cost table
-in F2 is computed from the contract's source, not measured.
+No on-chain number has been measured yet. The cost table in F2 is computed
+from the contract's source. The circuit sizes and key-generation results
+under it were measured with compactc 0.37.0 in a cloud session (4 vCPU,
+16 GB RAM).
 
 ## Findings
 
@@ -64,15 +68,39 @@ computed and the right ones selected. Computed from the source:
 | key commitment | 69 | 2 | 1 | 2 |
 | **`verifyWots` total** | | | | **1,065** |
 
-`registerPqKey` hashes one 64-byte input (2 blocks). Whether a 1,065-block
-SHA-256 circuit fits a single Midnight transaction (key generation, prover
-memory, proving time, proof and transaction size) is the main open
-measurement. Midnight documents no numeric circuit-size limit; an
-unrelated 100,000-element hash failed key generation with the zkir process
-killed. If `verifyWots` does not fit, the fallback is to split verification
-across transactions (chains in groups, ends accumulated on the ledger, a
-final compress). That fallback is not written yet, and it will be reported as
-a constraint, not hidden.
+`registerPqKey` hashes one 64-byte input (2 blocks).
+
+Measured with compactc 0.37.0:
+
+| Circuit | ZKIR instructions | `persistent_hash` ops | Circuit size |
+|---|---|---|---|
+| `registerPqKey` | 80 | 1 | k=13, 4,186 rows |
+| `verifyWots` | 38,060 | 528 | k=23 (public parameters `bls_midnight_2p23`, 1,610,613,124 B) |
+
+`zkir-v3` supports public parameters up to k=25, so `verifyWots` is in
+range but near the top: 2^23 rows, against 2^13 for registration. On a
+4 vCPU, 16 GB cloud session, `compactc` spent about 40 minutes of
+single-core work before downloading the k=23 parameters. The operating
+system then killed `zkir-v3` (exit -9), 2,564 s into the compile. The
+sampled peak was 10.9 GB, but a second `zkir-v3` process (a mock compile
+started to read the circuit size) was running for part of that time, so
+this run does not settle whether key generation fits in 16 GB. A clean
+re-run reached 5.7 GB in its first 100 s and was stopped when the work was
+handed to a persistent machine. The ledger may cap circuit size too; that
+is unmeasured until a deploy carries the verifier key. Also note that
+`compactc` deletes its outputs when key generation fails, leaving only
+`zkir/*.bzkir`. Re-run with `--skip-zk` to restore the contract module.
+
+If `verifyWots` does not fit, on key generation, on the proof server's
+memory at proving time, or on chain, the fallback is to split
+verification across transactions. `beginVerify` fixes the digest and its
+digits. Seven `verifyChains` calls each check 5 of the 35 chains (about
+150 SHA-256 blocks, roughly k=19), reading their digits from the ledger.
+`finishVerify` compresses the 35 ends and compares the result with the
+registered key. That keeps the signature private and the security the same,
+at the cost of 9 transactions per verification. It is not written yet. If
+it is needed, the README will report it as a constraint of Midnight's
+current stack.
 
 **F3. Midnight's proof system is classical.** The contract proves "this
 WOTS+ signature verifies" with Midnight's zk-SNARK, which rests on
@@ -195,9 +223,13 @@ The cloud-proxy flags in "Reproduce" are not needed here. A persistent
 machine also keeps the state that a cloud container loses between runs.
 
 **Needs:** Linux x86-64 (for another platform, take the matching asset
-from the same Compact release), Node.js 22.12 or later, Docker, git, and
-about 8 GB of free RAM. Key generation for `verifyWots` peaks near 5 GB and
-runs mostly on one core.
+from the same Compact release), Node.js 22.12 or later, Docker, git, about
+2 GB of disk for the k=23 public parameters, and as much RAM as possible.
+`verifyWots` is a k=23 circuit, and its key generation was killed on a
+16 GB machine (F2). Give it 24 GB or more if the machine has it. Key
+generation runs mostly on one core and takes about 40 minutes before it
+reaches the memory-heavy step. If it is killed with 24 GB or more, record
+that as the finding, and use the split verification described in F2.
 
 ```sh
 git clone https://github.com/Kshot3000/Tesseract && cd Tesseract
@@ -265,14 +297,16 @@ distribution. Then:
   above. Install Node.js 22.12 or later inside Ubuntu: the Windows Node.js
   is not on the WSL path.
 * **Give WSL enough memory.** WSL 2 gets only part of the machine's RAM by
-  default, and Docker Desktop's containers share it. Key generation needs
-  about 5 GB, and the proof server needs more while it proves
-  `verifyWots`. If either is killed, raise the limit in
-  `%UserProfile%\.wslconfig`, then run `wsl --shutdown` and reopen Ubuntu:
+  default, and Docker Desktop's containers share it. `verifyWots` key
+  generation was killed on a 16 GB machine, and the proof server needs a
+  comparable amount to prove it. Before compiling, raise the limit in
+  `%UserProfile%\.wslconfig` to as much as Windows can spare, then run
+  `wsl --shutdown` and reopen Ubuntu. Stop the proof server while keys are
+  being generated:
 
   ```ini
   [wsl2]
-  memory=12GB
+  memory=24GB
   ```
 * **Docker from the Ubuntu shell.** With Docker Desktop running, the
   `docker run ... -p 127.0.0.1:6300:6300 ...` line above works as written,

@@ -188,8 +188,8 @@ signature covers it, together with the domain string.
 ## 6a. Wire decoding (`src/wire.rs`)
 
 Everything a node receives from a peer (headers, blocks, votes, period anchors,
-Telescope certificates) is decoded by `src/wire.rs` before any validity rule
-runs. Automated, increasingly AI-assisted, bug-hunting goes after this code
+Telescope certificates, Midnight AURA seals) is decoded by `src/wire.rs` before
+any validity rule runs. Automated, increasingly AI-assisted, bug-hunting goes after this code
 first, so the decoders follow three rules:
 
 1. **Total.** Every decoder returns `Result`; no input panics.
@@ -229,9 +229,27 @@ positions of a block body, never yields an input the node accepts: the decoder r
 value that the ledger or vote verifier rejects. Every truncation and padding
 fails. A seeded fuzzer feeds random bytes and structure-aware mutations
 (byte sets, length-field rewrites, inserts, deletes, splices across message
-kinds) to every decoder and checks that nothing panics and that anything that
-decodes re-encodes to the same bytes. `TESSERACT_FUZZ_ITERS` sets its length
-(default 3,000 per target; 3,000,000 per target run clean before merging).
+kinds) to every decoder and checks that nothing panics, that anything that
+decodes re-encodes to the same bytes, and that the verifier a node runs next
+(`apply`, the parallel sync path `apply_blocks`, vote, anchor and certificate
+verification, AURA `check_header`) neither panics nor accepts it.
+`TESSERACT_FUZZ_ITERS` sets its length (default 3,000 per target; 3,000,000
+per target run clean before merging, in release and, at 100,000, in a debug
+build that traps integer overflow). AURA seals get the same bit sweep,
+truncation and fuzzing, and so does every bit of the AURA slot digest.
+
+Running the verifier on fuzzed input found one bug, a remote stall, now
+fixed. A header's epoch nonce is folded forward one epoch at a time, and
+nothing bounded how far ahead a header's epoch could be: rule 7.1 accepted a
+commitment for any later epoch, and `apply` folded the nonce to the header's
+epoch before reading its leader proof, so one ~70-byte commitment for epoch
+2^40 and one header for that epoch cost every node about 2^40 hashes and
+map entries. The parallel sync path (§7c) folded nonces the same way for any
+header, with no commitment at all. Commitments now reach at most
+`COMMITMENT_HORIZON_EPOCHS` (4) epochs past the epoch they land in, headers
+further ahead than that are refused before any nonce work (`TooFarAhead`),
+and pre-verification stops guessing at such a header
+(`tests/consensus.rs`, `a_far_future_commitment_or_header_cannot_stall_a_node`).
 Planting a non-canonical flag in the decoder makes both the sweep and the fuzzer
 fail.
 
@@ -249,7 +267,12 @@ A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is
    `s + stability_window ≤ first slot of epoch e - 1`, or at genesis for
    `e ∈ {0, 1}`. So it is settled (deeper than any rollback the protocol allows)
    before `η_e` starts forming, and a short fork can't swap it. The first
-   registration for an epoch is final.
+   registration for an epoch is final. It was also registered no more than
+   `COMMITMENT_HORIZON_EPOCHS` (4) epochs before `e` (`e ≤ epoch(s) + 4`;
+   honest pools commit two ahead), so `e` is at most 4 epochs past the
+   chain's current epoch, and a header further ahead is refused before its
+   nonce is resolved (`TooFarAhead`): folding the nonce costs one hash per
+   epoch, and the header must not choose how many (§6a).
 2. `s` is greater than the tip's slot, `prev` is the tip hash, and `block_no` is the tip's plus one.
 3. `P` is registered. `π` verifies against `C_{P,e}` at index `i` under `η_e`, with path length `⌈log2 N⌉`.
 4. `y_leader < φ_f(σ_P)`.
@@ -396,7 +419,9 @@ run in order (`Ledger::apply_blocks`, `preverify_blocks`, `apply_block_with`).
   (from the state, an anchor registered earlier in the run, or one that a
   self-anchoring header earlier in the run proves). Headers are checked on
   `threads` threads, an epoch at a time, since each epoch's nonce depends
-  on the epoch before.
+  on the epoch before. A header more than `COMMITMENT_HORIZON_EPOCHS`
+  epochs past the last folded epoch ends the guessing (`apply` refuses
+  it), so a far-future slot cannot make the nonce fold run long.
 - **Why a wrong guess is harmless.** Each passed check is stored under a
   digest of every input it read: the header hash (which commits to the
   leader proof, both signatures and the signed body), the commitment, the
@@ -1175,8 +1200,18 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   bench/results/anchor-eclipse-fix.md) the eclipsed pool keeps its
   control output in all three scenarios and the chain outcomes match
   the relay control. Still idealised: fanout recipients are chosen
-  from live simulator state, but there is no network topology
-  (eligible peers are the mesh minus sender and eclipsed node),
+  from live simulator state, but registration gossip now has an
+  explicit candidate peer set (issue #122; `topo=ring:<k>` /
+  `topo=rand:<deg>` over the default mesh —
+  bench/results/gossip-topology.md: chain outcomes identical in all
+  four scenarios, gossip traffic topology-bound, re-submissions
+  moving with the #102 suppression dynamics), selection within the
+  candidate set is uniform unless a fanout flag is set, the
+  pending-only adversarial preference (`fanoutadv=`) sees only
+  pending-set membership while the full-knowledge preference
+  (`fanoutknow=`, issue #124) also sees in-flight and settled
+  knowledge — and changes no outcome or traffic figure in any
+  scenario measured (bench/results/adversarial-fanout-knowledge.md),
   gossip is single-hop by default and relay forwarding is once per
   propagation (no epidemic re-forwarding), and every send still
   arrives after the same delay. Two pools

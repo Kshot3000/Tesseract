@@ -126,7 +126,14 @@ checks, for each chain:
 
 With `MAINNET=1` it also checks one of each primitive at Cardano-mainnet
 sizes (64 KES periods of 129,600 slots, 432,000-slot epochs), including
-wrong slot, wrong index and tampered inputs: 62 checks in all.
+wrong slot, wrong index and tampered inputs: 75 checks in all. Thirteen of
+them pin the JavaScript wrapper's side of the exports' C-style contract
+(issue #238): a period of 2**32, a fractional or negative parameter, an
+epoch of 2**64, and truncated or over-long 32-byte keys are all `ERR_PARAM`
+before the module is called, where WebAssembly conversion alone would wrap
+2**32 to period 0 and verify it, and a short key would be read past its
+allocation. Callers using the raw exports still owe the documented pointer
+and range contract themselves; the wrapper is the safe API.
 
 ## Measurements
 

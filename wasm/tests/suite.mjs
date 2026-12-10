@@ -153,6 +153,36 @@ export async function run(lc, files, now) {
     badOc[badOc.length - 1] ^= 1;
     check(lc.opcertVerify(coldVk, badOc) === INVALID, "mainnet opcert tampered");
 
+    // The wrapper enforces the exports' C-style contract before calling
+    // the module (issue #238): WebAssembly conversion would wrap a period
+    // of 2**32 to period 0 and verify it, truncate a fraction, and read a
+    // short key past its allocation. Every one of these is ERR_PARAM.
+    check(lc.hkesVerify(pk, P, S, 2 ** 32, k.offset, msgB, sig) === ERR_PARAM, "period 2^32 does not wrap to 0");
+    check(lc.hkesVerify(pk, 2 ** 32 + P, S, 0, k.offset, msgB, sig) === ERR_PARAM, "wrapped maxPeriods");
+    check(lc.hkesVerify(pk, P, S, 0.5, k.offset, msgB, sig) === ERR_PARAM, "fractional period");
+    check(lc.hkesVerify(pk, P, S, 0, -1, msgB, sig) === ERR_PARAM, "negative offset");
+    check(lc.hkesVerify(pk, P, S, 0, 2 ** 53, msgB, sig) === ERR_PARAM, "unsafe-integer offset needs a BigInt");
+    check(lc.hkesVerify(pk.subarray(0, 1), P, S, 0, k.offset, msgB, sig) === ERR_PARAM, "1-byte pk");
+    const longPk = new Uint8Array(33);
+    longPk.set(pk);
+    check(lc.hkesVerify(longPk, P, S, 0, k.offset, msgB, sig) === ERR_PARAM, "33-byte pk is not truncated");
+    check(lc.hkesVerifyAnchor(pk, 2 ** 32 + P, anchor).code === ERR_PARAM, "wrapped anchor maxPeriods");
+    check(lc.hkesVerifySlot(anchor, P, S, 2 ** 32, k.offset, msgB, slotSig) === ERR_PARAM, "wrapped slot period");
+    check(lc.ivrfVerify(unhex(v.commitment).subarray(0, 2), m.slots_per_epoch, v.index, unhex(v.nonce), unhex(v.proof)).code === ERR_PARAM, "short iVRF commitment");
+    check(lc.opcertVerify(coldVk.subarray(0, 4), oc) === ERR_PARAM, "short cold key");
+    // In-range BigInts still work, and an epoch of 2**64 is refused rather
+    // than wrapping to epoch 0.
+    check(lc.hkesVerify(pk, BigInt(P), BigInt(S), 0n, BigInt(k.offset), msgB, sig) === OK, "BigInt parameters");
+    const wrapChain = lc.openChain(files.anchored.genesis);
+    let nonceThrew = false;
+    try {
+      wrapChain.nonce(2n ** 64n);
+    } catch {
+      nonceThrew = true;
+    }
+    check(nonceThrew, "nonce(2^64) does not wrap to epoch 0");
+    wrapChain.close();
+
     const [ivC, ivN, ivP] = [unhex(v.commitment), unhex(v.nonce), unhex(v.proof)];
     log(
       `mainnet sizes: hkes sig ${sig.length} B, anchor ${anchor.length} B, slot half ${slotSig.length} B, ` +

@@ -49,6 +49,30 @@ export function unhex(s) {
 
 const decoder = new TextDecoder();
 
+// The exports are a C-style contract: fixed-size pointers the module reads
+// 32 bytes from, and u32/u64 parameters. WebAssembly conversion would
+// silently wrap an out-of-range JavaScript number (a period of 2**32
+// arrives as period 0, an epoch of 2**64 as epoch 0) and truncate a
+// fraction, and a short key would be read past its allocation. This
+// wrapper is the safe API, so it checks every argument before any call:
+// a bad length, type or range is ERR_PARAM and the module is not called.
+const bytes = (v) => v instanceof Uint8Array;
+// Hashes, hash-KES and iVRF keys and the SLH-DSA cold key are all 32 bytes.
+const hash = (v) => bytes(v) && v.length === 32;
+
+// A u32 parameter, or null. Numbers must be integers; BigInts in range.
+function u32(v) {
+  if (typeof v === "bigint") return v >= 0n && v <= 0xffffffffn ? Number(v) : null;
+  return Number.isInteger(v) && v >= 0 && v <= 0xffffffff ? v : null;
+}
+
+// A u64 parameter as a BigInt, or null. Numbers must be safe integers, so
+// a value a Number cannot hold exactly has to arrive as a BigInt.
+function u64(v) {
+  if (typeof v === "bigint") return v >= 0n && v <= 0xffffffffffffffffn ? v : null;
+  return Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null;
+}
+
 export async function load(source) {
   const module =
     source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
@@ -102,44 +126,51 @@ export class LightClient {
   }
 
   openChain(genesis) {
+    if (!bytes(genesis)) throw new Error("genesis must be a Uint8Array");
     const h = this._with([genesis], ([p]) => this.x.tw_chain_open(p, genesis.length));
     if (!h) throw new Error(`genesis refused: ${this._lastError(0)}`);
     return new Chain(this, h);
   }
 
   hkesVerify(pk, maxPeriods, slotsPerPeriod, period, offset, msg, sig) {
+    const [p, s, per, off] = [u32(maxPeriods), u64(slotsPerPeriod), u32(period), u64(offset)];
+    if (!hash(pk) || !bytes(msg) || !bytes(sig) || [p, s, per, off].includes(null)) return ERR_PARAM;
     return this._with([pk, msg, sig], ([pkp, mp, sp]) =>
-      this.x.tw_hkes_verify(
-        pkp, maxPeriods, BigInt(slotsPerPeriod), period, BigInt(offset),
-        mp, msg.length, sp, sig.length,
-      ),
+      this.x.tw_hkes_verify(pkp, p, s, per, off, mp, msg.length, sp, sig.length),
     );
   }
 
   // Returns { code, period }.
   hkesVerifyAnchor(pk, maxPeriods, anchor) {
+    const p = u32(maxPeriods);
+    if (!hash(pk) || !bytes(anchor) || p === null) return { code: ERR_PARAM, period: null };
     return this._with([pk, anchor, 4], ([pkp, ap, out]) => {
-      const code = this.x.tw_hkes_verify_anchor(pkp, maxPeriods, ap, anchor.length, out);
+      const code = this.x.tw_hkes_verify_anchor(pkp, p, ap, anchor.length, out);
       const period = new DataView(this._read(out, 4).buffer).getUint32(0, true);
       return { code, period: code === OK ? period : null };
     });
   }
 
   hkesVerifySlot(anchor, maxPeriods, slotsPerPeriod, period, offset, msg, slotSig) {
+    const [p, s, per, off] = [u32(maxPeriods), u64(slotsPerPeriod), u32(period), u64(offset)];
+    if (!bytes(anchor) || !bytes(msg) || !bytes(slotSig) || [p, s, per, off].includes(null)) {
+      return ERR_PARAM;
+    }
     return this._with([anchor, msg, slotSig], ([ap, mp, sp]) =>
       this.x.tw_hkes_verify_slot(
-        ap, anchor.length, maxPeriods, BigInt(slotsPerPeriod), period, BigInt(offset),
-        mp, msg.length, sp, slotSig.length,
+        ap, anchor.length, p, s, per, off, mp, msg.length, sp, slotSig.length,
       ),
     );
   }
 
   // Returns { code, leader, nonce } (hex outputs on OK).
   ivrfVerify(commitment, slots, index, nonce, proof) {
+    const [n, i] = [u64(slots), u64(index)];
+    if (!hash(commitment) || !hash(nonce) || !bytes(proof) || n === null || i === null) {
+      return { code: ERR_PARAM, leader: null, nonce: null };
+    }
     return this._with([commitment, nonce, proof, 32, 32], ([cp, np, pp, lo, no]) => {
-      const code = this.x.tw_ivrf_verify(
-        cp, BigInt(slots), BigInt(index), np, pp, proof.length, lo, no,
-      );
+      const code = this.x.tw_ivrf_verify(cp, n, i, np, pp, proof.length, lo, no);
       return code === OK
         ? { code, leader: hex(this._read(lo, 32)), nonce: hex(this._read(no, 32)) }
         : { code, leader: null, nonce: null };
@@ -147,6 +178,7 @@ export class LightClient {
   }
 
   opcertVerify(coldVk, opcert) {
+    if (!hash(coldVk) || !bytes(opcert)) return ERR_PARAM;
     return this._with([coldVk, opcert], ([vp, op]) =>
       this.x.tw_opcert_verify(vp, op, opcert.length),
     );
@@ -168,6 +200,7 @@ export class Chain {
   // unchanged. Returns { ok, code, error }.
   apply(block) {
     const h = this._live();
+    if (!bytes(block)) return { ok: false, code: ERR_PARAM, error: "block must be a Uint8Array" };
     const code = this.lc._with([block], ([p]) => this.lc.x.tw_chain_apply(h, p, block.length));
     return {
       ok: code === OK,
@@ -192,8 +225,10 @@ export class Chain {
 
   nonce(epoch) {
     const h = this._live();
+    const e = u64(epoch);
+    if (e === null) throw new Error(`nonce(${epoch}): ${codeName(ERR_PARAM)}`);
     return this.lc._with([32], ([p]) => {
-      const code = this.lc.x.tw_chain_nonce(h, BigInt(epoch), p);
+      const code = this.lc.x.tw_chain_nonce(h, e, p);
       if (code !== OK) throw new Error(`nonce(${epoch}): ${codeName(code)}`);
       return hex(this.lc._read(p, 32));
     });

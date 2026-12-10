@@ -8,8 +8,11 @@
  *   - Fixed-size inputs and outputs are exactly the stated number of bytes.
  *   - A (ptr, len) pair may have ptr == NULL only when len == 0.
  *   - Outputs are written only on TESS_OK.
- *   - Each handle is freed exactly once with its _free function, and used by
- *     one thread at a time.
+ *   - Each handle is freed exactly once with its _free function, and not
+ *     while another thread is inside a call on it. Short of that a handle
+ *     may be shared between threads: it carries its own lock and calls on
+ *     it serialize. The anchor reserve callback must not call back into
+ *     the same handle.
  *   - A panic never crosses the boundary; it is returned as TESS_ERR_PANIC.
  *
  * Research prototype. Not audited. Not for production.
@@ -78,7 +81,8 @@ int32_t tess_hkes_sign(tess_hkes *key, uint64_t offset, const uint8_t *msg,
                        size_t *sig_len, uint8_t state_out[TESS_HKES_STATE_LEN]);
 /* External monotonic anchor (src/anchor.rs). The callback reserves
  * (period, offset) for the key `pk`; return 0 only once that is durable and
- * strictly above the high-water mark. It must not unwind or throw. */
+ * strictly above the high-water mark. It must not unwind or throw, and
+ * must not call back into the same handle (the signing call holds its lock). */
 typedef int32_t (*tess_anchor_reserve_fn)(void *ctx, const uint8_t pk[32],
                                           uint32_t period, uint64_t offset);
 /* As tess_hkes_sign, but reserves on the anchor before signing. A refusal

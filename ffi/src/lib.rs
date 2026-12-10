@@ -32,8 +32,15 @@
 //!   otherwise.
 //! * A handle (`tess_hkes`, `tess_ivrf`, `tess_cold`) must come from its
 //!   `_generate` or `_restore` function. It must be freed exactly once with
-//!   its `_free` function, and not used after that. A handle is not safe to
-//!   use from two threads at once.
+//!   its `_free` function, not used after that, and not freed while another
+//!   thread is inside a call on it. Short of that, a handle may be shared
+//!   between threads: each handle carries its own lock and calls on it
+//!   serialize (issue #236 — the Haskell bindings expose handles as
+//!   ordinary safe values, so the lock cannot be left to the caller). A
+//!   call therefore waits for any call already running on the same handle,
+//!   including a period's slow bottom-tree build, and the anchor reserve
+//!   callback must not call back into the handle it is reserving for: it
+//!   would wait on its own lock.
 //! * A null pointer where one is required returns `TESS_ERR_NULL`. A Rust
 //!   panic never crosses the boundary: it is caught and returned as
 //!   `TESS_ERR_PANIC`.
@@ -46,6 +53,7 @@
 use std::ffi::{c_char, c_void};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice;
+use std::sync::{Mutex, MutexGuard};
 
 use num_bigint::BigInt;
 use tesseract::anchor::{self, HighWater};
@@ -101,6 +109,13 @@ pub const TESS_IVRF_MAX_SLOTS: u64 = 1 << 21;
 
 fn guard(f: impl FnOnce() -> i32) -> i32 {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(TESS_ERR_PANIC)
+}
+
+/// Take a handle's lock. A poisoned lock means an earlier call on this
+/// handle panicked part-way through, so its state is not trusted again:
+/// the panic here is caught by `guard` and returned as `TESS_ERR_PANIC`.
+fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().expect("handle lock poisoned by an earlier panic")
 }
 
 unsafe fn input<'a>(p: *const u8, len: usize) -> Option<&'a [u8]> {
@@ -168,9 +183,25 @@ pub extern "C" fn tess_strerror(code: i32) -> *const c_char {
 
 /// A hash-KES secret key and its parameters.
 pub struct TessHkes {
+    inner: Mutex<HkesInner>,
+}
+
+struct HkesInner {
     key: HashKesSecret,
     max_periods: u32,
     slots_per_period: u64,
+}
+
+impl TessHkes {
+    fn new(key: HashKesSecret, max_periods: u32, slots_per_period: u64) -> Self {
+        TessHkes {
+            inner: Mutex::new(HkesInner {
+                key,
+                max_periods,
+                slots_per_period,
+            }),
+        }
+    }
 }
 
 fn hkes_params_ok(max_periods: u32, slots_per_period: u64) -> bool {
@@ -209,11 +240,7 @@ pub unsafe extern "C" fn tess_hkes_generate(
         }
         let s = zeroize::Zeroizing::new(hash_in(seed).unwrap());
         let key = HashKesSecret::generate(&s, max_periods, slots_per_period);
-        *out = Box::into_raw(Box::new(TessHkes {
-            key,
-            max_periods,
-            slots_per_period,
-        }));
+        *out = Box::into_raw(Box::new(TessHkes::new(key, max_periods, slots_per_period)));
         TESS_OK
     })
 }
@@ -246,11 +273,7 @@ pub unsafe extern "C" fn tess_hkes_restore(
         let Some(key) = HashKesSecret::restore(&s, max_periods, slots_per_period, &st) else {
             return TESS_ERR_DECODE;
         };
-        *out = Box::into_raw(Box::new(TessHkes {
-            key,
-            max_periods,
-            slots_per_period,
-        }));
+        *out = Box::into_raw(Box::new(TessHkes::new(key, max_periods, slots_per_period)));
         TESS_OK
     })
 }
@@ -269,18 +292,19 @@ pub unsafe extern "C" fn tess_hkes_free(key: *mut TessHkes) {
 pub unsafe extern "C" fn tess_hkes_public_key(key: *const TessHkes, pk_out: *mut u8) -> i32 {
     guard(|| {
         need!(key, pk_out);
-        write(pk_out, &(*key).key.public_key());
+        write(pk_out, &locked(&(*key).inner).key.public_key());
         TESS_OK
     })
 }
 
-/// The key's current period, or `u32::MAX` for a null handle.
+/// The key's current period, or `u32::MAX` for a null handle (or one an
+/// earlier panic left untrusted).
 #[no_mangle]
 pub unsafe extern "C" fn tess_hkes_period(key: *const TessHkes) -> u32 {
     if key.is_null() {
         return u32::MAX;
     }
-    (*key).key.period()
+    catch_unwind(AssertUnwindSafe(|| locked(&(*key).inner).key.period())).unwrap_or(u32::MAX)
 }
 
 /// Move the key forward to `period`, erasing every earlier period's secret.
@@ -290,7 +314,7 @@ pub unsafe extern "C" fn tess_hkes_period(key: *const TessHkes) -> u32 {
 pub unsafe extern "C" fn tess_hkes_evolve_to(key: *mut TessHkes, period: u32) -> i32 {
     guard(|| {
         need!(key);
-        let k = &mut *key;
+        let mut k = locked(&(*key).inner);
         if period < k.key.period() || period >= k.max_periods {
             return TESS_ERR_PARAM;
         }
@@ -307,7 +331,7 @@ pub unsafe extern "C" fn tess_hkes_evolve_to(key: *mut TessHkes, period: u32) ->
 pub unsafe extern "C" fn tess_hkes_checkpoint(key: *const TessHkes, state_out: *mut u8) -> i32 {
     guard(|| {
         need!(key, state_out);
-        write(state_out, &(*key).key.checkpoint().encode());
+        write(state_out, &locked(&(*key).inner).key.checkpoint().encode());
         TESS_OK
     })
 }
@@ -358,7 +382,9 @@ pub unsafe extern "C" fn tess_hkes_sign(
 /// key is `pk`, on an external monotonic anchor (`src/anchor.rs`).
 /// Return 0 only once the reservation is durable and strictly above the
 /// anchor's high-water mark for that key; any other value refuses. The
-/// callback must not unwind or throw across this boundary.
+/// callback must not unwind or throw across this boundary, and must not
+/// call back into the same handle: the signing call holds that handle's
+/// lock while the callback runs, so it would wait on itself.
 pub type TessAnchorReserve =
     Option<unsafe extern "C" fn(ctx: *mut c_void, pk: *const u8, period: u32, offset: u64) -> i32>;
 
@@ -420,7 +446,7 @@ unsafe fn sign_with(
     state_out: *mut u8,
 ) -> i32 {
     need!(key, sig_out, sig_len, state_out);
-    let k = &mut *key;
+    let mut k = locked(&(*key).inner);
     let Some(msg) = input(msg, msg_len) else {
         return TESS_ERR_NULL;
     };
@@ -503,11 +529,7 @@ pub unsafe extern "C" fn tess_hkes_restore_anchored(
             return TESS_ERR_ANCHOR;
         };
         write(state_out, &resume.encode());
-        *out = Box::into_raw(Box::new(TessHkes {
-            key,
-            max_periods,
-            slots_per_period,
-        }));
+        *out = Box::into_raw(Box::new(TessHkes::new(key, max_periods, slots_per_period)));
         TESS_OK
     })
 }
@@ -603,7 +625,7 @@ pub unsafe extern "C" fn tess_hkes_anchor(
 ) -> i32 {
     guard(|| {
         need!(key, out, out_len);
-        let k = &mut *key;
+        let mut k = locked(&(*key).inner);
         if out_cap < tess_hkes_anchor_len(k.max_periods) {
             return TESS_ERR_BUFFER;
         }
@@ -627,7 +649,7 @@ pub unsafe extern "C" fn tess_hkes_anchor_at(
 ) -> i32 {
     guard(|| {
         need!(key, out, out_len);
-        let k = &*key;
+        let k = locked(&(*key).inner);
         if out_cap < tess_hkes_anchor_len(k.max_periods) {
             return TESS_ERR_BUFFER;
         }
@@ -751,6 +773,10 @@ pub unsafe extern "C" fn tess_hkes_verify_slot(
 
 /// A pool's iVRF key for one epoch.
 pub struct TessIvrf {
+    inner: Mutex<IvrfInner>,
+}
+
+struct IvrfInner {
     key: IvrfKey,
     slots: u64,
 }
@@ -785,7 +811,9 @@ pub unsafe extern "C" fn tess_ivrf_generate(
         }
         let s = zeroize::Zeroizing::new(hash_in(master_seed).unwrap());
         let key = IvrfKey::generate(&s, epoch, slots);
-        *out = Box::into_raw(Box::new(TessIvrf { key, slots }));
+        *out = Box::into_raw(Box::new(TessIvrf {
+            inner: Mutex::new(IvrfInner { key, slots }),
+        }));
         TESS_OK
     })
 }
@@ -805,7 +833,7 @@ pub unsafe extern "C" fn tess_ivrf_free(key: *mut TessIvrf) {
 pub unsafe extern "C" fn tess_ivrf_commitment(key: *const TessIvrf, out: *mut u8) -> i32 {
     guard(|| {
         need!(key, out);
-        write(out, &(*key).key.commitment());
+        write(out, &locked(&(*key).inner).key.commitment());
         TESS_OK
     })
 }
@@ -826,7 +854,7 @@ pub unsafe extern "C" fn tess_ivrf_eval(
 ) -> i32 {
     guard(|| {
         need!(key, nonce, leader_out, nonce_out, proof_out, proof_len);
-        let k = &*key;
+        let k = locked(&(*key).inner);
         if index >= k.slots {
             return TESS_ERR_PARAM;
         }
@@ -915,7 +943,7 @@ pub unsafe extern "C" fn tess_leader_check(
 
 /// A pool's SLH-DSA-SHA2-128s cold key (FIPS 205).
 pub struct TessCold {
-    key: ColdKey,
+    key: Mutex<ColdKey>,
 }
 
 /// Length in bytes of an operational certificate, with or without a
@@ -932,7 +960,7 @@ pub unsafe extern "C" fn tess_cold_generate(seed: *const u8, out: *mut *mut Tess
         need!(seed, out);
         let s = zeroize::Zeroizing::new(hash_in(seed).unwrap());
         *out = Box::into_raw(Box::new(TessCold {
-            key: ColdKey::from_seed(&s),
+            key: Mutex::new(ColdKey::from_seed(&s)),
         }));
         TESS_OK
     })
@@ -952,7 +980,7 @@ pub unsafe extern "C" fn tess_cold_free(key: *mut TessCold) {
 pub unsafe extern "C" fn tess_cold_vk(key: *const TessCold, vk_out: *mut u8) -> i32 {
     guard(|| {
         need!(key, vk_out);
-        write(vk_out, &(*key).key.vk);
+        write(vk_out, &locked(&(*key).key).vk);
         TESS_OK
     })
 }
@@ -991,7 +1019,7 @@ pub unsafe extern "C" fn tess_opcert_issue(
         if out_cap < tess_opcert_len(u8::from(classical.is_some())) {
             return TESS_ERR_BUFFER;
         }
-        let oc = (*key).key.issue_opcert(
+        let oc = locked(&(*key).key).issue_opcert(
             scheme_id,
             classical,
             hash_in(kes_pk).unwrap(),

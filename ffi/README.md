@@ -21,7 +21,7 @@ That is 36 functions in all. `include/tesseract.h` declares them, and a test che
 Every byte string crossing the boundary is a wire format from `src/wire.rs`, decoded there by a strict decoder, so a node and Tesseract agree on every encoding. The safety contract is at the top of `src/lib.rs`, in brief:
 - Fixed-size buffers are exactly their stated size.
 - Outputs are written only on `TESS_OK`.
-- Each handle is freed once and used by one thread at a time.
+- Each handle is freed once, and not while another thread is inside a call on it. Short of that a handle may be shared between threads: it carries its own lock and calls on it serialize (issue #236). The anchor reserve callback must not call back into the same handle.
 - A Rust panic never crosses the boundary; it comes back as `TESS_ERR_PANIC`.
 
 ## Build and test
@@ -43,7 +43,7 @@ What the tests check:
   - operational certificates with and without a classical key;
   - a monotonic anchor written in C, and the image-rollback scenario described below.
 - **Haskell** (`haskell/Main.hs`, 47 checks, GHC 9.4.7): the same library through `Tesseract.FFI`, with keys freed by GC finalizers, and an anchor written in Haskell as a callback. A callback that throws counts as a refusal. Over the same 4,000 iVRF outputs it gets the same leader count as the C test (221 at f = 1/20), so both languages see identical outputs.
-- **Rust** (`tests/abi.rs`): the ABI against the crate itself.
+- **Rust** (`tests/abi.rs`, `tests/concurrency.rs`): the ABI against the crate itself, and one handle from several threads — eight threads asking for the same hash-KES slot get exactly one signature between them (the rest `TESS_ERR_REUSE`), and a correct anchor is asked to reserve that slot only once.
   - Same seeds give the same public keys, signatures, checkpoints, anchors, slot halves, iVRF outputs and proofs, and leader results.
   - At Cardano's mainnet KES parameters (64 periods of 129,600 slots), a full signature is 1,516 B and a slot half is 834 B, and both verify through the ABI.
   - The ABI's anchor callback, bridged to the crate's reference `InMemoryMonotonicAnchor`, closes the image rollback (next section).
@@ -72,7 +72,7 @@ The limit, as `src/anchor.rs` states it: the contract is only as good as the dep
 At Cardano's mainnet KES parameters, on a shared 4-vCPU cloud VM:
 
 - The first signature in a period took **16.8 s** through the ABI, because it builds the period's 129,600-leaf bottom tree.
-- `tess_hkes_anchor` does the same build. A forging node calls it when a period starts, from a background thread (the Haskell import is `safe`, so the RTS keeps running). After that, signing is the ~0.06 ms in the root README, and the anchor call took under a second in the test because it reuses the tree.
+- `tess_hkes_anchor` does the same build. A forging node calls it when a period starts, from a background thread (the Haskell import is `safe`, so the RTS keeps running). Calls on one handle serialize, so a signature asked for during that build waits for it rather than racing it — call it early. After that, signing is the ~0.06 ms in the root README, and the anchor call took under a second in the test because it reuses the tree.
 
 At Cardano's mainnet KES parameters, on alien real hardware (WSL2, i9-11900KF @ 3.50GHz, 8 cores / 16 threads; 2026-12-10, `bench/results/ffi-alien.md`):
 

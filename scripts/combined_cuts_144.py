@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Issue #144 runner: the one combined-gossip cell PR #141 left unmeasured —
+fanoutadv=1 at topo=rand:3 — plus its 18 same-seed rand:3 controls.
+
+Extends scripts/combined_cuts_134.py's CONFIGS with the six f=1 rand:3 tags
+(honest and equivocate, seeds 0/1/2), re-runs the rand:3 controls of the #134
+matrix on the current tree, and runs everything in parallel worker threads.
+
+Usage: python scripts/combined_cuts_144.py [--jobs N] [--force]
+Results: bench/results/combined-144-rand3-f1.jsonl by default
+(RUN144_OUT / NETSIM_BIN / NETSIM_CWD override the defaults, same as the
+#134 runner). Every record carries rc, secs and the parsed metrics.
+"""
+import json, os, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import combined_cuts_134 as base  # CONFIGS, extract, BIN, CWD, ROOT, scenario bases
+
+ROOT = base.ROOT
+OUT = os.environ.get(
+    "RUN144_OUT", os.path.join(ROOT, "bench", "results", "combined-144-rand3-f1.jsonl")
+)
+
+# The six new cells: fanoutadv=1 at topo=rand:3, both scenarios, seeds 0/1/2.
+for s in (0, 1, 2):
+    base.CONFIGS[f"x-honest-rand3-f1-s{s}"] = {
+        "scen": "honest",
+        "args": base.H_BASE + [f"seed={s}", "topo=rand:3", "fanoutadv=1"],
+    }
+    base.CONFIGS[f"x-equiv-rand3-f1-s{s}"] = {
+        "scen": "equiv",
+        "args": base.E_BASE + [f"seed={s}", "topo=rand:3", "fanoutadv=1"],
+    }
+
+# The 18 controls re-run on the current tree (same tags/invocations as #134).
+CONTROLS = (
+    [f"c-honest-rand3-s{s}" for s in (0, 1, 2)]
+    + [f"x-honest-rand3-f{f}-s{s}" for f in (2, 3) for s in (0, 1, 2)]
+    + ["c-equiv-rand3-s0", "c-equiv-rand3", "c-equiv-rand3-s2"]
+    + [f"x-equiv-rand3-f{f}-s{s}" for f in (2, 3) for s in (0, 1, 2)]
+)
+NEW = (
+    [f"x-honest-rand3-f1-s{s}" for s in (0, 1, 2)]
+    + [f"x-equiv-rand3-f1-s{s}" for s in (0, 1, 2)]
+)
+TAGS = CONTROLS + NEW
+
+
+def run_one(tag):
+    cfg = base.CONFIGS[tag]
+    t0 = time.time()
+    try:
+        p = subprocess.run(
+            [base.BIN] + cfg["args"],
+            capture_output=True,
+            text=True,
+            timeout=900,
+            cwd=base.CWD,
+        )
+        rc, out, err = p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired:
+        rc, out, err = -1, "", "timeout after 900s"
+    dt = time.time() - t0
+    rec = {
+        "tag": tag,
+        "scen": cfg["scen"],
+        "args": cfg["args"],
+        "rc": rc,
+        "secs": round(dt, 1),
+        "metrics": base.extract(out),
+    }
+    if rc != 0:
+        rec["stderr_tail"] = err[-500:]
+    print(f"{tag}: rc={rc} {dt:.1f}s", flush=True)
+    return tag, rec
+
+
+def main():
+    force = "--force" in sys.argv
+    jobs = 6
+    if "--jobs" in sys.argv:
+        jobs = int(sys.argv[sys.argv.index("--jobs") + 1])
+    done = set()
+    if os.path.exists(OUT) and not force:
+        with open(OUT, encoding="utf-8") as f:
+            for line in f:
+                r = json.loads(line)
+                if r["rc"] == 0:
+                    done.add(r["tag"])
+    todo = [t for t in TAGS if t not in done]
+    missing = [t for t in todo if t not in base.CONFIGS]
+    if missing:
+        print(f"missing configs: {missing}")
+        sys.exit(1)
+    print(f"{len(todo)} runs, {jobs} workers -> {OUT}", flush=True)
+    recs = {}
+    with ThreadPoolExecutor(max_workers=jobs) as ex:
+        for tag, rec in ex.map(run_one, todo):
+            recs[tag] = rec
+    # Merge with any previously-done records already in OUT, rewrite in TAGS order.
+    all_recs = {}
+    if os.path.exists(OUT):
+        with open(OUT, encoding="utf-8") as f:
+            for line in f:
+                r = json.loads(line)
+                all_recs[r["tag"]] = r
+    all_recs.update(recs)
+    with open(OUT, "w", encoding="utf-8") as f:
+        for tag in TAGS:
+            if tag in all_recs:
+                f.write(json.dumps(all_recs[tag]) + "\n")
+    # Judge the merged file, not only this pass: on a resumed run the
+    # previously-done tags are absent from `recs` and are not failures.
+    bad = [t for t in TAGS if all_recs.get(t, {}).get("rc") != 0]
+    print(f"done: {sum(t in all_recs for t in TAGS)} tags in {OUT}; nonzero/missing rc: {bad or 'none'}")
+    if bad:
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

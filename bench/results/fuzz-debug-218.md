@@ -72,3 +72,39 @@ The lib crate is compiled with exactly the flag set shown above (no
 overflow — so the fuzz targets' lib code runs with trapping enabled in
 this debug build. The §6a premise ("a debug build that traps integer
 overflow") holds on the current tree. (Measured)
+
+## Step 2: calibration and chosen iteration count (observed, 2026-12-10)
+
+Machine: same as step 1 (Windows 11, i9-11900KF @ 3.50GHz, 16 cores,
+127.7 GB RAM, rustc 1.100.0). Debug profile (no `--release`),
+`--test-threads=1`, tree 4419918 (9bef808 + this results file, docs-only).
+
+Command (both calibration runs): `TESSERACT_FUZZ_ITERS=<N> cargo test
+--test adversarial fuzzed -- --test-threads=1` — the `fuzzed` filter
+selects all 3 fuzz tests (23 runtime target instances); the 20 other
+adversarial tests are filtered out.
+
+- N=3,000 (the harness default): 3 passed, 0 failed, 20 filtered out,
+  finished in 205.24 s. Start 2026-12-10T19:55:54Z, end 19:59:20Z, exit
+  code 0.
+- N=10,000: 3 passed, 0 failed, 20 filtered out, finished in 381.87 s.
+  Start 19:59:20Z, end 20:05:42Z, exit code 0.
+
+Two-point fit T(N) = F + N·23·c (c = mean per-case cost over the 23
+instances, debug):
+
+- slope c = (381.87 − 205.24) s / (7,000 × 23 cases) = 176.63 s /
+  161,000 = 1.097 ms/case
+- fixed cost F = 205.24 − 3,000×23×1.097 ms ≈ 129.5 s (per-run fixture
+  setup in debug: era blocks, votes, telescope and support certificates,
+  ALBA, Peras, aura chains)
+- projection T(100,000) = 129.5 + 100,000×23×1.097 ms ≈ 2,653 s ≈ 44 min
+
+Context: the same host ran the #209 release calibration at N=3,000 in
+6.81 s (`bench/results/fuzz-extended-209.md`, Cited); the debug run is
+30.1× that wall clock (Measured here, Measured/Cited ratio).
+
+Chosen count: 100,000 per target — the §6a debug scale — reachable in
+one session on the projection above. If the run does not complete
+cleanly, the recorded count is whatever actually finished, never the
+target number.

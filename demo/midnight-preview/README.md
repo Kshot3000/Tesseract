@@ -31,6 +31,7 @@ Tracking issue: [#126](https://github.com/Kshot3000/Tesseract/issues/126).
 | One-transaction `verifyWots` on Preview | not done: no keys (F2, F7) |
 | Field-hash contract (F8): compiles, `npm run vectors:field`, `npm run simulate:field` | done: the circuits agree with `src/wots-field.ts` on all 6 cases; all 30 checks pass |
 | Field-hash `verifyWotsField` proving keys and proofs | done: k=17, prover key 180,529,074 B; proof 18.7–24.5 s, 5,420 B (`results/local-proving-field.json`) |
+| Many-time field-hash key, a tree of 2^10 keys (F9): `vectors:tree`, `simulate:tree`, proving | done: the circuits agree with `src/wots-tree.ts` on 9 cases; all 41 checks pass; one k=17 proof in 19.8–24.8 s (`results/local-proving-tree.json`) |
 | Field-hash verification on Preview (`npm run demo:field`) | **done in one transaction**: 9,646 B, 19.5 s of proving; all 3 transactions `SucceedEntirely`; see "On Midnight Preview" |
 
 Everything here was measured with compactc 0.37.0 and proof server 9.0.2 in
@@ -368,27 +369,63 @@ Three catches:
 So the field hash is the cheap way to check a post-quantum signature
 inside Midnight, and the SHA-256 split contract is the conservative one.
 
+**F9. Over the field hash, one registration can cover 1,024 signatures,
+at no extra proving cost.** A WOTS+ key signs once, so F8's contract needs
+a registration per signature. Tesseract's hash KES (`src/hashkes.rs`)
+puts its one-time keys under a Merkle tree and publishes the root.
+`contract/tesseract_wots_tree.compact` does the same over `transientHash`.
+It registers the root of a tree of 2^10 WOTS+ keys. Leaf j is the key at
+key index j, and node (level, i) hashes its children under the address
+[layer, period, level, i], as `hashkes::Tree` does. `verifyWotsTree`
+checks a signature at offset j and its 10-step authentication path to
+the registered root. Each step's parent index must be the child's halved,
+so the path pins the leaf's position. The one-time rule is per leaf: each
+leaf signs one digest, keyed by the tree's commitment and the offset.
+
+The 10 levels cost 10 more field hashes: `verifyWotsTree` is still one
+k=17 circuit (prover key 180,536,243 B), proven locally in 19.8 to 24.8 s
+(`results/local-proving-tree.json`). The cost moves off chain. Building a
+tree is 1,024 key generations, about 540,000 field hashes: 101 to 104 s
+on 4 cores here, through compact-runtime's JavaScript builtins at about
+0.7 ms a hash. `src/wots-tree.ts` builds it, independently of the
+circuits. `npm run vectors:tree` checks the circuits against it on 9 cases
+(`vectors/wots-tree.json`), and `npm run simulate:tree` runs the 30
+checks of `npm run simulate` plus these:
+- a second leaf verifies with no new registration;
+- a used leaf refuses a second digest, even after rotating back to its tree;
+- a wrong sibling is refused;
+- parent indices that do not follow from the offset are refused.
+
+All 41 pass. F8's catches all apply. Tesseract's own bottom tree has 2^17
+leaves at mainnet parameters, 7 more levels in the circuit. Off chain,
+that is about 128 times this build, which only a native implementation of
+the hash would make practical.
+
 ## Layout
 
 ```
 contract/tesseract_wots.compact   the contract: registration and one-transaction verifyWots (k=23)
 contract/tesseract_wots_split.compact  the same check over 14 transactions (largest circuit k=19)
 contract/tesseract_wots_field.compact  registration and one-transaction verifyWotsField over transientHash (k=17, F8)
-contract/wots_core.compact        WOTS+ circuits, included by all three contracts
+contract/tesseract_wots_tree.compact  the same under a tree of 2^10 one-time keys: one registration, 1,024 signatures (k=17, F9)
+contract/wots_core.compact        WOTS+ circuits, included by all four contracts
 contract/wots_field_core.compact  WOTS+ chains and key compression over transientHash (F8)
-contract/pq_registry.compact      registration and the shared ledger, included by all three contracts
+contract/pq_registry.compact      registration and the shared ledger, included by all four contracts
 scripts/crosscheck.mjs            circuit-by-circuit model over compact-runtime's persistentHash
 vectors/wots-sha256.json          what the contract must agree with (from examples/wots_vectors.rs)
 vectors/wots-blake2b.json         the same cases under Tesseract's BLAKE2b
 vectors/wots-field.json           the same cases with field-hash chains (from src/vectors-field.ts)
 src/wots-field.ts                 field-hash WOTS+ off chain: keys, signing, verification (F8)
 src/vectors-field.ts              writes vectors/wots-field.json and checks the circuits against it
+vectors/wots-tree.json            field-hash signatures with authentication paths (from src/vectors-tree.ts)
+src/wots-tree.ts                  the tree of 2^10 field-hash keys off chain: leaves, nodes, paths (F9)
+src/vectors-tree.ts               writes vectors/wots-tree.json and checks the circuits against it
 src/simulate.ts                   local execution of the compiled contract: every rule, no network
-src/demo.ts                       the Preview run; writes results/preview-run.json (-split, -field)
-src/prove-local.ts                proof time and size per circuit, no network; results/local-proving(-split, -field).json
+src/demo.ts                       the Preview run; writes results/preview-run.json (-split, -field, -tree)
+src/prove-local.ts                proof time and size per circuit, no network; results/local-proving(-split, -field, -tree).json
 src/large-key-proving.ts          /prove requests for prover keys over 1 GiB (F7)
 src/large-key-loader.ts           loads prover keys over 2 GiB, with Midnight.js's integrity check (F7)
-src/contract.ts                   picks the contract: DEMO_VARIANT=single (default), split or field
+src/contract.ts                   picks the contract: DEMO_VARIANT=single (default), split, field or tree
 src/sync.ts                       sync the Preview wallet and print its balances
 src/config.ts                     Preview endpoints; refuses any chain but "Midnight Preview"
 src/keys.ts, src/wallet.ts        wallet from an environment secret (after Midnight's Node.js wallet guide)
@@ -431,6 +468,10 @@ npm run simulate:split    # the same rules, plus sessions and groups
 npm run compile:field     # managed/tesseract_wots_field (under a minute)
 npm run vectors:field     # vectors/wots-field.json, checked against the circuits
 npm run simulate:field    # the same rules, field-hash signatures (F8)
+
+npm run compile:tree      # managed/tesseract_wots_tree (under a minute)
+npm run vectors:tree      # vectors/wots-tree.json: builds two trees, about 2 minutes each on 4 cores
+npm run simulate:tree     # the same rules plus the tree's own (F9)
 ```
 
 `tesseract_wots` and `tesseract_wots_split` include the same
@@ -451,6 +492,7 @@ docker run -d --name proof-server --network host \
 npm run prove-local        # proof time and size per circuit; nothing submitted
 npm run prove-local:split  # the split contract's circuits, every group
 npm run prove-local:field  # registerPqKey and verifyWotsField (F8)
+npm run prove-local:tree   # registerPqKey and verifyWotsTree (F9)
 ```
 
 The proof server's memory is the limit (F7): a k=19 `verifyChains` proof
@@ -470,6 +512,7 @@ npm run sync                          # balances only
 npm run demo                          # deploy, register, wait, verify; results/preview-run.json
 npm run demo:split                    # the same with the split contract; results/preview-run-split.json
 npm run demo:field                    # the field-hash contract (F8); results/preview-run-field.json
+npm run demo:tree                     # one registration, two leaves verified (F9); results/preview-run-tree.json
 ```
 
 `demo:split` submits 16 transactions: deploy, register, `beginVerify`, 12

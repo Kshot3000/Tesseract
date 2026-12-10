@@ -8,3 +8,4 @@ midnight-level-db/
 .env
 .env.*
 *.log
+native/target/

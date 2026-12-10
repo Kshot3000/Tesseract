@@ -14,7 +14,7 @@
 // Block time is set explicitly for each call (seconds), so the activation
 // delay can be tested without waiting.
 import * as RT from '@midnight-ntwrk/compact-runtime';
-import { VARIANT, VERIFY_CIRCUIT, loadContract } from './contract.js';
+import { IS_FIELD, IS_TREE, VARIANT, VERIFY_CIRCUIT, loadContract } from './contract.js';
 import { caseNamed, hex, loadVectors, splitArgs, unhex, verifyArgs, type VectorCase } from './vectors.js';
 import { newPrivateState, witnesses, type DemoPrivateState } from './witnesses.js';
 
@@ -84,12 +84,12 @@ const kc = (c: VectorCase) => unhex(c.key_commitment);
 // reference; for the field variant, src/wots-field.ts, which
 // vectors-field.ts checks circuit by circuit).
 const ps = unhex(v.pub_seed);
-if (VARIANT === 'field' || VARIANT === 'tree') {
+if (IS_FIELD) {
   for (const c of v.cases) {
     const digest = pureCircuits.messageDigest(ps, BigInt(c.period), BigInt(c.offset), unhex(c.message));
     check(hex(digest) === c.digest, `messageDigest matches the Rust reference (${c.name})`);
     let root: bigint | undefined = pureCircuits.fhImpliedPublicKey(ps, BigInt(c.layer), BigInt(c.period), BigInt(c.offset), digest, verifyArgs(v, c)[5]);
-    if (VARIANT === 'tree') {
+    if (IS_TREE) {
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         root = pureCircuits.fhRootFromPath(ps, BigInt(c.layer), BigInt(c.period), root, BigInt(c.offset), (verifyArgs(v, c) as any)[6]);
@@ -97,7 +97,7 @@ if (VARIANT === 'field' || VARIANT === 'tree') {
         root = undefined;
       }
     }
-    check((root?.toString() === c.public_key) === c.valid, `the implied ${VARIANT === 'tree' ? 'root' : 'key'} ${c.valid ? 'is' : 'is not'} the key (${c.name})`);
+    check((root?.toString() === c.public_key) === c.valid, `the implied ${IS_TREE ? 'root' : 'key'} ${c.valid ? 'is' : 'is not'} the key (${c.name})`);
   }
   check(hex(pureCircuits.fhKeyCommitment(ps, BigInt(valid.public_key))) === valid.key_commitment, 'fhKeyCommitment matches the reference');
 } else for (const c of v.cases) {
@@ -106,7 +106,7 @@ if (VARIANT === 'field' || VARIANT === 'tree') {
   const pk = pureCircuits.impliedPublicKey(ps, BigInt(c.layer), BigInt(c.period), BigInt(c.offset), digest, verifyArgs(v, c)[5]);
   check((hex(pk) === c.public_key) === c.valid, `impliedPublicKey ${c.valid ? 'is' : 'is not'} the key (${c.name})`);
 }
-if (VARIANT !== 'field' && VARIANT !== 'tree') check(hex(pureCircuits.keyCommitment(ps, unhex(valid.public_key))) === valid.key_commitment, 'keyCommitment matches the Rust reference');
+if (!IS_FIELD) check(hex(pureCircuits.keyCommitment(ps, unhex(valid.public_key))) === valid.key_commitment, 'keyCommitment matches the Rust reference');
 
 // Registration: a future notBefore is required; the key is pending until
 // notBefore + DELAY.
@@ -184,7 +184,7 @@ if (VARIANT === 'split') {
 // Tree-only rules: one registration covers every leaf of its tree, each
 // leaf signs one digest, and the path must lead from the offset's leaf to
 // the registered root.
-if (VARIANT === 'tree') {
+if (IS_TREE) {
   const t3 = t2 + 1;
   await call(alice, 'registerPqKey', t3, kc(valid), 3n, BigInt(t3 + 10));
   const t4 = t3 + 10 + Number(DELAY) + 1;

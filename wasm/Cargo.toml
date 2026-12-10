@@ -1,0 +1,30 @@
+[package]
+name = "tesseract-wasm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Verify-only Tesseract light client for WebAssembly: rebuild a chain's genesis ledger and validate its blocks in a browser or Node"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "tesseract_wasm"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tesseract = { path = ".." }
+
+# fips204/fips205 pull in getrandom 0.2, which has no source of randomness
+# on wasm32-unknown-unknown. Verification needs none, so the module
+# registers one that always fails (src/lib.rs): nothing here signs.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["custom"] }
+
+# Its own workspace, so the Tesseract crate and its CI stay as they are.
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+debug = false

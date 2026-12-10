@@ -11,6 +11,7 @@ use crate::block::{
     body_hash, encode_body, Block, ColdKey, Header, HeaderBody, OpCert, Registration,
 };
 use crate::checkpoint::CheckpointStore;
+use crate::genesis::GenesisPool;
 use crate::hash::{h, Hash};
 use crate::ivrf::{IvrfKey, IvrfOutput};
 use crate::kes::{KesKey, KesScheme};
@@ -232,17 +233,44 @@ impl Forger {
     /// operational certificates (and, under an anchored KES scheme, its
     /// first period anchor).
     pub fn register(&mut self, ledger: &mut Ledger, stake: u64) -> Result<Hash, Error> {
-        let id = ledger.register_pool(self.cold.vk.clone(), stake, None);
-        for oc in self.opcerts.values() {
-            // Genesis registration: current at once, no activation delay.
-            ledger.register_opcert(&id, oc.clone(), None)?;
+        let mut entry = self.genesis_pool(stake);
+        let anchored = ledger.params.kes_scheme() == KesScheme::HashAnchored;
+        if !anchored {
+            entry
+                .registrations
+                .retain(|r| !matches!(r, Registration::Anchor { .. }));
+        } else if !entry
+            .registrations
+            .iter()
+            .any(|r| matches!(r, Registration::Anchor { .. }))
+        {
+            return Err(Error::BadAnchor);
         }
-        // Under an anchored scheme the first period's anchor is part of the
-        // genesis registration too; later ones ride in blocks.
-        if ledger.params.kes_scheme() == KesScheme::HashAnchored {
-            self.register_anchor(ledger, self.start_period)?;
+        entry.apply(ledger)
+    }
+
+    /// This pool's genesis entry, as public data: its cold key, `stake`,
+    /// its operational certificates and, under an anchored KES scheme, the
+    /// anchor for its first period (later ones ride in blocks). Genesis
+    /// commitments are added by whoever assembles the genesis, from
+    /// [`Forger::prepare_commitment`]; [`Forger::commit`] registers them
+    /// directly.
+    pub fn genesis_pool(&mut self, stake: u64) -> GenesisPool {
+        let pool = self.pool_id();
+        let mut registrations: Vec<Registration> = self
+            .opcerts
+            .values()
+            .map(|oc| Registration::OpCert {
+                pool,
+                opcert: oc.clone(),
+            })
+            .collect();
+        registrations.extend(self.anchor(self.start_period));
+        GenesisPool {
+            cold_vk: self.cold.vk.clone(),
+            stake,
+            registrations,
         }
-        Ok(id)
     }
 
     /// The period anchor this pool registers for absolute KES `period`

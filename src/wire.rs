@@ -449,6 +449,102 @@ pub fn decode_registration(bytes: &[u8], p: &Params) -> R<Registration> {
     Ok(reg)
 }
 
+// ------------------------------------------------------------ genesis
+
+/// Largest genesis a node will try to decode. A pool's entry is about
+/// 8 KB (one SLH-DSA opcert) plus its commitments and anchor, so this
+/// holds several thousand pools.
+pub const MAX_GENESIS_BYTES: usize = 64 << 20;
+
+/// Decode a genesis written by `Genesis::encode`. The parameters must pass
+/// `genesis::params_sane` and `EraSchedule::new`; pool ids must be
+/// distinct. Registrations are only decoded here: `Genesis::ledger`
+/// verifies each one (opcerts under the cold key, anchors under a
+/// certificate KES key) as it applies it.
+pub fn decode_genesis(bytes: &[u8]) -> R<crate::genesis::Genesis> {
+    use crate::genesis::{params_sane, Genesis, GenesisPool, GENESIS_MAGIC, GENESIS_VERSION};
+    if bytes.len() > MAX_GENESIS_BYTES {
+        return Err(WireError::TooLarge);
+    }
+    let mut r = Reader::new(bytes);
+    if r.take(4)? != GENESIS_MAGIC {
+        return Err(WireError::BadTag {
+            what: "genesis magic",
+            got: bytes[0],
+        });
+    }
+    let v = r.u8()?;
+    if v != GENESIS_VERSION {
+        return Err(WireError::BadTag {
+            what: "genesis version",
+            got: v,
+        });
+    }
+    let slots_per_epoch = r.u64()?;
+    let active_slot_coeff = (r.u64()?, r.u64()?);
+    let slots_per_kes_period = r.u64()?;
+    let max_kes_periods = r.u32()?;
+    let nonce_cutoff = r.u64()?;
+    let security_param = r.u64()?;
+    let stability_window = r.u64()?;
+    let opcert_activation_delay = r.u64()?;
+    let n_eras = r.u8()?;
+    let mut eras = Vec::new();
+    for _ in 0..n_eras {
+        eras.push((r.u64()?, r.u8()?));
+    }
+    let era_schedule =
+        crate::scheme::EraSchedule::new(eras).map_err(|_| WireError::OutOfRange("era schedule"))?;
+    let checkpoint = if r.flag("checkpoint")? {
+        Some((r.u64()?, r.hash()?))
+    } else {
+        None
+    };
+    let params = Params {
+        slots_per_epoch,
+        active_slot_coeff,
+        slots_per_kes_period,
+        max_kes_periods,
+        nonce_cutoff,
+        security_param,
+        stability_window,
+        opcert_activation_delay,
+        era_schedule,
+        checkpoint,
+    };
+    if !params_sane(&params) {
+        return Err(WireError::OutOfRange("genesis parameters"));
+    }
+    let nonce = r.hash()?;
+    let n_pools = r.u16()?;
+    let mut pools = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
+    for _ in 0..n_pools {
+        let cold_vk = r.take(crate::block::COLD_VK_LEN)?.to_vec();
+        let stake = r.u64()?;
+        let n_regs = r.u16()?;
+        let mut registrations = Vec::new();
+        for _ in 0..n_regs {
+            registrations.push(registration(&mut r, &params)?);
+        }
+        let pool = GenesisPool {
+            cold_vk,
+            stake,
+            registrations,
+        };
+        if !ids.insert(pool.pool_id()) {
+            return Err(WireError::NotCanonical("genesis pools"));
+        }
+        pools.push(pool);
+    }
+    r.finish()?;
+    Ok(Genesis {
+        params,
+        nonce,
+        pools,
+    })
+}
+
 // ------------------------------------------------------------ votes
 
 fn seat(r: &mut Reader, c: &Committee) -> R<u32> {

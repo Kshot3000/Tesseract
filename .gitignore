@@ -1,3 +1,4 @@
 /target
 video/music.wav
 ffi/target/
+wasm/target/

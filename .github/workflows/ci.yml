@@ -17,6 +17,7 @@ jobs:
       - run: cargo run --release --bin sim
       - run: cargo run --release --bin netsim -- delay=2 adv=0.3
       - run: python3 scripts/check_evidence.py
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
   ffi:
     runs-on: ubuntu-latest
     steps:

@@ -368,10 +368,21 @@ the count equals the block length) of the era-1 hybrid block at
 17-byte payload — is tested under each of the three KES schemes
 (12,598 / 10,057 / 10,102 prefixes; 32,757 in total; 5.4 s in one run on
 a Windows box, a machine timing, not an invariant). The empty era-0/2
-blocks are not re-swept there: the pre-existing test covers every proper
-prefix of those under HashWots only (their length is the header plus the
-payload-length field), and era-0/2 under the other two schemes are
-round-tripped, not prefix-swept as blocks. The decoder refuses every
+blocks are now prefix-swept under the other two schemes too (issue
+#212, Measured): every proper prefix of the era-0 (classical) and era-2
+(PQ-only) empty fixtures — no payload, no registrations, so the wire
+form is the header plus the 8-byte payload-length field — under MlDsa44
+and HashAnchored (612 / 4,477 / 612 / 1,254 prefixes; 6,955 in total;
+2.2 s in one run on a Windows box, a machine timing, not an invariant)
+is refused by the decoder as `Truncated`; none legitimately decodes,
+because the blocks carry no registrations, so no registration-boundary
+prefix exists as in the era-1 fixture, and the complete block is the
+control (it decodes to itself and applies). Era-0 headers carry no KES
+signature (the classical scheme has none), so they are
+scheme-independent (604 B header, 612 B block under both schemes);
+era-2 headers carry the scheme's own signature (MlDsa44 4,469 B header,
+HashAnchored 1,246 B). HashWots era-0/2 prefixes remain covered by the
+pre-existing truncation test. The decoder refuses every
 era-1 prefix except those ending exactly at a registration boundary short
 of the full block — 7 across the three fixtures: immediately after the
 payload, and after each complete registration but the last — and those 7

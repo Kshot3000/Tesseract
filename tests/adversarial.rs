@@ -13,7 +13,9 @@
 //!   valid header, vote, anchor and short plain certificate, at a spread
 //!   sample (limit 4,000 positions) of a full plain certificate, at
 //!   every byte of each of the four Peras certificate envelopes (plain
-//!   and Telescope, full and short), and the low bit at a spread sample
+//!   and Telescope, full and short), of the two Telescope envelopes at
+//!   the 64-bit parameters of `peras.rs`'s own test (issue #207), and
+//!   the low bit at a spread sample
 //!   (limit 1,500) of an encoded block, never yield something the node
 //!   accepts: the decoder refuses it, or it decodes to a *different*
 //!   value that validation rejects.

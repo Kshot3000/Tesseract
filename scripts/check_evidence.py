@@ -79,25 +79,56 @@ def check_cert_model():
         fail("bench/results/cert-model.md is stale: re-run bench/model/cert_size.py")
 
 
+def where(path):
+    try:
+        return path.relative_to(ROOT)
+    except ValueError:
+        return path
+
+
 def check_table(path, rows, columns):
-    """columns: list of (column index, JSON field) pairs to compare."""
-    by_key = {scheme_key(r["scheme"]): r for r in rows}
-    seen = 0
+    """columns: list of (column index, JSON field) pairs to compare.
+
+    Rows are accounted for by scheme identity, never by count (issue
+    #240): with a counter, deleting one scheme and duplicating another
+    verbatim kept the total and passed, and a row naming a scheme the
+    raw results do not contain was skipped, so invented numbers in a
+    published measured table were never examined.
+    """
+    by_key = {}
+    for r in rows:
+        key = scheme_key(r["scheme"])
+        if key in by_key:
+            fail(f"raw results: duplicate scheme {key!r}")
+        by_key[key] = r
+    seen = set()
     for cells in table_rows(path.read_text(), "NIST level"):
-        r = by_key.get(scheme_key(cells[0]))
+        key = scheme_key(cells[0])
+        r = by_key.get(key)
         if r is None:
+            fail(f"{where(path)}: {cells[0]}: scheme not in the raw results")
             continue
-        seen += 1
+        if key in seen:
+            fail(f"{where(path)}: {cells[0]}: duplicate row")
+            continue
+        seen.add(key)
+        if len(cells) <= max(idx for idx, _ in columns):
+            fail(f"{where(path)}: {cells[0]}: row has {len(cells)} cells, too few to check")
+            continue
         for idx, field in columns:
             cell = cells[idx]
             raw = r[field]
             # Falcon rows quote the typical size first and the raw maximum in brackets.
             if "max" in cell:
-                cell = re.search(r"\(([\d,]+) max\)", cell).group(1)
+                m = re.search(r"\(([\d,]+) max\)", cell)
+                if m is None:
+                    fail(f"{where(path)}: {cells[0]} {field}: malformed maximum {cell!r}")
+                    continue
+                cell = m.group(1)
             if not close(num(cell), raw, cell):
-                fail(f"{path.relative_to(ROOT)}: {cells[0]} {field}: doc {cells[idx]!r}, raw {raw}")
-    if seen < len(rows):
-        fail(f"{path.relative_to(ROOT)}: only {seen} of {len(rows)} raw schemes found in the table")
+                fail(f"{where(path)}: {cells[0]} {field}: doc {cells[idx]!r}, raw {raw}")
+    for key in sorted(by_key.keys() - seen):
+        fail(f"{where(path)}: {key}: raw scheme missing from the table")
 
 
 HEADERS = ROOT / "bench/results/header-sizes.md"

@@ -228,6 +228,11 @@ impl HashKesSignature {
 /// before it was persisted restores to the older state and re-opens the slots
 /// signed since. Persist first, then publish the block.
 ///
+/// The guard survives process restarts, not image rollbacks: a backup or
+/// snapshot restore that returns this file to an older valid state re-opens
+/// every offset released since (the encoding carries no rollback-detecting
+/// field). See `docs/SPEC.md` §12 and `docs/ouroboros-pq.md` §7 item 5.
+///
 /// The checkpoint covers the hash KES only. The ML-DSA KES in `kes.rs` uses
 /// an independent key per period, so re-signing within a period is not a
 /// one-time-key reuse there (its period still advances via `evolve_to`).

@@ -312,11 +312,15 @@ descendant-support certificates, justifications, full-collection,
 lottery and Peras certificates and Substrate headers round-trip in their
 own fixtures, the full-collection and lottery envelopes into
 `verify_full` and `verify_alba` from bytes and the four Peras forms
-(plain and Telescope, full and short) into their real verifiers. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
-every byte of a valid header, vote, anchor and short-vote certificate, at 4,000
-spread positions of a full-vote certificate, and the low bit at 1,500 spread
-positions of a block body, never yields an input the node accepts: the decoder refuses it, or it decodes to a different
-value that the ledger or vote verifier rejects. Truncations and padding fail
+(plain and Telescope, full and short) into their real verifiers.
+Flipping bits (masks `0x01`, `0x80`, `0xff`) at every byte of a valid
+header, vote, anchor and short-vote certificate, at 4,000 spread
+positions of a full-vote certificate, at every byte of each of the
+four Peras certificate envelopes (plain and Telescope, full and
+short), and the low bit at 1,500 spread positions of a block body,
+never yields an input the node accepts: the decoder refuses it, or it
+decodes to a different value that the ledger or vote verifier
+rejects. Truncations and padding fail
 for the messages pinned that way (headers, standalone registrations, votes,
 short votes, anchors, short plain and support certificates, justifications,
 lottery and Peras certificates, Substrate headers and AURA seals); a full
@@ -325,8 +329,20 @@ vote-boundary prefixes decoding to smaller certificates as above.
 Full-collection and lottery certificates are not bit-swept; their
 fixtures also pin duplicate and out-of-order seats, a seat at the
 committee bound, and a lottery attempt at and past `r_max` and a vote
-count other than `u`. Peras certificates are not bit-swept either; their
-fixtures also pin a count one past and one short of the votes present, a
+count other than `u`. Peras certificates are bit-swept (issue #189):
+every byte of each of the four envelope forms under masks `0x01`, `0x80` and
+`0xff`, against the real verifiers (`PerasCert::verify` and `verify_short`,
+`PerasTelescopeCert::verify` and `verify_short`) for the decoded round and
+point — no mutation was accepted, and everything that decoded
+re-encoded to its own bytes. That is one deterministic fixture per
+form and three XOR masks per byte, not each bit individually: the
+plain forms carry 6 votes from 8 equal-weight seats, exactly the 3/4
+quorum, and the Telescope forms are proved from 30 votes of 40
+equal-weight seats at loose 16-bit parameters, each certificate
+carrying a 17-reference chain over 13 distinct votes; the 64-bit
+parameters of `peras.rs`'s own test, unequal weights and
+above-quorum plain certificates are not swept. Their fixtures also
+pin a count one past and one short of the votes present, a
 count past the committee's seats, duplicate and out-of-order seats, a
 seat at the committee bound, the inner Telescope start and chain bounds,
 and a moved point decoding to votes that sign a different block. Standalone registrations are not
@@ -631,7 +647,18 @@ wins, and a density tie goes to the longer chain; a full tie keeps the
 current chain, and adoption still refuses a rollback deeper than `k`.
 Unit tests pin the three behaviours (a shorter-but-denser chain is
 adopted over a longer sparse one, a density tie falls back to length,
-and adoption respects `k`). Labelled honestly: this is the selection
+and adoption respects `k`). The rule's effect is additionally measured
+directly, at ChainStore scale, in `bench/results/genesis-density.md`
+(issue #174): deterministic bootstrap scenarios under two ledger seeds
+compare the online rule's choice against `adopt_genesis` on real forged
+headers, with hand-built branch shapes and windows chosen from the forged
+slots rather than the stability window — a denser-shorter chain adopted
+when `k` allows it and refused when it does not, a density tie falling back to length, a full tie
+keeping the current chain, the rollback boundary exactly at `k` (and one
+block deeper), and an honest chain where both rules agree. That
+measurement is selection among chains the node already holds, not
+candidate-chain discovery, and not the rule at stability-window scale.
+Labelled honestly: this is the selection
 rule a syncing node applies to chains it already holds — the network
 simulator's nodes still sync by the online longest-chain rule, so no
 simulator number in this section measures the density rule's effect,

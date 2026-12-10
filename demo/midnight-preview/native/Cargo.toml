@@ -1,0 +1,21 @@
+[package]
+name = "wots-tree-native"
+version = "0.1.0"
+edition = "2021"
+description = "Native builder for the Midnight demo's field-hash WOTS+ tree (transientHash through Midnight's own crate)"
+publish = false
+
+# Its own workspace: not part of the Tesseract crate or its CI.
+[workspace]
+
+[dependencies]
+# The crate behind compact-runtime's transientHash; 3.1.x matches
+# @midnight-ntwrk/onchain-runtime-v3 3.1.2, which the demo runs.
+midnight-transient-crypto = "=3.1.0"
+# Its Poseidon, used directly so the round precomputation and the constant
+# input prefix are computed once (checked against transient_hash: `selfcheck`).
+midnight-circuits = "=7.3.0"
+midnight-curves = "=0.3.1"
+
+[profile.release]
+debug = false

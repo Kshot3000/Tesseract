@@ -1,0 +1,84 @@
+// Tesseract WOTS+ on Midnight, field-hash instance with a many-time key of
+// Tesseract's bottom-tree size: one registration covers a Merkle tree of
+// 2^17 WOTS+ one-time keys, as many as Tesseract's hash-KES bottom tree
+// (src/hashkes.rs, HEIGHT 17), in its shape: leaf j is the
+// one-time key at key index j, and node (level, i) hashes its two children
+// under the address [layer, period, level, i]. A signature at offset j
+// carries the 17 siblings from leaf j to the root. Each leaf signs one
+// digest. Chains, leaves and nodes run over transientHash: the catches of
+// wots_field_core.compact (finding F8) apply. tesseract_wots_tree.compact is the same contract
+// at height 10 (finding F9).
+
+pragma language_version >= 0.29.0;
+
+import CompactStandardLibrary;
+
+include "wots_core";
+include "wots_field_core";
+include "pq_registry";
+
+constructor(delaySeconds: Uint<64>) {
+  activationDelay = disclose(delaySeconds);
+}
+
+// One step of an authentication path: the sibling and the parent's index.
+export struct PathStep {
+  sibling: Field,
+  parent: Uint<64>,
+}
+
+struct Climb {
+  node: Field,
+  index: Uint<64>,
+}
+
+// th_F("tesseract/hkes-fh/node", ps, [layer, period, level, parent], [l, r])
+export circuit fhNode(ps: Bytes<16>, layer: Uint<64>, period: Uint<64>, level: Uint<64>,
+                      parent: Uint<64>, l: Field, r: Field): Field {
+  return transientHash<[Bytes<32>, Bytes<16>, Uint<64>, Uint<64>, Uint<64>, Uint<64>, Field, Field]>(
+    [pad(32, "tesseract/hkes-fh/node"), ps, layer, period, level, parent, l, r]);
+}
+
+// The root a leaf at `index` and its path imply (hashkes::root_from_path).
+// Each step's parent index must be the child's index halved, so the path
+// pins the leaf's position, and index < 2^17.
+export circuit fhRootFromPath(ps: Bytes<16>, layer: Uint<64>, period: Uint<64>,
+                              leaf: Field, index: Uint<64>,
+                              path: Vector<17, PathStep>): Field {
+  const top = fold((c: Climb, s: PathStep, level: Uint<64>): Climb => {
+                     const right = c.index == (2 * s.parent + 1) as Uint<64>;
+                     assert(right || c.index == (2 * s.parent) as Uint<64>, "path does not match the index");
+                     return Climb {
+                       node: right ? fhNode(ps, layer, period, level, s.parent, s.sibling, c.node)
+                                   : fhNode(ps, layer, period, level, s.parent, c.node, s.sibling),
+                       index: s.parent };
+                   },
+                   Climb { node: leaf, index: index },
+                   path, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+  assert(top.index == 0, "index is outside the tree");
+  return top.node;
+}
+
+export circuit verifyWotsTree(registrant: Bytes<32>, ps: Bytes<16>, layer: Uint<64>,
+                              period: Uint<64>, offset: Uint<64>, message: Bytes<32>,
+                              sig: WotsFieldSig, path: Vector<17, PathStep>): [] {
+  const id = disclose(registrant);
+  assert(keys.member(id), "unknown registrant");
+  const r = promoted(keys.lookup(id));
+  assert(r.hasCurrent, "registrant has no active key yet");
+  const digest = messageDigest(ps, period, offset, message);
+  const leaf = fhImpliedPublicKey(ps, layer, period, offset, digest, sig);
+  const root = fhRootFromPath(ps, layer, period, leaf, offset, path);
+  const kc = fhKeyCommitment(ps, root);
+  assert(kc == r.current, "signature does not verify under the registrant's active key");
+  // One digest per leaf: the record is keyed by the tree and the offset.
+  const slot = disclose(persistentHash<[Bytes<32>, Uint<64>]>([kc, offset]));
+  const d = disclose(digest);
+  assert(!signed.member(slot) || signed.lookup(slot) == d,
+         "this one-time key has already signed a different digest");
+  signed.insert(slot, d);
+  verifications.increment(1);
+  lastRegistrant = id;
+  lastDigest = d;
+  lastMessage = disclose(message);
+}

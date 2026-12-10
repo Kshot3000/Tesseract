@@ -49,7 +49,7 @@
     <!-- First screen: the paper's title page -->
     <section class="band hero">
       <div class="hero-text">
-        <p class="kicker">White paper draft 0.7, 9 December 2026. A research prototype for Cardano and Midnight.</p>
+        <p class="kicker">White paper draft 0.8, 10 December 2026. A research prototype for Cardano and Midnight.</p>
         <h1>Ouroboros Praos, rebuilt for the quantum era</h1>
         <p class="abstract">
           Praos depends on elliptic curves in three places: the VRF that privately elects slot leaders,
@@ -65,7 +65,7 @@
         </aside>
         <div class="cta">
           <a class="btn btn-primary" href="paper/">Read the white paper</a>
-          <a class="btn" href="paper/tesseract-whitepaper-draft-0.7.pdf">Download PDF</a>
+          <a class="btn" href="paper/tesseract-whitepaper-draft-0.8.pdf">Download PDF</a>
           <a class="btn" href="https://github.com/Kshot3000/Tesseract" rel="noopener">Code on GitHub</a>
         </div>
       </div>
@@ -82,6 +82,20 @@
         <div><dt>Header validation</dt><dd>~0.1 <small>ms</small></dd><p>full check, in the simulator</p></div>
       </dl>
       <p class="figures-note">Measured on a shared 4-vCPU cloud Xeon; numbers under about 20% apart are noise. There is no phone measurement yet.</p>
+    </section>
+
+    <!-- The short film -->
+    <section class="band" id="film">
+      <div class="sec-head">
+        <h2>Tesseract in under a minute</h2>
+        <p>What breaks, what replaces it, the numbers, the Midnight Preview runs and the stress tests, with the evidence label each one carries in the paper.</p>
+      </div>
+      <figure class="chart vid film">
+        <video controls preload="none" playsinline poster="media/tesseract-hype.jpg" aria-label="A 56-second overview video of Tesseract">
+          <source src="media/tesseract-hype.mp4" type="video/mp4" />
+        </video>
+        <figcaption>56 seconds, with music. The Midnight transactions it shows are on the Preview testnet, with test funds only, and the network attacks are from the project's simulator.</figcaption>
+      </figure>
     </section>
 
     <!-- 1. Design -->
@@ -213,6 +227,7 @@
           <h3>Or one transaction, over the field hash</h3>
           <p class="note">With its hash chains over <code>transientHash</code>, Compact's hash for circuits, the whole check is one k&nbsp;=&nbsp;17 circuit. On Preview it took <b>one transaction of 9,646 B and a 19.5 s proof</b>. The key is not Tesseract's, the hash has had far less cryptanalysis than SHA-256, and Midnight does not promise to keep it across upgrades, so registered keys could stop verifying after one.</p>
           <p class="note">Like Tesseract's hash KES, the one-time keys can sit under a Merkle tree whose root is registered once. With a tree of 1,024 keys, <b>one registration covered two signatures on Preview</b>, each still one transaction of 9,645 B.</p>
+          <p class="note">At 131,072 keys, the size of Tesseract's own bottom tree, the check is still one transaction: on Preview, leaves 7 and 131,071, the last, verified under one registration. Building that tree is 74 million hashes, so the demo builds it with Midnight's own Rust hash code, checked against Midnight's JavaScript runtime, in under 14 minutes on four cores.</p>
         </div>
       </div>
       <p class="note gap"><b>Scope.</b> This shows that Tesseract's hash-based signature check runs on Midnight's own stack. It does not deploy Tesseract consensus on Midnight. It ran on a testnet with test funds only, and Midnight's proof of the check is still a classical SNARK.</p>
@@ -221,14 +236,14 @@
     <!-- 3. Claims -->
     <section class="band" id="claims">
       <div class="sec-head">
-        <h2>Thirty-two claims, each with its evidence</h2>
+        <h2>Thirty-six claims, each with its evidence</h2>
         <p>"Proven" here means proved in the paper, short enough to check by hand, and not yet peer reviewed. The building blocks are proven or cited; the composition is not yet.</p>
       </div>
-      <div class="tally" aria-label="9 proven, 3 cited, 17 measured, 3 conjectured">
-        <span class="t-proven" style="flex:9"><span class="w">Proven&nbsp;</span>9</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:17"><span class="w">Measured&nbsp;</span>17</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
+      <div class="tally" aria-label="9 proven, 3 cited, 21 measured, 3 conjectured">
+        <span class="t-proven" style="flex:9"><span class="w">Proven&nbsp;</span>9</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:21"><span class="w">Measured&nbsp;</span>21</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
       </div>
       <div class="filters" role="group" aria-label="Filter claims by label">
-        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 32</button>
+        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 36</button>
         <button type="button" class="chip" data-f="proven" aria-pressed="false">Proven</button>
         <button type="button" class="chip" data-f="cited" aria-pressed="false">Cited</button>
         <button type="button" class="chip" data-f="measured" aria-pressed="false">Measured</button>
@@ -267,6 +282,10 @@
         <li data-k="measured"><span class="c-text">Tesseract's WOTS+ verifies inside a Midnight Compact contract; on Midnight Preview one verification took 14 transactions, 138,183 B and 939 s of proving <small>SHA-256 instance, agreeing with the Rust reference; testnet only. The one-transaction form is not proven</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">With its chains over Midnight's field hash, a WOTS+ verification is one transaction on Midnight Preview: 9,646 B and a 19.5 s proof <small>A different key from Tesseract's, and Midnight does not promise to keep the hash across upgrades</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">Under a tree of 1,024 such keys, one registration covers 1,024 signatures and each verification stays one transaction; on Preview, two leaves verified under one registration <small>9,645 B and an 18.6 s proof each; the same caveats</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">Under a tree of 131,072 such keys, the size of Tesseract's bottom tree, each verification is still one transaction; on Preview, leaves 7 and 131,071 verified under one registration <small>9,645 B and 9,640 B; the tree built natively in under 14 minutes on four cores</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">Registration gossip that is bounded, adversarially routed, relayed over several hops, confined to a sparse graph or eclipsed changes no recorded chain outcome <small>In the network simulator; only gossip traffic moves</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">Honest blocks relayed only along a sparse graph cost more rollbacks, at most 3 deep, and common prefix still holds <small>In the network simulator; an adversary bound to the graph is not modelled yet</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">Ouroboros Genesis's density rule adopts a denser chain exactly when the rollback is within k <small>Nine bootstrap scenarios against the chain store</small></span><span class="lbl measured">Measured</span></li>
       </ol>
     </section>
 
@@ -420,7 +439,7 @@
         <ol class="roadmap">
           <li><b>Finish the safeguards review.</b> Land the last two fixes from the second independent review, re-verify and close the review issue.</li>
           <li><b>Prove Conjecture 9.</b> Write the full proof that Praos with the iVRF keeps persistence and liveness, first as a game-based proof in the classical random-oracle model.</li>
-          <li><b>Replace or prove the hash KES.</b> Each key's last signed slot now persists across restarts.</li>
+          <li><b>Replace or prove the hash KES.</b> Each key's last signed slot now persists across restarts, though not yet across a restore from an older disk image.</li>
           <li><b>Lift the key lemma to the quantum random-oracle model</b> and settle quantum composition.</li>
           <li><b>Get outside review</b> from cryptographers who work on Ouroboros, and submit to a venue.</li>
           <li><b>Measure the network:</b> &Delta; with real header sizes, benchmarks on phones, and GRANDPA's two-phase rounds and catch-up.</li>
@@ -434,11 +453,14 @@
               <tr><td data-l="Gap">Hash KES proof and audit</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Vote certificates for Peras and GRANDPA</td><td data-l="Status"><span class="st mid">Prototype in each chain's format</span></td></tr>
               <tr><td data-l="Gap">Smallest safe threshold for a compressed Peras certificate</td><td data-l="Status"><span class="st open">Open</span></td></tr>
-                            <tr><td data-l="Gap">Phone measurements</td><td data-l="Status"><span class="st open">Open</span></td></tr>
+              <tr><td data-l="Gap">Commitment registrations carry no signature, so a bogus first one can lock a pool out of an epoch</td><td data-l="Status"><span class="st open">Open, pinned by a test</span></td></tr>
+              <tr><td data-l="Gap">A node restored from an older disk image can reuse one hash-KES leaf</td><td data-l="Status"><span class="st open">Open, pinned by a test</span></td></tr>
+              <tr><td data-l="Gap">Phone measurements</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">&Delta; under 1.6 KB headers on the real network</td><td data-l="Status"><span class="st mid">Modelled: +0.3&ndash;2% at p95</span></td></tr>
               <tr><td data-l="Gap">Anti-grinding (Phalanx) uses class-group VDFs that a quantum computer can shortcut</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Funds and pools whose owners never migrate</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">An attacker that plans from its own leader schedule</td><td data-l="Status"><span class="st mid">Measured, no mitigation</span></td></tr>
+              <tr><td data-l="Gap">Peer formats without a strict decoder</td><td data-l="Status"><span class="st mid">All but GRANDPA justifications, draft 0.8</span></td></tr>
               <tr><td data-l="Gap">A finality round that uses the vote certificate</td><td data-l="Status"><span class="st done">Closed, PR #64</span></td></tr>
               <tr><td data-l="Gap">Finality certificates stalled under a network split</td><td data-l="Status"><span class="st done">Closed, draft 0.6</span></td></tr>
               <tr><td data-l="Gap">Finality certificates needed the verifier's own chain</td><td data-l="Status"><span class="st done">Closed, draft 0.7</span></td></tr>
@@ -460,7 +482,7 @@
         <p>Every number on this page comes from the white paper and the repository. If you work on Ouroboros or post-quantum signatures, review of Conjecture 9 is the most useful help.</p>
         <div class="cta">
           <a class="btn btn-light" href="paper/">Read the white paper</a>
-          <a class="btn btn-ghost" href="paper/tesseract-whitepaper-draft-0.7.pdf">Download PDF</a>
+          <a class="btn btn-ghost" href="paper/tesseract-whitepaper-draft-0.8.pdf">Download PDF</a>
           <a class="btn btn-ghost" href="https://github.com/Kshot3000/Tesseract/issues" rel="noopener">Open an issue</a>
         </div>
       </div>
@@ -468,7 +490,7 @@
   </main>
 
   <footer class="band footer">
-    <p><b>Tesseract</b>, white paper draft 0.7, 9 December 2026. Research prototype, not audited, not for production use.</p>
+    <p><b>Tesseract</b>, white paper draft 0.8, 10 December 2026. Research prototype, not audited, not for production use.</p>
     <p>Code and paper at <a href="https://github.com/Kshot3000/Tesseract" rel="noopener">github.com/Kshot3000/Tesseract</a>. Built by Kyle Cox and team.</p>
   </footer>
 

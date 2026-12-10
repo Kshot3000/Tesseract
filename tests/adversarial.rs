@@ -11,12 +11,14 @@
 //!   in their own fixtures.
 //! * **Bit sweeps.** Masks `0x01`, `0x80` and `0xff` at every byte of a
 //!   valid header, vote, anchor and short plain certificate, at a spread
-//!   sample (limit 4,000 positions) of a full plain certificate, and the
-//!   low bit at a spread sample (limit 1,500) of an encoded block, never
-//!   yield something the node accepts: the decoder refuses it, or it
-//!   decodes to a *different* value that validation rejects.
+//!   sample (limit 4,000 positions) of a full plain certificate, at
+//!   every byte of each of the four Peras certificate envelopes (plain
+//!   and Telescope, full and short), and the low bit at a spread sample
+//!   (limit 1,500) of an encoded block, never yield something the node
+//!   accepts: the decoder refuses it, or it decodes to a *different*
+//!   value that validation rejects.
 //!   Descendant-support certificates, justifications, standalone
-//!   registrations and full-collection, lottery and Peras certificates
+//!   registrations and full-collection and lottery certificates
 //!   are not bit-swept.
 //! * **Truncation and padding**, for the messages pinned that way: headers,
 //!   standalone registrations, votes, short votes, anchors, short plain
@@ -1443,6 +1445,123 @@ fn peras_telescope_certificates_decode_strictly() {
         )
         .err(),
         Some(WireError::NotCanonical("telescope votes"))
+    );
+}
+
+/// Bit-sweep of the four Peras envelope forms (SPEC §6a): masks `0x01`,
+/// `0x80` and `0xff` at every byte of each encoded certificate — plain
+/// and Telescope, full and short. A mutation is accepted only if it
+/// decodes AND the real verifier accepts it for the decoded (round,
+/// point) under the original committee, anchor book and Telescope
+/// params; everything that decodes must also re-encode to its own
+/// bytes, so a decode-accepted mutation is a different certificate and
+/// must fail its verifier. The prediction (issue #189, step 1): zero
+/// accepted mutations — head flips leave the votes signing the original
+/// point, count flips break the byte accounting, seat flips break the
+/// increasing-seat rule or the signature, proof flips break the
+/// hash-KES or Telescope chain check. Observed (issue #189, 2026-12-10,
+/// release): the prediction held — zero accepted mutations in all four
+/// forms. Encoded sizes swept at every byte, asserted below so the
+/// claim cannot drift from the fixtures: plain full 7,346 B, plain
+/// short 3,734 B, Telescope full 15,894 B, Telescope short 8,068 B.
+/// Scope: one deterministic fixture per form and three XOR masks per
+/// byte (not each bit individually) — the plain forms carry 6 votes
+/// from 8 equal-weight seats, exactly the 3/4 quorum, and the
+/// Telescope forms are proved from 30 votes of 40 equal-weight seats
+/// at the fixture's loose 16-bit parameters, each certificate carrying
+/// a 17-reference chain over 13 distinct votes. The 64-bit parameters
+/// of `peras.rs`'s own test, unequal weights and above-quorum plain
+/// certificates are not swept here.
+#[test]
+fn no_mutated_peras_certificate_envelope_is_accepted() {
+    // Plain forms: 8 equal-weight seats, 6 votes — exactly the 3/4
+    // quorum. The fixture asserts both originals verify, so the
+    // predicate is not vacuously false. Every byte, all three masks.
+    let (pc, book, cert) = peras_plain();
+    let c = &pc.committee;
+    let full = wire::encode_peras_cert(&cert).unwrap();
+    assert_eq!(full.len(), 7_346);
+    sweep(
+        &full,
+        &MASKS,
+        usize::MAX,
+        |m| match wire::decode_peras_cert(m, c) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_cert(&x).unwrap(),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify(&pc).is_ok()
+            }
+        },
+    );
+    let short = cert.to_short();
+    let short_bytes = wire::encode_peras_cert(&short).unwrap();
+    assert_eq!(short_bytes.len(), 3_734);
+    sweep(
+        &short_bytes,
+        &MASKS,
+        usize::MAX,
+        |m| match wire::decode_peras_cert_short(m, c) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_cert(&x).unwrap(),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify_short(&pc, &book).is_ok()
+            }
+        },
+    );
+
+    // Telescope forms: 40 equal-weight seats, proved from 30 votes at
+    // the loose 16-bit params the fixture uses; each certificate
+    // carries only its chain's distinct votes, asserted below. The
+    // fixture asserts both originals verify.
+    let f = peras();
+    let c2 = &f.pc.committee;
+    let tf = wire::encode_peras_telescope_cert(&f.telescope);
+    assert_eq!(f.telescope.cert.chain.len(), 17);
+    assert_eq!(f.telescope.cert.votes.len(), 13);
+    assert_eq!(tf.len(), 15_894);
+    sweep(
+        &tf,
+        &MASKS,
+        usize::MAX,
+        |m| match wire::decode_peras_telescope_cert(m, &f.p, c2) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_telescope_cert(&x),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify(&f.pc, &f.p).is_ok()
+            }
+        },
+    );
+    let ts = wire::encode_peras_telescope_cert(&f.telescope_short);
+    assert_eq!(f.telescope_short.cert.chain.len(), 17);
+    assert_eq!(f.telescope_short.cert.votes.len(), 13);
+    assert_eq!(ts.len(), 8_068);
+    sweep(
+        &ts,
+        &MASKS,
+        usize::MAX,
+        |m| match wire::decode_peras_telescope_cert_short(m, &f.p, c2) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_telescope_cert(&x),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify_short(&f.pc, &f.book, &f.p).is_ok()
+            }
+        },
     );
 }
 

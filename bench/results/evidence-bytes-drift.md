@@ -220,10 +220,14 @@ recorded in docs/SPEC.md §12.
 
 ## Step 5 — gates on this branch (Measured)
 
-On branch `hermes/evidence-bytes-drift-147` at the commit carrying this file
-(the only code-adjacent content is this results document; the trace
-instrumentation used in step 3 stayed local to the 21bb73f/91ffeba worktrees
-and is not part of any commit):
+Both gates were run on this branch's working tree with this results file's
+complete content present. Neither gate reads this file: `cargo test
+--release` compiles and runs the crate's tests, and this branch changes no
+code at any point (the only file added is `bench/results/evidence-bytes-drift.md`);
+`check_evidence.py` validates a fixed set of published tables (cert-model,
+xeon-4core, header-sizes, SPEC §6/§8.1, whitepaper, site) and does not scan
+this file. The step-3 trace instrumentation stayed local to the 21bb73f/91ffeba
+worktrees and is not committed anywhere:
 
 - `cargo test --release`: 209 passed, 0 failed (16 test binaries), exit 0.
 - `python3 scripts/check_evidence.py`: PASS — "10 schemes checked in 3

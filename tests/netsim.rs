@@ -1534,3 +1534,112 @@ fn blocktopo_mesh_with_adversary_is_the_default_and_errors_name_the_flag() {
         "the error must name blocktopo: {msg}"
     );
 }
+
+/// Issue #210: a malformed command line must exit 2 naming the
+/// argument, never silently run the default (or a truncated, clamped
+/// or shadowed) scenario whose numbers could then be published. One
+/// representative per defect class; every case is refused before any
+/// simulation work, so this stays fast.
+#[test]
+fn malformed_arguments_exit_2_instead_of_running_another_scenario() {
+    let cases: &[(&[&str], &str)] = &[
+        // Malformed numerics used to fall back to the default.
+        (&["adv=0.3x"], "adv=0.3x"),
+        (&["pools=abc"], "pools=abc"),
+        (&["fin=yes"], "fin=yes"),
+        // Unknown, duplicate, shapeless and empty tokens were dropped.
+        (&["adversary=0.3"], "unknown argument adversary=0.3"),
+        (&["pools=10", "pools=11"], "duplicate pools="),
+        (&["pools"], "expected key=value"),
+        (&["pools="], "non-empty"),
+        // Integers were read as f64 and cast.
+        (&["pools=10.9"], "pools=10.9"),
+        (&["delay=-1"], "delay=-1"),
+        (&["seed=NaN"], "seed=NaN"),
+        (&["epochs=inf"], "epochs=inf"),
+        (
+            &["seed=99999999999999999999999"],
+            "seed=99999999999999999999999",
+        ),
+        (&["fin=0.5"], "fin=0.5"),
+        // adv is a stake share: non-finite and out of [0, 1] refuse.
+        (&["adv=NaN"], "adv=NaN"),
+        (&["adv=inf"], "adv=inf"),
+        (&["adv=-0.3"], "adv=-0.3"),
+        (&["adv=1.5"], "adv=1.5"),
+        // Malformed flags must not hide behind gating or shadowing.
+        (&["fincert=abc"], "fincert=abc"),
+        (&["eclipse=1", "watch=abc"], "watch=abc"),
+        // Former panic-parsers now exit 2 in the same style.
+        (&["miss=1"], "miss=1"),
+        (&["late=x:2"], "late=x"),
+        (&["pending=abc"], "pending=abc"),
+        (&["fanout=2", "fanoutadv=2"], "mutually exclusive"),
+        (&["seats=abc"], "seats=abc"),
+        (&["seats=3"], "seats=3"),
+        (&["eclipse=1,,2"], "eclipse="),
+        // Silent clamps and pool indices naming no pool in the run.
+        (&["round=0"], "round=0"),
+        (&["hops=0"], "hops=0"),
+        (&["eclipse=99"], "eclipse names pool 99"),
+        (&["miss=99:2"], "miss names pool 99"),
+        (&["watch=99"], "watch names pool 99"),
+        // Degenerate sizes panicked (pools=0, adv with no honest pool)
+        // or reported a run that never simulated a slot.
+        (&["pools=0"], "pools=0"),
+        (&["epochs=0"], "epochs=0"),
+        (&["pools=1", "adv=0.3"], "at least 1 honest pool"),
+        // miss/late epochs naming no submission in this run were inert
+        // (late=<p>:0/:1 also underflowed the deadline arithmetic).
+        (&["late=1:1"], "late=1:1"),
+        (&["miss=1:99"], "miss=1:99"),
+    ];
+    for (args, needle) in cases {
+        let out = Command::new(env!("CARGO_BIN_EXE_netsim"))
+            .args(*args)
+            .output()
+            .expect("run netsim");
+        assert_eq!(out.status.code(), Some(2), "{args:?} must exit 2");
+        let msg = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            msg.contains(needle),
+            "{args:?}: expected {needle:?} in {msg:?}"
+        );
+        assert!(out.stdout.is_empty(), "{args:?} must print no report");
+    }
+}
+
+/// Issue #210 control: valid commands are unchanged, and a
+/// set-but-inert flag (`fincert=1`/`findesc=1` without `fin=1`) stays
+/// allowed — bench scripts compose flags conditionally, and the
+/// command is stated and reproducible either way. Only malformed
+/// values refuse.
+#[test]
+fn valid_and_set_but_inert_arguments_still_run() {
+    let plain = run(&["pools=3", "epochs=1"]);
+    assert!(plain.contains("3 pools, 1 epochs"), "{plain}");
+    let inert = run(&["pools=3", "epochs=1", "fincert=1", "findesc=1"]);
+    assert_eq!(plain, inert);
+}
+
+/// Issue #210: `sim` positionals are strict — a malformed one used to
+/// be dropped, shifting the rest (`sim abc 6` ran 6 pools), and extras
+/// were ignored.
+#[test]
+fn sim_malformed_positionals_exit_2() {
+    for args in [
+        &["abc", "6"][..],
+        &["8", "6.5"],
+        &["-1"],
+        &["8", "6", "5"],
+        &["0"],
+        &["3", "0"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_sim"))
+            .args(args)
+            .output()
+            .expect("run sim");
+        assert_eq!(out.status.code(), Some(2), "{args:?} must exit 2");
+        assert!(out.stdout.is_empty(), "{args:?} must print no report");
+    }
+}

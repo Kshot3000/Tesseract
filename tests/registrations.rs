@@ -273,3 +273,80 @@ fn rival_block_differing_only_by_payload_is_a_valid_second_block() {
         Ok(Added::NewTip { rolled_back: 0 })
     );
 }
+
+/// KNOWN GAP (SPEC §12, issue #175), not desired behaviour: a commitment
+/// registration carries no credential binding it to the pool it names, and
+/// the first root for a pool and epoch wins. An attacker that produces an
+/// early block can therefore burn a victim's future epoch with a bogus
+/// root; the victim's genuine, on-time commitment is accepted but ignored.
+/// The prototype has no transaction/authentication layer, so this pins the
+/// prototype as coded, not what a real Cardano transaction layer would do.
+#[test]
+fn known_gap_unauthenticated_bogus_commitment_burns_a_victims_epoch() {
+    let (genesis, mut pools) = setup(2);
+    let spe = genesis.params.slots_per_epoch;
+    let genuine_root = pools[0].prepare_commitment(2, spe);
+    let bogus_root = [0xa5; 32];
+    assert_ne!(bogus_root, genuine_root);
+    let bogus = Registration::Commitment {
+        pool: pools[0].pool_id(),
+        epoch: 2,
+        commitment: bogus_root,
+    };
+    let genuine = Registration::Commitment {
+        pool: pools[0].pool_id(),
+        epoch: 2,
+        commitment: genuine_root,
+    };
+    let on_time = |slot: u64| slot + genesis.params.stability_window <= spe;
+
+    // Pool 1's real early block carries the bogus root naming pool 0. No
+    // signature or other pool-0 credential exists in the registration for
+    // the ledger to check.
+    let attack = forge_block_on(&genesis, &mut pools, 1, 0, vec![bogus]);
+    assert!(on_time(attack.header.body.slot));
+    let mut attacked = genesis.clone();
+    assert_eq!(attacked.apply_block(&attack), Ok(()));
+
+    // Pool 0's genuine commitment then lands on time, in its own real block
+    // on the same branch. It is accepted (`Ok`), not refused as a conflict.
+    let genuine_block = forge_block_on(
+        &attacked,
+        &mut pools,
+        0,
+        attack.header.body.slot + 1,
+        vec![genuine.clone()],
+    );
+    assert!(
+        on_time(genuine_block.header.body.slot),
+        "genuine commitment must still meet rule 7.1"
+    );
+    assert_eq!(attacked.apply_block(&genuine_block), Ok(()));
+
+    // Control branch from the same genesis: the genuine root lands first.
+    // Pool 1 carries it at its next leader slot, because its hash KES
+    // cannot sign the attack block's slot twice.
+    let control_block = forge_block_on(
+        &genesis,
+        &mut pools,
+        1,
+        attack.header.body.slot + 1,
+        vec![genuine],
+    );
+    assert!(on_time(control_block.header.body.slot));
+    let mut control = genesis.clone();
+    assert_eq!(control.apply_block(&control_block), Ok(()));
+
+    // On the attacked branch the genuine registration changed nothing:
+    // pool 0's epoch-2 leader proof, made with its own iVRF key, is checked
+    // against the bogus root and refused.
+    let victim_header = forge_on(&attacked, &mut pools, 0, 2 * spe);
+    assert_eq!(attacked.apply(&victim_header), Err(Error::BadLeaderProof));
+
+    // The same pool and iVRF key validate where the genuine root landed
+    // first. A later leader slot than the refused header's, so the hash KES
+    // never re-signs an offset.
+    let control_header = forge_on(&control, &mut pools, 0, victim_header.body.slot + 1);
+    assert_eq!(genesis.params.epoch_of(control_header.body.slot), 2);
+    assert_eq!(control.apply(&control_header), Ok(()));
+}

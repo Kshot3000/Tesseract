@@ -778,8 +778,9 @@ fn block_prefixes_and_padding_beyond_header_are_pinned() {
         for n in 0..bb.len() {
             let res = wire::decode_block(&bb[..n], p);
             if bounds.contains(&n) {
-                let d = res
-                    .unwrap_or_else(|e| panic!("{kes:?}: boundary prefix of {n} bytes refused: {e:?}"));
+                let d = res.unwrap_or_else(|e| {
+                    panic!("{kes:?}: boundary prefix of {n} bytes refused: {e:?}")
+                });
                 assert_eq!(
                     wire::encode_block(&d),
                     bb[..n].to_vec(),
@@ -798,7 +799,12 @@ fn block_prefixes_and_padding_beyond_header_are_pinned() {
             prefixes += 1;
         }
         // Trailing padding: garbage blobs are refused.
-        for extra in [&[0u8][..], &[0xffu8][..], &[0u8; 128][..], &[0xffu8; 64][..]] {
+        for extra in [
+            &[0u8][..],
+            &[0xffu8][..],
+            &[0u8; 128][..],
+            &[0xffu8; 64][..],
+        ] {
             let mut padded = bb.clone();
             padded.extend_from_slice(extra);
             assert!(

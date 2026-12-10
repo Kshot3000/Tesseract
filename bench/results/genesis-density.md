@@ -116,4 +116,89 @@ labelled, not smoothed.
 
 ## Step 2 — harness, run, observed table
 
-(to be filled from the deterministic test output, no hand transcription)
+Harness: `tests/genesis_density.rs` (new integration test; no `src/` change).
+Deterministic reproduction:
+
+    cargo test --release --test genesis_density -- --nocapture --test-threads=1
+
+The test prints the table below and asserts every frozen prediction plus
+cross-seed consistency of the qualitative decisions (online tip, preference,
+adoption, final tip, verdict). Two consecutive runs produced byte-identical
+output (diffed); the table below is the verbatim test output, not transcribed.
+
+Column notes: `dens tip` / `dens cand` are the blocks of the online tip's
+chain and of the candidate's chain inside the window `s` (fork = genesis);
+`rollback` is the number of blocks a switch to the candidate would abandon
+from the current chain (the private `rollback_depth`, recomputed from the
+stored chains); A = pool 0's chain, B = pool 1's chain (constructions in
+Step 1).
+
+| seed | scenario | k | s | online tip | h | dens tip | dens cand | prefers | adopted | rollback | final tip | h | verdict |
+|------|----------|---|---|-----------|---|----------|-----------|---------|---------|----------|-----------|---|---------|
+| 42 | denser-vs-sparse-k10 | 10 | 195 | B4 | 4 | 0 | 3 | true | true | 4 | A3 | 3 | denser-shorter adopted |
+| 42 | denser-vs-sparse-k1 | 1 | 195 | B4 | 4 | 0 | 3 | true | false | 4 | B4 | 4 | denser preferred, k refuses |
+| 42 | honest-agreement | 10 | 195 | A3 | 3 | 3 | 3 | false | false | 0 | A3 | 3 | online and density agree; no-op |
+| 42 | tie-length-k0 | 0 | 118 | A2 | 2 | 2 | 2 | true | false | 2 | A2 | 2 | tie -> length prefers longer; k refuses |
+| 42 | tie-length-k10 | 10 | 118 | B3 | 3 | 2 | 2 | false | false | 3 | B3 | 3 | tie -> length keeps longer |
+| 42 | full-tie-a-first | 10 | 118 | A2 | 2 | 2 | 2 | false | false | 2 | A2 | 2 | full tie keeps current |
+| 42 | full-tie-b-first | 10 | 118 | B2 | 2 | 2 | 2 | false | false | 2 | B2 | 2 | full tie keeps current |
+| 42 | boundary-rollback-eq-k | 2 | 113 | B2 | 2 | 0 | 1 | true | true | 2 | A1 | 1 | rollback == k adopted (shorter tip) |
+| 42 | refusal-rollback-gt-k | 1 | 113 | B2 | 2 | 0 | 1 | true | false | 2 | B2 | 2 | rollback > k refused |
+| 7 | denser-vs-sparse-k10 | 10 | 77 | B4 | 4 | 0 | 3 | true | true | 4 | A3 | 3 | denser-shorter adopted |
+| 7 | denser-vs-sparse-k1 | 1 | 77 | B4 | 4 | 0 | 3 | true | false | 4 | B4 | 4 | denser preferred, k refuses |
+| 7 | honest-agreement | 10 | 77 | A3 | 3 | 3 | 3 | false | false | 0 | A3 | 3 | online and density agree; no-op |
+| 7 | tie-length-k0 | 0 | 43 | A2 | 2 | 2 | 2 | true | false | 2 | A2 | 2 | tie -> length prefers longer; k refuses |
+| 7 | tie-length-k10 | 10 | 43 | B3 | 3 | 2 | 2 | false | false | 3 | B3 | 3 | tie -> length keeps longer |
+| 7 | full-tie-a-first | 10 | 43 | A2 | 2 | 2 | 2 | false | false | 2 | A2 | 2 | full tie keeps current |
+| 7 | full-tie-b-first | 10 | 43 | B2 | 2 | 2 | 2 | false | false | 2 | B2 | 2 | full tie keeps current |
+| 7 | boundary-rollback-eq-k | 2 | 1 | B2 | 2 | 0 | 1 | true | true | 2 | A1 | 1 | rollback == k adopted (shorter tip) |
+| 7 | refusal-rollback-gt-k | 1 | 1 | B2 | 2 | 0 | 1 | true | false | 2 | B2 | 2 | rollback > k refused |
+
+### Observed vs predicted
+
+All nine frozen qualitative predictions hold under both seeds (18 rows):
+
+1. The online rule follows the longer sparse chain (B4, height 4) in
+   scenarios 1-2; the density rule prefers the shorter dense chain (3 vs 0
+   in the window) and adopts it at k = 10 (rollback 4 <= k), refusing at
+   k = 1 (rollback 4 > k). The rule's correction of the online rule is
+   therefore bounded by `k` exactly as SPEC §8a describes.
+2. Density tie falls back to length: at k = 0 the comparison prefers the
+   longer B3 but adoption refuses the 2-block rollback; at k = 10 the
+   longer chain is already the online tip and the reverse comparison does
+   not prefer the shorter A2.
+3. Full tie (equal length, equal window density) keeps the current chain in
+   both arrival orders.
+4. Rollback boundary: at k = 2 the 2-block rollback equals `k` and adoption
+   succeeds — and the node ends on a *shorter* tip (height 1 vs the online
+   tip's 2); at k = 1 the same switch is one deeper than `k` and is
+   refused. A bootstrap can legitimately end on a shorter chain; that is
+   the Genesis rule's point against a long sparse chain.
+5. Honest agreement: when the dense chain is also the longest, the online
+   rule and the density rule pick the same chain, and `adopt_genesis` on
+   the current tip is a no-op (`genesis_prefers` returns false for
+   candidate == tip before any comparison).
+
+Seed dependence: only the slot values differ across seeds, as intended by
+the two-seed design (window `s` = 195 vs 77 for the denser case, 118 vs 43
+for the tie case, 113 vs 1 for the boundary case — under seed 7 pool 0's
+first leader slot is slot 1, so the boundary window is a single slot and
+the scenario still holds). No qualitative decision diverges; the test
+asserts this per scenario.
+
+Defaults unchanged: this task adds `tests/genesis_density.rs` and
+`bench/results/genesis-density.md` and one sentence to SPEC §8a; no `src/`
+file is touched, the online longest-chain rule and `ChainStore` defaults are
+untouched by construction, and the existing Genesis unit tests in
+`tests/chain.rs` pass unchanged in the full suite (quoted at the PR head).
+
+### Scope (Measured, and what it is not)
+
+Measured: `adopt_genesis`'s selection among chains a syncing node already
+holds, on real forged blocks and real ledger states, deterministic under
+two leader schedules. Not measured: how a fresh node obtains candidate
+chains (the bootstrapping protocol, out of scope for the prototype per
+SPEC §8a), any security claim, and any network-level effect — the network
+simulator's nodes still sync by the online rule, so this is a ChainStore-scale
+measurement, not a simulator number. No protocol adoption decision is made
+here; the Gap labels in SPEC §12 are untouched.

@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Issue #134 step-3 table generator.
+
+Usage: python tables134.py [jsonl]   (default: combined-134-post131.jsonl)
+Prints markdown tables + structural checks to stdout.
+"""
+import json, os, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "combined-134-post131.jsonl")
+
+recs = {}
+for line in open(path, encoding="utf-8"):
+    r = json.loads(line)
+    if r.get("rc") == 0:
+        recs[r["tag"]] = r["metrics"]
+
+def M(tag):
+    return recs.get(tag)
+
+def w(m, i):
+    return m["watch"][i] if m and "watch" in m else None
+
+def fan(m, i):
+    return m["fanout"][i] if m and "fanout" in m else None
+
+def g(m, key, i=0):
+    if not m or key not in m:
+        return None
+    v = m[key]
+    return v[i] if isinstance(v, list) and i < len(v) else v
+
+# fields that must be identical between ring:1 f=2/f=3 and topo-only
+CORE = ["deliveries", "resub", "ownrec", "requeue_own", "requeue_peer", "invalid",
+        "perepoch", "chain", "rollbacks", "rollmax", "prefix"]
+
+def core_fields(m):
+    return {
+        "deliveries": w(m, 1), "resub": g(m, "resub"), "ownrec": g(m, "ownrec"),
+        "requeue_own": w(m, 3), "requeue_peer": w(m, 4), "invalid": w(m, 6),
+        "perepoch": w(m, 8), "chain": g(m, "chain"),
+        "rollbacks": g(m, "rollbacks", 0), "rollmax": g(m, "rollbacks", 1),
+        "prefix": g(m, "prefix", 1),
+    }
+
+def fmt(m, kind):
+    if m is None:
+        return None
+    d = {"deliv": w(m, 1), "sched": fan(m, 2), "resub": g(m, "resub"),
+         "ownrec": g(m, "ownrec"), "rq": f'{w(m,3)}/{w(m,4)}', "inv": w(m, 6),
+         "epoch": w(m, 8), "chain": f'{g(m,"chain")}/{g(m,"rollbacks",0)} (d{g(m,"rollbacks",1)})',
+         "prefix": g(m, "prefix", 1)}
+    if kind == "equiv":
+        e = m.get("equiv")
+        d["equiv"] = f'{e[0]} / {e[1]} of {e[2]} ({e[3]}%)' if e else None
+    if kind == "late":
+        ll = m.get("late_land")
+        d["late"] = (f'slot {ll[2]} (pool {ll[3]}), rolled {ll[4]}, '
+                     f'resub {ll[6]}, rebroadcast {ll[7]}, epoch-2 {ll[13]}/{ll[14]}') if ll else None
+    return d
+
+def row(label, d, kind):
+    if d is None:
+        return f'| {label} | (missing) |' * 1
+    cells = [label, d["deliv"], d["sched"], d["resub"]]
+    if kind == "equiv":
+        cells += [d["ownrec"], d["rq"], d["equiv"], d["epoch"], d["chain"], d["prefix"]]
+    elif kind == "late":
+        cells += [d["ownrec"], d["rq"], d["inv"], d["late"], d["epoch"], d["chain"], d["prefix"]]
+    else:
+        cells += [d["ownrec"], d["rq"], d["inv"], d["epoch"], d["chain"], d["prefix"]]
+    return "| " + " | ".join(str(c) if c is not None else "—" for c in cells) + " |"
+
+HDR = {
+    "honest": "| config | deliveries p1 | scheduled | re-sub | own-rec | re-queues own/peer | invalid | pool-1 blocks/epoch | chain/rollbacks | prefix |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "equiv": "| config | deliveries p1 | scheduled | re-sub | own-rec | re-queues own/peer | equiv/adversary | pool-1 blocks/epoch | chain/rollbacks | prefix |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "late": "| config | deliveries p1 | scheduled | re-sub | own-rec | re-queues own/peer | invalid | scripted late path | pool-1 blocks/epoch | chain/rollbacks | prefix |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+}
+
+def table(kind):
+    print(f"\n### {kind}\n")
+    print(HDR[kind])
+    if kind == "honest":
+        for topo, fs in (("ring1", ("1", "2", "3")), ("rand3", ("2", "3"))):
+            for s in (0, 1, 2):
+                if topo == "ring1":
+                    ctag = "c-honest-ring1" if s == 0 else f"c-honest-ring1-s{s}"
+                else:
+                    ctag = f"c-honest-rand3-s{s}"
+                print(row(f"{topo} s{s} — topo only", fmt(M(ctag), "honest"), "honest"))
+                for f in fs:
+                    print(row(f"{topo} s{s} — f={f}", fmt(M(f"x-honest-{topo}-f{f}-s{s}"), "honest"), "honest"))
+    elif kind == "equiv":
+        for topo, fs in (("ring1", ("1", "2", "3")), ("rand3", ("2", "3"))):
+            for s in (0, 1, 2):
+                ctag = f"c-equiv-{topo}-s{s}" if topo == "ring1" else f"c-equiv-rand3-s{s}"
+                if topo == "ring1" and s == 1:
+                    ctag = "c-equiv-ring1"
+                if topo == "rand3" and s == 1:
+                    ctag = "c-equiv-rand3"
+                print(row(f"{topo} s{s} — topo only", fmt(M(ctag), "equiv"), "equiv"))
+                for f in fs:
+                    print(row(f"{topo} s{s} — f={f}", fmt(M(f"x-equiv-{topo}-f{f}-s{s}"), "equiv"), "equiv"))
+    else:
+        for topo in ("ring1", "rand1"):
+            for s in (0, 1, 2):
+                ctag = {"ring1": "c-late-ring1", "rand1": "c-late-rand1"}[topo] if s == 0 else None
+                if ctag:
+                    print(row(f"{topo} s{s} — topo only", fmt(M(ctag), "late"), "late"))
+                for f in ("2", "3"):
+                    print(row(f"{topo} s{s} — f={f}", fmt(M(f"x-late-{topo}-f{f}-s{s}"), "late"), "late"))
+
+def checks():
+    print("\n### structural checks\n")
+    # ring:1 — f=2/f=3 must equal topo-only on every core field (bound cannot bite)
+    for kind, scen in (("honest", "honest"), ("equiv", "equiv")):
+        for s in (0, 1, 2):
+            ctag = f"c-{scen}-ring1-s{s}" if s != (1 if scen == "equiv" else 0) else f"c-{scen}-ring1"
+            c = M(ctag)
+            if c is None:
+                print(f"- ring1 {scen} s{s}: topo-only control MISSING ({ctag})")
+                continue
+            base = core_fields(c)
+            for f in ("2", "3"):
+                m = M(f"x-{scen}-ring1-f{f}-s{s}")
+                if m is None:
+                    print(f"- ring1 {scen} s{s} f={f}: MISSING")
+                    continue
+                cur = core_fields(m)
+                diff = {k: (base[k], cur[k]) for k in CORE if base[k] != cur[k]}
+                print(f"- ring1 {scen} s{s} f={f} vs topo-only: {'IDENTICAL on all core fields' if not diff else 'DIFFERS: ' + json.dumps(diff)}")
+            m1 = M(f"x-{scen}-ring1-f1-s{s}")
+            if m1:
+                cur = core_fields(m1)
+                diff = {k: (base[k], cur[k]) for k in CORE if base[k] != cur[k]}
+                print(f"- ring1 {scen} s{s} f=1 vs topo-only: {'IDENTICAL (bound did not bite?!)' if not diff else 'differs (bound bites): ' + json.dumps({k: v for k, v in diff.items() if k in ('deliveries','resub','requeue_own','requeue_peer')})}")
+    # late — the published scripted path is seed=0 only; s1/s2 are new baselines
+    for topo in ("ring1", "rand1"):
+        for s in (0, 1, 2):
+            for f in ("2", "3"):
+                m = M(f"x-late-{topo}-f{f}-s{s}")
+                if m is None:
+                    print(f"- late {topo} s{s} f={f}: MISSING")
+                    continue
+                ll = m.get("late_land")
+                if s == 0:
+                    ok = ll and ll[2] == "1192" and ll[3] == "0" and ll[4] == "1398" and ll[6] == "true" and ll[7] == "[0]" and ll[10] == "50" and ll[13] == "0" and ll[14] == "37"
+                    print(f"- late {topo} s0 f={f}: scripted path {'matches published (1192/1398/resub/[0]/50/0-37)' if ok else 'DIFFERS: ' + json.dumps(ll)}")
+                else:
+                    inv = w(m, 6)
+                    pe = w(m, 8)
+                    print(f"- late {topo} s{s} f={f}: new baseline (no published control): invalid={inv}, per-epoch={pe}, late_land={'none' if ll is None else json.dumps(ll)}")
+
+table("honest")
+table("equiv")
+table("late")
+checks()

@@ -26,6 +26,7 @@ cargo run --release --bin netsim -- adv=0.3 seed=1   # per-node chains, network 
 cargo run --release --bin netsim -- fin=1 adv=0.3 mode=coordinate   # finality gadget with post-quantum votes; equivocating voter
 cargo run --release --bin netsim -- kes=anchored adv=0.3   # anchored hash KES: 1.6 KB headers, period anchors carried in blocks
 cargo run --release --example bench  # costs and header size at Cardano mainnet parameters
+ffi/run-tests.sh                     # the C ABI, tested from C and (with ghc installed) Haskell
 ```
 
 Results on a 2.3 GHz Xeon server core (`bench`):
@@ -76,6 +77,7 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
 | `src/bin/sim.rs` | Multi-pool simulator (single chain) |
 | `src/bin/netsim.rs` | Network simulator: each pool runs its own node, with delays and forks |
 | `examples/bench.rs` | Costs at Cardano mainnet parameters |
+| [`ffi/`](ffi/README.md) | C ABI for hash KES, the iVRF, the leader check and SLH-DSA opcerts, with Haskell bindings, for a node written in another language |
 
 ## Migration plan
 

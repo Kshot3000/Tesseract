@@ -15,7 +15,7 @@
 // submit anything; on-chain inclusion is measured by `npm run demo`.
 import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import * as RT from '@midnight-ntwrk/compact-runtime';
-import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
+import { LargeFileZkConfigProvider } from './large-key-loader.js';
 import { CONFIG } from './config.js';
 import { largeKeyProvingProvider, selfTest } from './large-key-proving.js';
 import { CIRCUITS, MANAGED_DIR, VARIANT, loadContract, type DemoCircuit } from './contract.js';
@@ -58,7 +58,8 @@ const run = async (circuit: DemoCircuit, time: number, ...args: unknown[]) => {
   return { preimage, executeMs };
 };
 
-const zk = new NodeZkConfigProvider<DemoCircuit>(MANAGED_DIR);
+// NodeZkConfigProvider, except that prover keys over 2 GiB load too (F7).
+const zk = new LargeFileZkConfigProvider<DemoCircuit>(MANAGED_DIR);
 // Prover keys over 1 GiB cannot go through Midnight.js's request builder
 // (F7); largeKeyProvingProvider builds those requests itself.
 // PROVE_SPLICE_THRESHOLD_BYTES lowers the size from which requests are built

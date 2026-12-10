@@ -16,7 +16,7 @@ import * as Rx from 'rxjs';
 import { deployContract, findDeployedContract } from '@midnightntwrk/midnight-js-contracts';
 import { indexerPublicDataProvider } from '@midnightntwrk/midnight-js-indexer-public-data-provider';
 import { levelPrivateStateProvider } from '@midnightntwrk/midnight-js-level-private-state-provider';
-import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
+import { LargeFileZkConfigProvider } from './large-key-loader.js';
 import { CompiledContract } from '@midnightntwrk/midnight-js-protocol/v9/compact-js';
 import { ContractState } from '@midnightntwrk/midnight-js-protocol/v9/compact-runtime';
 import {
@@ -99,7 +99,8 @@ const walletProvider = createLedger9WalletProvider({
 const midnightProvider = recordingMidnightProvider(
   createLedger9MidnightProvider((tx) => submitWithRetry(wallet, wallet.adoptTransaction(tx.serialize(), 'Finalized'))),
 );
-const zkConfigProvider = new NodeZkConfigProvider<DemoCircuit>(MANAGED_DIR);
+// NodeZkConfigProvider, except that prover keys over 2 GiB load too (F7).
+const zkConfigProvider = new LargeFileZkConfigProvider<DemoCircuit>(MANAGED_DIR);
 const providers: MidnightProviders<DemoCircuit> = {
   privateStateProvider: levelPrivateStateProvider({
     privateStateStoreName: 'tesseract-wots-private-state',

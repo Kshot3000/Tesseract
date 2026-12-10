@@ -244,17 +244,34 @@ proof server 9.0.2:
 
 * *Midnight.js cannot read a prover key over 2 GiB.* Its
   `NodeZkConfigProvider` loads keys with `fs.readFile`, which refuses files
-  over 2 GiB (`ERR_FS_FILE_TOO_LARGE`, Node 22.23.5, checked with a 2.15 GiB
-  file). No key in this demo reaches that; a k=23 key would.
+  over 2 GiB (`ERR_FS_FILE_TOO_LARGE`, Node 22.23.5). No key in this demo
+  reaches that; a k=23 key would. `src/large-key-loader.ts`
+  (`LargeFileZkConfigProvider`) serves the same directory and delegates to
+  `NodeZkConfigProvider`, except a prover key of 2 GiB or more, which it
+  reads in chunks and puts through Midnight.js's own integrity check (size
+  and SHA-256 against compactc's manifest, default mode `require`).
+  `prove-local` and `demo` use it. `npm run selftest:large-key-loader`
+  checks it on a synthetic bundle with a random key of 2.2 GiB
+  (`LOADER_TEST_BYTES` sets the size), and it passed at 2.2 GiB and at
+  4.4 GB, past 2^32:
+  `NodeZkConfigProvider` refuses the key; the loader returns it byte for
+  byte; a flipped byte and an unlisted key are refused; and the whole
+  `/prove` request, built and sent by `src/large-key-proving.ts`, reaches a
+  stand-in proof server intact (4,400,004,798 B). At 4.4 GB that took 24 s
+  to load and verify, 40 s to load, build and send, and peaked at 13.7 GB
+  of memory. Node's own `crypto` hash also refuses inputs over 2 GiB, so
+  any code hashing a key must do it in chunks; Midnight.js's check uses a
+  pure-JavaScript SHA-256 and does not hit this.
 
 Prover keys double with each k (11 MB at k=13, 90 MB at 16, 180 MB at 17,
 722 MB at 19, 1.44 GB at 20). Extrapolated, `verifyWots`'s k=23 key would be
 about 11.5 GB: past both Midnight.js limits above, and its proof would need
 far more memory than k=20's, on the order of 100 GB if proof-server memory
 also doubles per k. That is an extrapolation, not a measurement. Proving it
-would take a machine with that memory, a key loader that reads files over
-2 GiB (not written), and `src/large-key-proving.ts`. It is why this demo
-verifies on Preview with the split contract.
+would take a machine with that memory, plus `src/large-key-loader.ts` and
+`src/large-key-proving.ts`, which both scripts already use; that path is
+tested to 4.4 GB of key, not to 11.5 GB. It is why this demo verifies on
+Preview with the split contract.
 
 ## Layout
 
@@ -270,6 +287,7 @@ src/simulate.ts                   local execution of the compiled contract: ever
 src/demo.ts                       the Preview run; writes results/preview-run.json (-split.json)
 src/prove-local.ts                proof time and size per circuit, no network; results/local-proving(-split).json
 src/large-key-proving.ts          /prove requests for prover keys over 1 GiB (F7)
+src/large-key-loader.ts           loads prover keys over 2 GiB, with Midnight.js's integrity check (F7)
 src/contract.ts                   picks the contract: DEMO_VARIANT=single (default) or split
 src/sync.ts                       sync the Preview wallet and print its balances
 src/config.ts                     Preview endpoints; refuses any chain but "Midnight Preview"
@@ -372,9 +390,12 @@ from the same Compact release), Node.js 22.12 or later, Docker, git, about
 generation runs mostly on one core and takes about 40 minutes before it
 reaches the memory-heavy step. If it is killed with 24 GB or more, record
 that as the finding. Even if its keys generate, F7 predicts the proof will
-not: the key should be about 11.5 GB, beyond what Midnight.js can send
-(`prove-local` builds such requests itself; `demo` does not), and the proof
-server needed 9 GB at k=19 and over 14.6 GB at k=20. Record where it stops.
+not on a small machine: the key should be about 11.5 GB, beyond what
+Midnight.js can read or send (`prove-local` and `demo` load and send such
+keys themselves, tested to 4.4 GB), and the proof server needed 9 GB at k=19
+and over 14.6 GB at k=20. Before proving, run `LOADER_TEST_BYTES=12000000000
+npm run selftest:large-key-loader` (needs about 40 GB free and 12 GB of
+temporary disk) to check the key path at that size. Record where it stops.
 The split contract (`npm run compile:split`, `prove-local:split`,
 `demo:split`) is the path that runs on a 16 GB machine.
 

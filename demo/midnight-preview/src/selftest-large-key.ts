@@ -11,8 +11,8 @@ import { LARGE_KEY_BYTES, selfTest } from './large-key-proving.js';
 import { caseNamed, loadVectors, unhex } from './vectors.js';
 import { newPrivateState, witnesses } from './witnesses.js';
 
-/** The self-test, on a registerPqKey preimage from the compiled contract. */
-export const selfTestOnContract = async (maxBytes = LARGE_KEY_BYTES): Promise<number> => {
+/** A registerPqKey proof preimage from the compiled contract. */
+export const contractPreimage = async (): Promise<Uint8Array> => {
   const { Contract } = await loadContract();
   const contract = new Contract(witnesses);
   const me = newPrivateState();
@@ -25,7 +25,12 @@ export const selfTestOnContract = async (maxBytes = LARGE_KEY_BYTES): Promise<nu
   });
   const r = await contract.impureCircuits.registerPqKey(ctx, unhex(caseNamed(loadVectors(), 'valid').key_commitment), 1n, BigInt(T0 + 10));
   const pd = r.context.callProofDataTrace[0];
-  const preimage = RT.proofDataIntoSerializedPreimage(pd.input, pd.output, pd.publicTranscript, pd.privateTranscriptOutputs, 'registerPqKey');
+  return RT.proofDataIntoSerializedPreimage(pd.input, pd.output, pd.publicTranscript, pd.privateTranscriptOutputs, 'registerPqKey');
+};
+
+/** The self-test, on a registerPqKey preimage from the compiled contract. */
+export const selfTestOnContract = async (maxBytes = LARGE_KEY_BYTES): Promise<number> => {
+  const preimage = await contractPreimage();
   const km = await new NodeZkConfigProvider<string>(MANAGED_DIR).get('registerPqKey');
   return selfTest(preimage, { proverKey: km.proverKey, verifierKey: km.verifierKey, ir: km.zkir }, maxBytes);
 };

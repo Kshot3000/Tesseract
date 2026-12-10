@@ -29,10 +29,12 @@
 //!   and AURA seals. A full-collection certificate has no count prefix, so its
 //!   vote-boundary prefixes are smaller certificates and only the other
 //!   prefixes are refused. Blocks: every proper prefix of the era-1
-//!   hybrid fixture under all three KES schemes, plus trailing-padding
-//!   shapes (registration-boundary prefixes and complete appended
-//!   registrations decode, then fail `apply_block`); see SPEC §6a for
-//!   the exact era/scheme scope.
+//!   hybrid fixture under all three KES schemes, and of the empty
+//!   era-0/2 blocks under MlDsa44 and HashAnchored (the HashWots
+//!   era-0/2 prefixes stay in the truncation test above), plus
+//!   trailing-padding shapes (registration-boundary prefixes and complete
+//!   appended registrations decode, then fail `apply_block`); see SPEC
+//!   §6a for the exact era/scheme scope.
 //! * **Fuzzing.** Random bytes and structure-aware mutations (byte sets,
 //!   inserts, deletes, splices within each target's corpus, length-field
 //!   rewrites) never panic a decoder, anything that does decode re-encodes
@@ -925,6 +927,69 @@ fn block_prefixes_and_padding_beyond_header_are_pinned() {
     }
     println!(
         "Obs block prefix sweep: {prefixes} proper prefixes over 3 hybrid-block fixtures, {boundaries} legitimate boundary decodes, all refused by apply_block; {:?} total",
+        t0.elapsed()
+    );
+}
+
+/// SPEC §6a (issue #212): pin every proper prefix of the empty era-0
+/// (classical) and era-2 (PQ-only) blocks — the fixtures with no payload
+/// and no registrations, whose wire form is exactly the header plus the
+/// 8-byte payload-length field — under the two KES schemes the era-1
+/// sweep left round-tripped only: MlDsa44 and HashAnchored. HashWots
+/// era-0/2 prefixes stay pinned by `truncated_or_padded_messages_do_not_decode`,
+/// untouched.
+///
+/// No prefix legitimately decodes here, unlike the era-1 fixture: the
+/// decoder reads registrations until its bytes run out, and these blocks
+/// carry none, so there is no registration-boundary prefix. Inside the
+/// header the reader runs out of bytes in a fixed field, and at or inside
+/// the payload-length field the length read fails — every proper prefix
+/// is refused `Truncated`, pinned exactly. The complete block (n = block
+/// length, not a proper prefix) decodes to itself and applies, as the
+/// control. Era-0 headers carry no KES signature (the classical scheme
+/// has none, wire tag `0xff`), so they are scheme-independent; era-2
+/// headers carry the scheme's own signature, so their lengths differ.
+#[test]
+fn era02_empty_block_prefixes_are_pinned() {
+    use std::time::Instant;
+    let t0 = Instant::now();
+    let mut prefixes = 0usize;
+    for kes in [KesScheme::MlDsa44, KesScheme::HashAnchored] {
+        let blocks = era_blocks(kes);
+        for era in [0usize, 2usize] {
+            let (state, b) = &blocks[era];
+            let p = &state.params;
+            // Empty fixture: no payload, no registrations; the wire form
+            // is the header plus the 8-byte payload-length field.
+            assert!(b.payload.is_empty() && b.registrations.is_empty());
+            let bb = wire::encode_block(b);
+            let hl = b.header.encode().len();
+            assert_eq!(bb.len(), hl + 8);
+            // Control: the complete block decodes to itself and applies
+            // to this state, so the refusals below are the truncation,
+            // not a state the block never fit.
+            assert_eq!(wire::decode_block(&bb, p).unwrap(), *b);
+            assert_eq!(state.clone().apply_block(b), Ok(()));
+            // Every proper prefix, the empty one included: refused with
+            // the exact error.
+            for n in 0..bb.len() {
+                assert_eq!(
+                    wire::decode_block(&bb[..n], p),
+                    Err(WireError::Truncated),
+                    "{kes:?} era{era}: prefix of {n} bytes"
+                );
+                prefixes += 1;
+            }
+            println!(
+                "Obs {kes:?} era{era}: empty block {} B (header {} B + payload-len 8 B): {} proper prefixes tested, all refused Truncated; complete block decodes to itself and applies",
+                bb.len(),
+                hl,
+                bb.len()
+            );
+        }
+    }
+    println!(
+        "Obs era-0/2 empty-block prefix sweep (MlDsa44 + HashAnchored): {prefixes} proper prefixes over 4 fixtures, all refused Truncated; {:?} on this machine (machine timing, not an invariant)",
         t0.elapsed()
     );
 }

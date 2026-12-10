@@ -1,0 +1,10 @@
+node_modules/
+# Compiler output (keys can be large); `npm run compile` rebuilds it.
+managed/
+# Wallet snapshots and the encrypted private state store: never commit.
+wallet-state-*.json
+wallet-state-*.json.tmp
+midnight-level-db/
+.env
+.env.*
+*.log

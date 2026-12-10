@@ -1,0 +1,46 @@
+// The shared test vectors (examples/wots_vectors.rs) in the shapes the
+// contract takes.
+import { readFileSync } from 'node:fs';
+
+export type VectorCase = {
+  name: string;
+  layer: number;
+  period: number;
+  offset: number;
+  message: string;
+  digest: string;
+  public_key: string;
+  key_commitment: string;
+  signature: string[];
+  valid: boolean;
+};
+
+export type Vectors = { instance: string; pub_seed: string; cases: VectorCase[] };
+
+export const unhex = (s: string): Uint8Array => Uint8Array.from(Buffer.from(s, 'hex'));
+export const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
+
+export const loadVectors = (): Vectors =>
+  JSON.parse(readFileSync(new URL('../vectors/wots-sha256.json', import.meta.url), 'utf8')) as Vectors;
+
+export const caseNamed = (v: Vectors, name: string): VectorCase => {
+  const c = v.cases.find((x) => x.name === name);
+  if (!c) throw new Error(`no vector named ${name}`);
+  return c;
+};
+
+/** The contract's WotsSig: chains 2k and 2k+1 paired, then 3 checksum chains. */
+export type WotsSig = { msg: Uint8Array[][]; csum: Uint8Array[] };
+
+export const toWotsSig = (sig: string[]): WotsSig => {
+  if (sig.length !== 35) throw new Error('a WOTS+ signature has 35 chain values');
+  const xs = sig.map(unhex);
+  return {
+    msg: Array.from({ length: 16 }, (_, k) => [xs[2 * k], xs[2 * k + 1]]),
+    csum: xs.slice(32, 35),
+  };
+};
+
+/** verifyWots's arguments after the registrant id, for one vector case. */
+export const verifyArgs = (v: Vectors, c: VectorCase) =>
+  [unhex(v.pub_seed), BigInt(c.layer), BigInt(c.period), BigInt(c.offset), unhex(c.message), toWotsSig(c.signature)] as const;

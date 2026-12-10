@@ -26,7 +26,9 @@ Draft 0.7 fits the post-quantum finality evidence to each chain:
   several cores, 2.3 to 2.7 times faster on four (section 8.2), and a diffusion model puts the
   anchored header's cost at 0.3 to 2% of the time a block takes to reach 95% of relays (section 8.1).
   Midnight's block seals are now hash-KES signatures with Substrate's header checks: 845 B
-  headers, against 186 B with sr25519 and 2,542 B with ML-DSA-44 (section 11).
+  headers, against 186 B with sr25519 and 2,542 B with ML-DSA-44 (section 11). WOTS+
+  verification now runs inside a Midnight contract, in its SHA-256 instance because Compact has
+  no BLAKE2b, as a $k = 23$ circuit; it is not yet deployed (section 11).
 
 ## Abstract
 
@@ -1087,6 +1089,7 @@ finding the gaps *between* the model and the deployed system:
 | Finality protocol: prevote/precommit, catch-up, slashing, authority-set handover | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
 | The vote threshold $n_f$ a compressed Peras certificate may prove | Section 8.6; SPEC §8a | Peras certificate size |
 | Substrate encoding not checked against a running Midnight node | Section 11; `bench/results/chains.md` | Midnight integration |
+| WOTS+ verification in a Midnight contract: no BLAKE2b in Compact, a $k = 23$ circuit, not yet deployed on Preview | Section 11; `demo/midnight-preview`; issue #126 | Midnight integration |
 | Own-schedule lookahead: LAM gains above its stake at 20% to 30%; no mitigation adopted | Section 8.3; `docs/threat-model.md` A7 | Chain quality and rewards |
 | Funds and pools whose owners never migrate | Section 5; `docs/threat-model.md` §8 | Cutover policy |
 | Committee sampling for vote certificates | Section 4.9 | Certificate soundness inside a protocol |
@@ -1185,6 +1188,30 @@ So each operator derives a separate vote key for each chain, protocol and key ep
 master secret (`src/profile.rs`), and GRANDPA's prevote and precommit, both cast every round, get
 separate keys too.
 
+**Tesseract's WOTS+ inside a Midnight contract [Measured in part; not deployed].** To test
+whether the primitive runs on Midnight's own stack, `demo/midnight-preview` verifies a WOTS+
+signature inside a Compact contract and registers post-quantum key commitments with section 3's
+counter and activation-delay rules. Three findings shape any Midnight integration (issue #126):
+
+- *No BLAKE2b in Compact.* Compact's hashes are SHA-256 (`persistentHash`), Keccak-256,
+  SHA-512 and a field-native hash, and it has no bitwise operators to build BLAKE2b from. The
+  contract verifies the same WOTS+ construction with SHA-256 in place of BLAKE2b
+  (`src/wots.rs`); the contract and the Rust reference agree on all six shared test vectors. A
+  Tesseract key verifies on Midnight unchanged only if Midnight adds BLAKE2b or Tesseract adds a
+  SHA-256 parameter set.
+- *Verification in one transaction is a very large circuit.* All 35 chains of 15 steps are
+  computed and selected, 1,065 SHA-256 blocks. Compiled with Compact 0.37.0 it is a $k = 23$
+  circuit (about 8.4 million rows; Midnight's public parameters stop at $k = 25$), against
+  $k = 13$ for a registration. Generating its proving keys did not complete on a 16 GB machine.
+  Splitting a verification over nine transactions of about $k = 19$ is the fallback.
+- *The proof is classical.* Midnight attests "this WOTS+ signature verifies" with its
+  elliptic-curve zk-SNARK, and fees are paid with classical wallet keys, so on Midnight today
+  the check is post-quantum but the evidence for it is not. In exchange, the signature stays a
+  private input: the ledger records only that it verified, and on which digest.
+
+No transaction has been submitted to Midnight Preview yet; proof times, transaction sizes and
+transaction ids will be added when the deployment runs.
+
 What is still missing for Midnight: GRANDPA's two-phase rounds and catch-up, the authority-set
 handover, and an integration with Substrate itself; the Substrate encoding here has not been
 checked against headers from a running Midnight node. Midnight's ledger proof system is also curve-based and needs its
@@ -1240,6 +1267,7 @@ In order:
 | 27 | A post-quantum GRANDPA justification with Substrate's verification rules is 54 KB with short hash-KES precommits at 100 authorities | Measured |
 | 28 | A post-quantum Peras certificate with the exact 3/4 quorum is 272 KB with short hash-KES votes at 500 seats | Measured |
 | 29 | A Midnight header sealed with hash KES under Substrate's AURA checks is 845 B (1,527 B for an author's first block of a period), against 186 B with sr25519 and 2,542 B with ML-DSA-44 | Measured |
+| 30 | Tesseract's WOTS+ (SHA-256 instance) verifies inside a Midnight Compact contract as a $k = 23$ circuit, agreeing with the Rust reference on all test vectors | Measured (compiled and executed locally); not yet proven or deployed on Preview |
 
 ## References
 

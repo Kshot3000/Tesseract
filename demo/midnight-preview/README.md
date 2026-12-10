@@ -27,14 +27,62 @@ Tracking issue: [#126](https://github.com/Kshot3000/Tesseract/issues/126).
 | `verifyWots` proving keys | **not produced.** k=23 circuit (~8.4M rows); see F2 and F7. Handed to a local machine |
 | Proof time and size, split contract (`npm run prove-local:split`) | done, every circuit and all 12 groups: each proof 5,420 B; `registerPqKey` 1.3–1.5 s, `beginVerify` 18–24 s, `verifyChains` 76–80 s per group, `finishVerify` 19–23 s (`results/local-proving-split.json`) |
 | Proof time and size, `verifyWots` | not measured: no keys (F7 predicts it cannot be proven with this stack) |
-| Preview run script (`npm run demo`): deploy, register, verify, record tx ids, proof times, sizes | written and typechecked against Midnight.js 6.0.0 / wallet SDK 2.0.1; **not yet run** |
-| Deploy to Preview; land a registration and a WOTS+ verification | not done; handed to a local machine (see "Running on a local machine") |
-| Transaction links | none yet: **no transaction has been submitted** |
+| Deploy to Preview; land a registration and a WOTS+ verification | **done with the split contract** (`npm run demo:split`): deploy, registration and a 14-transaction verification, all 16 `SucceedEntirely`; see "On Midnight Preview" |
+| One-transaction `verifyWots` on Preview | not done: no keys (F2, F7) |
 
-No on-chain number has been measured yet. The cost table in F2 is computed
-from the contract's source. The circuit sizes and key-generation results
-under it were measured with compactc 0.37.0 in a cloud session (4 vCPU,
-16 GB RAM).
+Everything here was measured with compactc 0.37.0 and proof server 9.0.2 in
+a cloud session (4 vCPU, 16 GB RAM), except the cost table at the top of F2,
+which is computed from the contract's source.
+
+## On Midnight Preview
+
+On 10 December 2026, `npm run demo:split` deployed the split contract,
+registered the "valid" vector's one-time key commitment, waited out the
+activation delay, and verified that vector's signature in 14 transactions.
+Afterwards the contract's ledger read `verifications = 1`, with
+`lastDigest` equal to the Rust reference's digest
+(`e662589c63c90aec139e361b87514040`). The public indexer independently
+places `finishVerify` in block 476178. Full record:
+`results/preview-run-split.json`.
+
+Contract address: `2862f6d296512835c2ea169cee4e01adbaedc863cc75f8f57b70e4b46c917152`
+
+| Transaction | Block | Proof (s) | Size (B) | Transaction id |
+|---|---|---|---|---|
+| `deploy` | 475860 | none | 12,526 | `00d0535278c8b7e141c135701ed735faa327fc46067e1d6600c97cc513eea2ca67` |
+| `registerPqKey` | 475864 | 1.5 | 9,406 | `008577c40c85fb18ab7e712f4ae4d8ab2232141fd432585cecdd489b92988f222c` |
+| `beginVerify` | 475980 | 17.7 | 10,677 | `000bff3ac50499c738fff6587fb304390846594fb3853a4fe339bb385a88734006` |
+| `verifyChains[0]` | 475996 | 76.5 | 9,583 | `004cd51d240eff3fc749e97b69833c8f95e1aed56bc7ee4b861f90f6a918eb8d66` |
+| `verifyChains[1]` | 476012 | 77.3 | 9,583 | `004d408a79ff59c7c51609ac534c9077ed9f24d67b80a6f64f9b8c771c2746a2bd` |
+| `verifyChains[2]` | 476028 | 75.6 | 9,583 | `00eb240ebfd15e47b2540be8883975df7df2c9376fb9ecc5e379773dc0e835ad98` |
+| `verifyChains[3]` | 476044 | 74.5 | 9,583 | `00ceeac08bd5a55c67093c2ffc945feda48ac51f08b8a30f3f321b7211c1d6703e` |
+| `verifyChains[4]` | 476060 | 74.9 | 9,583 | `00d6afb7874626e076f4b9bf8ddac2d460fedd0a044febe4aca63c8d8891c5b7cc` |
+| `verifyChains[5]` | 476076 | 76.0 | 9,583 | `00ca56912d631c2341d21c8730401a77f7419904b9380c8c1dd6fd1d41cf3fa1eb` |
+| `verifyChains[6]` | 476092 | 73.4 | 9,583 | `0063f13726a3c061cb6a8ee2a82e74551253808ec4876dffa6a4cec6c5e2378383` |
+| `verifyChains[7]` | 476108 | 74.7 | 9,583 | `0006c6e468e2726f4cbfe6722da563292afbe927d5f5c6998dcfbb3d4e70f130c8` |
+| `verifyChains[8]` | 476124 | 77.5 | 9,582 | `008448f89f0d7555b92eb6ce59ef6fcacd03b6492102373aa99fafd178cac16310` |
+| `verifyChains[9]` | 476140 | 76.3 | 9,583 | `00e5e0a12f3a65ac8a8d0af08d3258b3feced43bfa1445aa540f49b2c5bf019132` |
+| `verifyChains[10]` | 476156 | 74.2 | 9,583 | `00e07b6cf9138c6ee53687afd442cf96d3c7e9aa878a85322f373d0f311d6575ba` |
+| `verifyChains[11]` | 476172 | 72.9 | 9,568 | `009cb33a1e22501e6f257e337d81176966a3fab8afd8f6cb011962c3561c053224` |
+| `finishVerify` | 476178 | 18.0 | 12,526 | `00c8757ec10b201db77cab5e8ae48841b32d0342afa07a620ccd12652801887447` |
+
+Size is the finalized transaction as submitted, proof and fee balancing
+included. The indexer's raw transactions for `deploy`, `beginVerify` and
+`finishVerify` have the same sizes; `deploy` and `finishVerify` are both
+12,526 B by coincidence (their proven parts are 9,271 and 9,249 B). A
+deploy carries no proof. The ids can be looked up on the Preview explorers
+(preview.midnightexplorer.com, midnight-preview.subscan.io,
+explorer.1am.xyz).
+
+One verification costs 14 transactions, 138,183 B on chain and 939 s of
+proving on this machine (12 groups at 73–78 s, `beginVerify` 18 s,
+`finishVerify` 18 s). It took 20 minutes from the first proof to the last
+block. The ledger also kept the 35 chain ends between steps, as F2 says.
+Registration is one transaction of 9,406 B with a 1.5 s proof.
+
+The run did not submit a tampered signature: in the split contract only
+`finishVerify` can refuse one, after 13 paid transactions. Local execution
+of the same compiled contract refuses it (`npm run simulate:split`).
 
 ## Findings
 

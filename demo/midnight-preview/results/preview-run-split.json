@@ -59,5 +59,293 @@
       }
     ]
   },
-  "keyActivatesAt": 1796876391
+  "keyActivatesAt": 1796876391,
+  "tamperedSignature": "not submitted in the split run: finishVerify refuses it (npm run simulate:split)",
+  "beginVerify": {
+    "txId": "000bff3ac50499c738fff6587fb304390846594fb3853a4fe339bb385a88734006",
+    "txHash": "d1e3dd32dd8f54bcfe03adc9f7b978c1357e50ca6b51b1623d13e468f8b4fcf7",
+    "blockHeight": 475980,
+    "blockTimestamp": 1796876442000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 17722,
+        "unprovenBytes": 3555,
+        "provenBytes": 7423
+      }
+    ],
+    "submits": [
+      {
+        "txId": "000bff3ac50499c738fff6587fb304390846594fb3853a4fe339bb385a88734006",
+        "finalizedBytes": 10677
+      }
+    ]
+  },
+  "verifyChains[0]": {
+    "txId": "004cd51d240eff3fc749e97b69833c8f95e1aed56bc7ee4b861f90f6a918eb8d66",
+    "txHash": "f94fa8b7c48b38f414f780867ee8106699a0a0f33f7bd49a6b64fa08896625e2",
+    "blockHeight": 475996,
+    "blockTimestamp": 1796876538000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 76511,
+        "unprovenBytes": 1835,
+        "provenBytes": 6324
+      }
+    ],
+    "submits": [
+      {
+        "txId": "004cd51d240eff3fc749e97b69833c8f95e1aed56bc7ee4b861f90f6a918eb8d66",
+        "finalizedBytes": 9583
+      }
+    ]
+  },
+  "verifyChains[1]": {
+    "txId": "004d408a79ff59c7c51609ac534c9077ed9f24d67b80a6f64f9b8c771c2746a2bd",
+    "txHash": "9b388a4886aa9433eb365d5d15279133592f02aec10c262326526e57c62d13e7",
+    "blockHeight": 476012,
+    "blockTimestamp": 1796876634000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 77346,
+        "unprovenBytes": 1835,
+        "provenBytes": 6324
+      }
+    ],
+    "submits": [
+      {
+        "txId": "004d408a79ff59c7c51609ac534c9077ed9f24d67b80a6f64f9b8c771c2746a2bd",
+        "finalizedBytes": 9583
+      }
+    ]
+  },
+  "verifyChains[2]": {
+    "txId": "00eb240ebfd15e47b2540be8883975df7df2c9376fb9ecc5e379773dc0e835ad98",
+    "txHash": "a217d32411033460880e1bfa14c4d9f13d1e11cb21659a7c3186605b94dc9c98",
+    "blockHeight": 476028,
+    "blockTimestamp": 1796876730000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 75590,
+        "unprovenBytes": 1835,
+        "provenBytes": 6324
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00eb240ebfd15e47b2540be8883975df7df2c9376fb9ecc5e379773dc0e835ad98",
+        "finalizedBytes": 9583
+      }
+    ]
+  },
+  "verifyChains[3]": {
+    "txId": "00ceeac08bd5a55c67093c2ffc945feda48ac51f08b8a30f3f321b7211c1d6703e",
+    "txHash": "75a8aec8e14f8b0bbc4dbfde8a5e401cb46cc688beb9e659aaf449d08af9e109",
+    "blockHeight": 476044,
+    "blockTimestamp": 1796876826000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 74467,
+        "unprovenBytes": 1835,
+        "provenBytes": 6324
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00ceeac08bd5a55c67093c2ffc945feda48ac51f08b8a30f3f321b7211c1d6703e",
+        "finalizedBytes": 9583
+      }
+    ]
+  },
+  "verifyChains[4]": {
+    "txId": "00d6afb7874626e076f4b9bf8ddac2d460fedd0a044febe4aca63c8d8891c5b7cc",
+    "txHash": "11c70234ea9a0c9712d105da98ee271891831b4a2dd4cafa5d607558ce6cdca7",
+    "blockHeight": 476060,
+    "blockTimestamp": 1796876922000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 74917,
+        "unprovenBytes": 1835,
+        "provenBytes": 6324
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00d6afb7874626e076f4b9bf8ddac2d460fedd0a044febe4aca63c8d8891c5b7cc",
+        "finalizedBytes": 9583
+      }
+    ]
+  },
+  "verifyChains[5]": {
+    "txId": "00ca56912d631c2341d21c8730401a77f7419904b9380c8c1dd6fd1d41cf3fa1eb",
+    "txHash": "f6cfeed01ecad0a86823bf5bc2b68562afea52c09d492c1e51832aa5c1dab60b",
+    "blockHeight": 476076,
+    "blockTimestamp": 1796877018000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 75985,
+        "unprovenBytes": 1835,
+        "provenBytes": 6324
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00ca56912d631c2341d21c8730401a77f7419904b9380c8c1dd6fd1d41cf3fa1eb",
+        "finalizedBytes": 9583
+      }
+    ]
+  },
+  "verifyChains[6]": {
+    "txId": "0063f13726a3c061cb6a8ee2a82e74551253808ec4876dffa6a4cec6c5e2378383",
+    "txHash": "b3228c0f0669bb0bdf61eb777b8a004902729b804d9b1728c1d5fdabbd4fdff6",
+    "blockHeight": 476092,
+    "blockTimestamp": 1796877114000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 73394,
+        "unprovenBytes": 1835,
+        "provenBytes": 6324
+      }
+    ],
+    "submits": [
+      {
+        "txId": "0063f13726a3c061cb6a8ee2a82e74551253808ec4876dffa6a4cec6c5e2378383",
+        "finalizedBytes": 9583
+      }
+    ]
+  },
+  "verifyChains[7]": {
+    "txId": "0006c6e468e2726f4cbfe6722da563292afbe927d5f5c6998dcfbb3d4e70f130c8",
+    "txHash": "7e4c65f42544d3efdfbab5f9cee59d7afd9271ee91e09fea757d3d5e045dc90f",
+    "blockHeight": 476108,
+    "blockTimestamp": 1796877210000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 74685,
+        "unprovenBytes": 1835,
+        "provenBytes": 6324
+      }
+    ],
+    "submits": [
+      {
+        "txId": "0006c6e468e2726f4cbfe6722da563292afbe927d5f5c6998dcfbb3d4e70f130c8",
+        "finalizedBytes": 9583
+      }
+    ]
+  },
+  "verifyChains[8]": {
+    "txId": "008448f89f0d7555b92eb6ce59ef6fcacd03b6492102373aa99fafd178cac16310",
+    "txHash": "0d94a51370700a085b0409f1985a4aba54423305ba24ad756821fa48638c5ffc",
+    "blockHeight": 476124,
+    "blockTimestamp": 1796877306000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 77465,
+        "unprovenBytes": 1835,
+        "provenBytes": 6324
+      }
+    ],
+    "submits": [
+      {
+        "txId": "008448f89f0d7555b92eb6ce59ef6fcacd03b6492102373aa99fafd178cac16310",
+        "finalizedBytes": 9582
+      }
+    ]
+  },
+  "verifyChains[9]": {
+    "txId": "00e5e0a12f3a65ac8a8d0af08d3258b3feced43bfa1445aa540f49b2c5bf019132",
+    "txHash": "2ec754efb5474aa0f80bdeea1e1814e67867a92931f67d8528eb0005bb8ac983",
+    "blockHeight": 476140,
+    "blockTimestamp": 1796877402000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 76266,
+        "unprovenBytes": 1832,
+        "provenBytes": 6324
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00e5e0a12f3a65ac8a8d0af08d3258b3feced43bfa1445aa540f49b2c5bf019132",
+        "finalizedBytes": 9583
+      }
+    ]
+  },
+  "verifyChains[10]": {
+    "txId": "00e07b6cf9138c6ee53687afd442cf96d3c7e9aa878a85322f373d0f311d6575ba",
+    "txHash": "55c8bc5ea50b8e8d4fc220561c0ab2fe36568e9a026bd4c9b4c8bfb29d38c048",
+    "blockHeight": 476156,
+    "blockTimestamp": 1796877498001,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 74220,
+        "unprovenBytes": 1835,
+        "provenBytes": 6324
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00e07b6cf9138c6ee53687afd442cf96d3c7e9aa878a85322f373d0f311d6575ba",
+        "finalizedBytes": 9583
+      }
+    ]
+  },
+  "verifyChains[11]": {
+    "txId": "009cb33a1e22501e6f257e337d81176966a3fab8afd8f6cb011962c3561c053224",
+    "txHash": "0b59af4c1ad428c6365ed9186acafd456bec28907b48281eb2c22024ee6ca40d",
+    "blockHeight": 476172,
+    "blockTimestamp": 1796877594000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 72874,
+        "unprovenBytes": 1788,
+        "provenBytes": 6309
+      }
+    ],
+    "submits": [
+      {
+        "txId": "009cb33a1e22501e6f257e337d81176966a3fab8afd8f6cb011962c3561c053224",
+        "finalizedBytes": 9568
+      }
+    ]
+  },
+  "finishVerify": {
+    "txId": "00c8757ec10b201db77cab5e8ae48841b32d0342afa07a620ccd12652801887447",
+    "txHash": "f37f54fc888f3067f100fac130ca5132b49d1ff8511f8eaaa3837ddeda2c2177",
+    "blockHeight": 476178,
+    "blockTimestamp": 1796877630000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 18044,
+        "unprovenBytes": 8079,
+        "provenBytes": 9249
+      }
+    ],
+    "submits": [
+      {
+        "txId": "00c8757ec10b201db77cab5e8ae48841b32d0342afa07a620ccd12652801887447",
+        "finalizedBytes": 12526
+      }
+    ]
+  },
+  "ledgerAfter": {
+    "verifications": "1",
+    "lastDigest": "e662589c63c90aec139e361b87514040",
+    "lastMessage": "54657373657261637420574f54532b206f6e204d69646e696768742064656d6f",
+    "expectedDigest": "e662589c63c90aec139e361b87514040"
+  },
+  "finished": "2026-12-10T04:40:46.217Z"
 }

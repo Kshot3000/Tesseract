@@ -1,0 +1,80 @@
+// Registration of post-quantum key commitments (docs/SPEC.md §7a, adapted)
+// and the ledger both demo contracts share. Included by
+// tesseract_wots.compact and tesseract_wots_split.compact after
+// wots_core.compact. The declaration order is the ledger layout: keep it.
+//
+// Tesseract registers an operational certificate iff its counter is
+// strictly greater than the counters of the pool's current and pending
+// certificates, and the new one becomes current only after an activation
+// delay. This contract keeps those two rules. Two things differ, and the
+// README reports both as findings:
+//
+//  * Tesseract authenticates a registration with the pool's SLH-DSA cold
+//    signature. Compact cannot verify SLH-DSA at any practical cost, so a
+//    registrant here is the persistentHash of a secret its wallet holds
+//    (Midnight's derived-identity pattern), and the proof of knowledge of
+//    that secret is Midnight's classical zk-SNARK.
+//  * Tesseract measures the delay in slots of its own chain; this contract
+//    measures it in seconds of Midnight block time.
+
+export struct PqKey {
+  current: Bytes<32>,          // key commitment in force
+  currentCounter: Uint<64>,
+  hasCurrent: Boolean,
+  pending: Bytes<32>,          // registered, not yet active
+  pendingCounter: Uint<64>,
+  pendingActivatesAt: Uint<64>,  // block time (s) from which it is current
+  hasPending: Boolean,
+}
+
+export ledger keys: Map<Bytes<32>, PqKey>;
+// One-time property: the digest each key commitment has verified a
+// signature on. A second, different digest under one WOTS+ key is refused.
+export ledger signed: Map<Bytes<32>, Bytes<16>>;
+export ledger verifications: Counter;
+export ledger lastRegistrant: Bytes<32>;
+export ledger lastDigest: Bytes<16>;
+export ledger lastMessage: Bytes<32>;
+export sealed ledger activationDelay: Uint<64>;
+
+witness registrantSecret(): Bytes<32>;
+
+
+export circuit registrantId(secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "tesseract/demo/registrant"), secret]);
+}
+
+// The key record with an activated pending key promoted to current. A
+// record with no pending key has pendingActivatesAt 0, which every block
+// time reaches, so the comparison is made unconditionally.
+circuit promoted(r: PqKey): PqKey {
+  const due = blockTimeGte(r.pendingActivatesAt);
+  return (r.hasPending && due)
+    ? PqKey { current: r.pending, currentCounter: r.pendingCounter, hasCurrent: true,
+              pending: default<Bytes<32>>, pendingCounter: 0, pendingActivatesAt: 0,
+              hasPending: false }
+    : r;
+}
+
+// Register `commitment` (wots::key_commitment of a one-time public key)
+// with `counter` for the caller's registrant id. `notBefore` must be later
+// than the block's time; the key becomes current at notBefore +
+// activationDelay, so no registrant can shorten the delay.
+export circuit registerPqKey(commitment: Bytes<32>, counter: Uint<64>,
+                             notBefore: Uint<64>): [] {
+  const id = disclose(registrantId(registrantSecret()));
+  const nb = disclose(notBefore);
+  const c = disclose(counter);
+  assert(blockTimeLt(nb), "notBefore must be later than the block time");
+  const r = promoted(keys.member(id) ? keys.lookup(id) : default<PqKey>);
+  assert(!r.hasPending || c > r.pendingCounter,
+         "counter must exceed the pending key's counter");
+  assert(!r.hasCurrent || c > r.currentCounter,
+         "counter must exceed the current key's counter");
+  keys.insert(id, PqKey { ...r,
+                          pending: disclose(commitment),
+                          pendingCounter: c,
+                          pendingActivatesAt: (nb + activationDelay) as Uint<64>,
+                          hasPending: true });
+  lastRegistrant = id;
+}

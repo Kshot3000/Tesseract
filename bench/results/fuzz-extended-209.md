@@ -83,3 +83,34 @@ is the observation in step 3).
 Chosen count: 3,000,000 per target — the §6a scale — release. Started
 2026-12-10 17:08:59 UTC on this host. If the run does not complete cleanly,
 the recorded count is whatever actually finished, never the target number.
+
+## Step 3: the 3,000,000-per-target run (observed, 2026-12-10)
+
+The run step 2 recorded as started at 17:08:59 UTC produced no artifact and
+was not running by 17:33 UTC (its session ended); no numbers are recorded
+from it. Step 3 is a clean restart on the same tree: hermes/fuzz-extended-209
+@ 18fe8e1, code identical to 5527823 (the two branch commits are docs-only).
+
+Command: `TESSERACT_FUZZ_ITERS=3000000 RUST_BACKTRACE=1 cargo test --release
+--test adversarial fuzzed -- --test-threads=1`. Host and toolchain: same as
+step 2 (Windows 11 Home, i9-11900KF @ 3.50GHz, 16 cores, 127.7 GB RAM,
+rustc 1.100.0, release profile, `--test-threads=1`).
+
+- Start 2026-12-10T17:36:49Z, end 2026-12-10T18:28:50Z; exit code 0.
+- Harness: 3 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out;
+  finished in 3121.29 s (52 min 01 s).
+- Coverage: 23 runtime target instances × 3,000,000 cases = 69,000,000
+  cases. Per case (`fuzz_checked`, tests/adversarial.rs): 1-in-8 random
+  bytes, else one structure-aware mutation of a corpus encoding; the decoder
+  must not panic; anything that decodes must re-encode byte-identically; the
+  verifier must not panic; every mutated case that decodes must be rejected
+  by the target's predicate (unchanged valid corpus messages are exempt).
+- Result (Measured): all three fuzz tests passed — zero decoder panics, zero
+  canonical re-encoding violations, zero verifier panics, zero accepted
+  mutated cases across all 69,000,000 cases. `iters()` is read per fuzz
+  call, so each of the 23 instances ran its own 3,000,000-case loop.
+- Prediction check: step 2's two-point fit projected ~3,051.8 s; observed
+  3121.29 s, ~2.3% above the projection.
+- Scope label: this record ties to the current tree's predicates and corpus,
+  not to §6a's merge text; the §6a record (89c34b2) covered its own 9-instance
+  set as written there.

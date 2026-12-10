@@ -6,20 +6,25 @@
 //!
 //! * **Round trip.** Headers and blocks decode back to what was encoded
 //!   in every era and KES scheme; standalone registrations, votes,
-//!   anchors, plain and descendant-support certificates, justifications
-//!   and Substrate headers do so in their own fixtures.
+//!   anchors, plain and descendant-support certificates, justifications,
+//!   full-collection and lottery certificates and Substrate headers do so
+//!   in their own fixtures.
 //! * **Bit sweeps.** Masks `0x01`, `0x80` and `0xff` at every byte of a
 //!   valid header, vote, anchor and short plain certificate, at a spread
 //!   sample (limit 4,000 positions) of a full plain certificate, and the
 //!   low bit at a spread sample (limit 1,500) of an encoded block, never
 //!   yield something the node accepts: the decoder refuses it, or it
 //!   decodes to a *different* value that validation rejects.
-//!   Descendant-support certificates, justifications and standalone
-//!   registrations are not bit-swept.
+//!   Descendant-support certificates, justifications, standalone
+//!   registrations and full-collection and lottery certificates are not
+//!   bit-swept.
 //! * **Truncation and padding**, for the messages pinned that way: headers,
 //!   standalone registrations, votes, short votes, anchors, short plain
 //!   and support certificates,
-//!   justifications, Substrate headers and AURA seals. Blocks get only the
+//!   justifications, lottery certificates, Substrate headers and AURA
+//!   seals. A full-collection certificate has no count prefix, so its
+//!   vote-boundary prefixes are smaller certificates and only the other
+//!   prefixes are refused. Blocks get only the
 //!   prefixes shorter than the header plus the complete payload-length
 //!   field, and no padding case.
 //! * **Fuzzing.** Random bytes and structure-aware mutations (byte sets,
@@ -50,9 +55,10 @@ use tesseract::justification::Justification;
 use tesseract::ledger::Ledger;
 use tesseract::params::{Era, EraSchedule, KesScheme, Params};
 use tesseract::vote::{
-    anchor_for, cast, choose_telescope, prove_telescope, verify_short_vote, verify_telescope,
-    verify_telescope_short, verify_telescope_support, verify_telescope_support_short, verify_vote,
-    AnchorBook, Committee, ShortVote, Support, TelescopeCert, TelescopeParams, Vote,
+    anchor_for, cast, choose_params, choose_telescope, prove, prove_telescope, verify_alba,
+    verify_full, verify_short_vote, verify_telescope, verify_telescope_short,
+    verify_telescope_support, verify_telescope_support_short, verify_vote, AlbaCert, AlbaParams,
+    AnchorBook, Committee, FullCert, ShortVote, Support, TelescopeCert, TelescopeParams, Vote,
 };
 use tesseract::wire::{self, WireError};
 
@@ -203,6 +209,15 @@ fn votes_for(block: &[u8; 32]) -> Votes {
         cert,
         short_cert,
     }
+}
+
+/// A real ALBA lottery certificate over the fixture's 54 votes, at the
+/// loose 16-bit parameters `vote.rs`'s own small setup uses.
+fn alba(v: &Votes) -> (AlbaParams, AlbaCert) {
+    let p = choose_params(54, 20, 16, 8, 64).expect("feasible");
+    let cert = prove(&p, ROUND, &BLOCK, &v.votes).expect("honest set certifies");
+    assert!(verify_alba(&v.c, &p, ROUND, &BLOCK, &cert));
+    (p, cert)
 }
 
 fn enc_vote(v: &Vote) -> Vec<u8> {
@@ -890,6 +905,31 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
         wire::encode_telescope,
         |_, x| verify_telescope_support_short(&v.c, &v.book, &v.p, ROUND, &BLOCK, x, |a, b| a == b),
     );
+    // Full collection has no count prefix: a vote-boundary prefix is a
+    // legitimate smaller certificate, so the predicate pins the quorum to
+    // the corpus's four votes, and the corpus holds no fifth valid vote
+    // for a larger certificate to be built from.
+    let full_corpus = vec![wire::encode_full_cert(&FullCert {
+        votes: [0, 2, 5, 9].iter().map(|&i| v.votes[i].clone()).collect(),
+    })];
+    decoded += fuzz(
+        "full cert",
+        0xf011,
+        &full_corpus,
+        |b| wire::decode_full_cert(b, &v.c),
+        wire::encode_full_cert,
+        |_, x| verify_full(&v.c, ROUND, &BLOCK, 4, x),
+    );
+    let (alba_p, alba_cert) = alba(&v);
+    let alba_corpus = vec![wire::encode_alba_cert(&alba_cert)];
+    decoded += fuzz(
+        "alba cert",
+        0xa1ba,
+        &alba_corpus,
+        |b| wire::decode_alba_cert(b, &alba_p, &v.c),
+        wire::encode_alba_cert,
+        |_, x| verify_alba(&v.c, &alba_p, ROUND, &BLOCK, x),
+    );
     // The first three blocks are one hash-KES chain: the last two headers
     // justify the tip against the first block. A canonical superset would
     // legitimately justify the same ancestry, so the predicate pins the
@@ -939,6 +979,155 @@ fn certificate_votes_must_follow_the_chain() {
     b[4..6].copy_from_slice(&(v.c.seats() as u16).to_le_bytes());
     assert_eq!(
         wire::decode_telescope(&b, &v.p, &v.c).err(),
+        Some(WireError::OutOfRange("seat"))
+    );
+}
+
+/// The full-collection envelope (SPEC §6a): votes back to back, no count
+/// prefix, because a vote is fixed-size under the committee. The
+/// count-free consequences are pinned, not papered over: the empty input
+/// and a vote-boundary prefix are smaller certificates, and an extra
+/// in-order vote a larger one. Decoding is not validity — the quorum is
+/// `verify_full`'s.
+#[test]
+fn full_collection_certificates_decode_strictly() {
+    let v = votes();
+    let cert = FullCert {
+        votes: [0, 2, 5, 9].iter().map(|&i| v.votes[i].clone()).collect(),
+    };
+    let bytes = wire::encode_full_cert(&cert);
+    assert_eq!(bytes.len(), cert.encoded_len());
+    // The fixed vote size the count-free layout rests on.
+    let vote_len = enc_vote(&v.votes[0]).len();
+    assert!(v.votes.iter().all(|x| enc_vote(x).len() == vote_len));
+    assert_eq!(bytes.len(), 4 * vote_len);
+    let back = wire::decode_full_cert(&bytes, &v.c).unwrap();
+    assert_eq!(back.votes, cert.votes);
+    assert!(verify_full(&v.c, ROUND, &BLOCK, 4, &back));
+
+    // Every prefix: a vote boundary is a smaller certificate, below the
+    // four-vote quorum; anything else is a partial vote and refused.
+    for n in 0..bytes.len() {
+        let out = wire::decode_full_cert(&bytes[..n], &v.c);
+        if n % vote_len == 0 {
+            let smaller = out.unwrap();
+            assert_eq!(smaller.votes.len(), n / vote_len);
+            assert!(!verify_full(&v.c, ROUND, &BLOCK, 4, &smaller));
+        } else {
+            assert!(out.is_err(), "prefix of {n} bytes decoded");
+        }
+    }
+    assert!(wire::decode_full_cert(&[], &v.c).unwrap().votes.is_empty());
+    for extra in [&[0u8][..], &[1], &[0xff; 7]] {
+        let mut b = bytes.clone();
+        b.extend_from_slice(extra);
+        assert!(wire::decode_full_cert(&b, &v.c).is_err(), "partial vote");
+    }
+    // An extra in-order valid vote is a larger certificate, and verifies:
+    // there is no count for it to disagree with.
+    let mut larger = bytes.clone();
+    larger.extend_from_slice(&enc_vote(&v.votes[10]));
+    let larger = wire::decode_full_cert(&larger, &v.c).unwrap();
+    assert_eq!(larger.votes.len(), 5);
+    assert!(verify_full(&v.c, ROUND, &BLOCK, 4, &larger));
+
+    // A duplicate seat and a reordering are refused, not decoded to a
+    // second encoding of the same set; a seat at the committee bound too.
+    let mut dup = cert.votes.clone();
+    dup.push(cert.votes[3].clone());
+    assert_eq!(
+        wire::decode_full_cert(&wire::encode_full_cert(&FullCert { votes: dup }), &v.c).err(),
+        Some(WireError::NotCanonical("certificate votes"))
+    );
+    let mut swapped = cert.votes.clone();
+    swapped.swap(0, 1);
+    assert_eq!(
+        wire::decode_full_cert(&wire::encode_full_cert(&FullCert { votes: swapped }), &v.c).err(),
+        Some(WireError::NotCanonical("certificate votes"))
+    );
+    let mut seat = bytes;
+    seat[..4].copy_from_slice(&(v.c.seats() as u32).to_le_bytes());
+    assert_eq!(
+        wire::decode_full_cert(&seat, &v.c).err(),
+        Some(WireError::OutOfRange("seat"))
+    );
+}
+
+/// The ALBA lottery envelope (SPEC §6a): attempt, then exactly `u` votes.
+/// The attempt range and the count are decoder rules, as a Telescope
+/// certificate's start and chain are; that the votes win the lottery
+/// stays `verify_alba`'s.
+#[test]
+fn lottery_certificates_decode_strictly() {
+    let v = votes();
+    let (p, cert) = alba(&v);
+    assert!(p.u >= 2);
+    let bytes = wire::encode_alba_cert(&cert);
+    assert_eq!(bytes.len(), cert.encoded_len());
+    assert_eq!(bytes.len(), 4 + p.u * enc_vote(&v.votes[0]).len());
+    let back = wire::decode_alba_cert(&bytes, &p, &v.c).unwrap();
+    assert_eq!(back.attempt, cert.attempt);
+    assert_eq!(back.votes, cert.votes);
+    assert!(verify_alba(&v.c, &p, ROUND, &BLOCK, &back));
+    truncations_and_padding(&bytes, |x| wire::decode_alba_cert(x, &p, &v.c));
+
+    assert_eq!(
+        wire::decode_alba_cert(&[], &p, &v.c).err(),
+        Some(WireError::Truncated)
+    );
+    for attempt in [p.r_max, u32::MAX] {
+        let mut b = bytes.clone();
+        b[..4].copy_from_slice(&attempt.to_le_bytes());
+        assert_eq!(
+            wire::decode_alba_cert(&b, &p, &v.c).err(),
+            Some(WireError::OutOfRange("alba attempt"))
+        );
+    }
+    // Exactly u votes: one short is truncated, one more is trailing.
+    let vote_len = enc_vote(&v.votes[0]).len();
+    assert_eq!(
+        wire::decode_alba_cert(&bytes[..bytes.len() - vote_len], &p, &v.c).err(),
+        Some(WireError::Truncated)
+    );
+    let mut more = bytes.clone();
+    more.extend_from_slice(&enc_vote(&v.votes[53]));
+    assert_eq!(
+        wire::decode_alba_cert(&more, &p, &v.c).err(),
+        Some(WireError::TrailingBytes)
+    );
+    // A duplicate seat, a reordering, and a seat at the committee bound.
+    let mut dup = cert.votes.clone();
+    dup[1] = dup[0].clone();
+    assert_eq!(
+        wire::decode_alba_cert(
+            &wire::encode_alba_cert(&AlbaCert {
+                attempt: cert.attempt,
+                votes: dup
+            }),
+            &p,
+            &v.c
+        )
+        .err(),
+        Some(WireError::NotCanonical("certificate votes"))
+    );
+    let mut swapped = cert.votes.clone();
+    swapped.swap(0, 1);
+    assert_eq!(
+        wire::decode_alba_cert(
+            &wire::encode_alba_cert(&AlbaCert {
+                attempt: cert.attempt,
+                votes: swapped
+            }),
+            &p,
+            &v.c
+        )
+        .err(),
+        Some(WireError::NotCanonical("certificate votes"))
+    );
+    let mut seat = bytes;
+    seat[4..8].copy_from_slice(&(v.c.seats() as u32).to_le_bytes());
+    assert_eq!(
+        wire::decode_alba_cert(&seat, &p, &v.c).err(),
         Some(WireError::OutOfRange("seat"))
     );
 }

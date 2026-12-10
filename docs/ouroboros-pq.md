@@ -302,46 +302,68 @@ one label per assumption:
    "commitments and thresholds fixed before the beacon" condition on *every* chain an
    honest node might adopt, including across rollbacks of up to k blocks. Implemented and
    tested is not proven to fit the model.
-   Inventory of that missing proof (issue #155 — records the obligation, claims no bound,
-   changes no code or parameter). What the repo already fixes: rule 7.0 (SPEC §7) takes
-   `σ_P` for epoch `e` from the distribution in force at the first slot of epoch `e - 1`,
-   before any block feeding `η_e` exists (genesis for `e ∈ {0, 1}`), so a later stake change
-   — including a new registration — counts only from a later epoch; `src/ledger.rs`
-   `stake_for` derives that snapshot on demand from an append-only `stake_log` cut at the
-   first slot of epoch `e - 1`. The stability window is `3k/f` (SPEC §8a; 129,600 slots at
-   mainnet parameters, 1,200 in the test set), and rule 7.1 registers a commitment at least a
-   stability window before the first slot of epoch `e - 1`, so it settles deeper than any
-   allowed rollback (`k`) before `η_e` starts forming. Chain selection (SPEC §8a) follows the
-   longest valid chain, refuses a switch that would roll back more than `k`, and breaks slot
-   ties by leader output.
-   Chain cases the proof must cover, each labelled with what the tests pin versus what stays
-   unproven: (i) no rollback — the four rule 7.0 tests pin the snapshot timing
-   (`stake_changes_only_count_from_a_later_snapshot`, `late_registration_waits_for_the_snapshot`,
-   `emptied_pool_stops_leading_after_the_snapshot`,
-   `commitment_must_settle_before_the_nonce_forms`); whether that timing *is* Lemma 2's
-   "fixed before the beacon" condition in the model is the model-fit step and stays unproven.
-   (ii) rollback up to `k` crossing the snapshot — the tests pin that a deeper-than-`k`
-   rollback is refused and a within-`k` fork still validates and switches
-   (`refuses_rollback_deeper_than_k`,
-   `fork_within_k_still_validates_and_switches_after_pruning`); whether a stake change at a
-   slot before the cutoff can be undone within the election epoch — i.e. whether the snapshot
-   of the epoch being elected is invariant across those rollbacks — stays unproven. Gap.
-   (iii) rollback crossing the commitment window — rule 7.1 settles the commitment deeper than
-   `k`, and the netsim `late`/`miss` tests pin that a commitment rolled back after the window
-   closes is lost (the pool does not lead that epoch); whether the stability-window margin
-   suffices against adaptive fork choice in the model stays unproven. Gap. (iv) competing
-   branches with different snapshots — the tests pin chain selection (longest valid chain,
-   leader-output tie-break, genesis density rule) but not two branches carrying different
-   snapshots for the same epoch; that an honest node adopts the rule 7.0 snapshot for the
-   epoch it elects stays unproven. Gap.
-   Discharged by implementation and tests: the snapshot and commitment timing rules, the
-   rollback-depth limit, chain selection and tie-breaking, the state-pruning boundary — all
-   pinned as behaviour. Genuine proof work: that rule 7.0 plus the stability window plus chain
-   selection jointly deliver Lemma 2's condition on every adoptable chain, across rollbacks up
-   to `k`. Dependencies on the other §4.6 Gaps, noted not merged: the QROM version of Lemma 2
-   (assumption 4), the nonce-grinding counting bound (assumption 5, issue #154), and rule 7.1
-   rotation / long-lived keys (assumption 9) — each part of the same "fixed before the
-   beacon" condition. No composition claim; Conjecture 9 unchanged; this assumption stays Gap.
+   Inventory of that missing proof (issue #155 — records the obligations, claims no bound,
+   changes no code or parameter). For `e >= 2`, let `B` be the first slot of epoch `e - 1`.
+   Rule 7.0's `stake_for` includes genesis entries and `stake_log` entries with slot `< B`,
+   then returns the pool stake and total from which the leader threshold is derived; epochs
+   0 and 1 use genesis. `η_e` accumulates valid blocks from the first `nonce_cutoff` slots of
+   epoch `e - 1` (SPEC §8). Rule 7.1 accepts a non-genesis commitment for `e` only in a block
+   at slot `s` with `s + stability_window <= B`, and the first commitment on a branch wins.
+   Both parameter presets set the window to `3k/f` (129,600 slots mainnet-like, 1,200 small),
+   but that slot margin is not by itself a deterministic block-depth fact: `src/params.rs`
+   states the Praos expectation that it contains at least `k` blocks with overwhelming
+   probability. A proof must supply the chain-growth/common-prefix event and its failure
+   probability rather than treating slots as blocks.
+   Two implementation boundaries also belong in the inventory. Stake events are not yet
+   chain data: block `Registration`s carry only iVRF commitments, operational certificates
+   and KES anchors, while `register_pool` and `set_stake` mutate a `Ledger` directly. The
+   snapshot tests therefore pin cutoff arithmetic on a directly mutated ledger, not an
+   authenticated, ordered, branch-local stake history or its rollback. And adoption is not
+   only the online longest-chain rule: `add`/`adopt_heaviest` select by length plus any
+   recorded Peras boosts, subject to the finalized block and `k` (with the narrow same-slot,
+   same-parent leader-output tie-break in `add`); `adopt_genesis` applies the density rule
+   subject to `k`; `finalize` can switch to the longest stored chain through a finalized
+   descendant whatever the rollback depth. The proof must state which layers its model
+   includes and cover every retained path.
+   Chain cases: (i) no rollback — three rule 7.0 tests
+   (`stake_changes_only_count_from_a_later_snapshot`,
+   `late_registration_waits_for_the_snapshot`,
+   `emptied_pool_stops_leading_after_the_snapshot`) pin the direct-ledger snapshot behaviour,
+   and `commitment_must_settle_before_the_nonce_forms` pins rule 7.1's deadline boundary.
+   Lemma 2, however, fixes commitments and thresholds before a nonce sampled independently
+   of the adversary's view; ordering them before epoch `e - 1` blocks does not by itself map
+   the chain-derived beacon, information already determined by earlier nonces and the
+   adversary's own keys, or candidate nonces into that game. Gap. (ii) rollback crossing the
+   snapshot — `refuses_rollback_deeper_than_k` and
+   `fork_within_k_still_validates_and_switches_after_pruning` pin generic online rollback and
+   pruning behaviour, but neither contains a stake event or crosses `B`, and current blocks
+   cannot carry the missing event. Snapshot invariance cannot be inferred from `k` alone:
+   `k` counts blocks, the margin counts slots, chains can be sparse, and finality can
+   override `k`. The proof must show the relevant prefix is settled before beacon inputs
+   under its stated assumptions, or bound the alternatives still adoptable. Gap.
+   (iii) rollback crossing the commitment window —
+   `commitment_carried_in_a_block_counts_only_on_that_branch` pins branch locality, while the
+   netsim `late` test pins a sharper limit: an on-time commitment on a private fork is
+   abandoned after the landing deadline, re-submitted, never lands again, and yields no valid
+   blocks for that pool in the target epoch. (The separate `miss` test never submits one.)
+   Thus rule 7.1's deadline does not guarantee inclusion or settlement of a particular
+   registration; safety and liveness obligations must be separated, including which
+   commitment sets remain adoptable after beacon information appears. Gap. (iv) competing
+   branches — parent-state validation means an adopted branch is checked with that branch's
+   own commitments and `stake_for` result by construction, and tests pin the named selection,
+   boost, density, finality and pruning behaviours in isolation. No test has two branches
+   with different stake snapshots for the same epoch. The missing step is not which snapshot
+   function validation calls; it is whether selection can choose among branch-local
+   `(commitments, thresholds, η_e)` tuples after beacon information, and whether that set is
+   settled or bounded in the model. Gap.
+   Discharged as behaviour: direct-ledger cutoff arithmetic, the commitment deadline and
+   branch locality, parent-state validation, and the isolated selection/pruning rules above.
+   Not discharged: an on-chain stake transition, chain growth/common prefix, a bound on
+   adoptable branch alternatives, composition with any retained Peras/Genesis/finality path,
+   and the mapping into Lemma 2. Dependencies on the other §4.6 Gaps, noted not merged: the
+   QROM version of Lemma 2 (assumption 4), the candidate-nonce counting bound (assumption 5,
+   issue #154), and rule 7.1 rotation / long-lived keys (assumption 9). No composition claim;
+   Conjecture 9 unchanged; this assumption stays Gap.
 9. **Long-lived VRF keys — Gap.** Both the paper's setting and Praos's analysis assume
    long-lived VRF keys registered with the stake. Tesseract instead registers a fresh
    commitment per pool per epoch (rule 7.1; registrations carried in blocks, PR #23;

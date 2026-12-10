@@ -5,18 +5,20 @@
 //! regression shows up in CI:
 //!
 //! * **Round trip.** Headers and blocks decode back to what was encoded
-//!   in every era and KES scheme; votes, anchors, plain and
-//!   descendant-support certificates, justifications and Substrate
-//!   headers do so in their own fixtures.
+//!   in every era and KES scheme; standalone registrations, votes,
+//!   anchors, plain and descendant-support certificates, justifications
+//!   and Substrate headers do so in their own fixtures.
 //! * **Bit sweeps.** Masks `0x01`, `0x80` and `0xff` at every byte of a
 //!   valid header, vote, anchor and short plain certificate, at a spread
 //!   sample (limit 4,000 positions) of a full plain certificate, and the
 //!   low bit at a spread sample (limit 1,500) of an encoded block, never
 //!   yield something the node accepts: the decoder refuses it, or it
 //!   decodes to a *different* value that validation rejects.
-//!   Descendant-support certificates and justifications are not bit-swept.
+//!   Descendant-support certificates, justifications and standalone
+//!   registrations are not bit-swept.
 //! * **Truncation and padding**, for the messages pinned that way: headers,
-//!   votes, short votes, anchors, short plain and support certificates,
+//!   standalone registrations, votes, short votes, anchors, short plain
+//!   and support certificates,
 //!   justifications, Substrate headers and AURA seals. Blocks get only the
 //!   prefixes shorter than the header plus the complete payload-length
 //!   field, and no padding case.
@@ -26,7 +28,10 @@
 //!   to the same bytes, and the test predicate for that target, the parallel
 //!   sync path included, neither panics nor accepts a changed generated
 //!   case. The predicates are the tests' own (see SPEC §6a), not uniformly
-//!   the verifier a node runs next.
+//!   the verifier a node runs next. Standalone registrations carry no
+//!   verifier predicate at all: a commitment is unauthenticated (SPEC §12
+//!   Gap), so no predicate could honestly reject a changed one, and they
+//!   are fuzzed for panics and canonical re-encoding only.
 //! * **Midnight AURA seals** get a byte sweep with those masks, truncation
 //!   and padding, and fuzzing against Substrate's header checks
 //!   (`src/aura.rs`), as does the AURA slot digest under the same masks.
@@ -218,6 +223,12 @@ fn enc_anchor(a: &PeriodAnchor) -> Vec<u8> {
     b
 }
 
+fn enc_reg(r: &Registration) -> Vec<u8> {
+    let mut b = Vec::new();
+    r.encode(&mut b);
+    b
+}
+
 // ------------------------------------------------------------ helpers
 
 /// Positions to mutate: every byte of messages up to `limit` bytes, and an
@@ -384,6 +395,37 @@ fn fuzz<T>(
     encode: impl Fn(&T) -> Vec<u8>,
     accepts: impl Fn(usize, &T) -> bool,
 ) -> usize {
+    fuzz_checked(name, seed, corpus, decode, encode, Some(accepts))
+}
+
+/// [`fuzz`] without a verifier predicate, for a target no predicate could
+/// honestly reject a changed case of: panics and canonical re-encoding
+/// only.
+fn fuzz_canonical<T>(
+    name: &str,
+    seed: u64,
+    corpus: &[Vec<u8>],
+    decode: impl Fn(&[u8]) -> Result<T, WireError>,
+    encode: impl Fn(&T) -> Vec<u8>,
+) -> usize {
+    fuzz_checked(
+        name,
+        seed,
+        corpus,
+        decode,
+        encode,
+        None::<fn(usize, &T) -> bool>,
+    )
+}
+
+fn fuzz_checked<T, A: Fn(usize, &T) -> bool>(
+    name: &str,
+    seed: u64,
+    corpus: &[Vec<u8>],
+    decode: impl Fn(&[u8]) -> Result<T, WireError>,
+    encode: impl Fn(&T) -> Vec<u8>,
+    accepts: Option<A>,
+) -> usize {
     let mut rng = Rng(seed);
     let mut decoded = 0;
     for case in 0..iters() {
@@ -407,11 +449,14 @@ fn fuzz<T>(
                 if corpus.contains(&input) {
                     continue; // an unchanged valid message
                 }
-                let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| accepts(k, &v)))
-                    .unwrap_or_else(|_| {
-                        panic!("{name}: verifier panicked on case {case} (seed {seed})")
-                    });
-                assert!(!ok, "{name}: case {case} (seed {seed}) was accepted");
+                if let Some(accepts) = &accepts {
+                    let ok =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| accepts(k, &v)))
+                            .unwrap_or_else(|_| {
+                                panic!("{name}: verifier panicked on case {case} (seed {seed})")
+                            });
+                    assert!(!ok, "{name}: case {case} (seed {seed}) was accepted");
+                }
             }
             Ok(Err(_)) => {}
         }
@@ -589,6 +634,91 @@ fn truncated_or_padded_messages_do_not_decode() {
     });
 }
 
+/// Standalone registration gossip (SPEC §6a): all three real forms decode
+/// through the same decoder a block body uses, and strictly. Decoding is
+/// not authentication — the commitment here is still unauthenticated
+/// (SPEC §12 Gap); this pins the wire form only.
+#[test]
+fn standalone_registrations_decode_strictly() {
+    let blocks = era_blocks(KesScheme::HashAnchored);
+    let (state, b) = &blocks[1]; // hybrid: commitment, opcert, anchor
+    let p = &state.params;
+    assert_eq!(b.registrations.len(), 3);
+    assert!(matches!(
+        b.registrations[0],
+        Registration::Commitment { .. }
+    ));
+    assert!(matches!(b.registrations[1], Registration::OpCert { .. }));
+    assert!(matches!(b.registrations[2], Registration::Anchor { .. }));
+    // Standalone decoding gives exactly what the same bytes decode to
+    // inside the block, form for form.
+    let in_block = wire::decode_block(&wire::encode_block(b), p).unwrap();
+    for (reg, from_block) in b.registrations.iter().zip(&in_block.registrations) {
+        let bytes = enc_reg(reg);
+        let back = wire::decode_registration(&bytes, p).unwrap();
+        assert_eq!(&back, reg);
+        assert_eq!(&back, from_block);
+        truncations_and_padding(&bytes, |x| wire::decode_registration(x, p));
+    }
+    // The fixed sizes the decoder's no-cap argument rests on, at these
+    // parameters (64 KES periods): the opcert is nearly all cold signature.
+    let lens: Vec<usize> = b.registrations.iter().map(|r| enc_reg(r).len()).collect();
+    assert_eq!(lens, [73, 7_967, 727]);
+    // An opcert without a classical key, the flag's other branch.
+    let (_, pool) = setup(KesScheme::HashAnchored);
+    let bare = Registration::OpCert {
+        pool: pool.pool_id(),
+        opcert: pool
+            .cold
+            .issue_opcert(p.scheme_id_at(2 * S), None, [6; 32], 1, 0),
+    };
+    let bytes = enc_reg(&bare);
+    assert_eq!(bytes.len(), 7_935);
+    assert_eq!(wire::decode_registration(&bytes, p).unwrap(), bare);
+    truncations_and_padding(&bytes, |x| wire::decode_registration(x, p));
+
+    assert_eq!(wire::decode_registration(&[], p), Err(WireError::Truncated));
+    for got in [3u8, 0xff] {
+        assert_eq!(
+            wire::decode_registration(&[got], p),
+            Err(WireError::BadTag {
+                what: "registration",
+                got
+            })
+        );
+    }
+    let mut trailing = enc_reg(&b.registrations[0]);
+    trailing.push(0);
+    assert_eq!(
+        wire::decode_registration(&trailing, p),
+        Err(WireError::TrailingBytes)
+    );
+    // A non-canonical classical-key flag (tag, pool, scheme id, flag).
+    let mut flag = enc_reg(&b.registrations[1]);
+    flag[34] = 2;
+    assert_eq!(
+        wire::decode_registration(&flag, p),
+        Err(WireError::BadTag {
+            what: "opcert classical key",
+            got: 2
+        })
+    );
+    // An anchor period at the parameter bound, and a WOTS+ count the
+    // parameters do not fix.
+    let mut period = enc_reg(&b.registrations[2]);
+    period[33..37].copy_from_slice(&p.max_kes_periods.to_le_bytes());
+    assert_eq!(
+        wire::decode_registration(&period, p),
+        Err(WireError::OutOfRange("kes period"))
+    );
+    let mut count = enc_reg(&b.registrations[2]);
+    count[69] -= 1; // top WOTS+ count, after period, pub seed, bottom root
+    assert!(matches!(
+        wire::decode_registration(&count, p),
+        Err(WireError::BadLength { .. })
+    ));
+}
+
 #[test]
 fn oversized_and_absurd_lengths_are_refused_cheaply() {
     let (state, b) = era_blocks(KesScheme::HashWots).remove(0);
@@ -650,6 +780,21 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
             },
         );
     }
+
+    // Standalone registrations, canonical only: a commitment carries no
+    // credential (SPEC §12 Gap), so there is no verifier predicate that
+    // could honestly reject a changed one, and none is claimed for the
+    // credentialed forms here either. Corpus: the anchored hybrid block's
+    // commitment, opcert and anchor.
+    let reg_corpus: Vec<Vec<u8>> = blocks[7].1.registrations.iter().map(enc_reg).collect();
+    assert_eq!(reg_corpus.len(), 3);
+    decoded += fuzz_canonical(
+        "registration",
+        0x9e61,
+        &reg_corpus,
+        |b| wire::decode_registration(b, &blocks[7].0.params),
+        enc_reg,
+    );
 
     let v = votes();
     let vote_corpus: Vec<Vec<u8>> = v.votes.iter().take(8).map(enc_vote).collect();

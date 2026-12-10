@@ -54,7 +54,7 @@ use tesseract::forge::Forger;
 use tesseract::grandpa::{DigestItem, SubstrateHeader};
 use tesseract::hashkes::{HashKesSecret, PeriodAnchor};
 use tesseract::justification::Justification;
-use tesseract::ledger::Ledger;
+use tesseract::ledger::{Error, Ledger};
 use tesseract::params::{Era, EraSchedule, KesScheme, Params};
 use tesseract::peras::{cast_vote, PerasCert, PerasCommittee, PerasTelescopeCert, Point};
 use tesseract::profile::{demo_chain, vote_key_seed, Protocol};
@@ -735,6 +735,103 @@ fn truncated_or_padded_messages_do_not_decode() {
     truncations_and_padding(&wire::encode_telescope(&v.short_cert), |x| {
         wire::decode_telescope_short(x, &v.p, &v.c)
     });
+}
+
+/// SPEC §6a (issue #202): pin every proper prefix of the era-1 hybrid
+/// block — the fixture carrying registrations and a non-empty payload —
+/// under all three KES schemes, plus trailing padding. The decoder reads
+/// registrations until its bytes run out, so a prefix ending exactly at a
+/// registration boundary (including the one right after the payload, which
+/// decodes to the same block with zero registrations) legitimately decodes
+/// and re-encodes to its own bytes; every other proper prefix is refused.
+/// Every such truncated decode is then refused by the real predicate
+/// `apply_block` with `WrongBodyHash`: the header's `body_hash` commits to
+/// the full body, so only the complete block passes. Trailing garbage is
+/// refused; a complete registration appended decodes as one registration
+/// more — the one legitimate padding case — and is likewise refused by
+/// `apply_block`.
+#[test]
+fn block_prefixes_and_padding_beyond_header_are_pinned() {
+    use std::time::Instant;
+    let t0 = Instant::now();
+    let mut prefixes = 0usize;
+    let mut boundaries = 0usize;
+    for kes in [
+        KesScheme::MlDsa44,
+        KesScheme::HashWots,
+        KesScheme::HashAnchored,
+    ] {
+        let blocks = era_blocks(kes);
+        let (state, b) = &blocks[1]; // era 1 is the hybrid: registrations + payload
+        let b0 = boundaries;
+        let p = &state.params;
+        assert!(!b.registrations.is_empty() && !b.payload.is_empty());
+        let bb = wire::encode_block(b);
+        let hl = b.header.encode().len();
+        // Registration boundaries: after the payload (zero registrations)
+        // and after each complete registration; the last is the block end.
+        let mut bounds = vec![hl + 8 + b.payload.len()];
+        for r in &b.registrations {
+            bounds.push(*bounds.last().unwrap() + enc_reg(r).len());
+        }
+        assert_eq!(*bounds.last().unwrap(), bb.len());
+        for n in 0..bb.len() {
+            let res = wire::decode_block(&bb[..n], p);
+            if bounds.contains(&n) {
+                let d = res
+                    .unwrap_or_else(|e| panic!("{kes:?}: boundary prefix of {n} bytes refused: {e:?}"));
+                assert_eq!(
+                    wire::encode_block(&d),
+                    bb[..n].to_vec(),
+                    "{kes:?}: boundary prefix {n} is not the encoding of a block"
+                );
+                let mut st = state.clone();
+                assert_eq!(
+                    st.apply_block(&d),
+                    Err(Error::WrongBodyHash),
+                    "{kes:?}: boundary prefix {n} applied"
+                );
+                boundaries += 1;
+            } else {
+                assert!(res.is_err(), "{kes:?}: prefix of {n} bytes decoded");
+            }
+            prefixes += 1;
+        }
+        // Trailing padding: garbage blobs are refused.
+        for extra in [&[0u8][..], &[0xffu8][..], &[0u8; 128][..], &[0xffu8; 64][..]] {
+            let mut padded = bb.clone();
+            padded.extend_from_slice(extra);
+            assert!(
+                wire::decode_block(&padded, p).is_err(),
+                "{kes:?}: {} trailing bytes decoded",
+                extra.len()
+            );
+        }
+        // The one legitimate padding case: a complete registration appended
+        // decodes as the same block with one more registration, and
+        // apply_block still refuses it.
+        let mut padded = bb.clone();
+        padded.extend_from_slice(&enc_reg(&b.registrations[0]));
+        let d = wire::decode_block(&padded, p).expect("appended registration");
+        assert_eq!(d.registrations.len(), b.registrations.len() + 1);
+        assert_eq!(wire::encode_block(&d), padded);
+        let mut st = state.clone();
+        assert_eq!(st.apply_block(&d), Err(Error::WrongBodyHash));
+        println!(
+            "Obs {kes:?}: block {} B (header {} B, payload {} B, {} registrations, body tail {} B): {} proper prefixes tested, {} legitimate boundary decodes (all WrongBodyHash under apply_block), padding 1/1/128/64 B refused, appended registration refused",
+            bb.len(),
+            hl,
+            b.payload.len(),
+            b.registrations.len(),
+            bb.len() - hl - 8 - b.payload.len(),
+            bb.len(),
+            boundaries - b0
+        );
+    }
+    println!(
+        "Obs block prefix sweep: {prefixes} proper prefixes over 3 hybrid-block fixtures, {boundaries} legitimate boundary decodes, all refused by apply_block; {:?} total",
+        t0.elapsed()
+    );
 }
 
 /// Standalone registration gossip (SPEC §6a): all three real forms decode

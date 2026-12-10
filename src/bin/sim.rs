@@ -9,12 +9,34 @@ use tesseract::ledger::Ledger;
 use tesseract::params::Params;
 
 fn main() {
-    let args: Vec<u64> = std::env::args()
-        .skip(1)
-        .filter_map(|a| a.parse().ok())
+    // Strict positionals (issue #210): the old `filter_map(parse().ok())`
+    // dropped a malformed argument and shifted the rest — `sim abc 6`
+    // ran 6 pools for the default epochs — and ignored extras.
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    if raw.len() > 2 {
+        eprintln!(
+            "expected at most [pools] [epochs], got {} arguments: {}",
+            raw.len(),
+            raw.join(" ")
+        );
+        std::process::exit(2);
+    }
+    let args: Vec<u64> = raw
+        .iter()
+        .zip(["pools", "epochs"])
+        .map(|(a, name)| {
+            a.parse().unwrap_or_else(|_| {
+                eprintln!("{name}={a} — expected a non-negative integer");
+                std::process::exit(2);
+            })
+        })
         .collect();
     let n_pools = *args.first().unwrap_or(&8) as usize;
     let epochs = *args.get(1).unwrap_or(&6);
+    if n_pools == 0 || epochs == 0 {
+        eprintln!("pools={n_pools} epochs={epochs} — both must be at least 1");
+        std::process::exit(2);
+    }
 
     let params = Params::small();
     let mut ledger = Ledger::new(params.clone(), [7; 32]);

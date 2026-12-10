@@ -630,10 +630,148 @@ fn lam_plan(
     chosen
 }
 
-fn arg(args: &HashMap<String, String>, key: &str, default: f64) -> f64 {
-    args.get(key)
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
+/// Every key the simulator accepts (issue #210). An unknown key is a
+/// typo until proven otherwise — `adversary=0.3` must not quietly run
+/// the honest scenario and publish its numbers.
+const KNOWN_KEYS: &[&str] = &[
+    "adv",
+    "aeclipse",
+    "anchors",
+    "blocktopo",
+    "boost",
+    "cooldown",
+    "cross",
+    "delay",
+    "eclipse",
+    "epochs",
+    "fanout",
+    "fanoutadv",
+    "fanoutknow",
+    "fin",
+    "fincert",
+    "findesc",
+    "finsv",
+    "give_up",
+    "hops",
+    "k",
+    "kes",
+    "late",
+    "miss",
+    "mode",
+    "pending",
+    "peras",
+    "pools",
+    "prune",
+    "round",
+    "seats",
+    "seed",
+    "settle",
+    "target",
+    "topo",
+    "vdepth",
+    "watch",
+];
+
+/// Refuse a malformed command line in the style `topo=`/`prune=` already
+/// used: a clear message naming the argument, exit 2. Issue #210: the
+/// old `arg()` fell back to the default on any parse failure, so a
+/// typo'd bench command could publish numbers for a scenario that
+/// never ran.
+fn bad_arg(msg: String) -> ! {
+    eprintln!("{msg}");
+    std::process::exit(2);
+}
+
+/// Collect `key=value` tokens strictly: a token without `=`, an empty
+/// key or value, an unknown key, or a duplicate key all exit 2 rather
+/// than being dropped or silently winning/losing in a `HashMap`.
+fn parse_args() -> HashMap<String, String> {
+    let mut args: HashMap<String, String> = HashMap::new();
+    for a in std::env::args().skip(1) {
+        let Some((k, v)) = a.split_once('=') else {
+            bad_arg(format!("argument {a:?} — expected key=value"));
+        };
+        if k.is_empty() || v.is_empty() {
+            bad_arg(format!(
+                "argument {a:?} — key and value must both be non-empty"
+            ));
+        }
+        if !KNOWN_KEYS.contains(&k) {
+            bad_arg(format!(
+                "unknown argument {k}={v} (known keys: {})",
+                KNOWN_KEYS.join(", ")
+            ));
+        }
+        if let Some(prev) = args.insert(k.to_string(), v.to_string()) {
+            bad_arg(format!("duplicate {k}= ({prev} and {v}) — give it once"));
+        }
+    }
+    args
+}
+
+/// Parse an integer value strictly: fractions, negatives, `NaN`/`inf`,
+/// trailing junk and overflow all exit 2. The old path read every
+/// number as f64 and cast, truncating `pools=10.9`, saturating
+/// `delay=-1` to 0 and turning `seed=NaN` into seed 0.
+fn parse_int<T: std::str::FromStr>(key: &str, v: &str) -> T {
+    v.parse()
+        .unwrap_or_else(|_| bad_arg(format!("{key}={v} — expected a non-negative integer")))
+}
+
+fn arg_int<T: std::str::FromStr>(args: &HashMap<String, String>, key: &str, default: T) -> T {
+    args.get(key).map_or(default, |v| parse_int(key, v))
+}
+
+fn opt_int<T: std::str::FromStr>(args: &HashMap<String, String>, key: &str) -> Option<T> {
+    args.get(key).map(|v| parse_int(key, v))
+}
+
+/// A 0/1-style switch, parsed as a strict integer (`fin=yes` and
+/// `fin=0.5` exit 2; any positive integer still means on). Callers
+/// parse every switch eagerly, before gating: a set-but-inert flag
+/// (`fincert=1` without `fin=1`) stays allowed, but a malformed one
+/// must not hide behind a short-circuited `&&`.
+fn arg_switch(args: &HashMap<String, String>, key: &str) -> bool {
+    arg_int::<u64>(args, key, 0) > 0
+}
+
+/// A pool index must name a pool in this run: `eclipse=99` at
+/// `pools=10` used to cut nothing and report the control as the
+/// eclipse cell.
+fn check_pool(key: &str, i: usize, n: usize) {
+    if i >= n {
+        bad_arg(format!("{key} names pool {i}, but pools={n}"));
+    }
+}
+
+/// `miss=<pool>:<epoch>` / `late=<pool>:<epoch>`, strictly.
+fn pool_epoch(
+    args: &HashMap<String, String>,
+    key: &str,
+    n: usize,
+    epochs: u64,
+) -> Option<(usize, u64)> {
+    args.get(key).map(|v| {
+        let Some((p, e)) = v.split_once(':') else {
+            bad_arg(format!(
+                "{key}={v} — expected {key}=<pool>:<epoch>, e.g. {key}=1:2"
+            ));
+        };
+        let pool: usize = parse_int(key, p);
+        check_pool(key, pool, n);
+        let epoch: u64 = parse_int(key, e);
+        // Commitments enter the mempool two epochs ahead, so only
+        // epochs 2..=epochs+1 are ever submitted in this run; anything
+        // else named no submission and silently did nothing (and
+        // `late=<p>:0`/`:1` underflowed the deadline arithmetic).
+        if !(2..=epochs + 1).contains(&epoch) {
+            bad_arg(format!(
+                "{key}={v} — epoch must be 2..={} at epochs={epochs}",
+                epochs + 1
+            ));
+        }
+        (pool, epoch)
+    })
 }
 
 /// The pool a registration belongs to, whichever kind it is.
@@ -995,15 +1133,20 @@ fn mask_list(mask: u64) -> Vec<usize> {
     (0..64).filter(|&i| mask_has(mask, i)).collect()
 }
 
-/// Parse `eclipse=<p>` or `eclipse=<p1>,<p2>` into a bitmask.
-fn parse_pool_mask(v: &str) -> u64 {
+/// Parse `eclipse=<p>` or `eclipse=<p1>,<p2>` into a bitmask,
+/// strictly (issue #210): a malformed, out-of-mask or out-of-run pool
+/// index exits 2 naming the flag, instead of panicking or cutting
+/// nothing.
+fn parse_pool_mask(key: &str, v: &str, n: usize) -> u64 {
     let mut mask = 0u64;
     for part in v.split(',') {
-        let i: usize = part
-            .trim()
-            .parse()
-            .expect("eclipse=<pool index>[,<pool index>]");
-        assert!(i < 64, "pool index too large for eclipse mask");
+        let i: usize = parse_int(key, part.trim());
+        check_pool(key, i, n);
+        if i >= 64 {
+            bad_arg(format!(
+                "{key}={v} — pool {i} is too large for the 64-bit mask"
+            ));
+        }
         mask |= 1u64 << i;
     }
     mask
@@ -1149,13 +1292,7 @@ fn grind_prefers_drop(pool: &Forger, view: &mut Ledger, slot: u64, params: &Para
 }
 
 fn main() {
-    let args: HashMap<String, String> = std::env::args()
-        .skip(1)
-        .filter_map(|a| {
-            a.split_once('=')
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-        })
-        .collect();
+    let args: HashMap<String, String> = parse_args();
     let kes = match args.get("kes").map(String::as_str) {
         None | Some("hash") => KesScheme::HashWots,
         Some("anchored") => KesScheme::HashAnchored,
@@ -1166,17 +1303,42 @@ fn main() {
         }
     };
     let params = Params::small().with_kes(kes);
-    let n = arg(&args, "pools", 10.0) as usize;
-    let epochs = arg(&args, "epochs", 3.0) as u64;
-    let delay = arg(&args, "delay", 2.0) as u64;
-    let alpha = arg(&args, "adv", 0.0);
-    let k = arg(&args, "k", params.security_param as f64) as u64;
+    let n: usize = arg_int(&args, "pools", 10);
+    let epochs: u64 = arg_int(&args, "epochs", 3);
+    if n == 0 {
+        bad_arg("pools=0 — a run needs at least 1 pool".into());
+    }
+    if epochs == 0 {
+        bad_arg("epochs=0 — a run needs at least 1 epoch".into());
+    }
+    let delay: u64 = arg_int(&args, "delay", 2);
+    // `adv=` is the adversary's stake share: a finite fraction of the
+    // total. `adv=NaN`/`adv=-0.3` used to run honest (`alpha > 0.0` is
+    // false for both) and `adv=1.5` cast the honest share to 0. The
+    // full [0, 1] stays allowed — measured cells run 0 to 0.6, and a
+    // degenerate endpoint is the caller's stated scenario, not a typo
+    // this parser can identify.
+    let alpha: f64 = match args.get("adv") {
+        None => 0.0,
+        Some(v) => match v.parse::<f64>() {
+            Ok(a) if a.is_finite() && (0.0..=1.0).contains(&a) => a,
+            _ => bad_arg(format!(
+                "adv={v} — expected a finite stake share between 0 and 1"
+            )),
+        },
+    };
+    if alpha > 0.0 && n < 2 {
+        bad_arg(format!(
+            "adv={alpha} at pools={n} — an adversary needs at least 1 honest pool"
+        ));
+    }
+    let k: u64 = arg_int(&args, "k", params.security_param);
     // Issue #200: opt-in settled-state pruning period in slots.
     // `prune=<slots>` makes every node call `ChainStore::prune_settled()`
     // at the end of each slot that is a positive multiple of the period.
     // Default 0: pruning is never called (SPEC §8a: an explicit operator
     // call), and the report stays byte-identical to the pre-#200 binary.
-    // Parsed strictly (not via `arg`): a typo'd, negative or fractional
+    // Parsed strictly (as every flag now is, issue #210): a typo'd, negative or fractional
     // period must fail loudly rather than silently becoming the off
     // control a pruning run is compared against.
     let prune_period: u64 = match args.get("prune") {
@@ -1189,46 +1351,50 @@ fn main() {
             }
         },
     };
-    let settle = arg(&args, "settle", k as f64) as u64;
-    let target = arg(&args, "target", (settle + 1).min(k) as f64) as u64;
-    let give_up = arg(&args, "give_up", 3.0) as u64;
-    let cross = arg(&args, "cross", 200.0) as u64;
-    let seed = arg(&args, "seed", 0.0) as u64;
-    let fin = arg(&args, "fin", 0.0) > 0.0;
-    let fincert = fin && arg(&args, "fincert", 0.0) > 0.0;
-    let finsv = fin && arg(&args, "finsv", 0.0) > 0.0;
+    let settle: u64 = arg_int(&args, "settle", k);
+    let target: u64 = arg_int(&args, "target", settle.saturating_add(1).min(k));
+    let give_up: u64 = arg_int(&args, "give_up", 3);
+    let cross: u64 = arg_int(&args, "cross", 200);
+    let seed: u64 = arg_int(&args, "seed", 0);
+    // Every switch parses eagerly (issue #210); the gating below then
+    // decides what is live. Set-but-inert stays allowed — bench scripts
+    // compose flags conditionally, and `fincert=1` without `fin=1` is a
+    // stated, reproducible command — but malformed never hides.
+    let fin = arg_switch(&args, "fin");
+    let fincert_flag = arg_switch(&args, "fincert");
+    let finsv_flag = arg_switch(&args, "finsv");
+    let findesc_flag = arg_switch(&args, "findesc");
+    let peras_flag = arg_switch(&args, "peras");
+    let fincert = fin && fincert_flag;
+    let finsv = fin && finsv_flag;
     let fincert_any = fincert || finsv;
     // findesc=1: the certificate counts votes for descendants (see docs).
-    let findesc = fincert_any && arg(&args, "findesc", 0.0) > 0.0;
-    let peras = !fin && arg(&args, "peras", 0.0) > 0.0;
+    let findesc = fincert_any && findesc_flag;
+    let peras = !fin && peras_flag;
     let voting = fin || peras;
-    let boost = arg(&args, "boost", 15.0) as u64;
-    let cooldown_rounds = arg(&args, "cooldown", 3.0) as u64;
-    let round_len = (arg(&args, "round", 20.0) as u64).max(1);
-    let vdepth = arg(&args, "vdepth", 2.0) as usize;
+    let boost: u64 = arg_int(&args, "boost", 15);
+    let cooldown_rounds: u64 = arg_int(&args, "cooldown", 3);
+    let round_len: u64 = arg_int(&args, "round", 20);
+    if round_len == 0 {
+        bad_arg("round=0 — a voting round is at least 1 slot".into());
+    }
+    let vdepth: usize = arg_int(&args, "vdepth", 2);
+    // `seats=` parses here, with the rest of the command line, though
+    // the committee is dealt later: a malformed count should not wait
+    // for genesis setup to be refused.
+    let total_seats: Option<usize> = opt_int(&args, "seats");
+    if let Some(t) = total_seats {
+        if t < n {
+            bad_arg(format!("seats={t} — seats must be at least pools={n}"));
+        }
+    }
     // miss=<pool>:<epoch> — that pool's commitment for that epoch is
     // never submitted (SPEC §12 key-storage failure; see module docs).
-    let miss: Option<(usize, u64)> = args.get("miss").map(|v| {
-        let (p, e) = v
-            .split_once(':')
-            .expect("miss=<pool>:<epoch>, e.g. miss=1:2");
-        (
-            p.parse().expect("miss pool index"),
-            e.parse().expect("miss epoch"),
-        )
-    });
+    let miss: Option<(usize, u64)> = pool_epoch(&args, "miss", n, epochs);
     // late=<pool>:<epoch> — that pool's commitment for that epoch is
     // submitted only 10 slots before rule 7.1's last on-time landing
     // slot for the epoch (SPEC §12 forks case; see module docs).
-    let late: Option<(usize, u64)> = args.get("late").map(|v| {
-        let (p, e) = v
-            .split_once(':')
-            .expect("late=<pool>:<epoch>, e.g. late=1:2");
-        (
-            p.parse().expect("late pool index"),
-            e.parse().expect("late epoch"),
-        )
-    });
+    let late: Option<(usize, u64)> = pool_epoch(&args, "late", n, epochs);
     // Rule 7.1's last on-time landing slot for the late epoch, and the
     // slot at which the deferred submission enters the mempool. The
     // submission is only 10 slots before the deadline: a block is
@@ -1238,13 +1404,13 @@ fn main() {
     // eclipse=<pool> — that pool's node is cut off from registration
     // gossip in both directions (SPEC §12 gossip eclipse; see module
     // docs). Block delivery is unaffected.
-    let eclipse: u64 = args.get("eclipse").map_or(0, |v| parse_pool_mask(v));
+    let eclipse: u64 = args
+        .get("eclipse")
+        .map_or(0, |v| parse_pool_mask("eclipse", v, n));
     // pending=<n> — every node's mempool under a non-default pending-set
     // bound, so SPEC §12's eviction policy can be measured at scale
     // (issue #93). Absent: the default MAX_PENDING bound, unchanged.
-    let pending_cap: Option<usize> = args
-        .get("pending")
-        .map(|v| v.parse().expect("pending=<capacity>"));
+    let pending_cap: Option<usize> = opt_int(&args, "pending");
     // anchors=global|relay — how KES period anchors move (issue #87).
     // `global` (default) is the original model: one global known-anchor
     // list offered to every forger. `relay` delivers each pool's anchors
@@ -1260,18 +1426,23 @@ fn main() {
     // aeclipse=<pool> — that pool's period anchors never leave its own
     // node through gossip (issue #87; see module docs). Implies
     // anchors=relay; registration and block gossip are untouched.
-    let aeclipse: u64 = args.get("aeclipse").map_or(0, |v| parse_pool_mask(v));
+    let aeclipse: u64 = args
+        .get("aeclipse")
+        .map_or(0, |v| parse_pool_mask("aeclipse", v, n));
     let anchor_relay = anchor_relay || aeclipse != 0;
     // The anchor report's counters are attributed to the eclipsed pool;
     // `watch=<pool>` attributes them (and the registration eclipse
     // counters) to a pool WITHOUT cutting anything, so a control run
     // produces the numbers the eclipse run is compared against.
+    // Parsed even when an eclipse mask shadows it (issue #210).
+    let watch_pool: Option<usize> = opt_int(&args, "watch");
+    if let Some(w) = watch_pool {
+        check_pool("watch", w, n);
+    }
     let anchor_watch: Vec<usize> = if aeclipse != 0 {
         mask_list(aeclipse)
     } else {
-        args.get("watch")
-            .map(|v| vec![v.parse().expect("watch=<pool index>")])
-            .unwrap_or_default()
+        watch_pool.into_iter().collect()
     };
     // The report's eclipse counters are attributed to the eclipsed
     // pool; `watch=<pool>` attributes them to a pool WITHOUT cutting
@@ -1280,38 +1451,28 @@ fn main() {
     let watch: Vec<usize> = if eclipse != 0 {
         mask_list(eclipse)
     } else {
-        args.get("watch")
-            .map(|v| vec![v.parse().expect("watch=<pool index>")])
-            .unwrap_or_default()
+        watch_pool.into_iter().collect()
     };
     // fanout=<f> — each registration-gossip send reaches at most f
     // peers, chosen deterministically from the run seed (issue #90;
     // see module docs). Absent = unbounded, exactly as before.
-    let fanout: Option<usize> = args
-        .get("fanout")
-        .map(|v| v.parse().expect("fanout=<peer count>"));
+    let fanout: Option<usize> = opt_int(&args, "fanout");
     // fanoutadv=<f> — the same bound with adversarial recipient
     // selection (issue #113): the f recipients minimise distinct new
     // holders of the gossiped registration (see `gossip_recipients`).
     // Mutually exclusive with `fanout`; absent = uniform selection.
-    let fanoutadv: Option<usize> = args
-        .get("fanoutadv")
-        .map(|v| v.parse().expect("fanoutadv=<peer count>"));
+    let fanoutadv: Option<usize> = opt_int(&args, "fanoutadv");
     // fanoutknow=<f> — the same bound with the full-knowledge
     // adversarial selection (issue #124): the preference also sees
     // in-flight and settled knowledge (see `knowledge_class`).
     // Mutually exclusive with `fanout` and `fanoutadv`.
-    let fanoutknow: Option<usize> = args
-        .get("fanoutknow")
-        .map(|v| v.parse().expect("fanoutknow=<peer count>"));
-    assert!(
-        fanout.is_none() || fanoutadv.is_none(),
-        "fanout=<f> and fanoutadv=<f> are mutually exclusive"
-    );
-    assert!(
-        fanoutknow.is_none() || (fanout.is_none() && fanoutadv.is_none()),
-        "fanoutknow=<f> is mutually exclusive with fanout=<f> and fanoutadv=<f>"
-    );
+    let fanoutknow: Option<usize> = opt_int(&args, "fanoutknow");
+    if fanout.is_some() && fanoutadv.is_some() {
+        bad_arg("fanout=<f> and fanoutadv=<f> are mutually exclusive".into());
+    }
+    if fanoutknow.is_some() && (fanout.is_some() || fanoutadv.is_some()) {
+        bad_arg("fanoutknow=<f> is mutually exclusive with fanout=<f> and fanoutadv=<f>".into());
+    }
     let adv_select = fanoutadv.is_some();
     let know_select = fanoutknow.is_some();
     let fanout = fanout.or(fanoutadv).or(fanoutknow);
@@ -1335,8 +1496,11 @@ fn main() {
     // hops=<h> — the relay model (issue #95): a registration advances
     // one hop per delay step and dies after h send events. Absent, or
     // h = 1, no re-send ever fires: the single-hop model, unchanged.
-    let hops: Option<usize> = args.get("hops").map(|v| v.parse().expect("hops=<limit>"));
-    let hop_limit: u64 = hops.unwrap_or(1).max(1) as u64;
+    let hops: Option<usize> = opt_int(&args, "hops");
+    if hops == Some(0) {
+        bad_arg("hops=0 — a registration advances at least 1 hop".into());
+    }
+    let hop_limit: u64 = hops.unwrap_or(1) as u64;
     let late_deadline =
         late.map(|(_, e)| e.saturating_sub(1) * params.slots_per_epoch - params.stability_window);
     let late_submit_slot = late_deadline.map(|d| d.saturating_sub(10));
@@ -1554,11 +1718,9 @@ fn main() {
     // `seats=<S>`, S seats are dealt to pools in proportion to stake
     // (largest remainder), each seat carrying an equal share of its
     // pool's stake: the stake-proportional committee a deployment samples.
-    let seats_of: Vec<Vec<usize>> = match args.get("seats") {
+    let seats_of: Vec<Vec<usize>> = match total_seats {
         None => (0..n).map(|i| vec![i]).collect(),
-        Some(v) => {
-            let total_seats: usize = v.parse().expect("seats=<count>");
-            assert!(total_seats >= n, "seats must be at least pools");
+        Some(total_seats) => {
             let mut count: Vec<usize> = stakes
                 .iter()
                 .map(|&st| (st as u128 * total_seats as u128 / stake_total as u128) as usize)

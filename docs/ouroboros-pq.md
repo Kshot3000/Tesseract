@@ -286,6 +286,91 @@ one label per assumption:
    is part of this Gap. The iVRF adversary's per-slot options are fixed by its commitment,
    so its only lever is publish-or-withhold, as in Praos — but "same lever" is an
    observation, not the redone bound.
+   Inventory of the inputs a redone bound would need (issue #154 — records the inputs,
+   claims no bound, changes no code or parameter). The classical inputs already cited in
+   this repo are not just a resample number. Whitepaper section 6.1 (Cited; its Theorem 8
+   is Theorem 9 in the Praos manuscript numbering) carries the epoch length `R`, lifetime
+   `L`, active-slot coefficient `f`, delay `Delta`, persistence parameter `k`, honest stake
+   fraction `alpha_H`, margin `epsilon`, maximum stake shift `sigma` over `R` slots, and a
+   resettable leaky beacon with leakage/reset parameters `tau` and `r`; Corollary 3 there
+   sets `r ~= 8tkq/(1+epsilon)` for `t` adversarial parties making `q` queries per slot.
+   The whitepaper does not identify that `q` with the number of VRF outputs, and Lemma 2
+   reuses `q` for an adversary's random-oracle queries in its one-epoch game, so a redone
+   proof must first recover Praos's exact query model and relate the two budgets and error
+   terms rather than treating iVRF uniqueness as a query bound. CPS-0021 (Cited above for
+   ECVRF-based Praos) quantifies grinding feasibility as escalating beyond a ~20%
+   adversarial-stake threshold. Gaži, Quader & Russell, "Taming Iterative Grinding Attacks
+   on Blockchain Beacons" (ePrint 2025/1974, ASIACRYPT 2025; Cited) is a different route:
+   a grindable beacon is described by seed-indexed grinding-option and failure
+   distributions, summarized under a uniform seed by natural grinding capacity and failure
+   rate. Its Praos instantiation assumes ideal private sortition, models honest and
+   adversarial leader counts per slot as independent Poisson variables in a characteristic
+   string, counts length-competitive option sequences (including which of several eligible
+   leaders makes a block), takes the beacon from the first two thirds of the longest chain
+   seen at the epoch's end, and defines failure through chain-growth, common-prefix and
+   chain-quality events. It reports Cardano-Praos beacon security up to about 12%
+   adversarial stake without bounding grinding computation, and about 15% under an added
+   chain-density assumption supported there by Cardano data. Neither figure transfers to
+   Tesseract without the mapping below. Measured in this repo: the netsim grinding adversary
+   (`mode=grind`, SPEC section 8a) prices each block it leads before the cutoff and at 30%
+   stake dropped 36 blocks, finishing at 29.1%: one greedy strategy at one stake level, not
+   a bound and not a count of the candidate chains or nonces available to it.
+   Counterpart of each counted object in this repo, or Gap: (i) Parties, outputs and queries
+   — on one branch the first commitment for a pool and epoch wins, and assumption 1
+   (Proven) pins at most one efficiently openable value, hence one leader/nonce pair, per
+   commitment and slot index; `src/ivrf.rs` `verify` enforces the fixed path length and
+   Merkle membership. That does not by itself define Praos's `t`: the proof must map
+   adversarial parties to pools, stake, duplicate commitments, adaptive corruption and
+   branch-local commitment sets, and must separately bound hash/oracle work spent evaluating
+   candidate accumulators and schedules. Gap. (ii) Leader/nonce separation — the outputs use
+   distinct domain tags over the same commitment, revealed value, epoch nonce and index, and
+   assumption 7 labels their independence Proven in the ROM. Independence does not hide an
+   adversarial pool's own nonce output from that pool once the current nonce is known, nor
+   prove the joint distribution of eligibility, honest contributions and candidate
+   accumulators in the chain game. (iii) Candidate chains and the resample lever — SPEC
+   section 8 folds each valid pre-cutoff block's `y_nonce`, in branch order, into `acc`, then
+   folds `acc` with the current nonce at the boundary. "Publish-or-withhold" is therefore
+   shorthand, not the counted set: forks and parents, release timing, equivocation, which
+   eligible adversarial pool supplies a slot, honest blocks already seen, the same-slot
+   tie-break, the `k` rollback limit and any retained Peras boost, Genesis or finality path
+   can all change which accumulator a node adopts. The code's nonce is branch-local ledger
+   state finalized when that branch advances an epoch; it names no single longest-chain
+   strike time. Counting distinct adoptable `eta_e` values, or proving an option-sequence
+   abstraction covers them, stays Gap; whitepaper section 6.3 item 1 records only the
+   expectation that Praos's argument adapts — Conjectured. (iv) Per-epoch rotation — honest
+   generation derives a fresh tree from `seed_e = H("ivrf/epoch-seed", master, e)`, but the
+   ledger accepts an arbitrary 32-byte commitment, first on its branch, subject to rule
+   7.1's slot deadline and four-epoch horizon. A slot margin of `3k/f` is not by itself
+   deterministic settlement deeper than `k` blocks (assumption 8 inventory), and missed or
+   rolled-back honest registrations change the registered honest stake that can actually
+   lead. Registration, corruption and long-lived-key model-fit are assumption 9 / open
+   problem 2. Gap. (v) Stake and `sigma` — rule 7.0's direct-ledger snapshot fixes the
+   thresholds used for an epoch from entries before the preceding epoch, but stake events
+   are not yet chain data, and a snapshot does not supply Praos's bound on stake shift over
+   `R` slots or prove its honest-stake condition for registered, online pools. Assumption 8
+   is a dependency. Gap. (vi) Chain parameters — both presets use `f = 1/20` and a nonce
+   cutoff at two thirds of the epoch, and the code carries epoch length and `k`; `L`,
+   `epsilon`, `tau`, the failure event and error budget are proof parameters, not code
+   constants, while `Delta` must be re-measured for the header and network actually modelled
+   (open problem 4). Naming the same letters is not a parameter mapping. (vii) Iterated-
+   beacon fit — Tesseract has not been shown to induce the paper's ideal-sortition/Poisson
+   characteristic strings from a 256-bit chain-derived nonce and adversarial commitments,
+   its selection layers have not been reduced to that longest-chain strike rule, and no
+   Tesseract density assumption or data replaces the Cardano one. Which steps use only
+   uniqueness, privacy and output independence, and which need stronger ECVRF or ideal-VRF
+   properties, has not been mapped. Gap.
+   What a redone bound would still need, beyond the behaviour rules 7.0/7.1 enforce on a
+   branch: a precise adversary, query, corruption, network and chain-selection model; the
+   candidate-nonce or grinding-capacity counting argument for the exact iVRF and accumulator
+   encodings, with its failure probability; settlement/common-prefix and branch-alternative
+   arguments connecting slot deadlines to the beacon; assumptions 8 and 9; and composition
+   over epochs without assuming each chain-derived nonce is uniform or independent. Lemma 2
+   is classical ROM and fixes commitments and thresholds before an independently sampled
+   nonce, so applying it candidate by candidate is itself part of that composition, not a
+   discharged step. A quantum version additionally needs the QROM Lemma 2 (assumption 4), a
+   quantum query budget for candidate evaluation, and quantum composition; the classical
+   `r` and the ePrint figures do not supply those. No composition claim; Conjecture 9
+   unchanged; this assumption stays Gap.
 6. **Leader privacy for honest pools — Proven (ROM).** In the random-oracle model an
    honest pool's unrevealed values are uniform and independent of everything the adversary
    has seen (whitepaper section 4.3, note to Lemma 2), so honest leaders stay hidden until
@@ -476,3 +561,5 @@ prepared in advance and ready to activate on short notice.
 - NIST FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), SP 800-208 (XMSS/LMS)
 - David, Gazi, Kiayias, Russell, Ouroboros Praos (Eurocrypt 2018); Badertscher et al., Ouroboros
   Genesis (CCS 2018)
+- Gaži, Quader, Russell, Taming Iterative Grinding Attacks on Blockchain Beacons
+  (ePrint 2025/1974; ASIACRYPT 2025): https://eprint.iacr.org/2025/1974

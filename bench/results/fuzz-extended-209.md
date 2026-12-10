@@ -1,0 +1,62 @@
+# Extended-length fuzz run — issue #209 (step 1: target inventory)
+
+Harness: `tests/adversarial.rs`, length set by `TESSERACT_FUZZ_ITERS`
+(default 3,000 cases per target). Each case: random bytes (1-in-8) or one
+structure-aware mutation of a valid corpus encoding; any decode must
+re-encode byte-identically (canonical), must not panic, and — where a
+predicate exists — must not be accepted by the verifier a node runs next.
+
+SPEC §6a record (`docs/SPEC.md`): "the targets that existed at §6a's merge
+ran 3,000,000 per target clean before merging, in release and, at 100,000,
+in a debug build that traps integer overflow". §6a's merge is 89c34b2
+(2026-12-09, "Strict wire decoding and an adversarial test harness").
+
+## Targets at §6a's merge (the 3,000,000-record set)
+
+From `git show 89c34b2:tests/adversarial.rs` — 7 fuzz calls, 9 runtime
+target instances. At that commit the harness had NO verifier predicates
+(added afterwards by 634c722, "fuzz the verifier, not only the decoders");
+the §6a record is tied to §6a's merge text, and this inventory makes no
+claim about what form the 3,000,000-per-target run covered beyond that text.
+
+| target | seed(s) | corpus |
+|---|---|---|
+| header (x2: HashWots, MlDsa44) | 0x7e55+i | all headers, mixed schemes |
+| block (x2) | 0xb10c+i | all blocks, mixed schemes |
+| vote | 0x5e47 | 8 votes |
+| short vote | 0x5407 | 8 short votes |
+| anchor | 0xa4c4 | 8 anchors |
+| telescope | 0x7e1e | 1 plain certificate |
+| short telescope | 0x5c3e | 1 short certificate |
+
+## Targets added after §6a (no extended-run record) — 14 runtime instances
+
+The header/block loop grew a third scheme (HashAnchored, d897d13, 2026-12-09,
+issue #33 — merged after 89c34b2), and 12 singleton targets were added
+2026-12-10. Predicates are the current tree's.
+
+| target | predicate | seed | introduced by |
+|---|---|---|---|
+| header (x1: HashAnchored, third loop iteration) | `apply` | 0x7e57 | d897d13 (issue #33) |
+| block (x1: HashAnchored, third loop iteration) | `apply` / `apply_blocks` | 0xb10e | d897d13 (issue #33) |
+| support telescope | `verify_telescope_support`, target-equality oracle | 0x5099 | 3f3119a (issue #163) |
+| short support telescope | `verify_telescope_support_short` | 0x5599 | 3f3119a (issue #163) |
+| justification | `headers.len()==2 && oracle(target,tip)` (two-header chain pinned) | 0x1057 | 3f3119a (issue #163) |
+| registration | NONE — canonical re-encoding only (unauthenticated commitment, SPEC §12 Gap) | 0x9e61 | 8c7f8bd (issue #178) |
+| full cert | `verify_full`, quorum pinned to the corpus's 4 votes | 0xf011 | 98a3796 (issues #180/#181) |
+| alba cert | `verify_alba` | 0xa1ba | 98a3796 (issues #180/#181) |
+| peras cert | real verifier `verify(&peras_pc)` | 0x9e4a | 012ae81 (issue #184) |
+| short peras cert | real verifier `verify_short` | 0x9e4b | 012ae81 (issue #184) |
+| peras telescope | real verifier `verify` | 0x9e4c | 012ae81 (issue #184) |
+| short peras telescope | real verifier `verify_short` | 0x9e4d | 012ae81 (issue #184) |
+| aura seal | `aura_accepts` (Substrate `check_header` path) | 0xa07a | d81f2ee (issue #169) |
+| substrate header | `check_header`, full+short seal corpus | 0x5b57 | d81f2ee (issue #169) |
+
+## Totals (current tree, 5527823)
+
+- 19 fuzz calls: 23 runtime target instances (header x3, block x3, 17 singletons).
+- 9 runtime instances predate §6a's merge record; 14 do not.
+- `TESSERACT_FUZZ_ITERS` appears only in `tests/adversarial.rs` (checked
+  `src/`, `tests/`); `tests/consensus.rs` only references fuzzing in a comment.
+
+Next: calibrate the rate, pick the largest honest iteration count, run, record.

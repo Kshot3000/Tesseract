@@ -80,15 +80,17 @@ pub extern "C" fn tw_abi_version() -> u32 {
     TW_ABI_VERSION
 }
 
-/// Allocate `len` bytes of module memory (1-byte aligned). Returns null for
-/// `len == 0`.
+/// Allocate `len` zeroed bytes of module memory (1-byte aligned). Returns
+/// null for `len == 0`. A boxed slice, not a `Vec` capacity: `tw_free`
+/// must rebuild exactly the allocation this made, and a `Vec` may reserve
+/// more than `len` while leaving it uninitialised (the JavaScript wrapper
+/// documents its output allocations as zeroed).
 #[no_mangle]
 pub extern "C" fn tw_alloc(len: usize) -> *mut u8 {
     if len == 0 {
         return std::ptr::null_mut();
     }
-    let mut v = std::mem::ManuallyDrop::new(Vec::<u8>::with_capacity(len));
-    v.as_mut_ptr()
+    Box::into_raw(vec![0u8; len].into_boxed_slice()) as *mut u8
 }
 
 /// Free memory from `tw_alloc`, with the same `len`.
@@ -98,7 +100,7 @@ pub extern "C" fn tw_alloc(len: usize) -> *mut u8 {
 #[no_mangle]
 pub unsafe extern "C" fn tw_free(p: *mut u8, len: usize) {
     if !p.is_null() && len != 0 {
-        drop(Vec::from_raw_parts(p, 0, len));
+        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, len)));
     }
 }
 

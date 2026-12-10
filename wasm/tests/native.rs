@@ -73,6 +73,8 @@ fn alloc_and_free_round_trip() {
     let p = tw_alloc(100);
     assert!(!p.is_null());
     unsafe {
+        // Zeroed, as the JavaScript wrapper documents its outputs.
+        assert!(std::slice::from_raw_parts(p, 100).iter().all(|&b| b == 0));
         p.write_bytes(7, 100);
         tw_free(p, 100);
     }

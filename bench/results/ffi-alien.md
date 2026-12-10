@@ -64,4 +64,7 @@ Observed range on alien: 15.8–16.0 s across 4 runs, versus 16.8 s recorded on 
 
 ## Step 3 — summary
 
-(to be filled)
+- Exact counts and timings above are quoted from the alien runs themselves (`/root/ffi-226-test1.log`, `/root/ffi-226-runtests.log` on the alien seat): 9/9 Rust ABI tests, 168/168 C checks with 0 failures, leader check 221/4000 at f = 1/20, and mainnet first-signature times 15.8 / 16.0 / 15.8 / 15.8 s.
+- Haskell leg: **not run on alien** — ghc absent as found; not installed for this packet, per the issue.
+- `ffi/README.md` "Measured" is scoped to both machines (cloud VM and alien), with the alien number added beside the cloud-VM number; the research-prototype / not-audited status and the absence of any node-integration claim are unchanged.
+- No ABI or `src/` behaviour change: the packet touches only `bench/results/ffi-alien.md` (new) and `ffi/README.md` (Measured section).

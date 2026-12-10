@@ -45,14 +45,14 @@
 //! entry — of every ancestor of the tip that is more than `k` blocks
 //! behind it, keeping the header/parent skeleton so chain structure
 //! still resolves. Side-branch states are kept (a side branch can
-//! become the tip through finality or Genesis adoption, and both of
-//! those paths refuse a target whose state was pruned rather than
-//! switching to a stateless tip). A block whose parent state was
+//! become the tip through finality or Genesis adoption, and no switch
+//! lands on a stateless tip — `adopt_genesis`/`adopt_heaviest` refuse a
+//! stateless candidate and `finalize` checks its switch destination). A block whose parent state was
 //! pruned can no longer be validated and is rejected with
 //! `Error::PrunedParent`, which is safe because any chain through it
 //! would roll back more than `k` anyway. Pruning is explicit — the
-//! node operator decides when to pay for it — and the simulator does
-//! not call it, so no simulator number measures it (SPEC §8a).
+//! node operator decides when to pay for it — and the simulator calls
+//! it only under its opt-in `prune=<slots>` control (SPEC §8a).
 
 use std::collections::HashMap;
 
@@ -304,7 +304,8 @@ impl ChainStore {
     /// pruned: `prune_settled` only drops states of blocks more than
     /// `k` behind the tip, online switches move the tip by a rollback
     /// of at most `k` to a just-validated block, and `finalize` /
-    /// `adopt_genesis` refuse a target whose state was pruned.
+    /// `adopt_genesis` / `adopt_heaviest` never switch to a stateless
+    /// tip.
     pub fn tip_state(&self) -> &Ledger {
         self.state(&self.tip).expect("tip state is never pruned")
     }
@@ -351,7 +352,8 @@ impl ChainStore {
     /// still resolve. The genesis state is kept too (a single state,
     /// not per-block growth). Returns how many states this call
     /// dropped. Pruning is explicit: the node operator decides when to
-    /// pay for it, and the simulator does not call it (SPEC §8a).
+    /// pay for it, and the simulator calls it only under its opt-in
+    /// `prune=<slots>` control (SPEC §8a).
     pub fn prune_settled(&mut self) -> usize {
         let height = self.height();
         let settled: std::collections::HashSet<Hash> = self

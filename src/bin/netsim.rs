@@ -1176,7 +1176,19 @@ fn main() {
     // at the end of each slot that is a positive multiple of the period.
     // Default 0: pruning is never called (SPEC §8a: an explicit operator
     // call), and the report stays byte-identical to the pre-#200 binary.
-    let prune_period = arg(&args, "prune", 0.0) as u64;
+    // Parsed strictly (not via `arg`): a typo'd, negative or fractional
+    // period must fail loudly rather than silently becoming the off
+    // control a pruning run is compared against.
+    let prune_period: u64 = match args.get("prune") {
+        None => 0,
+        Some(v) => match v.parse() {
+            Ok(n) => n,
+            Err(_) => {
+                eprintln!("prune=<slots> needs a non-negative integer, got {v}");
+                std::process::exit(2);
+            }
+        },
+    };
     let settle = arg(&args, "settle", k as f64) as u64;
     let target = arg(&args, "target", (settle + 1).min(k) as f64) as u64;
     let give_up = arg(&args, "give_up", 3.0) as u64;
@@ -2683,7 +2695,15 @@ fn main() {
                         published_first = true;
                         // The adversary's own node follows half 0's branch
                         // when it can (the parent may not have reached it).
-                        let _ = nodes[i].add_block(&block);
+                        // The parent came from another node's tip, so
+                        // this store may hold it with its state pruned:
+                        // count that refusal like a delivery refusal.
+                        if matches!(
+                            nodes[i].add_block(&block),
+                            Err(tesseract::ledger::Error::PrunedParent)
+                        ) {
+                            prune_parent_refused += 1;
+                        }
                     }
                     mempools[i].include_block(&block);
                     all_blocks.insert(block.header.hash(), block.clone());
@@ -3048,8 +3068,8 @@ fn main() {
         // never calls `prune_settled`, and the report stays
         // byte-identical.
         if prune_period > 0 && slot > 0 && slot % prune_period == 0 {
-            for i in 0..n {
-                nodes[i].prune_settled();
+            for node in &mut nodes {
+                node.prune_settled();
             }
         }
     }
@@ -3495,9 +3515,12 @@ fn main() {
         // ran `prune_settled()` at the end of each slot that is a
         // positive multiple of `prune`; the control run (no flag)
         // never calls it. Retained = stored blocks still carrying a
-        // ledger state (tip states, exactly-k-behind ancestors,
-        // side branches); genesis is kept separately and not counted
-        // in either figure.
+        // ledger state (tip and side-branch states, ancestors within
+        // k at the last call, and everything stored since that call,
+        // yet eligible or not); genesis is kept separately and not
+        // counted in either figure. All three figures aggregate the
+        // per-node stores, so a block held by every node counts once
+        // per node.
         let dropped: u64 = nodes.iter().map(|s| s.pruned_states).sum();
         let retained: usize = nodes.iter().map(|s| s.stored_states()).sum();
         let blocks: usize = nodes.iter().map(|s| s.block_count()).sum();

@@ -314,7 +314,8 @@ own fixtures, the full-collection and lottery envelopes into
 `verify_full` and `verify_alba` from bytes and the four Peras forms
 (plain and Telescope, full and short) into their real verifiers. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
 every byte of a valid header, vote, anchor and short-vote certificate, at 4,000
-spread positions of a full-vote certificate, and the low bit at 1,500 spread
+spread positions of a full-vote certificate, at every byte of each of the four
+Peras certificate envelopes (plain and Telescope, full and short), and the low bit at 1,500 spread
 positions of a block body, never yields an input the node accepts: the decoder refuses it, or it decodes to a different
 value that the ledger or vote verifier rejects. Truncations and padding fail
 for the messages pinned that way (headers, standalone registrations, votes,
@@ -325,8 +326,12 @@ vote-boundary prefixes decoding to smaller certificates as above.
 Full-collection and lottery certificates are not bit-swept; their
 fixtures also pin duplicate and out-of-order seats, a seat at the
 committee bound, and a lottery attempt at and past `r_max` and a vote
-count other than `u`. Peras certificates are not bit-swept either; their
-fixtures also pin a count one past and one short of the votes present, a
+count other than `u`. Peras certificates are bit-swept (issue #189):
+every byte of each of the four envelope forms under masks `0x01`, `0x80` and
+`0xff`, against the real verifiers (`PerasCert::verify` and `verify_short`,
+`PerasTelescopeCert::verify` and `verify_short`) for the decoded round and
+point — no mutation was accepted, and everything that decoded re-encoded to
+its own bytes. Their fixtures also pin a count one past and one short of the votes present, a
 count past the committee's seats, duplicate and out-of-order seats, a
 seat at the committee bound, the inner Telescope start and chain bounds,
 and a moved point decoding to votes that sign a different block. Standalone registrations are not

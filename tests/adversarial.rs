@@ -11,12 +11,14 @@
 //!   in their own fixtures.
 //! * **Bit sweeps.** Masks `0x01`, `0x80` and `0xff` at every byte of a
 //!   valid header, vote, anchor and short plain certificate, at a spread
-//!   sample (limit 4,000 positions) of a full plain certificate, and the
-//!   low bit at a spread sample (limit 1,500) of an encoded block, never
-//!   yield something the node accepts: the decoder refuses it, or it
-//!   decodes to a *different* value that validation rejects.
+//!   sample (limit 4,000 positions) of a full plain certificate, at
+//!   every byte of each of the four Peras certificate envelopes (plain
+//!   and Telescope, full and short), and the low bit at a spread sample
+//!   (limit 1,500) of an encoded block, never yield something the node
+//!   accepts: the decoder refuses it, or it decodes to a *different*
+//!   value that validation rejects.
 //!   Descendant-support certificates, justifications, standalone
-//!   registrations and full-collection, lottery and Peras certificates
+//!   registrations and full-collection and lottery certificates
 //!   are not bit-swept.
 //! * **Truncation and padding**, for the messages pinned that way: headers,
 //!   standalone registrations, votes, short votes, anchors, short plain
@@ -612,6 +614,10 @@ fn every_message_round_trips() {
 // ------------------------------------------------------------ every byte
 
 const MASKS: [u8; 3] = [0x01, 0x80, 0xff];
+/// Position policy for the Peras envelope sweep: every byte of all four
+/// forms ran clean (issue #189), so no spread cap is needed; the cap
+/// exists for messages too large to sweep byte-for-byte in CI.
+const TELESCOPE_SWEEP_LIMIT: usize = usize::MAX;
 
 #[test]
 fn no_mutated_header_is_accepted() {
@@ -1443,6 +1449,110 @@ fn peras_telescope_certificates_decode_strictly() {
         )
         .err(),
         Some(WireError::NotCanonical("telescope votes"))
+    );
+}
+
+/// Bit-sweep of the four Peras envelope forms (SPEC §6a): masks `0x01`,
+/// `0x80` and `0xff` at every byte of each encoded certificate — plain
+/// and Telescope, full and short. A mutation is accepted only if it
+/// decodes AND the real verifier accepts it for the decoded (round,
+/// point) under the original committee, anchor book and Telescope
+/// params; everything that decodes must also re-encode to its own
+/// bytes, so a decode-accepted mutation is a different certificate and
+/// must fail its verifier. The prediction (issue #189, step 1): zero
+/// accepted mutations — head flips leave the votes signing the original
+/// point, count flips break the byte accounting, seat flips break the
+/// increasing-seat rule or the signature, proof flips break the
+/// hash-KES or Telescope chain check. Observed (issue #189, 2026-12-10,
+/// release): the prediction held — zero accepted mutations in all four
+/// forms. Encoded sizes swept at every byte: plain full 7,346 B, plain
+/// short 3,734 B, Telescope full 15,894 B, Telescope short 8,068 B;
+/// the whole test ran in ~124 s.
+#[test]
+fn no_mutated_peras_certificate_envelope_is_accepted() {
+    // Plain forms: 8 seats, 6 votes — exactly the 3/4 quorum, small on
+    // purpose so every mutation that decodes verifies signature by
+    // signature. Every byte, all three masks.
+    let (pc, book, cert) = peras_plain();
+    let c = &pc.committee;
+    let full = wire::encode_peras_cert(&cert).unwrap();
+    eprintln!("peras plain full: {} bytes", full.len());
+    sweep(
+        &full,
+        &MASKS,
+        usize::MAX,
+        |m| match wire::decode_peras_cert(m, c) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_cert(&x).unwrap(),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify(&pc).is_ok()
+            }
+        },
+    );
+    let short = cert.to_short();
+    let short_bytes = wire::encode_peras_cert(&short).unwrap();
+    eprintln!("peras plain short: {} bytes", short_bytes.len());
+    sweep(
+        &short_bytes,
+        &MASKS,
+        usize::MAX,
+        |m| match wire::decode_peras_cert_short(m, c) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_cert(&x).unwrap(),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify_short(&pc, &book).is_ok()
+            }
+        },
+    );
+
+    // Telescope forms: 40 seats, 30 votes, the loose 16-bit params the
+    // fixture uses (64-bit params would make every mutation that
+    // decodes verify a far longer chain).
+    let f = peras();
+    let c2 = &f.pc.committee;
+    let tf = wire::encode_peras_telescope_cert(&f.telescope);
+    eprintln!("peras telescope full: {} bytes", tf.len());
+    sweep(
+        &tf,
+        &MASKS,
+        TELESCOPE_SWEEP_LIMIT,
+        |m| match wire::decode_peras_telescope_cert(m, &f.p, c2) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_telescope_cert(&x),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify(&f.pc, &f.p).is_ok()
+            }
+        },
+    );
+    let ts = wire::encode_peras_telescope_cert(&f.telescope_short);
+    eprintln!("peras telescope short: {} bytes", ts.len());
+    sweep(
+        &ts,
+        &MASKS,
+        TELESCOPE_SWEEP_LIMIT,
+        |m| match wire::decode_peras_telescope_cert_short(m, &f.p, c2) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_telescope_cert(&x),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify_short(&f.pc, &f.book, &f.p).is_ok()
+            }
+        },
     );
 }
 

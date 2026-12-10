@@ -119,8 +119,8 @@ export circuit impliedPublicKey(ps: Bytes<16>, layer: Uint<64>, period: Uint<64>
   const cs = csumDigits(ds);
   const msgEnds = map((x: Vector<2, Bytes<16>>, d: Vector<2, Uint<8>>, k: Uint<64>):
                         Vector<2, Bytes<16>> =>
-                        [chainEnd(ps, layer, period, key, 2 * k, d[0], x[0]),
-                         chainEnd(ps, layer, period, key, 2 * k + 1, d[1], x[1])],
+                        [chainEnd(ps, layer, period, key, (2 * k) as Uint<64>, d[0], x[0]),
+                         chainEnd(ps, layer, period, key, (2 * k + 1) as Uint<64>, d[1], x[1])],
                       sig.msg, ds,
                       [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
   const csumEnds = map((x: Bytes<16>, d: Uint<8>, i: Uint<64>): Bytes<16> =>
@@ -200,9 +200,9 @@ export circuit registrantId(secret: Bytes<32>): Bytes<32> {
 
 // The key record with an activated pending key promoted to current. A
 // record with no pending key has pendingActivatesAt 0, which every block
-// time exceeds, so the kernel call is made unconditionally.
+// time reaches, so the comparison is made unconditionally.
 circuit promoted(r: PqKey): PqKey {
-  const due = blockTimeGreaterThan(r.pendingActivatesAt);
+  const due = blockTimeGte(r.pendingActivatesAt);
   return (r.hasPending && due)
     ? PqKey { current: r.pending, currentCounter: r.pendingCounter, hasCurrent: true,
               pending: default<Bytes<32>>, pendingCounter: 0, pendingActivatesAt: 0,
@@ -219,7 +219,7 @@ export circuit registerPqKey(commitment: Bytes<32>, counter: Uint<64>,
   const id = disclose(registrantId(registrantSecret()));
   const nb = disclose(notBefore);
   const c = disclose(counter);
-  assert(blockTimeLessThan(nb), "notBefore must be later than the block time");
+  assert(blockTimeLt(nb), "notBefore must be later than the block time");
   const r = promoted(keys.member(id) ? keys.lookup(id) : default<PqKey>);
   assert(!r.hasPending || c > r.pendingCounter,
          "counter must exceed the pending key's counter");

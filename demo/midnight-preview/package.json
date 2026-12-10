@@ -24,7 +24,8 @@
     "simulate": "tsx src/simulate.ts",
     "typecheck": "tsc -p .",
     "sync": "tsx src/sync.ts",
-    "demo": "tsx src/demo.ts"
+    "demo": "tsx src/demo.ts",
+    "prove-local": "tsx src/prove-local.ts"
   },
   "engines": {
     "node": ">=22.12"

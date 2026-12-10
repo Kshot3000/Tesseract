@@ -19,6 +19,9 @@
 //! 13-byte encoding carries no timestamp, monotonic counter, or chain
 //! anchor), and the restored key re-signs offsets released after the
 //! rolled-back state. `tests/checkpoint.rs` pins that boundary (issue #149).
+//! The primary defense against it is the external monotonic anchor in
+//! [`crate::anchor`] (issue #219), which a forger opts into with
+//! `Forger::restored_with_anchor`; this local store alone never provides it.
 //!
 //! [`CheckpointStore::load`] returns `Ok(None)` when no checkpoint exists yet
 //! and fails loudly on a file that cannot describe a key with the store's

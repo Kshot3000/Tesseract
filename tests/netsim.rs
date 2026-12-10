@@ -1404,3 +1404,106 @@ fn eclipse_and_topology_compose_the_cut_is_structural() {
         "the ring's suppressed re-queues must surface: {out}"
     );
 }
+
+// ---- Issue #162: topology-bound honest block propagation (blocktopo=) ----
+
+/// `blocktopo=mesh` must reproduce the default model byte-for-byte: the
+/// mesh is the default block channel (direct delivery to every other
+/// node, no relay), so the report gains no line at all. This is the
+/// control gate every blocktopo pin rests on.
+#[test]
+fn blocktopo_mesh_reproduces_the_default_model_byte_for_byte() {
+    let plain = run(&["pools=10", "epochs=2", "watch=1"]);
+    let mesh = run(&["pools=10", "epochs=2", "watch=1", "blocktopo=mesh"]);
+    assert_eq!(plain, mesh);
+}
+
+/// Under `blocktopo=ring:1` the honest block channel is the ring: the
+/// leader's block goes to its two topological neighbours only, and each
+/// recipient relays it once on first genuine acceptance (arriving `delay`
+/// slots later). Observed at seed 0, pools=10 epochs=3 watch=1 (the
+/// gossip-topology.md settings): 742 first-hop and 3339 relayed
+/// deliveries; the honest chain shortens (323 -> 296) and rollback
+/// pressure rises (75 -> 259, deepest 3) because blocks arrive on stale
+/// tips more often — yet the common prefix at depth 20 holds.
+/// Registration gossip is untouched: pool 1's 27 mesh deliveries match
+/// the control run.
+#[test]
+fn blocktopo_ring_bounds_the_block_channel() {
+    let out = run(&["pools=10", "epochs=3", "watch=1", "blocktopo=ring:1"]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    assert!(out.contains("honest chain length: 296 blocks"), "{out}");
+    assert!(
+        out.contains("honest rollbacks: 259 total, deepest 3"),
+        "{out}"
+    );
+    let bt = out
+        .lines()
+        .find(|l| l.starts_with("block topology:"))
+        .expect("block topology report line");
+    assert!(
+        bt.contains("ring k=1")
+            && bt.contains("10 links, mean degree 2.00")
+            && bt.contains("largest connected component 10 of 10 nodes, isolated: 0")
+            && bt.contains("first-hop deliveries 742, relayed deliveries 3339"),
+        "the block channel must state the realised graph and counts: {bt}"
+    );
+    let gossip_line = out
+        .lines()
+        .find(|l| l.contains("gossip deliveries of pool 1 registrations"))
+        .expect("gossip report line");
+    assert!(
+        gossip_line.contains("deliveries of pool 1 registrations to peers: 27"),
+        "registration gossip stays on the default mesh: {out}"
+    );
+}
+
+/// The block graph is a pure function of (seed, config): `rand:3`
+/// realises exactly the registration-topology baseline's graph for the
+/// same run nonce — seed 0: 14 links, mean degree 2.80; seed 1: 19
+/// links, mean degree 3.80 — while the block channel's counters track
+/// the realised graph (bench/results/block-topology.md).
+#[test]
+fn blocktopo_rand_graph_is_a_pure_function_of_seed_and_config() {
+    let s0 = run(&["pools=10", "epochs=3", "watch=1", "blocktopo=rand:3"]);
+    assert!(
+        s0.contains("rand deg=3")
+            && s0.contains("14 links, mean degree 2.80")
+            && s0.contains("first-hop deliveries 987, relayed deliveries 5606"),
+        "seed 0 block graph: {s0}"
+    );
+    assert!(s0.contains("honest chain length: 296 blocks"), "{s0}");
+    assert!(
+        s0.contains("honest rollbacks: 124 total, deepest 2"),
+        "{s0}"
+    );
+    let s1 = run(&["pools=10", "epochs=3", "watch=1", "seed=1", "blocktopo=rand:3"]);
+    assert!(
+        s1.contains("19 links, mean degree 3.80")
+            && s1.contains("first-hop deliveries 1487, relayed deliveries 9755"),
+        "seed 1 block graph: {s1}"
+    );
+    assert!(s1.contains("honest chain length: 336 blocks"), "{s1}");
+    assert!(
+        s1.contains("honest rollbacks: 115 total, deepest 2"),
+        "{s1}"
+    );
+}
+
+/// `blocktopo=` covers the honest block-delivery path only; combined
+/// with an adversary it exits 2 with a clear message rather than
+/// silently claiming coverage it does not have (the adversary modes
+/// publish and release blocks on their own paths).
+#[test]
+fn blocktopo_rejects_adversary_modes() {
+    let out = Command::new(env!("CARGO_BIN_EXE_netsim"))
+        .args(["pools=10", "epochs=1", "adv=0.3", "blocktopo=ring:1"])
+        .output()
+        .expect("run netsim");
+    assert_eq!(out.status.code(), Some(2));
+    let msg = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        msg.contains("covers the honest block-delivery path only"),
+        "the rejection must state why: {msg}"
+    );
+}

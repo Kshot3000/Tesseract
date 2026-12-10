@@ -1435,7 +1435,17 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   rollback, per-epoch, prefix and adversary-share figures were unchanged,
   while gossip deliveries and re-submissions moved; block propagation
   remained topology-free, so this does not measure a topology-bound block
-  channel. The one configuration that matrix left out is measured too (issue #144;
+  channel. That channel is now modelled too (issue #162; netsim
+  `blocktopo=ring:<k>` / `blocktopo=rand:<deg>` over the default mesh,
+  the same adjacency construction and run nonce as `topo=` —
+  bench/results/block-topology.md: `blocktopo=mesh` ≡ absent
+  byte-identically, the block graph a pure function of (seed, config),
+  and at gossip-topology densities the common prefix at depth 20 holds
+  in every run while the honest chain shortens (323 → 296 / 336) and
+  rollback pressure rises (75 → 259 / 124 / 115, deepest 3 ≤ k); the
+  adversary modes publish and release blocks on their own paths and
+  are not modelled — `blocktopo=` with `adv>0` exits 2). The one
+  configuration that matrix left out is measured too (issue #144;
   bench/results/rand3-f1-cell-144.md): `fanoutadv=1` at `topo=rand:3`
   changed none of the checked recorded chain figures in its six honest /
   equivocate seed cells, while pool-1 deliveries fell and re-submissions

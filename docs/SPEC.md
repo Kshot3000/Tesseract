@@ -314,15 +314,23 @@ own fixtures, the full-collection and lottery envelopes into
 `verify_full` and `verify_alba` from bytes and the four Peras forms
 (plain and Telescope, full and short) into their real verifiers.
 Flipping bits (masks `0x01`, `0x80`, `0xff`) at every byte of a valid
-header, vote, anchor and short-vote certificate, at 4,000 spread
-positions of a full-vote certificate, at every byte of each of the
-four Peras certificate envelopes (plain and Telescope, full and
-short), of the two Telescope envelopes at the 64-bit parameters of
+header, vote, anchor, short-vote and full-vote certificate, at every
+byte of each of the four Peras certificate envelopes (plain and
+Telescope, full and short), of the two Telescope envelopes at the
+64-bit parameters of
 `peras.rs`'s own test (issue #207), and the low bit at 1,500 spread
 positions of a block body,
 never yields an input the node accepts: the decoder refuses it, or it
 decodes to a different value that the ledger or vote verifier
-rejects. Truncations and padding fail
+rejects. The full-vote form is swept at every byte since issue #213
+(Measured): the fixture is a 60-seat committee with 54 votes at
+`choose_telescope(54, 20, 16, 8, 64)` — u=14, starts=56, threshold
+0x4c1bf828c6dc5400 — and its certificate is start plus 14 chain
+references plus 13 distinct votes of 1,216 B each, 15,840 B total;
+47,520 mutations (15,840 bytes × 3 masks), 46,827 decoded, none
+accepted, 57.8 s in one standalone run on a Windows i9-11900KF box —
+a machine timing, not an invariant. One deterministic fixture, three
+masks per byte, not each bit individually. Truncations and padding fail
 for the messages pinned that way (headers, standalone registrations, votes,
 short votes, anchors, short plain and support certificates, justifications,
 lottery and Peras certificates, Substrate headers and AURA seals); a full

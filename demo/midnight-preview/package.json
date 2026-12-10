@@ -21,11 +21,17 @@
   "scripts": {
     "crosscheck": "node scripts/crosscheck.mjs",
     "compile": "compactc contract/tesseract_wots.compact managed/tesseract_wots",
+    "compile:split": "compactc contract/tesseract_wots_split.compact managed/tesseract_wots_split",
     "simulate": "tsx src/simulate.ts",
+    "simulate:split": "DEMO_VARIANT=split tsx src/simulate.ts",
     "typecheck": "tsc -p .",
     "sync": "tsx src/sync.ts",
     "demo": "tsx src/demo.ts",
-    "prove-local": "tsx src/prove-local.ts"
+    "demo:split": "DEMO_VARIANT=split tsx src/demo.ts",
+    "prove-local": "tsx src/prove-local.ts",
+    "prove-local:split": "DEMO_VARIANT=split tsx src/prove-local.ts",
+    "selftest:large-key": "DEMO_VARIANT=split tsx src/selftest-large-key.ts",
+    "selftest:large-key-loader": "DEMO_VARIANT=split tsx src/selftest-large-key-loader.ts"
   },
   "engines": {
     "node": ">=22.12"

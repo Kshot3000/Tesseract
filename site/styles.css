@@ -331,3 +331,6 @@ td{padding:16px 16px 16px 0;border-bottom:1px solid var(--rule);vertical-align:t
   .figures>div+div{margin-top:14px;border-top:1px solid var(--rule)}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+/* Midnight Preview video */
+.vid video{display:block;width:100%;aspect-ratio:16/9;border:1px solid var(--rule);border-radius:4px;background:var(--tint)}

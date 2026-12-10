@@ -14,10 +14,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import * as Rx from 'rxjs';
 import { deployContract, findDeployedContract } from '@midnightntwrk/midnight-js-contracts';
-import { httpClientProofProvider } from '@midnightntwrk/midnight-js-http-client-proof-provider';
 import { indexerPublicDataProvider } from '@midnightntwrk/midnight-js-indexer-public-data-provider';
 import { levelPrivateStateProvider } from '@midnightntwrk/midnight-js-level-private-state-provider';
-import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
+import { LargeFileZkConfigProvider } from './large-key-loader.js';
 import { CompiledContract } from '@midnightntwrk/midnight-js-protocol/v9/compact-js';
 import { ContractState } from '@midnightntwrk/midnight-js-protocol/v9/compact-runtime';
 import {
@@ -27,10 +26,12 @@ import {
 } from '@midnightntwrk/midnight-js-types';
 import { ttlOneHour } from '@midnightntwrk/midnight-js-utils';
 import { CONFIG, EXPLORERS, NETWORK_ID, assertPreview } from './config.js';
-import { CIRCUITS, MANAGED_DIR, loadContract, type DemoCircuit } from './contract.js';
+import { CIRCUITS, CONTRACT_NAME, MANAGED_DIR, VARIANT, loadContract, type DemoCircuit } from './contract.js';
 import { deriveWalletKeys, readSeed } from './keys.js';
+import { largeKeyProofProvider } from './large-key-proving.js';
+import { selfTestOnContract } from './selftest-large-key.js';
 import { mark, recordingMidnightProvider, since, timedProofProvider } from './measure.js';
-import { caseNamed, hex, loadVectors, unhex, verifyArgs } from './vectors.js';
+import { caseNamed, hex, loadVectors, splitArgs, unhex, verifyArgs } from './vectors.js';
 import { buildWallet, loadWalletState, saveWalletState, submitWithRetry, walletStateFile } from './wallet.js';
 import { newPrivateState, witnesses } from './witnesses.js';
 
@@ -41,6 +42,7 @@ const NOT_BEFORE_LEAD = Number(process.env.NOT_BEFORE_LEAD_SECONDS ?? '600');
 const FEE_BUDGET = BigInt(process.env.FEE_BUDGET_SPECK ?? '5000000000000000'); // 5 DUST
 const PROOF_TIMEOUT_MS = Number(process.env.PROOF_TIMEOUT_MS ?? String(60 * 60 * 1000));
 const PRIVATE_STATE_ID = 'tesseractWotsDemo';
+const LARGE_KEY_THRESHOLD = 64 * 2 ** 20;
 
 const password = process.env.PRIVATE_STATE_PASSWORD;
 if (!password) throw new Error('Set PRIVATE_STATE_PASSWORD (a secret, at least 16 characters).');
@@ -51,6 +53,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 await assertPreview();
 log('node reports chain "Midnight Preview"');
+log(`large-key request builder agrees with createProvingPayload on ${await selfTestOnContract(LARGE_KEY_THRESHOLD)} key sizes`);
 
 // 1. Wallet: the existing Preview wallet, from the environment secret.
 const keys = deriveWalletKeys(readSeed());
@@ -96,7 +99,8 @@ const walletProvider = createLedger9WalletProvider({
 const midnightProvider = recordingMidnightProvider(
   createLedger9MidnightProvider((tx) => submitWithRetry(wallet, wallet.adoptTransaction(tx.serialize(), 'Finalized'))),
 );
-const zkConfigProvider = new NodeZkConfigProvider<DemoCircuit>(MANAGED_DIR);
+// NodeZkConfigProvider, except that prover keys over 2 GiB load too (F7).
+const zkConfigProvider = new LargeFileZkConfigProvider<DemoCircuit>(MANAGED_DIR);
 const providers: MidnightProviders<DemoCircuit> = {
   privateStateProvider: levelPrivateStateProvider({
     privateStateStoreName: 'tesseract-wots-private-state',
@@ -106,8 +110,11 @@ const providers: MidnightProviders<DemoCircuit> = {
   }),
   publicDataProvider: indexerPublicDataProvider(CONFIG.indexerHttpUrl, CONFIG.indexerWsUrl),
   zkConfigProvider,
+  // Requests for prover keys of 64 MiB or more are built outside
+  // WebAssembly (F7), after a check that the result is byte-identical to
+  // Midnight.js's own.
   proofProvider: timedProofProvider(
-    httpClientProofProvider({ url: CONFIG.proofServer, zkConfigProvider, timeout: PROOF_TIMEOUT_MS }),
+    largeKeyProofProvider(CONFIG.proofServer, zkConfigProvider, PROOF_TIMEOUT_MS, LARGE_KEY_THRESHOLD),
   ),
   walletProvider,
   midnightProvider,
@@ -120,7 +127,7 @@ const { Contract, ledger, pureCircuits } = await loadContract();
 // The module is loaded at run time (src/contract.ts), so its precise types
 // are not known here; the compiled code checks arguments itself.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const compiledContract: any = CompiledContract.make('tesseract_wots', Contract).pipe(
+const compiledContract: any = CompiledContract.make(CONTRACT_NAME, Contract).pipe(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 
   CompiledContract.withWitnesses(witnesses as any),
@@ -132,6 +139,8 @@ const results: Record<string, unknown> = {
   chain: 'Midnight Preview',
   started: new Date().toISOString(),
   activationDelaySeconds: Number(ACTIVATION_DELAY),
+  variant: VARIANT,
+  contract: CONTRACT_NAME,
   circuits: CIRCUITS,
   explorers: EXPLORERS,
 };
@@ -139,9 +148,10 @@ const record = (what: string, tx: { txId: string; txHash: string; blockHeight: n
   results[what] = { txId: tx.txId, txHash: tx.txHash, blockHeight: tx.blockHeight, blockTimestamp: tx.blockTimestamp, status: tx.status, ...since(m) };
   log(`${what}: tx ${tx.txId} in block ${tx.blockHeight} (${JSON.stringify(since(m))})`);
 };
+const RESULTS_FILE = `results/preview-run${VARIANT === 'split' ? '-split' : ''}.json`;
 const save = () => {
   mkdirSync('results', { recursive: true });
-  writeFileSync('results/preview-run.json', JSON.stringify(results, (_, x) => (typeof x === 'bigint' ? x.toString() : x), 2) + '\n');
+  writeFileSync(RESULTS_FILE, JSON.stringify(results, (_, x) => (typeof x === 'bigint' ? x.toString() : x), 2) + '\n');
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -198,12 +208,19 @@ results.keyActivatesAt = activatesAt;
 save();
 
 // 6. A tampered signature is refused before anything is proven or paid:
-// the circuit's assertion fails in local execution.
-try {
-  await contract.callTx.verifyWots(id, ...verifyArgs(v, caseNamed(v, 'tampered-signature')));
-  results.tamperedSignature = 'ACCEPTED (unexpected)';
-} catch (e) {
-  results.tamperedSignature = `refused locally: ${String(e).slice(0, 200)}`;
+// the circuit's assertion fails in local execution. In the split contract
+// a tampered chain value is only caught by finishVerify, after eight paid
+// transactions, so this run does not spend them; `npm run simulate:split`
+// checks that refusal.
+if (VARIANT === 'single') {
+  try {
+    await contract.callTx.verifyWots(id, ...verifyArgs(v, caseNamed(v, 'tampered-signature')));
+    results.tamperedSignature = 'ACCEPTED (unexpected)';
+  } catch (e) {
+    results.tamperedSignature = `refused locally: ${String(e).slice(0, 200)}`;
+  }
+} else {
+  results.tamperedSignature = 'not submitted in the split run: finishVerify refuses it (npm run simulate:split)';
 }
 log(`tampered signature: ${results.tamperedSignature}`);
 
@@ -212,9 +229,41 @@ while (nowSeconds() < activatesAt + 30) {
   log(`key activates at ${new Date(activatesAt * 1000).toISOString()}; waiting`);
   await sleep(Math.min(60_000, (activatesAt + 30 - nowSeconds()) * 1000));
 }
-const m = mark();
-const ver = await contract.callTx.verifyWots(id, ...verifyArgs(v, valid));
-record('verifyWots', ver.public, m);
+if (VARIANT === 'single') {
+  const m = mark();
+  const ver = await contract.callTx.verifyWots(id, ...verifyArgs(v, valid));
+  record('verifyWots', ver.public, m);
+} else {
+  // 14 transactions. A resumed run (CONTRACT_ADDRESS) continues an open
+  // session on the same digest and skips the groups already verified.
+  const { begin, groups } = splitArgs(v, valid);
+  const sid: Uint8Array = pureCircuits.sessionId(id, id);
+  ledgerNow = await readLedger();
+  const open = ledgerNow.sessions.member(sid) && hex(ledgerNow.sessions.lookup(sid).digest) === valid.digest;
+  if (open) {
+    log('resuming the open verification session');
+  } else {
+    const m = mark();
+    const b = await contract.callTx.beginVerify(id, ...begin);
+    record('beginVerify', b.public, m);
+    save();
+  }
+  for (const [g, sigs] of groups.entries()) {
+    ledgerNow = await readLedger();
+    const gk: Uint8Array = pureCircuits.groupKey(sid, BigInt(g));
+    if (open && ledgerNow.groups.member(gk) && ledgerNow.groups.lookup(gk).done) {
+      log(`group ${g} already verified`);
+      continue;
+    }
+    const m = mark();
+    const c = await contract.callTx.verifyChains(id, BigInt(g), sigs);
+    record(`verifyChains[${g}]`, c.public, m);
+    save();
+  }
+  const m = mark();
+  const f = await contract.callTx.finishVerify(id);
+  record('finishVerify', f.public, m);
+}
 ledgerNow = await readLedger();
 results.ledgerAfter = {
   verifications: ledgerNow.verifications,
@@ -224,7 +273,7 @@ results.ledgerAfter = {
 };
 results.finished = new Date().toISOString();
 save();
-log('done: results/preview-run.json');
+log(`done: ${RESULTS_FILE}`);
 
 await wallet.waitForSyncedState();
 await saveWalletState(wallet, stateFile);

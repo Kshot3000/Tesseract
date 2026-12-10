@@ -18,7 +18,7 @@
   <meta name="twitter:title" content="Tesseract: Post-Quantum Ouroboros Consensus">
   <meta name="twitter:description" content="Ouroboros Praos rebuilt for the quantum era: hash-only iVRF, hash KES and SLH-DSA cold keys. Not yet proven, not audited, and every claim is labelled.">
   <meta name="twitter:image" content="https://kshot3000.github.io/Tesseract/share-card.png">
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=6" />
 </head>
 <body>
   <header class="nav">
@@ -34,6 +34,7 @@
       <nav class="nav-links" aria-label="Sections">
         <a href="#design">Design</a>
         <a href="#measured">Measured</a>
+        <a href="#midnight">Midnight</a>
         <a href="#claims">Claims</a>
         <a href="#migration">Migration</a>
         <a href="#votes">Votes</a>
@@ -183,17 +184,48 @@
       <p class="note gap"><b>Gap.</b> Praos's security depends on the network delay &Delta;, and &Delta; grows with header size. The effect of 1.6 to 2.3 KB headers on the real stake-pool network has not been measured.</p>
     </section>
 
+    <!-- 2b. On Midnight Preview -->
+    <section class="band" id="midnight">
+      <div class="sec-head">
+        <h2>A WOTS+ signature, verified on Midnight Preview</h2>
+        <p>A Compact contract checks a Tesseract WOTS+ signature on Midnight's testnet and registers post-quantum keys with the paper's counter and activation-delay rules. Every transaction id is in <a href="https://github.com/Kshot3000/Tesseract/tree/main/demo/midnight-preview">the demo's README</a>.</p>
+      </div>
+      <div class="measure-grid">
+        <figure class="chart vid">
+          <video controls preload="metadata" playsinline poster="media/tesseract-midnight-preview.jpg" aria-label="A one-minute video of the Midnight Preview run">
+            <source src="media/tesseract-midnight-preview.mp4" type="video/mp4" />
+          </video>
+          <figcaption><b>Fig. 2.</b> The run in under a minute: the signature's 35 hash chains, the split into twelve proofs, and the sixteen transactions on Preview, blocks 475,860 to 476,178.</figcaption>
+        </figure>
+        <div class="side">
+          <h3>One verification on chain</h3>
+          <table class="timings">
+            <tbody>
+              <tr><td>Transactions</td><td>14</td></tr>
+              <tr><td>Bytes on chain</td><td>138,183 B</td></tr>
+              <tr><td>Proving, Midnight proof server, 4 cores</td><td>939 s</td></tr>
+              <tr><td>Each group of three chains: k&nbsp;=&nbsp;19, 484,107 rows</td><td>73–78 s</td></tr>
+              <tr><td>Registering a post-quantum key, one transaction</td><td>9,406 B</td></tr>
+              <tr><td>Transactions that succeeded, deploy included</td><td>16 / 16</td></tr>
+            </tbody>
+          </table>
+          <p class="note">Compact has no BLAKE2b, so the contract runs the SHA-256 instance of WOTS+; it agrees with the Rust reference on every test vector. In one transaction the check is a k&nbsp;=&nbsp;23 circuit of 8.4 million rows, which Midnight's tooling could not prove on a 16 GB machine.</p>
+        </div>
+      </div>
+      <p class="note gap"><b>Scope.</b> This shows that Tesseract's hash-based signature check runs on Midnight's own stack. It does not deploy Tesseract consensus on Midnight. It ran on a testnet with test funds only, and Midnight's proof of the check is still a classical SNARK.</p>
+    </section>
+
     <!-- 3. Claims -->
     <section class="band" id="claims">
       <div class="sec-head">
-        <h2>Twenty-eight claims, each with its evidence</h2>
+        <h2>Thirty claims, each with its evidence</h2>
         <p>"Proven" here means proved in the paper, short enough to check by hand, and not yet peer reviewed. The building blocks are proven or cited; the composition is not yet.</p>
       </div>
-      <div class="tally" aria-label="9 proven, 3 cited, 14 measured, 3 conjectured">
-        <span class="t-proven" style="flex:9"><span class="w">Proven&nbsp;</span>9</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:14"><span class="w">Measured&nbsp;</span>14</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
+      <div class="tally" aria-label="9 proven, 3 cited, 15 measured, 3 conjectured">
+        <span class="t-proven" style="flex:9"><span class="w">Proven&nbsp;</span>9</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:15"><span class="w">Measured&nbsp;</span>15</span><span class="t-conj" style="flex:3"><span class="w">Conjectured&nbsp;</span>3</span>
       </div>
       <div class="filters" role="group" aria-label="Filter claims by label">
-        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 29</button>
+        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 30</button>
         <button type="button" class="chip" data-f="proven" aria-pressed="false">Proven</button>
         <button type="button" class="chip" data-f="cited" aria-pressed="false">Cited</button>
         <button type="button" class="chip" data-f="measured" aria-pressed="false">Measured</button>
@@ -229,6 +261,7 @@
         <li data-k="measured"><span class="c-text">A Midnight block header sealed with hash KES under Substrate's AURA checks is 845 B <small>186 B with sr25519 today, 2,542 B with ML-DSA-44; 56 µs to check</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">A post-quantum GRANDPA justification for Midnight, with Substrate's verification rules, is 54 KB at 100 authorities <small>Short hash-KES precommits; ML-DSA-44 in today's format would be 255 KB</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">A post-quantum Peras certificate for Cardano, with the exact 3/4 quorum, is 272 KB at 500 seats <small>Short hash-KES votes; 128 KB as a Telescope proof of a weaker threshold</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">Tesseract's WOTS+ verifies inside a Midnight Compact contract; on Midnight Preview one verification took 14 transactions, 138,183 B and 939 s of proving <small>SHA-256 instance, agreeing with the Rust reference; testnet only. The one-transaction form is not proven</small></span><span class="lbl measured">Measured</span></li>
       </ol>
     </section>
 

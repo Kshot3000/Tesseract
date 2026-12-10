@@ -8,14 +8,16 @@ the density rule's effect"): the network simulator's nodes sync by the online
 longest-chain rule, and the only pins on the rule are three unit tests
 (tests/chain.rs:182-291). This file carries a deterministic, measured
 comparison of the online rule's choice vs `adopt_genesis`'s choice at
-ChainStore scale, on real forged blocks and real ledger states.
+ChainStore scale, on real forged headers and real ledger states.
 
 Scope, stated up front (per the issue): this measures *selection among chains
 a node already holds*. It is not candidate-chain discovery, not the
 bootstrapping protocol (how a fresh node obtains candidate chains), and not a
 security proof. No protocol adoption decision is made here.
 
-Tree: origin/main 58683bc. All line citations are at this tree.
+Tree: written against origin/main 58683bc, rebased onto 2eef46b; line
+citations re-checked on 2eef46b in review (`src/chain.rs`/`tests/chain.rs`
+unchanged between the two).
 
 ## Step 1 — model from the code (checkpointed before any run)
 
@@ -55,7 +57,7 @@ no scenario comparison against the online rule.
 New integration test `tests/genesis_density.rs`: deterministic scenarios
 built with the same real-forgery harness as tests/chain.rs (`Params::small()`,
 registered/committed `Forger`s, blocks forged at real leader slots, every
-block validated and stored through `ChainStore::add`). Two seeds (ledger
+header validated and stored through `ChainStore::add`). Two seeds (ledger
 nonces [42; 32] and [7; 32]) per scenario, so each qualitative outcome is
 observed under two independent leader schedules. `k` and the window `s` are
 scenario parameters; the online longest-chain rule and all defaults are
@@ -137,7 +139,7 @@ Step 1).
 |------|----------|---|---|-----------|---|----------|-----------|---------|---------|----------|-----------|---|---------|
 | 42 | denser-vs-sparse-k10 | 10 | 195 | B4 | 4 | 0 | 3 | true | true | 4 | A3 | 3 | denser-shorter adopted |
 | 42 | denser-vs-sparse-k1 | 1 | 195 | B4 | 4 | 0 | 3 | true | false | 4 | B4 | 4 | denser preferred, k refuses |
-| 42 | honest-agreement | 10 | 195 | A3 | 3 | 3 | 3 | false | false | 0 | A3 | 3 | online and density agree; no-op |
+| 42 | honest-agreement | 10 | 195 | A3 | 3 | 3 | 0 | false | false | 3 | A3 | 3 | online and density agree |
 | 42 | tie-length-k0 | 0 | 118 | A2 | 2 | 2 | 2 | true | false | 2 | A2 | 2 | tie -> length prefers longer; k refuses |
 | 42 | tie-length-k10 | 10 | 118 | B3 | 3 | 2 | 2 | false | false | 3 | B3 | 3 | tie -> length keeps longer |
 | 42 | full-tie-a-first | 10 | 118 | A2 | 2 | 2 | 2 | false | false | 2 | A2 | 2 | full tie keeps current |
@@ -146,7 +148,7 @@ Step 1).
 | 42 | refusal-rollback-gt-k | 1 | 113 | B2 | 2 | 0 | 1 | true | false | 2 | B2 | 2 | rollback > k refused |
 | 7 | denser-vs-sparse-k10 | 10 | 77 | B4 | 4 | 0 | 3 | true | true | 4 | A3 | 3 | denser-shorter adopted |
 | 7 | denser-vs-sparse-k1 | 1 | 77 | B4 | 4 | 0 | 3 | true | false | 4 | B4 | 4 | denser preferred, k refuses |
-| 7 | honest-agreement | 10 | 77 | A3 | 3 | 3 | 3 | false | false | 0 | A3 | 3 | online and density agree; no-op |
+| 7 | honest-agreement | 10 | 77 | A3 | 3 | 3 | 0 | false | false | 3 | A3 | 3 | online and density agree |
 | 7 | tie-length-k0 | 0 | 43 | A2 | 2 | 2 | 2 | true | false | 2 | A2 | 2 | tie -> length prefers longer; k refuses |
 | 7 | tie-length-k10 | 10 | 43 | B3 | 3 | 2 | 2 | false | false | 3 | B3 | 3 | tie -> length keeps longer |
 | 7 | full-tie-a-first | 10 | 43 | A2 | 2 | 2 | 2 | false | false | 2 | A2 | 2 | full tie keeps current |
@@ -156,7 +158,15 @@ Step 1).
 
 ### Observed vs predicted
 
-All nine frozen qualitative predictions hold under both seeds (18 rows):
+Review corrections to the frozen table, kept visible rather than edited
+into Step 1: its "density ours vs theirs" column lists the dense candidate
+first in scenarios 1-2 and 6-7 (observed tip-vs-candidate is 0 vs 3 and
+0 vs 1), and scenario 8 was internally inconsistent — it predicted 3 vs 0
+but made the candidate the tip itself, whose density is 3 and whose
+comparison short-circuits. The harness now runs scenario 8 against the
+sparse B2 candidate (the candidate == tip no-op is asserted separately),
+so agreement is measured, not tautological. With those corrections the
+nine qualitative predictions hold under both seeds (18 rows):
 
 1. The online rule follows the longer sparse chain (B4, height 4) in
    scenarios 1-2; the density rule prefers the shorter dense chain (3 vs 0
@@ -175,9 +185,8 @@ All nine frozen qualitative predictions hold under both seeds (18 rows):
    refused. A bootstrap can legitimately end on a shorter chain; that is
    the Genesis rule's point against a long sparse chain.
 5. Honest agreement: when the dense chain is also the longest, the online
-   rule and the density rule pick the same chain, and `adopt_genesis` on
-   the current tip is a no-op (`genesis_prefers` returns false for
-   candidate == tip before any comparison).
+   rule ends on it and the density comparison against the sparse candidate
+   (3 vs 0) keeps it; `genesis_prefers` on the tip itself is also a no-op.
 
 Seed dependence: only the slot values differ across seeds, as intended by
 the two-seed design (window `s` = 195 vs 77 for the denser case, 118 vs 43
@@ -187,7 +196,7 @@ the scenario still holds). No qualitative decision diverges; the test
 asserts this per scenario.
 
 Defaults unchanged: this task adds `tests/genesis_density.rs` and
-`bench/results/genesis-density.md` and one sentence to SPEC §8a; no `src/`
+`bench/results/genesis-density.md` and a paragraph to SPEC §8a; no `src/`
 file is touched, the online longest-chain rule and `ChainStore` defaults are
 untouched by construction, and the existing Genesis unit tests in
 `tests/chain.rs` pass unchanged in the full suite (quoted at the PR head).
@@ -195,8 +204,21 @@ untouched by construction, and the existing Genesis unit tests in
 ### Scope (Measured, and what it is not)
 
 Measured: `adopt_genesis`'s selection among chains a syncing node already
-holds, on real forged blocks and real ledger states, deterministic under
-two leader schedules. Not measured: how a fresh node obtains candidate
+holds, on real forged headers (validated through `ChainStore::add`, not
+full blocks) and real ledger states, deterministic under two leader
+schedules. The scenarios are hand-built branch shapes, not protocol
+parameters: every fork is genesis, two pools, `s` is chosen from the
+forged slots (1-195, inclusive endpoint: `density_after` counts
+`slot <= fork_slot + s`, genesis anchoring at slot 0) rather than
+`Params::small()`'s stability window of 1,200, and `k` is 0-10 rather
+than 20 — so this pins the rule's branches and boundaries, not its effect
+at stability-window scale or against an adversary optimising density.
+Unmeasured branches (Gap): a non-genesis fork, pruned-tip and unknown
+candidates, Peras boosts (online weight vs density's plain length), and
+finality — `adopt_genesis` checks preference, pruned state and `k` only,
+with no finalized-block check of the kind the online rule makes
+(src/chain.rs:475), so composition with a finality gadget is unpinned.
+Not measured: how a fresh node obtains candidate
 chains (the bootstrapping protocol, out of scope for the prototype per
 SPEC §8a), any security claim, and any network-level effect — the network
 simulator's nodes still sync by the online rule, so this is a ChainStore-scale

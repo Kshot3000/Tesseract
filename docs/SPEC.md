@@ -635,12 +635,14 @@ and adoption respects `k`). The rule's effect is additionally measured
 directly, at ChainStore scale, in `bench/results/genesis-density.md`
 (issue #174): deterministic bootstrap scenarios under two ledger seeds
 compare the online rule's choice against `adopt_genesis` on real forged
-blocks — a denser-shorter chain adopted when `k` allows it and refused
-when it does not, a density tie falling back to length, a full tie
+headers, with hand-built branch shapes and windows chosen from the forged
+slots rather than the stability window — a denser-shorter chain adopted
+when `k` allows it and refused when it does not, a density tie falling back to length, a full tie
 keeping the current chain, the rollback boundary exactly at `k` (and one
 block deeper), and an honest chain where both rules agree. That
 measurement is selection among chains the node already holds, not
-candidate-chain discovery. Labelled honestly: this is the selection
+candidate-chain discovery, and not the rule at stability-window scale.
+Labelled honestly: this is the selection
 rule a syncing node applies to chains it already holds — the network
 simulator's nodes still sync by the online longest-chain rule, so no
 simulator number in this section measures the density rule's effect,

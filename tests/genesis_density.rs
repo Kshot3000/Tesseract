@@ -2,7 +2,7 @@
 //!
 //! Deterministic comparison of the online longest-chain rule
 //! (`ChainStore::add`) against the bootstrap density rule
-//! (`ChainStore::adopt_genesis`) on real forged blocks and real ledger
+//! (`ChainStore::adopt_genesis`) on real forged headers and real ledger
 //! states, under two independent leader schedules (ledger nonces
 //! `[42; 32]` and `[7; 32]`). The recorded table lives in
 //! `bench/results/genesis-density.md`; reproduce it with:
@@ -132,13 +132,19 @@ fn denser_vs_sparse(seed: [u8; 32], k: u64, scenario: &'static str, verdict: &'s
     let b4 = forge_on(&after(&sb, &b3), &mut pools, 1, b3.body.slot + 1);
 
     let added = add_all(&mut store, &[&b1, &b2, &b3, &b4, &a1, &a2, &a3]);
-    assert!(added.iter().all(|a| !matches!(a, Added::TooDeep)), "B chain must be addable online at k >= 1");
+    assert!(
+        added.iter().all(|a| !matches!(a, Added::TooDeep)),
+        "B chain must be addable online at k >= 1"
+    );
 
     let s = a3.body.slot;
     let named = [("A3", &a3), ("B4", &b4)];
     let online_tip = tip_label(&store, &named);
     let online_h = store.height();
-    assert_eq!(online_tip, "B4", "online rule follows the longer sparse chain");
+    assert_eq!(
+        online_tip, "B4",
+        "online rule follows the longer sparse chain"
+    );
     assert_eq!(online_h, 4);
 
     let dens_tip = store.density_after(&store.tip_hash(), &genesis_hash(), s);
@@ -149,7 +155,11 @@ fn denser_vs_sparse(seed: [u8; 32], k: u64, scenario: &'static str, verdict: &'s
     let final_tip = tip_label(&store, &[("A3", &a3), ("B4", &b4)]);
     let final_h = store.height();
 
-    assert_eq!((dens_tip, dens_cand), (0, 3), "window holds A's blocks only");
+    assert_eq!(
+        (dens_tip, dens_cand),
+        (0, 3),
+        "window holds A's blocks only"
+    );
     assert!(prefers, "density rule prefers the dense chain");
     if k >= rollback {
         assert!(adopted);
@@ -222,7 +232,11 @@ fn density_tie(seed: [u8; 32]) -> Vec<Obs> {
         let final_tip = tip_label(&store, &[("A2", &a2), ("B3", &b3)]);
         let final_h = store.height();
 
-        assert_eq!((dens_tip, dens_cand), (2, 2), "window holds both chains equally");
+        assert_eq!(
+            (dens_tip, dens_cand),
+            (2, 2),
+            "window holds both chains equally"
+        );
         if a_first {
             // k = 0: online stuck on A2 (B3 too deep); density ties and
             // B is longer, so the comparison prefers B3, but adoption
@@ -237,12 +251,19 @@ fn density_tie(seed: [u8; 32]) -> Vec<Obs> {
             // shorter, so neither the comparison nor adoption switches.
             assert_eq!(online_tip, "B3");
             assert_eq!(online_h, 3);
-            assert!(!prefers, "from the longer tip the shorter chain is not preferred");
+            assert!(
+                !prefers,
+                "from the longer tip the shorter chain is not preferred"
+            );
             assert!(!adopted);
             assert_eq!(final_tip, "B3");
         }
         out.push(Obs {
-            scenario: if a_first { "tie-length-k0" } else { "tie-length-k10" },
+            scenario: if a_first {
+                "tie-length-k0"
+            } else {
+                "tie-length-k10"
+            },
             seed: seed[0] as u64,
             k,
             s: small,
@@ -285,6 +306,7 @@ fn full_tie(seed: [u8; 32]) -> Vec<Obs> {
             add_all(&mut store, &[&b1, &b2, &a1, &a2]);
         }
         let online_tip = tip_label(&store, &[("A2", &a2), ("B2", &b2)]);
+        let online_h = store.height();
         let (cand, cand_anc) = if a_first {
             (&b2, vec![b1.hash(), b2.hash()])
         } else {
@@ -302,12 +324,16 @@ fn full_tie(seed: [u8; 32]) -> Vec<Obs> {
         assert!(!adopted);
         assert_eq!(final_tip, online_tip);
         out.push(Obs {
-            scenario: if a_first { "full-tie-a-first" } else { "full-tie-b-first" },
+            scenario: if a_first {
+                "full-tie-a-first"
+            } else {
+                "full-tie-b-first"
+            },
             seed: seed[0] as u64,
             k: 10,
             s,
             online_tip: online_tip.clone(),
-            online_h: store.height(),
+            online_h,
             dens_tip,
             dens_cand,
             prefers,
@@ -338,6 +364,8 @@ fn rollback_boundary(seed: [u8; 32], k: u64) -> Obs {
     add_all(&mut store, &[&a1, &b1, &b2]);
     let s = a1.body.slot;
     let online_h = store.height();
+    let online_tip = tip_label(&store, &[("A1", &a1), ("B2", &b2)]);
+    assert_eq!(online_tip, "B2", "online rule ends on the longer B chain");
     let dens_tip = store.density_after(&store.tip_hash(), &genesis_hash(), s);
     let dens_cand = store.density_after(&a1.hash(), &genesis_hash(), s);
     let prefers = store.genesis_prefers(&a1.hash(), s);
@@ -346,7 +374,10 @@ fn rollback_boundary(seed: [u8; 32], k: u64) -> Obs {
     let final_tip = tip_label(&store, &[("A1", &a1), ("B2", &b2)]);
 
     assert_eq!(online_h, 2, "online tip is the 2-block B chain");
-    assert_eq!(tip_label(&store, &[("A1", &a1), ("B2", &b2)]), if k >= 2 { "A1" } else { "B2" });
+    assert_eq!(
+        tip_label(&store, &[("A1", &a1), ("B2", &b2)]),
+        if k >= 2 { "A1" } else { "B2" }
+    );
     assert_eq!((dens_tip, dens_cand), (0, 1));
     assert!(prefers);
     assert_eq!(rollback, 2);
@@ -358,11 +389,15 @@ fn rollback_boundary(seed: [u8; 32], k: u64) -> Obs {
         assert_eq!(final_tip, "B2");
     }
     Obs {
-        scenario: if k >= 2 { "boundary-rollback-eq-k" } else { "refusal-rollback-gt-k" },
+        scenario: if k >= 2 {
+            "boundary-rollback-eq-k"
+        } else {
+            "refusal-rollback-gt-k"
+        },
         seed: seed[0] as u64,
         k,
         s,
-        online_tip: "B2".into(),
+        online_tip,
         online_h,
         dens_tip,
         dens_cand,
@@ -381,9 +416,9 @@ fn rollback_boundary(seed: [u8; 32], k: u64) -> Obs {
 
 /// Scenario 8: honest agreement. A = a1..a3 dense AND longest; B = b1, b2
 /// forged after a3 (shorter and late). Arrival: B then A. The online rule
-/// ends on A3 — the same chain the density rule would pick — and
-/// `adopt_genesis` on the current tip is a no-op (`genesis_prefers`
-/// returns false for candidate == tip).
+/// ends on A3. The candidate is B2, so the density comparison actually
+/// runs (3 vs 0) and must keep A3; the candidate == tip no-op is asserted
+/// separately, not used as the agreement evidence.
 fn honest_agreement(seed: [u8; 32]) -> Obs {
     let (genesis, mut pools) = setup(2, seed);
     let mut store = ChainStore::new(genesis.clone(), 10);
@@ -403,15 +438,26 @@ fn honest_agreement(seed: [u8; 32]) -> Obs {
     assert_eq!(online_h, 3);
 
     let dens_tip = store.density_after(&store.tip_hash(), &genesis_hash(), s);
-    let dens_cand = store.density_after(&a3.hash(), &genesis_hash(), s);
-    let prefers = store.genesis_prefers(&a3.hash(), s);
-    let rollback = rollback_of(&store, &[a1.hash(), a2.hash(), a3.hash()]);
-    let adopted = store.adopt_genesis(&a3.hash(), s);
+    let dens_cand = store.density_after(&b2.hash(), &genesis_hash(), s);
+    let prefers = store.genesis_prefers(&b2.hash(), s);
+    let rollback = rollback_of(&store, &[b1.hash(), b2.hash()]);
+    assert!(
+        !store.genesis_prefers(&a3.hash(), s),
+        "candidate == tip is a no-op"
+    );
+    let adopted = store.adopt_genesis(&b2.hash(), s);
     let final_tip = tip_label(&store, &[("A3", &a3), ("B2", &b2)]);
 
-    assert_eq!((dens_tip, dens_cand), (3, 3), "candidate is the tip's own chain");
-    assert!(!prefers, "candidate == tip: no comparison, keep current");
-    assert!(!adopted, "adoption on the current tip is a no-op");
+    assert_eq!(
+        (dens_tip, dens_cand),
+        (3, 0),
+        "online tip is also the dense chain"
+    );
+    assert!(
+        !prefers,
+        "density rule does not prefer the sparse candidate"
+    );
+    assert!(!adopted, "sparse candidate is not adopted");
     assert_eq!(final_tip, "A3");
     Obs {
         scenario: "honest-agreement",
@@ -427,14 +473,19 @@ fn honest_agreement(seed: [u8; 32]) -> Obs {
         rollback,
         final_tip,
         final_h: store.height(),
-        verdict: "online and density agree; no-op",
+        verdict: "online and density agree",
     }
 }
 
 fn all_rows(seed: [u8; 32]) -> Vec<Obs> {
     let mut rows = vec![
         denser_vs_sparse(seed, 10, "denser-vs-sparse-k10", "denser-shorter adopted"),
-        denser_vs_sparse(seed, 1, "denser-vs-sparse-k1", "denser preferred, k refuses"),
+        denser_vs_sparse(
+            seed,
+            1,
+            "denser-vs-sparse-k1",
+            "denser preferred, k refuses",
+        ),
         honest_agreement(seed),
     ];
     rows.extend(density_tie(seed));
@@ -462,13 +513,7 @@ fn genesis_density_bootstrap_scenarios() {
         let first = group[0];
         for r in &group[1..] {
             assert_eq!(
-                (
-                    &r.online_tip,
-                    r.prefers,
-                    r.adopted,
-                    &r.final_tip,
-                    r.verdict
-                ),
+                (&r.online_tip, r.prefers, r.adopted, &r.final_tip, r.verdict),
                 (
                     &first.online_tip,
                     first.prefers,
@@ -483,38 +528,141 @@ fn genesis_density_bootstrap_scenarios() {
 
     // Frozen predictions (bench/results/genesis-density.md Step 1),
     // checked per row.
-    let expect = |name: &str, k: u64| -> &Obs {
-        rows.iter()
-            .find(|r| r.scenario == name && r.k == k)
-            .unwrap_or_else(|| panic!("no row for {name} k={k}"))
+    let expect = |name: &str, k: u64| -> Vec<&Obs> {
+        let got: Vec<&Obs> = rows
+            .iter()
+            .filter(|r| r.scenario == name && r.k == k)
+            .collect();
+        assert_eq!(got.len(), SEEDS.len(), "rows for {name} k={k}");
+        got
     };
-    let r = expect("denser-vs-sparse-k10", 10);
-    assert_eq!((r.online_tip.as_str(), r.online_h, r.dens_tip, r.dens_cand, r.prefers, r.adopted, r.rollback, r.final_tip.as_str(), r.final_h),
-        ("B4", 4, 0, 3, true, true, 4, "A3", 3));
-    let r = expect("denser-vs-sparse-k1", 1);
-    assert_eq!((r.online_tip.as_str(), r.online_h, r.dens_tip, r.dens_cand, r.prefers, r.adopted, r.rollback, r.final_tip.as_str(), r.final_h),
-        ("B4", 4, 0, 3, true, false, 4, "B4", 4));
-    let r = expect("tie-length-k0", 0);
-    assert_eq!((r.online_tip.as_str(), r.online_h, r.dens_tip, r.dens_cand, r.prefers, r.adopted, r.rollback, r.final_tip.as_str()),
-        ("A2", 2, 2, 2, true, false, 2, "A2"));
-    let r = expect("tie-length-k10", 10);
-    assert_eq!((r.online_tip.as_str(), r.online_h, r.dens_tip, r.dens_cand, r.prefers, r.adopted, r.rollback, r.final_tip.as_str()),
-        ("B3", 3, 2, 2, false, false, 3, "B3"));
-    let r = expect("full-tie-a-first", 10);
-    assert_eq!((r.online_tip.as_str(), r.dens_tip, r.dens_cand, r.prefers, r.adopted, r.final_tip.as_str()),
-        ("A2", 2, 2, false, false, "A2"));
-    let r = expect("full-tie-b-first", 10);
-    assert_eq!((r.online_tip.as_str(), r.dens_tip, r.dens_cand, r.prefers, r.adopted, r.final_tip.as_str()),
-        ("B2", 2, 2, false, false, "B2"));
-    let r = expect("boundary-rollback-eq-k", 2);
-    assert_eq!((r.dens_tip, r.dens_cand, r.prefers, r.adopted, r.rollback, r.final_tip.as_str()),
-        (0, 1, true, true, 2, "A1"));
-    let r = expect("refusal-rollback-gt-k", 1);
-    assert_eq!((r.dens_tip, r.dens_cand, r.prefers, r.adopted, r.rollback, r.final_tip.as_str()),
-        (0, 1, true, false, 2, "B2"));
-    let r = expect("honest-agreement", 10);
-    assert_eq!((r.online_tip.as_str(), r.dens_tip, r.dens_cand, r.prefers, r.adopted, r.final_tip.as_str()),
-        ("A3", 3, 3, false, false, "A3"));
+    for r in expect("denser-vs-sparse-k10", 10) {
+        assert_eq!(
+            (
+                r.online_tip.as_str(),
+                r.online_h,
+                r.dens_tip,
+                r.dens_cand,
+                r.prefers,
+                r.adopted,
+                r.rollback,
+                r.final_tip.as_str(),
+                r.final_h
+            ),
+            ("B4", 4, 0, 3, true, true, 4, "A3", 3)
+        );
+    }
+    for r in expect("denser-vs-sparse-k1", 1) {
+        assert_eq!(
+            (
+                r.online_tip.as_str(),
+                r.online_h,
+                r.dens_tip,
+                r.dens_cand,
+                r.prefers,
+                r.adopted,
+                r.rollback,
+                r.final_tip.as_str(),
+                r.final_h
+            ),
+            ("B4", 4, 0, 3, true, false, 4, "B4", 4)
+        );
+    }
+    for r in expect("tie-length-k0", 0) {
+        assert_eq!(
+            (
+                r.online_tip.as_str(),
+                r.online_h,
+                r.dens_tip,
+                r.dens_cand,
+                r.prefers,
+                r.adopted,
+                r.rollback,
+                r.final_tip.as_str()
+            ),
+            ("A2", 2, 2, 2, true, false, 2, "A2")
+        );
+    }
+    for r in expect("tie-length-k10", 10) {
+        assert_eq!(
+            (
+                r.online_tip.as_str(),
+                r.online_h,
+                r.dens_tip,
+                r.dens_cand,
+                r.prefers,
+                r.adopted,
+                r.rollback,
+                r.final_tip.as_str()
+            ),
+            ("B3", 3, 2, 2, false, false, 3, "B3")
+        );
+    }
+    for r in expect("full-tie-a-first", 10) {
+        assert_eq!(
+            (
+                r.online_tip.as_str(),
+                r.dens_tip,
+                r.dens_cand,
+                r.prefers,
+                r.adopted,
+                r.final_tip.as_str()
+            ),
+            ("A2", 2, 2, false, false, "A2")
+        );
+    }
+    for r in expect("full-tie-b-first", 10) {
+        assert_eq!(
+            (
+                r.online_tip.as_str(),
+                r.dens_tip,
+                r.dens_cand,
+                r.prefers,
+                r.adopted,
+                r.final_tip.as_str()
+            ),
+            ("B2", 2, 2, false, false, "B2")
+        );
+    }
+    for r in expect("boundary-rollback-eq-k", 2) {
+        assert_eq!(
+            (
+                r.dens_tip,
+                r.dens_cand,
+                r.prefers,
+                r.adopted,
+                r.rollback,
+                r.final_tip.as_str()
+            ),
+            (0, 1, true, true, 2, "A1")
+        );
+    }
+    for r in expect("refusal-rollback-gt-k", 1) {
+        assert_eq!(
+            (
+                r.dens_tip,
+                r.dens_cand,
+                r.prefers,
+                r.adopted,
+                r.rollback,
+                r.final_tip.as_str()
+            ),
+            (0, 1, true, false, 2, "B2")
+        );
+    }
+    for r in expect("honest-agreement", 10) {
+        assert_eq!(
+            (
+                r.online_tip.as_str(),
+                r.dens_tip,
+                r.dens_cand,
+                r.prefers,
+                r.adopted,
+                r.final_tip.as_str()
+            ),
+            ("A3", 3, 0, false, false, "A3")
+        );
+    }
 
     // Recorded table (paste-verbatim source for bench/results/genesis-density.md).
     println!();
@@ -523,8 +671,20 @@ fn genesis_density_bootstrap_scenarios() {
     for r in &rows {
         println!(
             "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
-            r.seed, r.scenario, r.k, r.s, r.online_tip, r.online_h, r.dens_tip, r.dens_cand,
-            r.prefers, r.adopted, r.rollback, r.final_tip, r.final_h, r.verdict
+            r.seed,
+            r.scenario,
+            r.k,
+            r.s,
+            r.online_tip,
+            r.online_h,
+            r.dens_tip,
+            r.dens_cand,
+            r.prefers,
+            r.adopted,
+            r.rollback,
+            r.final_tip,
+            r.final_h,
+            r.verdict
         );
     }
     println!();

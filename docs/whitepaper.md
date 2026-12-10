@@ -1,39 +1,34 @@
 
 # Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight
 
-White paper, draft 0.7, 9 December 2026. Research prototype, not audited.
+White paper, draft 0.8, 10 December 2026. Research prototype, not audited.
 
-Draft 0.7 fits the post-quantum finality evidence to each chain:
-- **Midnight: post-quantum GRANDPA justifications.** Substrate's justification format and
-  verification rules, with hash-KES precommits: 54 KB at 100 authorities, against 255 KB for
-  ML-DSA-44 dropped into today's format (section 11).
-- **Cardano: post-quantum Peras certificates.** Peras's 3/4 quorum over hash-KES votes: 272 KB at
-  500 seats, or 128 KB as a Telescope proof if Peras's safety can work with a weaker threshold
-  (section 8.6).
-- **Finality proofs carry their own evidence.** Certificates ship the block headers a verifier
-  needs, and checking them from those headers alone, without the chain, changed no decision in 20
-  simulator runs: 0 of 32,350 proofs failed, at about 0.1 headers per finalization (section 8.5).
-- **Operators who vote on both chains get separate keys,** so no one-time key ever signs twice
+Draft 0.8 adds the network, wire and Midnight evidence gathered since draft 0.7:
+- **Gossip under adversity changes traffic, not the chain.** In the simulator, registration
+  gossip limited to 2 or 3 peers a send, routed by an adversary that sees everything, relayed over
+  several hops, confined to ring and random graphs, or cut for two pools at once changed no
+  recorded chain outcome in any run; only the traffic moved (PRs #94 to #150, section 8.6).
+- **Blocks over a sparse graph.** Honest blocks relayed only along a ring or random graph shorten
+  the chain and raise rollbacks to as many as 259, at most 3 deep, while common prefix holds;
+  three quarters or more of those rollbacks are late arrivals (PRs #170, #185, section 8.6).
+- **Two gaps pinned by tests.** Commitment registrations carry no signature, so a bogus root that
+  lands first locks the named pool out of an epoch (PR #176). Restoring a node from an older disk
+  image lets the hash KES sign one used offset again (PR #152). Neither is fixed yet (section 10).
+- **Every peer format but one now has a strict decoder:** registrations, Substrate headers,
+  descendant-support, full-collection, lottery and Peras certificates (PRs #165 to #186,
+  section 9). GRANDPA justifications remain.
+- **A Midnight many-time key the size of Tesseract's bottom tree.** One registration covers
+  2^17 = 131,072 signatures, each still one transaction. A native build of Midnight's field hash,
+  checked against its JavaScript runtime, builds the tree in under 14 minutes on four cores
   (section 11).
-- **Also new since draft 0.6:** a code-level side-channel review of every path that holds keys,
-  which finds no secret-dependent control flow and one gap, no erasure of secrets from memory,
-  now fixed: every type that holds key material zeroes it when dropped or evolved (PR #84,
-  section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or
-  56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in
-  the simulator, which changes no chain outcome (PR #85, section 8.3). An eclipse of a pool's
-  KES period anchors did lock that pool out (PR #92); headers that carry their own anchor when
-  their branch lacks it now remove the lockout (section 8.3). A syncing node now checks headers on
-  several cores, 2.3 to 2.7 times faster on four (section 8.2), and a diffusion model puts the
-  anchored header's cost at 0.3 to 2% of the time a block takes to reach 95% of relays (section 8.1).
-  Midnight's block seals are now hash-KES signatures with Substrate's header checks: 845 B
-  headers, against 186 B with sr25519 and 2,542 B with ML-DSA-44 (section 11). WOTS+
-  verification now runs inside a Midnight contract, in its SHA-256 instance because Compact has
-  no BLAKE2b. On Midnight Preview it took 14 transactions (138 KB, 15.7 minutes of proving):
-  in one transaction it is a $k = 23$ circuit that Midnight's tooling could not prove on a
-  16 GB machine. With its chains over Midnight's circuit-native field hash it took one
-  transaction (9.6 KB, a 19.5 s proof), with a key that is not Tesseract's and a hash Midnight
-  does not promise to keep across upgrades. Under a tree of 1,024 such keys, one registration
-  covered two signatures on Preview, each still one transaction (section 11).
+- **Also new:** the Genesis density rule measured in nine bootstrap scenarios (PR #192,
+  section 3.8); descendant certificates under a registration eclipse, 0 of 61,506 proofs failed
+  (PR #143, section 8.5); header sync on 8 cores at ×3.8 to ×3.9 and $w = 256$ verification on a
+  desktop (PRs #118, #119, section 8.2); a sensitivity sweep of the diffusion model (PR #114,
+  section 8.1); why slashing alone would not deter coordinated equivocation (PR #146,
+  section 8.5); which parts of Peras's argument a smaller certificate threshold would have to
+  redo (PR #151, section 8.6); and what the open proof still needs for two of its assumptions
+  (PRs #157, #160, section 10).
 
 ## Abstract
 
@@ -56,7 +51,9 @@ functions as the only assumption. It builds each chain's finality evidence in th
 format: GRANDPA justifications with Substrate's verification rules for Midnight (54 KB at 100
 authorities) and Peras certificates for Cardano. In a simulator that runs real nodes, finality runs on these
 certificates, and the strongest withholding attacker tried, one that plans from its own leader
-schedule, gains a few points of chain share without breaking settlement.
+schedule, gains a few points of chain share without breaking settlement. Registration gossip that is
+eclipsed, bounded, adversarially routed or confined to a sparse graph changed no recorded chain
+outcome there, and blocks confined to a sparse graph cost rollbacks but not settlement.
 
 This paper says exactly how much of that is proven. The properties of the individual building
 blocks are either proven here or cited from peer-reviewed work. The central claim, that Praos
@@ -257,7 +254,12 @@ Longest valid chain, with no rollback deeper than $k$ (2,160 on mainnet). Two bl
 slot on the same parent are ordered by leader output, smaller wins, so the winner does not depend on
 arrival order (PR #40); other equal-length forks keep the current chain. A node bootstrapping from
 scratch instead compares candidate chains by Ouroboros Genesis's density rule: more blocks in the
-stability window after the fork point wins (PR #42). An optional finality gadget (section 8.5)
+stability window after the fork point wins (PR #42). Nine deterministic bootstrap scenarios
+measure that rule's decisions **[Measured]** (PR #192, `bench/results/genesis-density.md`): a
+denser but shorter chain beats a longer sparse one when the rollback it needs is within $k$ and is
+refused when it is not, with the boundary exactly at $k$; equal density falls back to length, and
+a full tie keeps the current chain. This measures selection among chains a node already holds, not
+how a bootstrapping node finds them. An optional finality gadget (section 8.5)
 pins the chain at a block that more than two thirds of stake voted for; the node never leaves a
 finalized block.
 
@@ -409,7 +411,12 @@ The one-time property depends on remembering the last signed slot across restart
 VERIFY-1 rated the most important implementation item. It is now persisted write-ahead: the forger
 writes a checkpoint atomically to disk *before* releasing each signature, refuses to sign if the
 write fails, and restores from it on startup (PRs #30, #31). Tests pin that a restarted forger
-refuses to re-sign a released slot.
+refuses to re-sign a released slot. That guarantee covers a crash and restart against the live
+store, not a restore from an older disk image **[Gap]** (PR #152). A test restores a valid but
+older checkpoint, as a backup or VM snapshot would: the store accepts it, because its 13 bytes
+carry no counter or chain anchor, and the restored forger signs one offset it had already released
+with the same one-time key, once per rollback. Closing this needs a high-water mark that an image
+restore cannot roll back, held on chain or in hardware outside the image; none is adopted.
 
 **Proposition 4 (ML-DSA KES) [Cited components, Proven composition by standard argument].** The
 optional KES is a Merkle tree over 64 ML-DSA-44 public keys with a hash-chain seed. Its forward
@@ -755,7 +762,9 @@ header-first diffusion model with 3,000 relays bounds that growth **[Estimate]**
 the relays on 10 Mbit/s uplinks it adds 10 ms (2.1%). A 6 KB header adds 7 to 13 times as much.
 With full 90 KB blocks, body transfer swamps the header. The model's latencies and bandwidths are
 assumptions, not calibrated to Cardano's blockperf data, so the effect on the real stake-pool
-network is still unmeasured **[Gap]**.
+network is still unmeasured **[Gap]**. Varying one assumption at a time (PR #114) keeps the
+anchored header's cost at 0.2 to 0.7% of the 95% time in every variant but the slowest uplink mix
+(2.1%); the share of slow uplinks moves the answer most and inter-region latency least.
 
 ### 8.2 Computation [Measured]
 
@@ -784,7 +793,11 @@ inputs match exactly. So it accepts and rejects exactly the blocks that checking
 does. On a 4-core cloud VM, 2,000 mainnet-parameter headers go from 15,500 to 35,000 a second with
 anchored hash KES (×2.3), and from 8,300 to 21,900 with full hash KES (×2.7), with every check
 reused. The in-order pass that remains costs about 4 µs a header, which caps the gain at roughly
-200,000 headers a second.
+200,000 headers a second. On the i9 desktop (16 cores, PR #118, `bench/results/preverify.md`),
+4,000 anchored headers go from 62 to 64 µs a header in order to ×2.8 to ×2.9 at four threads and ×3.8
+to ×3.9 at eight, still rising but sub-linear, with the same 4 µs in-order floor. The same machine
+verifies a $w = 256$ WOTS+ signature in 463 to 468 µs, 8.7 to 9.7 times its $w = 16$ figure,
+which brackets the 9.0 times the hash count predicts (PR #119).
 
 `scripts/check_evidence.py` (PR #15) checks every row of the published benchmark tables against
 the raw JSON in CI, so the numbers in the docs cannot drift from the measurements.
@@ -982,8 +995,22 @@ certificate. The exception is the 20% coordinating split, where the larger half'
 over up to 14 blocks: 1.29 headers on average, 2.5 KB (`bench/results/finality-desc.md`). The
 certificate's soundness is still the union-bound argument of Proposition 10.
 
+**Under a registration eclipse [Measured, weak evidence].** Run with one pool cut off from
+registration gossip (PR #143, 36 runs, `bench/results/desc-cert-eclipse.md`), descendant
+certificates finalize exactly what they do without the eclipse in 17 of 18 cells, and 0 of 61,506
+proofs fail. In the one exception, a 30% coordinating split, the eclipsed pool's epoch-2
+registration never lands on a surviving branch, so it forgoes that epoch and finality reaches
+height 234 instead of 244; safety held. The short-vote evidence figure moved from 6,485 to
+6,447 B per finalization when per-node mempools entered the simulator; that change re-hashes the
+chain from the first finalization on, while every finalized height, vote and latency stays the
+same, and a certificate is exactly $116 + 662k$ bytes for $k$ votes (PR #156,
+`bench/results/evidence-bytes-drift.md`).
+
 **[Gap]** GRANDPA's prevote and precommit phases and catch-up messages are not modelled, so a
-stalled half never recovers, and recorded equivocations are not slashed.
+stalled half never recovers, and recorded equivocations are not slashed. Slashing alone would
+not close this: Chung and Liu-Zhang show that under algorithmic slashing a coalition at or above
+the monopoly threshold can coordinate equivocation without risk (arXiv:2609.30509, Thm 3.3); SPEC
+§8c maps their result onto both Tesseract settings point by point (PR #146) **[Cited]**.
 
 ### 8.6 Fast settlement with Peras [Measured, weak evidence]
 
@@ -1026,7 +1053,10 @@ not quantum safe):
 A Telescope certificate proves less than the quorum: that more than $n_f$ seats voted. Whether
 Peras's safety argument can work at $n_f$ = 250 or 300 instead of 375 is a protocol question
 this paper does not settle **[Gap]**; until it is, the exact 272 KB short-vote certificate is the
-safe choice.
+safe choice. `docs/vote-aggregation.md` now lists the three parts of Peras's argument that use the
+quorum's size, not just a certificate's existence: at most one certificate per round, by quorum
+intersection against less than half the stake; the 25% fast-path bound; and the cool-down against
+certificates held back (PR #151). Each would have to be redone for a smaller $n_f$.
 
 **Gossip-layer eclipse [Measured, weak evidence].** `netsim eclipse=<pool>` (PR #85,
 `bench/results/gossip-eclipse.md`) cuts one pool off from registration gossip in both directions;
@@ -1049,6 +1079,35 @@ missing from the branch, the header carries the full signature and registers it.
 the eclipsed pool keeps its control output in all three scenarios, the adversary's share is back
 to 33.3%, and only 3 to 11 of 334 to 485 headers pay for the full form
 (`bench/results/anchor-eclipse-fix.md`).
+
+**Registration gossip under adversity [Measured, weak evidence].** Since draft 0.7 the
+simulator's registration gossip has been cut and constrained in every way its model allows, each
+time against a control that reproduces the published baseline exactly
+(`bench/results/partial-gossip.md`, `multi-hop-gossip.md`, `two-pool-eclipse.md`,
+`eclipse-fanout-combined.md`, `adversarial-fanout.md`, `adversarial-fanout-knowledge.md`,
+`gossip-topology.md`):
+
+| Constraint | Chain outcomes | Gossip traffic |
+|---|---|---|
+| Each send reaches at most 2 or 3 peers (PR #94) | identical | pool 1 deliveries 27 to 8 or 15 |
+| An adversary picks which peers, from pending sets (PR #116) or from everything it can see, settled and in flight (PR #131) | identical in all runs | moves both ways: down when honest, up in equivocation recovery |
+| Relay over 2 or 3 hops (PRs #101, #111) | identical | re-submissions collapse (18 to 1), all accounted for: the registration had landed or was already pending |
+| Two pools eclipsed at once (PR #103); eclipse and bounded fanout together (PR #110) | identical to one eclipse | the cuts overlap rather than compound |
+| Ring and random gossip graphs, alone and with adversarial selection (PRs #127, #141, #150) | identical in every recorded figure | re-submissions move both ways |
+| A pending set of fewer than 16 registrations (PR #99) | common prefix held; the chain shortens (294 to 274 at a bound of 8, 236 at 2) | fresh registrations are evicted before they are carried |
+
+So in this model, how registrations travel changes traffic, not what the chain records: a pool
+that leads regularly carries its own registrations, and its own node re-queues them after a
+rollback. The one outcome-changing cut remains the late commitment of the eclipse runs above.
+A small pending set costs liveness, not safety.
+
+**Blocks over a sparse graph [Measured, weak evidence].** With `netsim blocktopo=` (PR #170,
+`bench/results/block-topology.md`), honest blocks travel only along a ring or a random graph, each
+node relaying a block once after accepting it. At these densities the honest chain shortens (323
+to 296, or 357 to 336) and rollbacks rise (75 to 124 and 259 at one seed, 71 to 115 at another; deepest 3, within $k$), while common
+prefix at depth 20 holds in every run. Instrumented (PR #185), 75% to 84% of those rollbacks come
+from blocks arriving late, 12% to 24% from tie-breaks, and up to 4% from forging on a stale tip.
+An adversary confined to the graph is not modelled yet **[Gap]**.
 
 Other simulator changes since draft 0.5, which move no result in this paper beyond the 10-seat
 certificate figure in section 8.5: each node now has
@@ -1078,7 +1137,7 @@ finding the gaps *between* the model and the deployed system:
 
 | Risk | Status in Tesseract |
 |---|---|
-| Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Every peer message goes through a total, bounded, canonical decoder (SPEC §6a). CI flips bits at every byte of valid headers, votes, certificates and Midnight AURA seals and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings, then runs whatever decodes through the full verifier, the parallel sync path included, and checks it neither panics nor is accepted **[Measured]**. That found one remote stall, now fixed: a commitment for a far-future epoch, then a header for that epoch, made every node fold the epoch nonce through every epoch in between, about $2^{40}$ hashes for 70 bytes; commitments now reach at most four epochs ahead and such headers are refused first (SPEC §6a). No coverage-guided fuzzing or external audit yet. |
+| Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Every peer message goes through a total, bounded, canonical decoder (SPEC §6a): since draft 0.7 that includes standalone registration gossip, Substrate headers end to end into AURA, descendant-support certificates and their justifications, full-collection and lottery certificates, and all four Peras certificate forms (PRs #165, #171, #179, #182, #186). The one peer format still without a decoder is the GRANDPA justification. CI flips bits at every byte of valid headers, votes, certificates and Midnight AURA seals and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings, then runs whatever decodes through the full verifier, the parallel sync path included, and checks it neither panics nor is accepted **[Measured]**. That found one remote stall, now fixed: a commitment for a far-future epoch, then a header for that epoch, made every node fold the epoch nonce through every epoch in between, about $2^{40}$ hashes for 70 bytes; commitments now reach at most four epochs ahead and such headers are refused first (SPEC §6a). No coverage-guided fuzzing or external audit yet. |
 | Side channels on PQ signing, especially on phones | ML-DSA signing is constant time per attempt in the crate used. Every path in this repository that touches key material has had a code-level review (PR #84, `docs/side-channel-review.md`): signing branches only on public values, verification holds no secrets, and the checkpoint store holds no keys. Its one gap, nothing erasing secrets from memory, is closed: every type that holds key material zeroes it on drop, both KES keys zero the old period's secret when they evolve, so a rotated-out or evolved key no longer stays readable, and a test fails the build if any of them, or a dependency's private key, stops doing so. Copies the compiler or allocator made earlier are out of reach. No timing, cache or power measurements were taken. FN-DSA excluded as default partly for this reason. |
 | Learned strategies that push parameters to the edge of the assumptions | Keep margins on $\Delta$ and the stake condition. The simulator now runs an optimising adversary as well as fixed heuristics: LAM plans its withholding from its own schedule and gains 1 to 4 points at 30% stake without breaking settlement (section 8.3) **[Measured]**. It is a planner, not a search over all strategies. |
 | Targeted DoS on predicted leaders | Private leader election (Lemma 2, note on honest pools). |
@@ -1088,10 +1147,12 @@ finding the gaps *between* the model and the deployed system:
 
 | Gap | Where tracked | Affects |
 |---|---|---|
-| Praos-with-iVRF proof (Conjecture 9): four of nine assumptions open | Section 6.3; SPEC §12; `docs/ouroboros-pq.md` §4.6 | The main security claim |
+| Praos-with-iVRF proof (Conjecture 9): four of nine assumptions open; for assumptions 5 (fresh per-round seed) and 8 (stake snapshot fixed before the beacon), what a proof still needs is inventoried (PRs #157, #160) | Section 6.3; SPEC §12; `docs/ouroboros-pq.md` §4.6 | The main security claim |
+| Commitment registrations carry no signature: a bogus root naming another pool, if it lands first, is kept, and that pool's genuine headers are refused for the epoch (pinned by a test, PR #176); no fix chosen | SPEC §12; `tests/registrations.rs` | Liveness of a targeted pool |
+| Hash-KES no-reuse survives a crash, not a restore from an older disk image: the restored forger re-signs one released offset (PR #152) | Section 4.4; SPEC §12 | Forward security in operation |
 | QROM and quantum composition | Section 7 | Security against quantum adversaries, formally |
 | Hash KES proof and audit | Proposition 3; SPEC §12 | Forward security |
-| Finality protocol: prevote/precommit, catch-up, slashing, authority-set handover | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
+| Finality protocol: prevote/precommit, catch-up, slashing, authority-set handover; slashing alone would not deter a coordinated equivocation (arXiv:2609.30509) | Section 8.5; SPEC §8b, §8c | Peras and GRANDPA finality |
 | The vote threshold $n_f$ a compressed Peras certificate may prove | Section 8.6; SPEC §8a | Peras certificate size |
 | Substrate encoding not checked against a running Midnight node | Section 11; `bench/results/chains.md` | Midnight integration |
 | WOTS+ verification in a Midnight contract: no BLAKE2b in Compact; one transaction is a $k = 23$ circuit Midnight's tooling cannot prove on 16 GB, so Preview verification takes 14 transactions. Over the field hash it takes one, with a key that is not Tesseract's and a hash not promised across upgrades | Section 11; `demo/midnight-preview`; issue #126 | Midnight integration |
@@ -1101,7 +1162,7 @@ finding the gaps *between* the model and the deployed system:
 | Who carries period anchors (chain state or gossip) | Section 4.9; `docs/vote-aggregation.md` | Short-vote bandwidth |
 | $\Delta$ under 1.6 to 2.3 KB headers: modelled (+0.3 to 2% at p95), not measured on a real network | Section 8.1; `bench/results/header-diffusion.md` | Praos's honest-stake condition |
 | No phone measurement | `docs/signature-choice.md` | Light-client claims |
-| Simulator: one network model, partition capability assumed, no adaptive corruption | Section 8.3 | Empirical evidence only |
+| Simulator: one network model, partition capability assumed, no adaptive corruption; honest blocks can follow a sparse graph, the adversary's cannot yet (issue #173) | Sections 8.3, 8.6 | Empirical evidence only |
 | Anti-grinding (Phalanx) uses class-group VDFs, which a quantum computer can shortcut | `docs/threat-model.md` Q5 | Grinding cost if Phalanx is adopted |
 
 Closed since draft 0.2: the VERIFY-2 must-fixes (PR #28), registrations in block bodies (PR #23)
@@ -1123,7 +1184,10 @@ from memory when dropped or evolved; the period-anchor lockout under eclipse (PR
 single-core header sync, now pre-checked in parallel (SPEC §7c); post-quantum AURA block
 seals for Midnight (section 11); a remote stall through far-future commitments, found by
 fuzzing the verifier (section 9, SPEC §6a); and WOTS+ verification inside a Midnight contract,
-run on Midnight Preview (section 11, issue #126).
+run on Midnight Preview (section 11, issue #126). Closed in draft 0.8: strict decoders for every
+remaining peer format but GRANDPA justifications (PRs #165 to #186), the relay-suppression
+mechanism (PR #111), the evidence-bytes drift (PR #156), a measurement of the Genesis density rule
+(PR #192), and a Midnight many-time key the size of Tesseract's bottom tree (section 11).
 
 ## 11. Midnight
 
@@ -1244,10 +1308,19 @@ ids in the demo's README (issue #126). Four findings shape any Midnight integrat
   tree whose root is registered. Over the field hash, a tree of $2^{10}$ keys, with nodes
   addressed as in `hashkes::Tree`, adds 10 hashes to the circuit and leaves it at $k = 17$. On
   Preview one registration was followed by two verifications, of different leaves, each one
-  transaction of 9,645 B with an 18.6 s proof. The cost moves to key generation: about 540,000
+  transaction of 9,645 B with an 18.6 s proof. The cost moves to key generation: about 575,000
   field hashes for the tree, 101 to 104 s on four cores through Midnight's JavaScript runtime.
-  A tree of $2^{17}$ keys, the size of Tesseract's bottom tree, would need a native
-  implementation of the hash.
+- *A key the size of Tesseract's bottom tree.* At $2^{17}$ keys the circuit still has $k = 17$
+  (7 more field hashes), and on Preview one registration was followed by verifications of leaf 7
+  and of leaf 131,071, the last, each one transaction (9,645 B and 9,640 B; 19.1 s and 19.4 s
+  proofs). The tree is about 74 million field hashes. Through the JavaScript runtime that would be
+  some 3.6 hours on four cores; a small Rust builder over Midnight's own Poseidon crate
+  (`demo/midnight-preview/native`) computes the same outputs in 812 to 818 s, with the round
+  constants precomputed once and each key's fixed input prefix absorbed once. It is not trusted:
+  every node above the leaves is recomputed in JavaScript, seven leaves are rederived from the
+  secret, and its 2^10 output is byte-identical to the JavaScript build. Tesseract's own
+  BLAKE2b bottom tree takes 14.3 s on one core of the same machine, so the field hash costs some
+  230 times more core time; once per 36-hour period, under 14 minutes on four cores fits.
 - *The proof is classical.* Midnight attests "this WOTS+ signature verifies" with its
   elliptic-curve zk-SNARK, and fees are paid with classical wallet keys, so on Midnight today
   the check is post-quantum but the evidence for it is not. In exchange, the signature stays a
@@ -1314,6 +1387,10 @@ In order:
 | 30 | Tesseract's WOTS+ (SHA-256 instance) verifies inside a Midnight Compact contract, agreeing with the Rust reference on all test vectors; on Midnight Preview one verification took 14 transactions (138,183 B, 939 s of proving), a registration one (9,406 B) | Measured on Midnight Preview (testnet); the one-transaction $k = 23$ form is compiled and executed locally but not proven |
 | 31 | With its chains over Midnight's field hash (`transientHash`), a WOTS+ verification is one $k = 17$ circuit; on Midnight Preview it took one transaction of 9,646 B and a 19.5 s proof | Measured on Midnight Preview (testnet); a different key from Tesseract's, and `transientHash` is not guaranteed to persist between Midnight upgrades |
 | 32 | Under a Merkle tree of $2^{10}$ such keys, one registration covers 1,024 signatures and each verification stays one $k = 17$ transaction; on Midnight Preview two leaves verified under one registration (9,645 B and an 18.6 s proof each) | Measured on Midnight Preview (testnet); the same caveats as claim 31 |
+| 33 | Under a tree of $2^{17}$ such keys, Tesseract's bottom-tree size, each verification is still one $k = 17$ transaction; on Midnight Preview leaves 7 and 131,071 verified under one registration (9,645 B and 9,640 B; 19.1 s and 19.4 s proofs), and a native build of the field hash makes the tree in 812 to 818 s on four cores | Measured on Midnight Preview (testnet) and locally; the same caveats as claim 31 |
+| 34 | Registration gossip limited to 2 or 3 peers a send, adversarially routed, relayed over several hops, confined to ring or random graphs, or eclipsed for one or two pools changes no recorded chain outcome, in the simulator | Measured, weak evidence |
+| 35 | Honest blocks relayed only along a sparse graph shorten the chain and raise rollbacks (deepest 3) while common prefix at depth 20 holds, in the simulator | Measured, weak evidence |
+| 36 | Ouroboros Genesis's density rule, as implemented, adopts a denser chain exactly when the rollback is within $k$, falls back to length on equal density and keeps the current chain on a full tie, in nine bootstrap scenarios | Measured (chain-store scale, not the simulator) |
 
 ## References
 

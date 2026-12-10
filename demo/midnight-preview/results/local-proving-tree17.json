@@ -1,0 +1,38 @@
+{
+  "note": "Local proving of the demo circuits with Midnight's proof server. No transaction was submitted.",
+  "measuredAt": "2026-12-10T13:08:24.318Z",
+  "proofServer": "9.0.2",
+  "compiler": "0.37.0",
+  "machine": {
+    "cpus": 4,
+    "memGiB": 16
+  },
+  "variant": "tree17",
+  "largeKeyRequestBuilder": "byte-identical to createProvingPayload on 9 key sizes up to 64 MiB",
+  "registerPqKey": {
+    "executeMs": 9,
+    "preimageBytes": 399,
+    "proofBytes": 5420,
+    "proveMs": [
+      1558,
+      1292,
+      1226
+    ]
+  },
+  "verifyWotsTree": {
+    "executeMs": 255,
+    "preimageBytes": 2361,
+    "proofBytes": 5420,
+    "proveMs": [
+      23880,
+      19320,
+      19556
+    ]
+  },
+  "keyBytes": {
+    "registerPqKey.prover": 11278778,
+    "registerPqKey.verifier": 2121,
+    "verifyWotsTree.prover": 180541166,
+    "verifyWotsTree.verifier": 2121
+  }
+}

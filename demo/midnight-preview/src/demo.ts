@@ -26,7 +26,7 @@ import {
 } from '@midnightntwrk/midnight-js-types';
 import { ttlOneHour } from '@midnightntwrk/midnight-js-utils';
 import { CONFIG, EXPLORERS, NETWORK_ID, assertPreview } from './config.js';
-import { CIRCUITS, CONTRACT_NAME, MANAGED_DIR, SUFFIX, VARIANT, VERIFY_CIRCUIT, loadContract, type DemoCircuit } from './contract.js';
+import { CIRCUITS, CONTRACT_NAME, IS_FIELD, IS_TREE, MANAGED_DIR, SUFFIX, TREE_HEIGHT, VARIANT, VERIFY_CIRCUIT, loadContract, type DemoCircuit } from './contract.js';
 import { deriveWalletKeys, readSeed } from './keys.js';
 import { largeKeyProofProvider } from './large-key-proving.js';
 import { selfTestOnContract } from './selftest-large-key.js';
@@ -134,7 +134,7 @@ const compiledContract: any = CompiledContract.make(CONTRACT_NAME, Contract).pip
   CompiledContract.withCompiledFileAssets(MANAGED_DIR),
 );
 const results: Record<string, unknown> = {
-  note: `Midnight Preview testnet run of demo/midnight-preview. Proves Tesseract WOTS+ (${VARIANT === 'field' || VARIANT === 'tree' ? `field-hash instance${VARIANT === 'tree' ? ', a tree of 2^10 one-time keys' : ''}: hashes over transientHash, which is not guaranteed to persist between Midnight upgrades` : 'SHA-256 instance'}) executes on Midnight; does not deploy Tesseract consensus.`,
+  note: `Midnight Preview testnet run of demo/midnight-preview. Proves Tesseract WOTS+ (${IS_FIELD ? `field-hash instance${IS_TREE ? `, a tree of 2^${TREE_HEIGHT} one-time keys` : ''}: hashes over transientHash, which is not guaranteed to persist between Midnight upgrades` : 'SHA-256 instance'}) executes on Midnight; does not deploy Tesseract consensus.`,
   network: NETWORK_ID,
   chain: 'Midnight Preview',
   started: new Date().toISOString(),
@@ -235,7 +235,7 @@ if (VARIANT !== 'split') {
   const m = mark();
   const ver = await contract.callTx[VERIFY_CIRCUIT](id, ...verifyArgs(v, valid));
   record(VERIFY_CIRCUIT, ver.public, m);
-  if (VARIANT === 'tree') {
+  if (IS_TREE) {
     // A second leaf of the same tree: a second signature, no new registration.
     save();
     const m2 = mark();
@@ -278,7 +278,7 @@ results.ledgerAfter = {
   verifications: ledgerNow.verifications,
   lastDigest: hex(ledgerNow.lastDigest),
   lastMessage: hex(ledgerNow.lastMessage),
-  expectedDigest: VARIANT === 'tree' ? caseNamed(v, 'valid-other-leaf').digest : valid.digest,
+  expectedDigest: IS_TREE ? caseNamed(v, 'valid-other-leaf').digest : valid.digest,
 };
 results.finished = new Date().toISOString();
 save();

@@ -330,3 +330,45 @@ fn recovery_rotation_cannot_reuse_a_kes_key_this_forger_has_held() {
         .is_err());
     assert_eq!(pool.kes_public_key(), key_b);
 }
+
+#[test]
+fn plain_rotation_reuse_is_refused_and_a_failed_rotation_does_not_poison_the_key() {
+    let p = params();
+    let rotated_key = |s: &[u8; 32]| {
+        tesseract::kes::KesKey::generate(
+            KesScheme::HashWots,
+            s,
+            p.max_kes_periods,
+            p.slots_per_kes_period,
+        )
+        .public_key()
+    };
+
+    // The unanchored entry point carries the same #224 refusal, named.
+    let mut ledger = Ledger::new(p.clone(), [42; 32]);
+    let mut pool = Forger::new(&[124; 32], &p);
+    pool.register(&mut ledger, 100).unwrap();
+    pool.rotate_kes(&mut ledger, &[125; 32], 0, None).unwrap();
+    assert_eq!(
+        pool.rotate_kes(&mut ledger, &[125; 32], 0, None),
+        Err(tesseract::ledger::Error::KesKeyReused)
+    );
+    assert_eq!(pool.kes_public_key(), rotated_key(&[125; 32]));
+
+    // A rotation refused for another reason (anchor enrolled for a
+    // different key) never held the new key, so retrying that same seed
+    // with its correctly enrolled anchor still works.
+    let seed = [126; 32];
+    let store = temp_store("rotate-retry", &p);
+    let anchor = enrolled(&p, &seed);
+    let (mut ledger, mut pool) = setup(&p, &seed, store, &anchor);
+    let key_c = rotated_key(&[127; 32]);
+    let wrong = Arc::new(InMemoryMonotonicAnchor::new(rotated_key(&[128; 32])));
+    assert!(pool
+        .rotate_kes_with_anchor(&mut ledger, &[127; 32], 0, None, wrong)
+        .is_err());
+    let right = Arc::new(InMemoryMonotonicAnchor::new(key_c));
+    pool.rotate_kes_with_anchor(&mut ledger, &[127; 32], 0, None, right)
+        .unwrap();
+    assert_eq!(pool.kes_public_key(), key_c);
+}

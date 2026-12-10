@@ -1,10 +1,9 @@
 //! Strict wire decoding for the peer-message forms decoded so far
-//! (SPEC §6a): headers, blocks, votes, period anchors, Telescope
-//! certificates, the justification headers shipped with a
-//! descendant-support certificate, Substrate headers, and AURA seals. Not
-//! yet decoded here: standalone registration gossip, GRANDPA
-//! justifications, and the Peras, full-collection and lottery certificate
-//! envelopes.
+//! (SPEC §6a): headers, blocks, standalone registrations, votes, period
+//! anchors, Telescope certificates, the justification headers shipped
+//! with a descendant-support certificate, Substrate headers, and AURA
+//! seals. Not yet decoded here: GRANDPA justifications, and the Peras,
+//! full-collection and lottery certificate envelopes.
 //!
 //! The rest of the crate validates in-memory values. A real node first has
 //! to turn untrusted bytes into those values, and that step is where
@@ -335,34 +334,64 @@ pub fn decode_block(bytes: &[u8], p: &Params) -> R<Block> {
     let payload = r.take(len as usize)?.to_vec();
     let mut registrations = Vec::new();
     while r.remaining() > 0 {
-        let reg = match r.u8()? {
-            0 => Registration::Commitment {
-                pool: r.hash()?,
-                epoch: r.u64()?,
-                commitment: r.hash()?,
-            },
-            1 => Registration::OpCert {
-                pool: r.hash()?,
-                opcert: opcert(&mut r)?,
-            },
-            2 => Registration::Anchor {
-                pool: r.hash()?,
-                anchor: anchor(&mut r, p.max_kes_periods)?,
-            },
-            got => {
-                return Err(WireError::BadTag {
-                    what: "registration",
-                    got,
-                })
-            }
-        };
-        registrations.push(reg);
+        registrations.push(registration(&mut r, p)?);
     }
     Ok(Block {
         header,
         registrations,
         payload,
     })
+}
+
+/// One registration, in the form `Registration::encode` writes. The one
+/// decoder behind both a block body and standalone gossip, so the two
+/// paths cannot drift apart.
+fn registration(r: &mut Reader, p: &Params) -> R<Registration> {
+    Ok(match r.u8()? {
+        0 => Registration::Commitment {
+            pool: r.hash()?,
+            epoch: r.u64()?,
+            commitment: r.hash()?,
+        },
+        1 => Registration::OpCert {
+            pool: r.hash()?,
+            opcert: opcert(r)?,
+        },
+        2 => Registration::Anchor {
+            pool: r.hash()?,
+            anchor: anchor(r, p.max_kes_periods)?,
+        },
+        got => {
+            return Err(WireError::BadTag {
+                what: "registration",
+                got,
+            })
+        }
+    })
+}
+
+/// Decode one standalone registration received as gossip. The inverse of
+/// `Registration::encode`, through the same decoder a block body uses.
+///
+/// No size cap of its own: the three forms are fixed-size under the
+/// parameters (a commitment is 73 bytes; an opcert 7,935, or 7,967 with a
+/// classical key, nearly all of it the SLH-DSA cold signature; an anchor
+/// is fixed by the KES period-tree depth), no length prefix drives an
+/// allocation, and trailing bytes are an error, so a longer input costs
+/// no more work than a valid one. A transport-level message cap is future
+/// work, as for votes and anchors.
+///
+/// Decoding is not validity and not authentication. An opcert still has
+/// to verify under the pool's cold key and an anchor under a certificate
+/// KES key before either counts, and a commitment carries no credential
+/// at all: a decoded commitment is still unauthenticated, and the
+/// first-wins rule it feeds is a Gap (SPEC §12), not something this
+/// decoder closes.
+pub fn decode_registration(bytes: &[u8], p: &Params) -> R<Registration> {
+    let mut r = Reader::new(bytes);
+    let reg = registration(&mut r, p)?;
+    r.finish()?;
+    Ok(reg)
 }
 
 // ------------------------------------------------------------ votes

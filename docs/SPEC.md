@@ -187,12 +187,13 @@ signature covers it, together with the domain string.
 
 ## 6a. Wire decoding (`src/wire.rs`)
 
-The peer-message forms decoded so far — headers, blocks, votes, period
-anchors, Telescope certificates in their plain and descendant-support forms,
-the justification headers shipped with a descendant-support certificate,
-Substrate headers, and Midnight AURA seals — are decoded by `src/wire.rs`
-before any validity rule runs. Not yet decoded there: standalone
-registration gossip (registrations decode only inside a block), GRANDPA
+The peer-message forms decoded so far — headers, blocks, standalone
+registrations, votes, period anchors, Telescope certificates in their plain
+and descendant-support forms, the justification headers shipped with a
+descendant-support certificate, Substrate headers, and Midnight AURA seals —
+are decoded by `src/wire.rs` before any validity rule runs. A standalone
+registration goes through the same decoder as a block body's, so the gossip
+and in-block forms cannot drift apart. Not yet decoded there: GRANDPA
 justifications, and the Peras,
 full-collection and lottery certificate envelopes, which still have encoded
 lengths but no wire decoder. Automated, increasingly AI-assisted, bug-hunting goes after this code
@@ -215,7 +216,13 @@ first, so the decoders follow three rules:
    a transport-level message cap is future work. A Substrate header's cap
    is the caller's, refused unread above it — no Midnight limit is claimed
    — and its compact digest count and byte-string lengths are checked
-   against the bytes left before they size an allocation.
+   against the bytes left before they size an allocation. A standalone
+   registration has no total cap of its own: its three forms are fixed-size
+   under the parameters (commitment 73 bytes; opcert 7,935, or 7,967 with a
+   classical key, nearly all of it the SLH-DSA cold signature; anchor fixed
+   by the KES period-tree depth), no length prefix drives an allocation,
+   and trailing bytes are an error, so a longer input costs no more work
+   than a valid one.
 3. **Canonical.** One encoding per value. Flags are 0 or 1, tags are known
    (KES: `0xff` none, `0` ML-DSA, `1` hash, `2` anchored slot signature;
    registration: `0` commitment, `1` opcert, `2` period anchor), KES periods and slot offsets are in range, seats are below the
@@ -256,21 +263,30 @@ its round or certified target. Caller framing chooses the decoder and
 pairs a justification with the certificate, round and target it belongs to.
 
 Decoding says nothing about validity: a decoded header still goes through
-§7, and a decoded Substrate header through AURA's checks (§9). The
+§7, and a decoded Substrate header through AURA's checks (§9). Nor about
+authentication: a decoded opcert or anchor still has to verify under the
+pool's cold or certificate KES key before it counts, and a decoded
+commitment is still unauthenticated — the §12 Gap stays open, and the
+gossip decoder does not close it. The
 Substrate layout is the prototype encoder's; it has not been checked
 against a running Midnight node, and no compatibility is claimed.
 
 `tests/adversarial.rs` checks the rules in CI. Headers and blocks round-trip
-in every era and KES scheme; votes, anchors, plain and descendant-support
-certificates, justifications and Substrate headers round-trip in their
-own fixtures. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
+in every era and KES scheme; standalone registrations (all three forms,
+each equal to the same registration decoded inside its block, plus an
+opcert without a classical key), votes, anchors, plain and
+descendant-support certificates, justifications and Substrate headers
+round-trip in their own fixtures. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
 every byte of a valid header, vote, anchor and short-vote certificate, at 4,000
 spread positions of a full-vote certificate, and the low bit at 1,500 spread
 positions of a block body, never yields an input the node accepts: the decoder refuses it, or it decodes to a different
 value that the ledger or vote verifier rejects. Truncations and padding fail
-for the messages pinned that way (headers, votes, short votes, anchors, short
-plain and support certificates, justifications, Substrate headers and
-AURA seals). Blocks get
+for the messages pinned that way (headers, standalone registrations, votes,
+short votes, anchors, short plain and support certificates, justifications,
+Substrate headers and AURA seals). Standalone registrations are not
+bit-swept; their fixture also pins an unknown tag, trailing bytes, a
+non-canonical classical-key flag, an anchor period at the parameter bound
+and a WOTS+ count the parameters do not fix. Blocks get
 only the prefixes shorter than the header plus the complete payload-length
 field, and no padding case. A seeded fuzzer feeds random bytes and structure-aware mutations
 (byte sets, length-field rewrites, inserts, deletes, splices within each
@@ -280,7 +296,11 @@ that decodes re-encodes to the same bytes, and that the test predicate for
 that target (`apply`, the parallel sync path `apply_blocks`, vote, anchor and
 certificate verification in the plain and descendant-support forms, the
 justification ancestry oracle, AURA `check_header`) neither panics nor
-accepts a changed generated case. The predicates are the tests' own:
+accepts a changed generated case. Standalone registrations are the
+exception, fuzzed for panics and canonical re-encoding only, with no
+verifier predicate: a commitment is unauthenticated (§12 Gap), so no
+predicate could honestly reject a changed one, and none is claimed for
+the credentialed forms there either. The predicates are the tests' own:
 descendant-support fuzzing checks votes against target equality (the decoded
 justification path is the clean round trip below), and justification fuzzing
 pins its two-header chain, since a canonical superset would legitimately

@@ -51,6 +51,15 @@ pub struct Forger {
     /// position on the anchor before creating the signature, and
     /// releases nothing when the anchor refuses or is unavailable.
     anchor: Option<Arc<dyn MonotonicAnchor>>,
+    /// Every KES public key this forger has held in this process: the
+    /// initial key and each key a rotation adopted. A rotation seed
+    /// that regenerates one of them is refused (issue #224) — a fresh
+    /// checkpoint, and a fresh empty anchor enrolled for the same key,
+    /// would otherwise re-open one-time leaves already released.
+    /// In-memory only: the checkpoint carries no key identity and
+    /// rotations are not persisted, so keys held before a restart are
+    /// not known here (Gap, SPEC §12).
+    held_kes_keys: Vec<Hash>,
 }
 
 impl Drop for Forger {
@@ -79,6 +88,7 @@ impl Forger {
         );
         let classical = SigningKey::from_bytes(&h("tesseract/forger/ed25519", &[seed]));
         let opcerts = issue_all(&cold, params, &classical, &kes, 0, 0);
+        let held_kes_keys = vec![kes.public_key()];
         Forger {
             cold,
             ivrf_master: h("tesseract/forger/ivrf", &[seed]),
@@ -93,6 +103,7 @@ impl Forger {
             scheme,
             store: None,
             anchor: None,
+            held_kes_keys,
         }
     }
 
@@ -291,7 +302,9 @@ impl Forger {
     /// cannot be reconciled with the local checkpoint (SPEC §12, issue
     /// #219). The anchor must be enrolled for the *new* key and have
     /// reserved nothing for it; anything else fails closed before the
-    /// old key is touched.
+    /// old key is touched. The key must also be genuinely new to this
+    /// forger: a seed that regenerates a key it has already held in
+    /// this process is refused (issue #224).
     pub fn rotate_kes_with_anchor(
         &mut self,
         ledger: &mut Ledger,
@@ -317,6 +330,15 @@ impl Forger {
             self.max_kes_periods,
             self.slots_per_kes_period,
         );
+        if self.held_kes_keys.contains(&kes.public_key()) {
+            // Seed reuse (issue #224): this forger already held that
+            // key, so its one-time leaves may be released. A fresh
+            // checkpoint — and, on the recovery path, a fresh empty
+            // anchor enrolled for the same public key — would pass
+            // every other check and re-open them. Refuse before the
+            // ledger, anchor, or checkpoint is touched.
+            return Err(Error::KesKeyReused);
+        }
         if let Some(a) = &anchor {
             match a.high_water(&kes.public_key()) {
                 Ok(None) => {}
@@ -340,6 +362,7 @@ impl Forger {
         for oc in opcerts.values() {
             ledger.register_opcert(&self.pool_id(), oc.clone(), now)?;
         }
+        self.held_kes_keys.push(kes.public_key());
         self.kes = kes;
         self.anchor = anchor;
         self.opcerts = opcerts;

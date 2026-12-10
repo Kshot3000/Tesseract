@@ -73,6 +73,11 @@ pub enum Error {
     /// The external monotonic anchor refused or could not be honoured
     /// (SPEC §12, issue #219): signing state is in doubt, fail closed.
     MonotonicAnchor(String),
+    /// A KES rotation seed regenerated a key this forger has already
+    /// held in this process (SPEC §12, issue #224): adopting it under
+    /// a fresh checkpoint or anchor could re-open released one-time
+    /// leaves, so the rotation is refused untouched.
+    KesKeyReused,
     /// The parent block is stored, but its ledger state has been pruned
     /// as settled (SPEC §8a), so a child cannot be validated against it.
     PrunedParent,

@@ -94,8 +94,9 @@
 //! adversary also equivocates its votes: each network half gets a vote
 //! for its own branch, the second signed by a cloned vote key, and the
 //! other half sees it only after the `cross` window. Honest nodes count
-//! a seat's first vote per round and record later conflicting ones as
-//! equivocation evidence. With full votes rather than a compact
+//! a seat's first vote per round; a later verified vote for a different
+//! block increments the equivocation counter, without retaining the pair
+//! as portable evidence. With full votes rather than a compact
 //! certificate: ALBA certificates need committees far larger than
 //! `pools`, so this tests the voting rule, not certificate sizes.
 //!

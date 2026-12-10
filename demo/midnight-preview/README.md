@@ -32,6 +32,7 @@ Tracking issue: [#126](https://github.com/Kshot3000/Tesseract/issues/126).
 | Field-hash contract (F8): compiles, `npm run vectors:field`, `npm run simulate:field` | done: the circuits agree with `src/wots-field.ts` on all 6 cases; all 30 checks pass |
 | Field-hash `verifyWotsField` proving keys and proofs | done: k=17, prover key 180,529,074 B; proof 18.7–24.5 s, 5,420 B (`results/local-proving-field.json`) |
 | Many-time field-hash key, a tree of 2^10 keys (F9): `vectors:tree`, `simulate:tree`, proving | done: the circuits agree with `src/wots-tree.ts` on 9 cases; all 41 checks pass; one k=17 proof in 19.8–24.8 s (`results/local-proving-tree.json`) |
+| Many-time key on Preview (`npm run demo:tree`) | **done**: one registration, then two signatures (leaves 7 and 8) verified in one transaction each, 9,645 B and 18.6 s of proving apiece; all 4 transactions `SucceedEntirely` |
 | Field-hash verification on Preview (`npm run demo:field`) | **done in one transaction**: 9,646 B, 19.5 s of proving; all 3 transactions `SucceedEntirely`; see "On Midnight Preview" |
 
 Everything here was measured with compactc 0.37.0 and proof server 9.0.2 in
@@ -110,6 +111,26 @@ signature before the key was active, so the local refusal it records is
 the activation rule's (`registrant has no active key yet`), not the
 signature check's; `demo` now makes that check after activation, and
 `npm run simulate:field` checks the signature refusal.
+
+**The tree contract (F9): one registration, two signatures.**
+`npm run demo:tree` deployed `tesseract_wots_tree` and registered the root
+of the period-0 tree, one transaction for 1,024 one-time keys. After the
+activation delay it verified two signatures under that one registration:
+leaf 7 on the demo message, and leaf 8 on the same message at offset 8.
+Afterwards the ledger read `verifications = 2`, with `lastDigest` equal to
+leaf 8's Rust reference digest (`1fd33b7f00980f72ff0de18b0853956c`). The
+tampered signature, checked once the key was active, was refused in local
+execution by the signature check itself (`signature does not verify under
+the registrant's active key`). Full record: `results/preview-run-tree.json`.
+
+Contract address: `05e5d6e1e446de81dc964d02baa8ada30d0301a633bf748028ce09c38a046721`
+
+| Transaction | Block | Proof (s) | Size (B) | Transaction id |
+|---|---|---|---|---|
+| `deploy` | 480501 | none | 8,167 | `00a17fe7477ea26fa0e0df29b38f45439c9d1780ba29a76bf2e98586f3888c39c9` |
+| `registerPqKey` | 480505 | 1.6 | 9,399 | `00827e09a1a33480b00db5129af93ae6080e3d67c23453f9a16720f2851f54c39d` |
+| `verifyWotsTree`, leaf 7 | 480623 | 18.6 | 9,645 | `00228159a8e08f9309162d94f3052efc7d39269779e867a1cf79af99dd0441cf71` |
+| `verifyWotsTree`, leaf 8 | 480629 | 18.6 | 9,645 | `00936d5b9200dd929c9ce7965d775e9069dbd16b797a17a8500bd04e4fe199a3bf` |
 
 A 57-second video of this run, in the project site's style, is on the
 site's Midnight section (`site/media/tesseract-midnight-preview.mp4`). Its
@@ -396,7 +417,9 @@ checks of `npm run simulate` plus these:
 - a wrong sibling is refused;
 - parent indices that do not follow from the offset are refused.
 
-All 41 pass. F8's catches all apply. Tesseract's own bottom tree has 2^17
+All 41 pass. On Preview, one registration was followed by two
+verifications, of leaves 7 and 8, each one transaction of 9,645 B with an
+18.6 s proof ("On Midnight Preview"). F8's catches all apply. Tesseract's own bottom tree has 2^17
 leaves at mainnet parameters, 7 more levels in the circuit. Off chain,
 that is about 128 times this build, which only a native implementation of
 the hash would make practical.

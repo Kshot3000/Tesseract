@@ -32,7 +32,8 @@ Draft 0.7 fits the post-quantum finality evidence to each chain:
   in one transaction it is a $k = 23$ circuit that Midnight's tooling could not prove on a
   16 GB machine. With its chains over Midnight's circuit-native field hash it took one
   transaction (9.6 KB, a 19.5 s proof), with a key that is not Tesseract's and a hash Midnight
-  does not promise to keep across upgrades (section 11).
+  does not promise to keep across upgrades. Under a tree of 1,024 such keys, one registration
+  covered two signatures on Preview, each still one transaction (section 11).
 
 ## Abstract
 
@@ -1239,6 +1240,14 @@ ids in the demo's README (issue #126). Four findings shape any Midnight integrat
   loss of liveness, not of safety). And the hash is algebraic, with far less cryptanalysis behind
   it than SHA-256 or BLAKE2b. It is the cheap way to check a post-quantum signature inside
   Midnight; the SHA-256 split contract is the conservative one.
+- *One registration, many signatures.* As in hash KES, the one-time keys can sit under a Merkle
+  tree whose root is registered. Over the field hash, a tree of $2^{10}$ keys, with nodes
+  addressed as in `hashkes::Tree`, adds 10 hashes to the circuit and leaves it at $k = 17$. On
+  Preview one registration was followed by two verifications, of different leaves, each one
+  transaction of 9,645 B with an 18.6 s proof. The cost moves to key generation: about 540,000
+  field hashes for the tree, 101 to 104 s on four cores through Midnight's JavaScript runtime.
+  A tree of $2^{17}$ keys, the size of Tesseract's bottom tree, would need a native
+  implementation of the hash.
 - *The proof is classical.* Midnight attests "this WOTS+ signature verifies" with its
   elliptic-curve zk-SNARK, and fees are paid with classical wallet keys, so on Midnight today
   the check is post-quantum but the evidence for it is not. In exchange, the signature stays a
@@ -1304,6 +1313,7 @@ In order:
 | 29 | A Midnight header sealed with hash KES under Substrate's AURA checks is 845 B (1,527 B for an author's first block of a period), against 186 B with sr25519 and 2,542 B with ML-DSA-44 | Measured |
 | 30 | Tesseract's WOTS+ (SHA-256 instance) verifies inside a Midnight Compact contract, agreeing with the Rust reference on all test vectors; on Midnight Preview one verification took 14 transactions (138,183 B, 939 s of proving), a registration one (9,406 B) | Measured on Midnight Preview (testnet); the one-transaction $k = 23$ form is compiled and executed locally but not proven |
 | 31 | With its chains over Midnight's field hash (`transientHash`), a WOTS+ verification is one $k = 17$ circuit; on Midnight Preview it took one transaction of 9,646 B and a 19.5 s proof | Measured on Midnight Preview (testnet); a different key from Tesseract's, and `transientHash` is not guaranteed to persist between Midnight upgrades |
+| 32 | Under a Merkle tree of $2^{10}$ such keys, one registration covers 1,024 signatures and each verification stays one $k = 17$ transaction; on Midnight Preview two leaves verified under one registration (9,645 B and an 18.6 s proof each) | Measured on Midnight Preview (testnet); the same caveats as claim 31 |
 
 ## References
 

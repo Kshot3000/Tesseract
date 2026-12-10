@@ -1,0 +1,148 @@
+{
+  "note": "Local proving of the demo circuits with Midnight's proof server. No transaction was submitted.",
+  "measuredAt": "2026-12-10T04:06:28.907Z",
+  "proofServer": "9.0.2",
+  "compiler": "0.37.0",
+  "machine": {
+    "cpus": 4,
+    "memGiB": 16
+  },
+  "variant": "split",
+  "largeKeyRequestBuilder": "byte-identical to createProvingPayload on 9 key sizes up to 64 MiB",
+  "registerPqKey": {
+    "executeMs": 10,
+    "preimageBytes": 399,
+    "proofBytes": 5420,
+    "proveMs": [
+      1497,
+      1267
+    ]
+  },
+  "beginVerify": {
+    "executeMs": 33,
+    "preimageBytes": 1362,
+    "proofBytes": 5420,
+    "proveMs": [
+      23600,
+      18166
+    ]
+  },
+  "verifyChains": [
+    {
+      "executeMs": 10,
+      "preimageBytes": 743,
+      "proofBytes": 5420,
+      "proveMs": [
+        79149,
+        78240
+      ]
+    },
+    {
+      "executeMs": 15,
+      "preimageBytes": 743,
+      "proofBytes": 5420,
+      "proveMs": [
+        79546
+      ]
+    },
+    {
+      "executeMs": 11,
+      "preimageBytes": 740,
+      "proofBytes": 5420,
+      "proveMs": [
+        79281
+      ]
+    },
+    {
+      "executeMs": 8,
+      "preimageBytes": 743,
+      "proofBytes": 5420,
+      "proveMs": [
+        78139
+      ]
+    },
+    {
+      "executeMs": 11,
+      "preimageBytes": 740,
+      "proofBytes": 5420,
+      "proveMs": [
+        78132
+      ]
+    },
+    {
+      "executeMs": 8,
+      "preimageBytes": 740,
+      "proofBytes": 5420,
+      "proveMs": [
+        78353
+      ]
+    },
+    {
+      "executeMs": 8,
+      "preimageBytes": 743,
+      "proofBytes": 5420,
+      "proveMs": [
+        75623
+      ]
+    },
+    {
+      "executeMs": 10,
+      "preimageBytes": 743,
+      "proofBytes": 5420,
+      "proveMs": [
+        77135
+      ]
+    },
+    {
+      "executeMs": 8,
+      "preimageBytes": 743,
+      "proofBytes": 5420,
+      "proveMs": [
+        75583
+      ]
+    },
+    {
+      "executeMs": 11,
+      "preimageBytes": 743,
+      "proofBytes": 5420,
+      "proveMs": [
+        76323
+      ]
+    },
+    {
+      "executeMs": 9,
+      "preimageBytes": 743,
+      "proofBytes": 5420,
+      "proveMs": [
+        77078
+      ]
+    },
+    {
+      "executeMs": 9,
+      "preimageBytes": 708,
+      "proofBytes": 5420,
+      "proveMs": [
+        75824
+      ]
+    }
+  ],
+  "finishVerify": {
+    "executeMs": 62,
+    "preimageBytes": 4062,
+    "proofBytes": 5420,
+    "proveMs": [
+      22835,
+      18564
+    ]
+  },
+  "keyBytes": {
+    "beginVerify.prover": 180422392,
+    "beginVerify.verifier": 2121,
+    "finishVerify.prover": 180372592,
+    "finishVerify.verifier": 2121,
+    "registerPqKey.prover": 11278778,
+    "registerPqKey.verifier": 2121,
+    "verifyChains.prover": 721532281,
+    "verifyChains.verifier": 2121
+  }
+}

@@ -167,6 +167,112 @@ a few billion hashes: GPU-friendly but not needed. Verification is a few hundred
 cheap everywhere. GPUs speed this up but add no security: the security comes from the hash
 function.
 
+### 4.2a LMS (RFC 8554) as the alternate vetted route — inventory and mapping (issue #194)
+
+SPEC §12 names the remediation route for the hand-written KES above: "Hash KES is unreviewed
+code. WOTS+ and the tree are hand-written. Before production, replace them with a vetted
+XMSS/LMS library or get them audited." This section inventories the LMS half — RFC 8554 and
+NIST SP 800-208 — and maps it onto the hash KES. The XMSS half is issue #168. The two halves
+do not have the same verification story; that is the main finding.
+
+**What LMS is** [Cited]. RFC 8554 (IRTF Informational, April 2019, a CFRG deliverable;
+McGrew, Curcio, Fluhrer) specifies LM-OTS — a one-time Winternitz signature over an n-byte
+digest (n = 32 or 24, w in {1, 2, 4, 8}) — and LMS, a Merkle tree of 2^h LM-OTS keys whose
+public key is the root and whose secret state is the leaf index q plus the tree's OTS
+secrets. HSS is a hierarchy of LMS keys, each level's secret signing the next level's public
+key. NIST SP 800-208 (final, October 2020) approves the parameter sets: for SHA-256, LM-OTS
+P = 265/133/67/34 for w = 1/2/4/8 (Table 1) and LMS heights h = 5..25 with m = 32 (Table
+2); SHA-256/192 and SHAKE256 sets use n = 24 with P = 200/101/51/26 (Tables 3-8, numeric
+identifiers TBD at publication).
+
+**Signature size** [Cited — RFC 8554 §5.4 requires an LMS signature to be exactly
+12 + n·(p+1) + m·h bytes]. SHA-256 sets, n = m = 32:
+
+| LMS set | w | h | leaves per key | sig bytes |
+|---|---|---|---|---|
+| LMS_SHA256_M32_H5 | 8 | 5 | 32 | 1,292 |
+| LMS_SHA256_M32_H10 | 8 | 10 | 1,024 | 1,452 |
+| LMS_SHA256_M32_H15 | 8 | 15 | 32,768 | 1,612 |
+| LMS_SHA256_M32_H20 | 8 | 20 | 1,048,576 | 1,772 |
+| LMS_SHA256_M32_H25 | 8 | 25 | 33,554,432 | 1,932 |
+| LMS_SHA256_M32_H10 | 4 | 10 | 1,024 | 2,508 |
+| LMS_SHA256_M32_H20 | 4 | 20 | 1,048,576 | 2,828 |
+
+The arithmetic cross-checks against the published 1.3-9 KB range (smallest set H5/W8 =
+1,292 B; largest W1/H25 = 9,324 B). Public key: 24 + m = 56 B. Against the profile above
+(~1.5 KB: 560 B WOTS+ + 368 B auth path + one hypertree-layer WOTS+ signature), an LMS
+H10/W8 or H15/W8 signature is size-comparable — the route is not ruled out on size at the
+documented profile. The implementation's mainnet bottom tree is 2^17 leaves
+(src/hashkes.rs), so one LMS tree covering one 129,600-slot KES period needs h >= 17:
+H20/W8 at 1,772 B. The pinned header totals are unchanged (2,280 B HashWots, 1,598 B
+anchored; bench/results/header-sizes.md); an LMS-leaf header moves the KES signature
+portion, and §7 item 4 (re-measure Delta at 3-15 KB headers) is the gate for that.
+
+**State rule maps onto CheckpointStore — and inherits its residual** [Cited + repo facts].
+RFC 8554 §5.2: "Before releasing the signature, the leaf number q in the LMS private key
+MUST be incremented to prevent the LM-OTS private key from being used again. If the LMS
+private key is maintained in nonvolatile memory, then the implementation MUST ensure that
+the incremented value has been stored before releasing the signature." The RFC's crash
+scenario — signature released, state not yet stored, reboot, second signature from the same
+LM-OTS key — is the class issue #158 leaves open: a rolled-back image with an older valid
+checkpoint is indistinguishable from the live node. SP 800-208 §1.2 states the consequence:
+two signatures under one OTS key make forgery "computationally feasible"; §8.1 adds
+conformance requirements for stateful-HBS modules. The repo's checkpoint (period + offset
+high-water mark, 13-byte encoding, atomic write-ahead, fail-closed; src/hashkes.rs)
+enforces the same discipline for (period, offset); LMS would enforce it for q. An external
+monotonic anchor is required either way — q carries no anchor, just as (period, offset)
+does not.
+
+**Two structural mismatches** [Cited + Conjectured]:
+
+1. Leaf access. The hash KES indexes bottom leaves by slot offset — random access, one key
+   per slot — and "the node must refuse to sign twice per slot" (§4.2), which doubles as
+   the equivocation guard. LMS leaves are consumed sequentially (q starts at 0 and is
+   incremented after each signature, §5.2); there is no slot binding. LMS's monotonic q
+   removes OTS reuse by construction, but the per-slot equivocation guard would have to
+   move to the external guard §7 item 5 already calls for.
+2. Forward security. The hash KES evolves at period granularity (s_{t+1} = H(s_t), old
+   seeds zeroized). LMS has no native period evolution; the analogue is one HSS level per
+   period, whose keygen is a fresh 2^h-leaf tree — h = 20 is ~1M LM-OTS keys per period
+   against the repo's 2^17-leaf bottom tree (~15 s per core, src/hashkes.rs). Whether
+   HSS-level rotation preserves the Praos-facing properties rule 7.1 needs (issue #159) is
+   Conjectured; not analyzed here.
+
+Also a hash substitution: the repo's WOTS+ runs on BLAKE2b with n = 16 (src/wots.rs); LMS
+as specified runs on SHA-256 or SHAKE with n = 32/24. Both are hash-assumption swaps, not
+security-model changes, but they are changes.
+
+**Verified-implementation inventory** [Cited; verification status labelled per source]:
+
+| Implementation | Language | Verification status as published |
+|---|---|---|
+| hash-sigs reference (McGrew/Cisco) | C | reference implementation; RFC 8554 Appendix F test vectors; no external audit claim |
+| Trail of Bits LMS (Rust + Go, 2024) | Rust, Go | "designed and reviewed by several of our cryptographers" (ToB); the Go README states it "has not undergone external auditing"; the Rust side was merged into RustCrypto and published as the `lms-signature` crate (v0.0.1, no_std, no heap) |
+| OpenSSL `EVP_SIGNATURE-LMS` | C | verification only (SP 800-208 FIPS-module requirement); disabled by default at compile time; OpenSSL docs: "LMS should only be used for legacy deployments. New deployments should use ML-DSA" |
+| Fraunhofer-AISEC hbs-lms-rust | Rust | RFC 8554 conformant, binary-compatible with the hash-sigs reference, no_std; no external audit found |
+| Rambus SHSlib | C | commercial LMS+XMSS library, bare-metal plus hardware integration; audit status not publicly stated |
+| formally verified LMS | — | none found (Gap) |
+
+The only formally verified HBS chain is ePrint 2026/134 (Barbosa, Dupressoir, Fernandes,
+Hülsing, Meijers, Strub, "Completing the Chain"): machine-checked XMSS/XMSS^MT
+implementations in Jasmin (AMD64) with EasyCrypt specifications transcribed from RFC 8391
+and a machine-checked refinement to the CRYPTO'23 abstract security proof — XMSS only, no
+LMS.
+
+**Verdict** [Gap stays Gap]. The LMS route does not close the SPEC §12 gap by itself: there
+is no externally audited or formally verified LMS implementation, and the strongest
+published verification story (Trail of Bits / RustCrypto) is internal review only. The
+structural mismatches are real but not fatal — size is comparable at the documented
+profile, the state rule maps onto the existing checkpoint discipline, and the
+forward-security mismatch is a design question (HSS levels) rather than a blocker. The
+sharper finding is comparative: the repo's KES is already "a two-layer profile of XMSS^MT"
+(src/hashkes.rs), and the XMSS half of the §12 route now has a formally verified
+implementation chain that the LMS half lacks. If the council retires the hand-written hash
+KES in favour of a vetted library, the XMSS route matches the existing design and has the
+stronger verification backing; the LMS route would require new design work (HSS-level
+evolution, an external per-slot guard) on top of an unaudited library landscape. No
+adoption proposed; no code changed.
+
 ### 4.3 VRF: the hard part
 
 Constraints: evaluated privately every slot by every pool (432,000 per epoch), published only by
@@ -559,6 +665,18 @@ prepared in advance and ready to activate on short notice.
 - Brandt, Unbiasable VRFs from Generic Assumptions (ePrint 2025/766): https://eprint.iacr.org/2025/766
 - Li et al., Post-Quantum VRF and its Applications (arXiv 2109.02012): https://arxiv.org/pdf/2109.02012
 - NIST FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), SP 800-208 (XMSS/LMS)
+- RFC 8554, Leighton-Micali Hash-Based Signatures (IRTF Informational, April 2019):
+  https://www.rfc-editor.org/info/rfc8554
+- NIST SP 800-208, Recommendation for Stateful Hash-Based Signature Schemes (final,
+  October 2020): https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-208.pdf
+- Barbosa, Dupressoir, Fernandes, Hülsing, Meijers, Strub, Completing the Chain: Verified
+  Implementations of Hash-Based Signatures and Their Security (ePrint 2026/134):
+  https://eprint.iacr.org/2026/134
+- Trail of Bits, Announcing two new LMS libraries (April 2024):
+  https://blog.trailofbits.com/2024/04/26/announcing-two-new-lms-libraries/
+- RustCrypto `lms-signature` crate: https://crates.io/crates/lms-signature
+- OpenSSL `EVP_SIGNATURE-LMS(7)`: https://docs.openssl.org/master/man7/EVP_SIGNATURE-LMS/
+- Fraunhofer-AISEC hbs-lms-rust: https://github.com/Fraunhofer-AISEC/hbs-lms-rust
 - David, Gazi, Kiayias, Russell, Ouroboros Praos (Eurocrypt 2018); Badertscher et al., Ouroboros
   Genesis (CCS 2018)
 - Gaži, Quader, Russell, Taming Iterative Grinding Attacks on Blockchain Beacons

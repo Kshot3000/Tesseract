@@ -525,6 +525,11 @@ struct Msg {
     /// `blocktopo=` a first-receipt forward excludes the sender; the
     /// field is inert when the flag is absent.
     from: usize,
+    /// Topological hop count of this copy (issue #177): 1 for a direct
+    /// publish from the forger, one more than the hop of the copy a
+    /// relaying node first accepted. Instruments the arrival-delay
+    /// statistics only — it changes no delivery decision.
+    hop: u32,
     block: Block,
 }
 
@@ -1086,8 +1091,34 @@ fn deliver(inbox: &mut Vec<Msg>, at: u64, to: usize, from: usize, block: &Block)
         at,
         to,
         from,
+        // Every `deliver` call site is a direct publish from the
+        // forger's node (issue #162/#177); relayed copies are built
+        // in the delivery loop with the accepted copy's hop + 1.
+        hop: 1,
         block: block.clone(),
     });
+}
+
+/// Issue #177: recompute `add_validated`'s equal-weight slot tie-break
+/// win from public store state, after the switch (the tip is `new`).
+/// True exactly when the tip moved because `new` and the old tip sat at
+/// equal weight on the same slot and parent and `new`'s leader output is
+/// strictly smaller — the library's tie-break rule (src/chain.rs).
+fn tie_break_switch(store: &ChainStore, new: &Hash, old: &Hash) -> bool {
+    let (Some(bh), Some(th)) = (store.header(new), store.header(old)) else {
+        return false;
+    };
+    let (Some(wb), Some(wt)) = (store.chain_weight(new), store.chain_weight(old)) else {
+        return false;
+    };
+    wb == wt
+        && bh.body.slot == th.body.slot
+        && bh.body.prev == th.body.prev
+        && bh.body.block_no + 1 == store.height_of(old).unwrap_or(u64::MAX)
+        && matches!(
+            (store.leader_output_of(new), store.leader_output_of(old)),
+            (Some(c), Some(t)) if c < t
+        )
 }
 
 /// Greedy nonce grinding: true if dropping this block (never publishing it)
@@ -1383,6 +1414,23 @@ fn main() {
     // default report stays byte-identical.
     let mut bt_first_hop = 0u64;
     let mut bt_forwards = 0u64;
+    // Issue #177: arrival-delay and rollback-cause instrumentation for
+    // the blocktopo channel (ring/rand only; printed on one line under
+    // the same gate, default report byte-identical).
+    let mut bt_arrivals = 0u64; // first genuine acceptances (per node, per block)
+    let mut bt_arrival_sum = 0u64;
+    let mut bt_arrival_max = 0u64;
+    let mut bt_hop1 = (0u64, 0u64, 0u64); // (count, sum, max) of first-hop arrivals
+    let mut bt_hop2 = (0u64, 0u64, 0u64);
+    let mut bt_hop3 = (0u64, 0u64, 0u64); // hop 3 and beyond
+    let mut bt_dup_copies = 0u64; // delivered copies already held
+    let mut bt_rb_tie = 0u64; // rollback events: tie-break wins
+    let mut bt_rb_stale = 0u64; // rollback events: forged on a superseded tip
+    let mut bt_rb_late = 0u64; // rollback events: heavier chain, forged on the frontier
+                               // Forge-time height snapshot per block: (forger's tip height, max tip
+                               // height over all nodes at the same moment), taken before the forger's
+                               // own store takes the block. Classifies `stale_tip_forge`.
+    let mut bt_forge_info: HashMap<Hash, (u64, u64)> = HashMap::new();
     let (mut equivocations, mut ground) = (0u64, 0u64);
     // Registrations waiting to land in a block, and the bookkeeping the
     // mempools' re-submission path needs: every forged block by hash, and
@@ -1831,12 +1879,72 @@ fn main() {
             let mut keep = Vec::new();
             for m in inbox.drain(..) {
                 if m.at <= slot && nodes[m.to].contains(&m.block.header.body.prev) {
+                    // Issue #177 (ring/rand only): the tip to compare a
+                    // rollback against, read before the store moves. Under
+                    // the default/mesh model `blocktopo_active` is None and
+                    // nothing is read.
+                    let old_tip = blocktopo_active.map(|_| nodes[m.to].tip_hash());
                     match nodes[m.to].add_block(&m.block) {
                         Ok(added) => {
                             // The recipient's mempool records the block's
                             // registrations as in-flight from this moment.
                             mempools[m.to].include_block(&m.block);
                             progressed = true;
+                            // Issue #177 (ring/rand only): record the
+                            // arrival delay of the first genuine acceptance,
+                            // and classify tip switches that abandon blocks.
+                            // Nothing is rescheduled, filtered or reordered.
+                            if blocktopo_active.is_some() {
+                                match added {
+                                    Added::Duplicate => bt_dup_copies += 1,
+                                    _ => {
+                                        let d = slot.saturating_sub(m.block.header.body.slot);
+                                        bt_arrivals += 1;
+                                        bt_arrival_sum += d;
+                                        bt_arrival_max = bt_arrival_max.max(d);
+                                        match m.hop {
+                                            1 => {
+                                                bt_hop1.0 += 1;
+                                                bt_hop1.1 += d;
+                                                bt_hop1.2 = bt_hop1.2.max(d);
+                                            }
+                                            2 => {
+                                                bt_hop2.0 += 1;
+                                                bt_hop2.1 += d;
+                                                bt_hop2.2 = bt_hop2.2.max(d);
+                                            }
+                                            _ => {
+                                                bt_hop3.0 += 1;
+                                                bt_hop3.1 += d;
+                                                bt_hop3.2 = bt_hop3.2.max(d);
+                                            }
+                                        }
+                                        if let Added::NewTip { rolled_back } = added {
+                                            if rolled_back > 0 {
+                                                if let Some(old) = old_tip {
+                                                    let bh = m.block.header.hash();
+                                                    let tie =
+                                                        tie_break_switch(&nodes[m.to], &bh, &old);
+                                                    // No forge-time snapshot: the cause
+                                                    // cannot be separated, so leave the
+                                                    // event to the residual bucket
+                                                    // rather than allocating it.
+                                                    let stale = bt_forge_info
+                                                        .get(&bh)
+                                                        .map(|&(fh, fr)| fh < fr);
+                                                    if tie {
+                                                        bt_rb_tie += 1;
+                                                    } else if stale == Some(true) {
+                                                        bt_rb_stale += 1;
+                                                    } else if stale == Some(false) {
+                                                        bt_rb_late += 1;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             // Topology-bound block channel (issue
                             // #162): first genuine acceptance — any
                             // result other than Duplicate stores the
@@ -1860,6 +1968,7 @@ fn main() {
                                             at: slot + delay,
                                             to,
                                             from: m.to,
+                                            hop: m.hop + 1,
                                             block: m.block.clone(),
                                         });
                                         bt_forwards += 1;
@@ -2592,6 +2701,17 @@ fn main() {
             let Some(block) = pools[i].forge_block(&mut view, slot, regs.clone()) else {
                 continue;
             };
+            // Issue #177 (ring/rand only): stale-tip classification input
+            // for this block, measured at forge time — before the forger's
+            // own store takes it, so the forger's height is the tip it
+            // forged on, and the frontier is the maximum tip height over
+            // all nodes at that same moment. Pure reads: no delivery,
+            // schedule or store state is changed.
+            if blocktopo_active.is_some() {
+                let forger_h = nodes[i].height();
+                let frontier = (0..n).map(|j| nodes[j].height()).max().unwrap_or(0);
+                bt_forge_info.insert(block.header.hash(), (forger_h, frontier));
+            }
             // A pool leads with its local iVRF key whether or not its
             // commitment for the epoch landed on this branch; if it did
             // not, the block is invalid against its parent's state, every
@@ -3101,6 +3221,43 @@ fn main() {
         println!(
             "block topology: {}; honest block channel: first-hop deliveries {bt_first_hop}, relayed deliveries {bt_forwards} (a node relays a block it first accepts once to its topological neighbours excluding the sender, arriving delay slots after acceptance; blocks awaiting a parent, duplicates and rejections are not relayed; registration gossip unaffected)",
             bt.kind
+        );
+        // Issue #177: arrival-delay and rollback-cause decomposition of
+        // the topology-bound block channel — same gate as the #162 line,
+        // so the default report stays byte-identical.
+        let reported = honest.iter().map(|&i| nodes[i].rollbacks).sum::<u64>();
+        let classified = bt_rb_tie + bt_rb_stale + bt_rb_late;
+        let other = reported.saturating_sub(classified);
+        let mean = if bt_arrivals > 0 {
+            bt_arrival_sum as f64 / bt_arrivals as f64
+        } else {
+            0.0
+        };
+        let m1 = if bt_hop1.0 > 0 {
+            bt_hop1.1 as f64 / bt_hop1.0 as f64
+        } else {
+            0.0
+        };
+        let m2 = if bt_hop2.0 > 0 {
+            bt_hop2.1 as f64 / bt_hop2.0 as f64
+        } else {
+            0.0
+        };
+        let m3 = if bt_hop3.0 > 0 {
+            bt_hop3.1 as f64 / bt_hop3.0 as f64
+        } else {
+            0.0
+        };
+        println!(
+            "blocktopo arrival & rollback decomposition (issue #177): first-accept arrivals {bt_arrivals}, mean {mean:.1} / max {bt_arrival_max} slots after the forge slot (hop 1: {} arrivals, mean {m1:.1} / max {}; hop 2: {}, mean {m2:.1} / max {}; hop 3+: {}, mean {m3:.1} / max {}); copies not first-accepted: duplicates {bt_dup_copies}, rejected {} (missing anchor {rejected_noanchor}, other {rejected_other}), still queued at run end {} (parent never arrived or slot never due); rollback cause split of the {reported} store-reported rollbacks: tie-break {bt_rb_tie}, stale-tip forge {bt_rb_stale}, late arrival {bt_rb_late}, other {other} (residual; expected 0)",
+            bt_hop1.0,
+            bt_hop1.2,
+            bt_hop2.0,
+            bt_hop2.2,
+            bt_hop3.0,
+            bt_hop3.2,
+            rejected_noanchor + rejected_other,
+            inbox.len()
         );
     }
     if let Some(f) = fanout {

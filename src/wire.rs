@@ -2,9 +2,9 @@
 //! (SPEC §6a): headers, blocks, standalone registrations, votes, period
 //! anchors, Telescope certificates, the justification headers shipped
 //! with a descendant-support certificate, the full-collection and ALBA
-//! lottery certificate envelopes, Substrate headers, and AURA seals.
-//! Not yet decoded here: GRANDPA justifications and the Peras certificate
-//! envelopes.
+//! lottery certificate envelopes, the Peras certificate envelopes,
+//! Substrate headers, and AURA seals. Not yet decoded here: GRANDPA
+//! justifications.
 //!
 //! The rest of the crate validates in-memory values. A real node first has
 //! to turn untrusted bytes into those values, and that step is where
@@ -41,6 +41,7 @@ use crate::ivrf::{self, IvrfProof};
 use crate::justification::Justification;
 use crate::kes::{self, KesSig, KesSignature};
 use crate::params::Params;
+use crate::peras::{PerasCert, PerasTelescopeCert, Point};
 use crate::vote::{
     AlbaCert, AlbaParams, Ballot, Committee, FullCert, ShortVote, Support, TelescopeCert,
     TelescopeParams, Vote,
@@ -719,8 +720,19 @@ pub fn decode_telescope_support_short(
 /// reordering is refused here rather than decoded to a second encoding
 /// of the same set.
 fn ordered_vote(r: &mut Reader, c: &Committee, votes: &mut Vec<Vote>) -> R<()> {
-    let v = vote(r, c)?;
-    if votes.last().is_some_and(|prev| prev.seat >= v.seat) {
+    ordered_ballot(r, c, votes, vote)
+}
+
+/// [`ordered_vote`] for either ballot form, so the full- and short-vote
+/// certificates share the one ordering rule.
+fn ordered_ballot<V: Ballot>(
+    r: &mut Reader,
+    c: &Committee,
+    votes: &mut Vec<V>,
+    ballot: impl Fn(&mut Reader, &Committee) -> R<V>,
+) -> R<()> {
+    let v = ballot(r, c)?;
+    if votes.last().is_some_and(|prev| prev.seat() >= v.seat()) {
         return Err(WireError::NotCanonical("certificate votes"));
     }
     votes.push(v);
@@ -799,6 +811,150 @@ pub fn decode_alba_cert(bytes: &[u8], p: &AlbaParams, c: &Committee) -> R<AlbaCe
     }
     r.finish()?;
     Ok(AlbaCert { attempt, votes })
+}
+
+// ------------------------------------------------------- Peras certificates
+
+/// The head both Peras envelopes carry: round (8 bytes), then the block
+/// point, slot (8) and header hash (32). Unlike the plain certificates
+/// above, a Peras envelope names its own round and certified block; it
+/// still carries no tag for its form, so caller framing chooses the
+/// decoder.
+fn push_peras_head(out: &mut Vec<u8>, round: u64, point: &Point) {
+    out.extend_from_slice(&round.to_le_bytes());
+    out.extend_from_slice(&point.slot.to_le_bytes());
+    out.extend_from_slice(&point.hash);
+}
+
+fn peras_head(r: &mut Reader) -> R<(u64, Point)> {
+    Ok((
+        r.u64()?,
+        Point {
+            slot: r.u64()?,
+            hash: r.hash()?,
+        },
+    ))
+}
+
+/// Wire form of a Peras certificate, the layout `PerasCert::encoded_len`
+/// states: round, slot, hash, a 2-byte vote count, then the votes back
+/// to back, full or short. None when the votes cannot be carried in
+/// that layout — more than the 2-byte count holds, as
+/// [`encode_justification`] refuses a count it cannot write rather than
+/// truncating it. The votes are written in the order held; the decoder
+/// accepts only increasing seat order.
+pub fn encode_peras_cert<V: Ballot>(cert: &PerasCert<V>) -> Option<Vec<u8>> {
+    let count = u16::try_from(cert.votes.len()).ok()?;
+    let mut out = Vec::with_capacity(cert.encoded_len());
+    push_peras_head(&mut out, cert.round, &cert.point);
+    out.extend_from_slice(&count.to_le_bytes());
+    for v in &cert.votes {
+        v.encode_to(&mut out);
+    }
+    Some(out)
+}
+
+fn peras_cert<V: Ballot>(
+    bytes: &[u8],
+    c: &Committee,
+    ballot: impl Fn(&mut Reader, &Committee) -> R<V> + Copy,
+) -> R<PerasCert<V>> {
+    let mut r = Reader::new(bytes);
+    let (round, point) = peras_head(&mut r)?;
+    let count = usize::from(r.u16()?);
+    // Strictly increasing seats below the committee size cannot number
+    // more than the seats, and every vote carries at least its 4-byte
+    // seat: both checked before a vote is read, and the vector grows
+    // only as votes actually arrive, so the count prefix drives no
+    // allocation.
+    if count > c.seats() {
+        return Err(WireError::OutOfRange("peras vote count"));
+    }
+    if count.saturating_mul(4) > r.remaining() {
+        return Err(WireError::Truncated);
+    }
+    let mut votes = Vec::new();
+    for _ in 0..count {
+        ordered_ballot(&mut r, c, &mut votes, ballot)?;
+    }
+    r.finish()?;
+    Ok(PerasCert {
+        round,
+        point,
+        votes,
+    })
+}
+
+/// Decode a Peras certificate of full votes. The inverse of
+/// [`encode_peras_cert`] for votes in increasing seat order.
+///
+/// The parameter is the committee alone, not the `PerasCommittee`:
+/// decoding needs only the seat bound and the hash-KES parameters,
+/// while the chain id the votes are bound to and the weights the 3/4
+/// quorum counts are the verifier's. No total cap of its own: the
+/// count is refused past the committee's seats and checked against the
+/// bytes left, and a vote is fixed-size under the committee. Decoding
+/// is not validity — the signatures and the quorum stay
+/// `PerasCert::verify`'s check, and a certificate below quorum, the
+/// empty one included, decodes.
+pub fn decode_peras_cert(bytes: &[u8], c: &Committee) -> R<PerasCert> {
+    peras_cert(bytes, c, vote)
+}
+
+/// The short-vote form of [`decode_peras_cert`]; the anchors the short
+/// votes hang from are `PerasCert::verify_short`'s book, not the wire's.
+pub fn decode_peras_cert_short(bytes: &[u8], c: &Committee) -> R<PerasCert<ShortVote>> {
+    peras_cert(bytes, c, short_vote)
+}
+
+/// Wire form of a Peras Telescope certificate, the layout
+/// `PerasTelescopeCert::encoded_len` states: round, slot, hash, then
+/// the Telescope certificate in [`encode_telescope`]'s form, full or
+/// short votes.
+pub fn encode_peras_telescope_cert<V: Ballot>(cert: &PerasTelescopeCert<V>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(cert.encoded_len());
+    push_peras_head(&mut out, cert.round, &cert.point);
+    out.extend_from_slice(&encode_telescope(&cert.cert));
+    out
+}
+
+fn peras_telescope_cert<V: Ballot>(
+    bytes: &[u8],
+    p: &TelescopeParams,
+    c: &Committee,
+    ballot: impl Fn(&mut Reader, &Committee) -> R<V>,
+) -> R<PerasTelescopeCert<V>> {
+    let mut r = Reader::new(bytes);
+    let (round, point) = peras_head(&mut r)?;
+    // The inner certificate goes through the plain Telescope decoder,
+    // trailing bytes included, so the two paths cannot drift apart.
+    let cert = telescope(&r.b[r.pos..], p, c, ballot, |v: &V| v.seat())?;
+    Ok(PerasTelescopeCert { round, point, cert })
+}
+
+/// Decode a Peras Telescope certificate of full votes. The inverse of
+/// [`encode_peras_telescope_cert`]: the head, then the plain Telescope
+/// decoder's rules (start in range, `u` chain seats below the committee
+/// size, one vote per distinct chain seat in increasing seat order, no
+/// trailing bytes). The committee alone, as for [`decode_peras_cert`]:
+/// that the seats carry equal weight, and that the proof shows more
+/// than `n_f` of them voted for the named point, stays
+/// `PerasTelescopeCert::verify`'s check.
+pub fn decode_peras_telescope_cert(
+    bytes: &[u8],
+    p: &TelescopeParams,
+    c: &Committee,
+) -> R<PerasTelescopeCert> {
+    peras_telescope_cert(bytes, p, c, vote)
+}
+
+/// The short-vote form of [`decode_peras_telescope_cert`].
+pub fn decode_peras_telescope_cert_short(
+    bytes: &[u8],
+    p: &TelescopeParams,
+    c: &Committee,
+) -> R<PerasTelescopeCert<ShortVote>> {
+    peras_telescope_cert(bytes, p, c, short_vote)
 }
 
 // ------------------------------------------------------------ justifications

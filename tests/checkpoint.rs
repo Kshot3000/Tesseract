@@ -259,3 +259,139 @@ fn image_restore_of_an_older_valid_checkpoint_reopens_released_slots() {
     // them again.
     assert!(pool2.forge(&mut ledger2, later[1], b"third").is_none());
 }
+
+/// Issue #158: the cross-period case PR #152 did not measure. The test above
+/// rolls back within ONE KES period; here the snapshot is taken in period 0
+/// and the releases it must account for happen in period 1. The 13-byte
+/// checkpoint encodes exactly one (period, offset) pair and `evolve` resets
+/// the bottom tree (`src/hashkes.rs`), so a rolled-back period-0 image
+/// carries NO record of period-1 progress: the restored key evolves into
+/// period 1 with a fresh tree whose `last_signed` is None, and every period-1
+/// offset released after the snapshot is permitted again — the whole later
+/// period re-opens, not just offsets above the snapshot watermark.
+///
+/// These assertions PIN THE MEASURED BOUNDARY (Measured; test keys only, no
+/// anchor/counter/rotation recovery adopted) — not a desired property. If
+/// rollback protection is ever added, they must flip and the SPEC §12
+/// wording must be relabelled with them.
+#[test]
+fn image_restore_across_a_period_boundary_reopens_the_later_period() {
+    let params = Params::small().with_kes(KesScheme::HashWots);
+    let seed = [61; 32];
+    let store = temp_store("xperiod-rollback", &params);
+
+    // Run 1: release in period 0, snapshot the checkpoint at that moment,
+    // then cross the period boundary and release twice in period 1.
+    let (mut ledger, mut pool) = setup(&params, &seed, Some(store.clone()));
+    let slot_a = next_lead(&mut ledger, &pool, 0);
+    assert_eq!(params.kes_period_of(slot_a), 0);
+    assert!(pool.forge(&mut ledger, slot_a, b"orig-a").is_some());
+    let snapshot = store.load().unwrap().unwrap();
+    assert_eq!(
+        snapshot,
+        HashKesState {
+            period: 0,
+            last_signed: Some(params.slot_in_kes_period(slot_a)),
+        }
+    );
+
+    // A second release in period 0 (same-period reopen, as PR #152 pinned),
+    // plus the third period-0 lead, which stays UNRELEASED: after the
+    // restored process advances into period 1 it must be refused even though
+    // its offset is above every watermark the process holds — the key
+    // evolves forward only (`evolve_to` cannot go back), so the re-opened
+    // earlier-period offsets are a one-way door.
+    let period0_leads: Vec<u64> = (slot_a + 1..slot_a + 10_000)
+        .filter(|&s| {
+            params.kes_period_of(s) == 0 && pool.check_leader(&mut ledger, s).is_some()
+        })
+        .take(2)
+        .collect();
+    assert_eq!(period0_leads.len(), 2, "period 0 has two more leads");
+    let slot_b = period0_leads[0];
+    let slot_p0_unreleased = period0_leads[1];
+    let original_b = pool
+        .forge(&mut ledger, slot_b, b"orig-b")
+        .expect("original period-0 release");
+
+    // Two leads in period 1 (slots 300..600 with Params::small()).
+    let period1_leads: Vec<u64> = (params.slots_per_kes_period
+        ..2 * params.slots_per_kes_period)
+        .filter(|&s| pool.check_leader(&mut ledger, s).is_some())
+        .take(2)
+        .collect();
+    assert_eq!(period1_leads.len(), 2, "period 1 has two leads");
+    let (slot_c, slot_d) = (period1_leads[0], period1_leads[1]);
+    let original_c = pool
+        .forge(&mut ledger, slot_c, b"orig-c")
+        .expect("original period-1 release");
+    let original_d = pool
+        .forge(&mut ledger, slot_d, b"orig-d")
+        .expect("original period-1 release");
+
+    // The live checkpoint now sits in period 1 — strictly newer than the
+    // snapshot, which stays valid and in range on disk.
+    let live = store.load().unwrap().unwrap();
+    assert_eq!(live.period, 1);
+    assert!(live.last_signed.unwrap() > params.slot_in_kes_period(slot_c));
+
+    // Image-style rollback: the store's file goes back to the older VALID
+    // period-0 snapshot. Well-formed, in range, indistinguishable from a
+    // current state — accepted (the PR #152 boundary, now across periods).
+    fs::write(store.path(), snapshot.encode()).unwrap();
+
+    // Run 2: restored from the rolled-back image on a fresh ledger. Record
+    // the verdict for every released (period, offset):
+    let (mut ledger2, mut pool2) = setup(&params, &seed, Some(store.clone()));
+
+    // (0, o_a): REFUSED — still covered by the restored period-0 watermark.
+    assert!(pool2.forge(&mut ledger2, slot_a, b"a-again").is_none());
+
+    // (0, o_b): re-signed over a distinct body — same-period reopen.
+    let reforged_b = pool2
+        .forge(&mut ledger2, slot_b, b"different-after-restore")
+        .expect("the rolled-back checkpoint reopens the period-0 release");
+    assert_ne!(reforged_b.body.signed_bytes(), original_b.body.signed_bytes());
+    assert_ne!(reforged_b.kes_sig, original_b.kes_sig);
+    match &reforged_b.kes_sig {
+        Some(KesSig::Hash(s)) => {
+            assert_eq!(s.period, 0);
+            assert_eq!(s.offset, params.slot_in_kes_period(slot_b));
+        }
+        other => panic!("expected a hash-KES signature, got {other:?}"),
+    }
+
+    // (1, o_c) and (1, o_d): the CROSS-PERIOD measurement. Both were
+    // released after the snapshot; the restored key evolves 0 -> 1 into a
+    // fresh bottom tree with last_signed = None, so BOTH are re-signed over
+    // distinct bodies — the entire later period re-opens, every offset, not
+    // just those above a watermark the image cannot express.
+    for (slot, original) in [(slot_c, &original_c), (slot_d, &original_d)] {
+        let reforged = pool2
+            .forge(&mut ledger2, slot, b"different-after-restore")
+            .expect("the rolled-back checkpoint reopens the period-1 release");
+        assert_ne!(reforged.body.signed_bytes(), original.body.signed_bytes());
+        assert_ne!(reforged.kes_sig, original.kes_sig);
+        match &reforged.kes_sig {
+            Some(KesSig::Hash(s)) => {
+                assert_eq!(s.period, 1);
+                assert_eq!(s.offset, params.slot_in_kes_period(slot));
+            }
+            other => panic!("expected a hash-KES signature, got {other:?}"),
+        }
+    }
+
+    // The restored process's own guard advances per re-sign, exactly as
+    // within one period: a second re-sign of slot_d is refused (one further
+    // release per offset per process; nothing stops a further rollback).
+    assert!(pool2.forge(&mut ledger2, slot_d, b"third").is_none());
+
+    // Forward-only: the process now sits in period 1, and the UNRELEASED
+    // period-0 lead is refused — not by a watermark (its offset is above
+    // every offset this process signed) but because `evolve_to(0)` from
+    // period 1 fails. Once the restored process has advanced, no
+    // earlier-period slot can be signed again.
+    assert!(pool2
+        .forge(&mut ledger2, slot_p0_unreleased, b"never-released")
+        .is_none());
+}

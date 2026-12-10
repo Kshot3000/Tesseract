@@ -13,6 +13,14 @@ fn run(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// The report with the conditional fanout rule line removed, for
+/// comparing two selection modes whose reports differ only there.
+fn strip_fanout_line(s: &str) -> Vec<&str> {
+    s.lines()
+        .filter(|l| !l.contains("gossip fanout:"))
+        .collect()
+}
+
 #[test]
 fn honest_network_keeps_common_prefix() {
     let out = run(&["epochs=2", "settle=6"]);
@@ -1047,6 +1055,118 @@ fn adversarial_fanout_keeps_the_equivocate_recovery_outcome() {
 }
 
 #[test]
+fn fanoutknow_at_or_above_peer_count_reproduces_unbounded_gossip() {
+    // Issue #124: `fanoutknow=<f>` with f at least the peer count must
+    // take the unbounded path — the whole report is identical to the
+    // same run without the flag, apart from the fanout report line
+    // itself (the same contract `fanout=`/`fanoutadv=` have).
+    let plain = run(&["pools=10", "epochs=2", "watch=1"]);
+    let wide = run(&["pools=10", "epochs=2", "watch=1", "fanoutknow=99"]);
+    let stripped: Vec<&str> = wide
+        .lines()
+        .filter(|l| !l.contains("gossip fanout:"))
+        .collect();
+    assert_eq!(plain.lines().collect::<Vec<_>>(), stripped, "{wide}");
+    assert!(
+        wide.contains("adversarial selection with full local knowledge"),
+        "{wide}"
+    );
+}
+
+#[test]
+fn knowledge_fanout_matches_pending_only_adversary_in_the_honest_run() {
+    // Issue #124, honest baseline (bench/results/
+    // adversarial-fanout-knowledge.md): giving the adversary in-flight
+    // and settled knowledge on top of pending-set membership changes
+    // no figure at all — the full report at fanoutknow=2 is the
+    // fanoutadv=2 report apart from the fanout rule line (66 scheduled
+    // deliveries, 3 re-submissions, pool 1 [9, 18, 10], chain 323,
+    // common prefix held).
+    let adv = run(&["pools=10", "epochs=3", "watch=1", "fanoutadv=2"]);
+    let know = run(&["pools=10", "epochs=3", "watch=1", "fanoutknow=2"]);
+    let strip = strip_fanout_line;
+    assert_eq!(strip(&adv), strip(&know), "{know}");
+    assert!(know.contains("common prefix at depth 20: held"), "{know}");
+    assert!(know.contains("honest chain length: 323 blocks"), "{know}");
+    assert!(
+        know.contains("registration gossip deliveries scheduled: 66"),
+        "{know}"
+    );
+}
+
+#[test]
+fn knowledge_fanout_matches_pending_only_adversary_in_equivocate_recovery() {
+    // Issue #124, equivocate recovery scenario (delay=6, seed=1): the
+    // full-knowledge report at fanoutknow=2 is again the fanoutadv=2
+    // report apart from the rule line — 114 scheduled deliveries, 27
+    // re-submissions, pool 1 [6, 9, 6], chain 294, common prefix held.
+    let adv = run(&[
+        "epochs=3",
+        "adv=0.3",
+        "mode=equivocate",
+        "delay=6",
+        "seed=1",
+        "watch=1",
+        "fanoutadv=2",
+    ]);
+    let know = run(&[
+        "epochs=3",
+        "adv=0.3",
+        "mode=equivocate",
+        "delay=6",
+        "seed=1",
+        "watch=1",
+        "fanoutknow=2",
+    ]);
+    let strip = strip_fanout_line;
+    assert_eq!(strip(&adv), strip(&know), "{know}");
+    assert!(know.contains("common prefix at depth 20: held"), "{know}");
+    assert!(know.contains("honest chain length: 294 blocks"), "{know}");
+    assert!(
+        know.contains("registration gossip deliveries scheduled: 114"),
+        "{know}"
+    );
+}
+
+#[test]
+fn knowledge_fanout_matches_pending_only_adversary_under_relay() {
+    // Issue #124, equivocate recovery with relay gossip (hops=3) —
+    // the configuration where the settled and in-flight classes
+    // actually fire (an instrumented build counted 13 settled and 186
+    // in-flight peer rankings at fanoutknow=2): even there the
+    // full-knowledge report is the fanoutadv=2 report apart from the
+    // rule line — 384 scheduled deliveries, 18 re-submissions, chain
+    // 294, common prefix held.
+    let adv = run(&[
+        "epochs=3",
+        "adv=0.3",
+        "mode=equivocate",
+        "delay=6",
+        "seed=1",
+        "watch=1",
+        "hops=3",
+        "fanoutadv=2",
+    ]);
+    let know = run(&[
+        "epochs=3",
+        "adv=0.3",
+        "mode=equivocate",
+        "delay=6",
+        "seed=1",
+        "watch=1",
+        "hops=3",
+        "fanoutknow=2",
+    ]);
+    let strip = strip_fanout_line;
+    assert_eq!(strip(&adv), strip(&know), "{know}");
+    assert!(know.contains("common prefix at depth 20: held"), "{know}");
+    assert!(
+        know.contains("registration gossip deliveries scheduled: 384"),
+        "{know}"
+    );
+}
+
+#[test]
 fn pending_flag_absent_or_at_default_reproduces_the_default_report() {
     // Issue #93: `pending=<n>` must not perturb the default report.
     // With the flag absent the pressure line is not printed at all;
@@ -1141,4 +1261,146 @@ fn two_pool_eclipse_recovers_both_pools_through_their_own_nodes() {
             "pool {pool} must forge in every epoch: {out}"
         );
     }
+}
+
+// ---- Issue #122: gossip candidate peer sets (topo=) ----
+
+/// The mesh topology must reproduce the pre-#122 default model
+/// byte-for-byte: adjacency lists are built in index order, so the
+/// recipient sets, the fanout draw consumption and the report are all
+/// unchanged. This is the control gate every topology pin rests on.
+#[test]
+fn topo_mesh_reproduces_the_default_model_byte_for_byte() {
+    let plain = run(&["pools=10", "epochs=2", "watch=1"]);
+    let mesh = run(&["pools=10", "epochs=2", "watch=1", "topo=mesh"]);
+    assert!(
+        mesh.contains("gossip topology: mesh"),
+        "topo=mesh must state the model: {}",
+        mesh
+    );
+    // Everything but the conditional topology line must be identical.
+    let stripped: Vec<&str> = mesh
+        .lines()
+        .filter(|l| !l.starts_with("gossip topology:"))
+        .collect();
+    assert_eq!(plain.lines().collect::<Vec<_>>(), stripped);
+}
+
+/// A ring topology bounds registration gossip to topological
+/// neighbours — on a 10-cycle pool 1's three submissions reach exactly
+/// 2 neighbours each (6 deliveries, down from 27 on the mesh) — while
+/// the honest chain outcome is unchanged: same chain length, rollbacks,
+/// common-prefix depth and per-epoch blocks as the mesh control. The
+/// re-submission count rises (0 -> 8): under the mesh, peer gossip
+/// pre-delivers registrations into a rolling-back node's pending set
+/// and suppresses the rollback re-queue (#102's mechanism); on the
+/// ring fewer peers hold them, so more re-queues slip through.
+#[test]
+fn ring_topology_bounds_gossip_and_keeps_the_honest_outcome() {
+    let out = run(&["pools=10", "epochs=3", "watch=1", "topo=ring:1"]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    assert!(out.contains("honest chain length: 323 blocks"), "{out}");
+    assert!(
+        out.contains("honest rollbacks: 75 total, deepest 1"),
+        "{out}"
+    );
+    assert!(
+        out.contains("registrations re-submitted after rollbacks: 8"),
+        "the ring's suppressed re-queues must surface: {out}"
+    );
+    let topo_line = out
+        .lines()
+        .find(|l| l.starts_with("gossip topology:"))
+        .expect("topology report line");
+    assert!(
+        topo_line.contains("ring k=1")
+            && topo_line.contains("10 links, mean degree 2.00")
+            && topo_line.contains("largest connected component 10 of 10 nodes, isolated: 0"),
+        "topology line must state the realised graph: {topo_line}"
+    );
+    let gossip_line = out
+        .lines()
+        .find(|l| l.contains("gossip deliveries of pool 1 registrations"))
+        .expect("gossip report line");
+    assert!(
+        gossip_line.contains("deliveries of pool 1 registrations to peers: 6"),
+        "pool 1's 3 submissions x 2 ring neighbours = 6 deliveries: {out}"
+    );
+    assert!(
+        gossip_line.contains("by epoch: [9, 18, 10]"),
+        "pool 1 must forge in every epoch as on the mesh: {out}"
+    );
+}
+
+/// The random topology is a pure function of (seed, config): the same
+/// seed realises the same graph byte-identically, different seeds
+/// realise different graphs — and every realised graph here is
+/// connected, so chain outcomes match their own-seed controls.
+#[test]
+fn rand_topology_is_deterministic_and_seed_dependent() {
+    let a = run(&["pools=10", "epochs=3", "watch=1", "topo=rand:3", "seed=0"]);
+    let b = run(&["pools=10", "epochs=3", "watch=1", "topo=rand:3", "seed=0"]);
+    assert_eq!(a, b, "the same seed must realise the same run");
+    assert!(a.contains("common prefix at depth 20: held"), "{a}");
+    assert!(a.contains("honest chain length: 323 blocks"), "{a}");
+    let line0 = a
+        .lines()
+        .find(|l| l.starts_with("gossip topology:"))
+        .expect("topology report line");
+    assert!(
+        line0.contains("14 links, mean degree 2.80")
+            && line0.contains("largest connected component 10 of 10 nodes, isolated: 0"),
+        "seed=0 must realise the pinned graph: {line0}"
+    );
+    // seed=1 realises a different graph and a different chain outcome
+    // (its own control's): 357 blocks, [6, 14, 18] per epoch.
+    let c = run(&["pools=10", "epochs=3", "watch=1", "topo=rand:3", "seed=1"]);
+    let line1 = c
+        .lines()
+        .find(|l| l.starts_with("gossip topology:"))
+        .expect("topology report line");
+    assert!(
+        line1.contains("19 links, mean degree 3.80"),
+        "seed=1 must realise a different graph: {line1}"
+    );
+    assert!(c.contains("honest chain length: 357 blocks"), "{c}");
+    assert!(c.contains("common prefix at depth 20: held"), "{c}");
+}
+
+/// `topo=` composes with `eclipse=`: an eclipsed node's gossip is cut
+/// structurally (0 deliveries) no matter what its candidate set is,
+/// and the rest of the network runs on the topology. The per-pool
+/// figures match the mesh-eclipse run exactly ([9, 18, 10], 1 own-node
+/// re-queue); the all-pool re-submission count reflects the ring (9).
+#[test]
+fn eclipse_and_topology_compose_the_cut_is_structural() {
+    let out = run(&[
+        "pools=10",
+        "epochs=3",
+        "watch=1",
+        "eclipse=1",
+        "topo=ring:1",
+    ]);
+    assert!(out.contains("common prefix at depth 20: held"), "{out}");
+    assert!(out.contains("honest chain length: 323 blocks"), "{out}");
+    let gossip_line = out
+        .lines()
+        .find(|l| l.contains("gossip eclipse: pool 1"))
+        .expect("eclipse report line");
+    assert!(
+        gossip_line.contains("deliveries of pool 1 registrations to peers: 0"),
+        "the eclipse cut is structural, topology adds nothing on top: {out}"
+    );
+    assert!(
+        gossip_line.contains("after rollbacks: 1 by its own node, 0 by peers"),
+        "pool 1 recovers through its own node only: {out}"
+    );
+    assert!(
+        gossip_line.contains("by epoch: [9, 18, 10]"),
+        "pool 1 must forge in every epoch: {out}"
+    );
+    assert!(
+        out.contains("registrations re-submitted after rollbacks: 9"),
+        "the ring's suppressed re-queues must surface: {out}"
+    );
 }

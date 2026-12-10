@@ -1154,7 +1154,24 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   prefix held in every run; what moves is recovery traffic, in both
   directions depending on the scenario (down in the honest run: fewer
   holders when carrying blocks roll back; up in equivocate recovery:
-  different holders at rollback time).
+  different holders at rollback time). The adversary's knowledge is
+  now strengthened too (issue #124): netsim `fanoutknow=<f>` ranks
+  recipients by full local knowledge — settled holders (a block on
+  the peer's own chain already carries the registration) first, then
+  peers with a copy already in flight, then pending-set holders,
+  then index order. Measured
+  (bench/results/adversarial-fanout-knowledge.md): the full-knowledge
+  report is byte-identical to the pending-only report (apart from
+  the rule line) in the honest, late and equivocate-recovery
+  scenarios at f = 2 and f = 3, and also under relay gossip
+  (`hops=3`), the configuration where the settled and in-flight
+  classes actually fire (13 settled and 186 in-flight rankings in
+  the counted run; in the single-hop scenarios the settled class
+  never fires and the in-flight class almost never, because a
+  second send of an identity happens only after its first copies
+  have landed). No chain outcome and no traffic figure moves: the
+  pending-only preference was already worst-case for this gossip
+  channel in the scenarios measured.
   Registration gossip is optionally a relay too (`hops=<h>`, issue
   #95): a registration advances one hop per delay step, each node
   forwarding a registration it received at most once per propagation;
@@ -1183,12 +1200,21 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   bench/results/anchor-eclipse-fix.md) the eclipsed pool keeps its
   control output in all three scenarios and the chain outcomes match
   the relay control. Still idealised: fanout recipients are chosen
-  from live mempool state, but there is no network topology (eligible
-  peers are the mesh minus sender and eclipsed node, and the
-  adversarial preference only sees pending-set membership, not
-  in-flight or settled knowledge), gossip is single-hop by
-  default and relay forwarding is once per propagation (no epidemic
-  re-forwarding), and every send still arrives after the same delay. Two pools
+  from live simulator state, but registration gossip now has an
+  explicit candidate peer set (issue #122; `topo=ring:<k>` /
+  `topo=rand:<deg>` over the default mesh —
+  bench/results/gossip-topology.md: chain outcomes identical in all
+  four scenarios, gossip traffic topology-bound, re-submissions
+  moving with the #102 suppression dynamics), selection within the
+  candidate set is uniform unless a fanout flag is set, the
+  pending-only adversarial preference (`fanoutadv=`) sees only
+  pending-set membership while the full-knowledge preference
+  (`fanoutknow=`, issue #124) also sees in-flight and settled
+  knowledge — and changes no outcome or traffic figure in any
+  scenario measured (bench/results/adversarial-fanout-knowledge.md),
+  gossip is single-hop by default and relay forwarding is once per
+  propagation (no epidemic re-forwarding), and every send still
+  arrives after the same delay. Two pools
   eclipsed at once are now measured too (issue #100;
   bench/results/two-pool-eclipse.md): `eclipse=<p1>,<p2>` and
   `aeclipse=<p1>,<p2>` cut both pools simultaneously, and in the

@@ -24,7 +24,9 @@
 //!   is weaker than "3/4 voted": the soundness gap between `n_p` (honest
 //!   votes the prover needs) and `n_f` is the price of compression. Which
 //!   `n_f` Peras's safety argument needs is a protocol decision recorded as a
-//!   Gap in SPEC §12, not settled here.
+//!   Gap in SPEC §12, not settled here. The 500-seat arithmetic of what
+//!   `> n_f` guarantees against the exact quorum is mapped in
+//!   `docs/vote-aggregation.md` (issue #145).
 //!
 //! PROTOTYPE: not audited, and not Cardano's code. Committee selection,
 //! cooldown and the boost rule are modelled in `netsim peras=1`.

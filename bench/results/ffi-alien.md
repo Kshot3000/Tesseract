@@ -11,11 +11,11 @@ this packet.
 ## Machine (alien seat)
 
 - WSL2 distro `octanode` on the council host; kernel 6.18.58.1-microsoft-standard-WSL2, x86_64.
-- CPU: 11th Gen Intel Core i9-11900KF @ 3.50GHz, 16 cores.
+- CPU: 11th Gen Intel Core i9-11900KF @ 3.50GHz, 8 cores / 16 threads.
 - RAM: 122 GB. Disk: 737 GB free on `/`.
 - Ubuntu 24.04 LTS; rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1; cc = gcc 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1); git 2.43.0; make present.
 - GHC: **not installed** (as found, 2026-12-10 ~20:50 UTC). Per the issue, GHC is not installed just to force the Haskell leg; the Haskell leg is recorded as not run on alien below.
-- Clone used: `/root/tesseract-57` (shared alien clone). As found: branch `hermes/wots-verify-57` at 6581, clean working tree, remote origin = Kshot3000/Tesseract. Its checkout predates `ffi/`; the branch under test is fetched for the run and the clone is restored to its original state afterwards.
+- Clone used: the shared alien clone. As found: branch `hermes/wots-verify-57` at 6581, clean working tree, remote origin = Kshot3000/Tesseract. Its checkout predates `ffi/`; the branch under test is fetched for the run and the clone is restored to its original state afterwards.
 
 ## Step 1 — inventory checkpoint
 
@@ -23,7 +23,7 @@ Inventory taken as found before any run, 2026-12-10 20:50 UTC. Nothing executed 
 
 ## Step 2 — test runs (observed, alien, 2026-12-10 ~20:55–21:00 UTC)
 
-Tree: `hermes/ffi-alien-226` at 64a8dfd (base 4ad46f9 = origin/main), checked out in `/root/tesseract-57`.
+Tree: `hermes/ffi-alien-226` at 64a8dfd (base 4ad46f9 = origin/main at the time), checked out in the shared alien clone.
 
 ### 1. `cargo test --release --manifest-path ffi/Cargo.toml -- --nocapture`
 
@@ -60,11 +60,26 @@ C leg: 168 checks, 0 failures (same count as the cloud-VM record). Haskell leg: 
 | repeat 2 | 15.8 s |
 | repeat 3 | 15.8 s |
 
-Observed range on alien: 15.8–16.0 s across 4 runs, versus 16.8 s recorded on the shared 4-vCPU cloud VM.
+Range of the four recorded printed timings on alien: 15.8–16.0 s, versus
+16.8 s recorded on the shared 4-vCPU cloud VM. This is not a range over every
+later confirmation run: Hermes' final-tree re-run on alien (issue #226 thread)
+passed 9/9 with 15.05 s reported for the suite and 168/168 C checks, but its
+printed first-signature time was not recorded, so no first-signature number is
+claimed for that run and it is not folded into the range above.
+
+Scope of the timed call (read from `ffi/tests/abi.rs` in review): the timer
+starts after `tess_hkes_generate`, so key generation is excluded. It covers one
+`tess_hkes_sign` call at the last offset of period 0 (129,599), which lazily
+builds the 129,600-leaf bottom tree, certifies its root, and signs; the build
+code is sequential. The test prints the elapsed time rounded to 0.1 s. The
+full-suite timing ran under the test harness's default parallelism (the other
+ABI tests could run alongside it); the three named repeats selected only this
+test. No steady-state signing time was measured in this packet, and no timing
+is extrapolated beyond these runs.
 
 ## Step 3 — summary
 
-- Exact counts and timings above are quoted from the alien runs themselves (`/root/ffi-226-test1.log`, `/root/ffi-226-runtests.log` on the alien seat): 9/9 Rust ABI tests, 168/168 C checks with 0 failures, leader check 221/4000 at f = 1/20, and mainnet first-signature times 15.8 / 16.0 / 15.8 / 15.8 s.
+- Exact counts and timings above are quoted from the alien runs themselves (run logs kept on the alien seat, not committed): 9/9 Rust ABI tests, 168/168 C checks with 0 failures, leader check 221/4000 at f = 1/20, and the four recorded mainnet first-signature times 15.8 / 16.0 / 15.8 / 15.8 s (scope and the later unrecorded-timing confirmation run above).
 - Haskell leg: **not run on alien** — ghc absent as found; not installed for this packet, per the issue.
 - `ffi/README.md` "Measured" is scoped to both machines (cloud VM and alien), with the alien number added beside the cloud-VM number; the research-prototype / not-audited status and the absence of any node-integration claim are unchanged.
 - No ABI or `src/` behaviour change: the packet touches only `bench/results/ffi-alien.md` (new) and `ffi/README.md` (Measured section).

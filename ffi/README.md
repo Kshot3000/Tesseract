@@ -74,9 +74,9 @@ At Cardano's mainnet KES parameters, on a shared 4-vCPU cloud VM:
 - The first signature in a period took **16.8 s** through the ABI, because it builds the period's 129,600-leaf bottom tree.
 - `tess_hkes_anchor` does the same build. A forging node calls it when a period starts, from a background thread (the Haskell import is `safe`, so the RTS keeps running). After that, signing is the ~0.06 ms in the root README, and the anchor call took under a second in the test because it reuses the tree.
 
-At Cardano's mainnet KES parameters, on alien real hardware (WSL2, i9-11900KF @ 3.50GHz, 16 cores; 2026-12-10, `bench/results/ffi-alien.md`):
+At Cardano's mainnet KES parameters, on alien real hardware (WSL2, i9-11900KF @ 3.50GHz, 8 cores / 16 threads; 2026-12-10, `bench/results/ffi-alien.md`):
 
-- The first signature in a period took **15.8–16.0 s** across four runs (15.8, 16.0, 15.8, 15.8 s), the same 129,600-leaf bottom-tree build.
+- The four recorded printed timings of the first signature in a period were **15.8–16.0 s** (15.8, 16.0, 15.8, 15.8 s; key generation excluded, the same 129,600-leaf bottom-tree build). A later confirmation suite passed in 15.05 s without its printed first-signature time being recorded, so it is not in that range — see the results file.
 - The suite passed there too: 9/9 Rust ABI tests and 168/168 C checks, 0 failures. The Haskell leg was not run on that machine because GHC is not installed there.
 
 ## What a Cardano integration would still need

@@ -1,0 +1,8 @@
+Tesseract
+Copyright 2026 The Tesseract authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Tesseract is a research prototype. It has not been audited and is not
+deployed on Cardano or Midnight. Its Midnight demo runs on the Preview
+testnet with test funds only.

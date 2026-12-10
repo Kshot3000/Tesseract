@@ -744,6 +744,17 @@ compiler 0.37.0 (language 0.29.0), compact-runtime
 Preview was relaunched as a new chain on 7 November 2026. A wallet funded
 before then may hold no tDUST on the new chain.
 
+## License
+
+The demo is Apache-2.0, like the rest of the repository (`LICENSE` at the
+root). Its npm dependencies keep their own licenses. Most are MIT or
+Apache-2.0. A few are GPL-3.0 and come in through the Midnight SDK:
+`@substrate/connect`, `@substrate/connect-*`, `smoldot` (with the Classpath
+exception) and `@subsquid/*`. `npm install` fetches them, and they are not
+committed here. Anyone who ships a bundle of this demo has to meet those
+packages' terms. The native builder's crates, Midnight's included, are
+Apache-2.0, MIT or similar.
+
 ## Safety rules for this demo
 
 * Preview testnet only, test funds only.

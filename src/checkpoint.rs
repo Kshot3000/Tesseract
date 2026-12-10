@@ -13,9 +13,17 @@
 //! released signature, and a restart restores to at least that state — a
 //! slot signed before the crash is never signed again.
 //!
+//! The guarantee covers process crash/restart against the live store, not
+//! backup, filesystem, or VM-snapshot restore: an image rolled back to an
+//! older *valid* checkpoint is indistinguishable from a current one (the
+//! 13-byte encoding carries no timestamp, monotonic counter, or chain
+//! anchor), and the restored key re-signs offsets released after the
+//! rolled-back state. `tests/checkpoint.rs` pins that boundary (issue #149).
+//!
 //! [`CheckpointStore::load`] returns `Ok(None)` when no checkpoint exists yet
 //! and fails loudly on a file that cannot describe a key with the store's
-//! parameters, rather than silently restoring a too-early state.
+//! parameters. A well-formed but older state is not in that class: it loads
+//! as if current, which is the rollback boundary above.
 
 use std::fs::{self, File};
 use std::io::{self, Write};

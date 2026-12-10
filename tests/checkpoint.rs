@@ -7,6 +7,7 @@ use std::fs;
 use tesseract::checkpoint::CheckpointStore;
 use tesseract::forge::Forger;
 use tesseract::hashkes::{HashKesSecret, HashKesState};
+use tesseract::kes::KesSig;
 use tesseract::ledger::Ledger;
 use tesseract::params::{KesScheme, Params};
 
@@ -176,4 +177,85 @@ fn restored_fails_loudly_on_a_checkpoint_it_cannot_honour() {
     let (mut ledger, mut pool) = setup(&params, &seed, Some(store.clone()));
     let slot = next_lead(&mut ledger, &pool, 0);
     assert!(pool.forge(&mut ledger, slot, b"txs").is_some());
+}
+
+#[test]
+fn image_restore_of_an_older_valid_checkpoint_reopens_released_slots() {
+    let params = Params::small().with_kes(KesScheme::HashWots);
+    let seed = [51; 32];
+    let store = temp_store("rollback", &params);
+
+    // Run 1: three releases, each persisted before the signature is handed
+    // out (write-ahead). The checkpoint state at the first release is the
+    // "snapshot moment": an image restored from backup later carries it,
+    // while the later signatures have already been released to the caller.
+    let (mut ledger, mut pool) = setup(&params, &seed, Some(store.clone()));
+    let slot_a = next_lead(&mut ledger, &pool, 0);
+    assert!(pool.forge(&mut ledger, slot_a, b"a").is_some());
+    let snapshot = store.load().unwrap().unwrap();
+
+    // Two more leads inside the SAME KES period: the boundary under test is
+    // about one period, where the one-time keys are that period's WOTS+
+    // leaves. Two, not one, so the test cannot be read as bounding a
+    // rollback to a single reused leaf.
+    let period_a = params.kes_period_of(slot_a);
+    let later: Vec<u64> = (slot_a + 1..slot_a + 10_000)
+        .filter(|&s| {
+            params.kes_period_of(s) == period_a && pool.check_leader(&mut ledger, s).is_some()
+        })
+        .take(2)
+        .collect();
+    assert_eq!(later.len(), 2, "a KES period has two more leads");
+    let originals: Vec<_> = later
+        .iter()
+        .map(|&slot| {
+            pool.forge(&mut ledger, slot, b"original")
+                .expect("original release")
+        })
+        .collect();
+    let live = store.load().unwrap().unwrap();
+    assert!(live.last_signed.unwrap() > snapshot.last_signed.unwrap());
+
+    // Simulate a backup / filesystem / VM-snapshot restore: the store's
+    // file goes back to the older VALID checkpoint. The 13-byte encoding
+    // (period || tag || offset) carries no timestamp, monotonic counter or
+    // chain anchor, so the loader cannot tell this state from a current
+    // one — it is well-formed and in range, and is accepted.
+    fs::write(store.path(), snapshot.encode()).unwrap();
+
+    // The restored forger honours the stale watermark: it refuses slot_a,
+    // still covered by it...
+    let (mut ledger2, mut pool2) = setup(&params, &seed, Some(store.clone()));
+    assert!(pool2.forge(&mut ledger2, slot_a, b"a-again").is_none());
+    // ...but re-signs BOTH slots released after the snapshot point, in
+    // increasing order, each over a DIFFERENT body from its original
+    // release: the same WOTS+ one-time leaf (period, offset) signs a
+    // second, distinct message. Distinctness is asserted, not assumed —
+    // re-forging the identical body on the identical ledger would only
+    // reproduce the first signature and show no one-time-key reuse at all.
+    // These assertions PIN THE MEASURED BOUNDARY — that reuse is possible
+    // after an image rollback — not a desired property. If rollback
+    // protection is ever added, they must flip and the SPEC §12 /
+    // checkpoint.rs wording must be relabelled with them.
+    for (&slot, original) in later.iter().zip(&originals) {
+        let reforged = pool2
+            .forge(&mut ledger2, slot, b"different-after-restore")
+            .expect("the rolled-back checkpoint reopens the released slot");
+        assert_ne!(reforged.body.signed_bytes(), original.body.signed_bytes());
+        assert_ne!(reforged.kes_sig, original.kes_sig);
+        match &reforged.kes_sig {
+            Some(KesSig::Hash(s)) => {
+                assert_eq!(s.period, params.kes_period_of(slot));
+                assert_eq!(s.offset, params.slot_in_kes_period(slot));
+            }
+            other => panic!("expected a hash-KES signature, got {other:?}"),
+        }
+    }
+    // The guard moves again as the restored key signs, so this restored
+    // process refuses a slot it has just re-signed. That bounds each
+    // re-opened offset to one further release in this process; it is not
+    // a one-release-per-rollback bound (both re-opened slots above were
+    // re-signed), and nothing here stops a further rollback re-opening
+    // them again.
+    assert!(pool2.forge(&mut ledger2, later[1], b"third").is_none());
 }

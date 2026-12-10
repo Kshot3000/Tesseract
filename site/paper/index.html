@@ -65,7 +65,7 @@
       <a class="btn" href="tesseract-whitepaper-draft-0.7.pdf">Download PDF</a>
       <a class="btn ghost" href="../">Project site</a>
     </div>
-    <p class="meta">About 67 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
+    <p class="meta">About 68 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
   </div>
   <div class="stats"><a class="stat" href="#81-headers-measured"><b>1,598 B</b><span>post-quantum block header, 30% smaller</span></a><a class="stat" href="#84-votes-and-certificates-measured"><b>134 KB</b><span>vote certificate for a 500-seat committee</span></a><a class="stat" href="#13-claim-register"><b>30</b><span>claims, each with its evidence label</span></a><a class="stat" href="#62-the-claim"><b>1</b><span>open proof: Praos with the iVRF</span></a></div>
 </section>
@@ -1647,7 +1647,12 @@ ids in the demo's README (issue #126). Four findings shape any Midnight integrat
   machine. Extrapolating from smaller circuits, it would not prove either: prover keys double with each
   <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math> (722 MB at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>19</mn></mrow></math>, 1.44 GB at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>20</mn></mrow></math>, so about 11.5 GB at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>23</mn></mrow></math>), Midnight.js
   cannot send a prover key over about 1 GiB to the proof server, and the proof server needed
-  9 GB to prove at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>19</mn></mrow></math> and more than 14.6 GB at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>20</mn></mrow></math>.</li>
+  9 GB to prove at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>19</mn></mrow></math> and more than 14.6 GB at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>20</mn></mrow></math>. Past 2 GiB a third wall appears:
+  Midnight.js loads prover keys with Node's file reader, which refuses larger files. The demo
+  works around the two client-side walls: it reads large keys in chunks, checks them against the
+  compiler's manifest, and builds the proving request without Midnight.js's 32-bit WebAssembly.
+  This path was tested with a 4.4 GB stand-in key. Whether the proof server can prove the
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>23</mn></mrow></math> circuit on a larger machine has not been measured.</li>
 <li><em>Split, it runs.</em> The contract's split form checks the same signature in 14 transactions:
   one fixes the digest and its digits, 12 each walk 3 chains (<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>19</mn></mrow></math>, 484,107 rows), and one
   compresses the 35 chain ends and checks them against the registered key. On Preview a

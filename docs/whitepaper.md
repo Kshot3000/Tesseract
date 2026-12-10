@@ -1211,7 +1211,12 @@ ids in the demo's README (issue #126). Four findings shape any Midnight integrat
   machine. Extrapolating from smaller circuits, it would not prove either: prover keys double with each
   $k$ (722 MB at $k = 19$, 1.44 GB at $k = 20$, so about 11.5 GB at $k = 23$), Midnight.js
   cannot send a prover key over about 1 GiB to the proof server, and the proof server needed
-  9 GB to prove at $k = 19$ and more than 14.6 GB at $k = 20$.
+  9 GB to prove at $k = 19$ and more than 14.6 GB at $k = 20$. Past 2 GiB a third wall appears:
+  Midnight.js loads prover keys with Node's file reader, which refuses larger files. The demo
+  works around the two client-side walls: it reads large keys in chunks, checks them against the
+  compiler's manifest, and builds the proving request without Midnight.js's 32-bit WebAssembly.
+  This path was tested with a 4.4 GB stand-in key. Whether the proof server can prove the
+  $k = 23$ circuit on a larger machine has not been measured.
 - *Split, it runs.* The contract's split form checks the same signature in 14 transactions:
   one fixes the digest and its digits, 12 each walk 3 chains ($k = 19$, 484,107 rows), and one
   compresses the 35 chain ends and checks them against the registered key. On Preview a

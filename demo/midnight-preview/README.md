@@ -84,6 +84,18 @@ The run did not submit a tampered signature: in the split contract only
 `finishVerify` can refuse one, after 13 paid transactions. Local execution
 of the same compiled contract refuses it (`npm run simulate:split`).
 
+A 57-second video of this run, in the project site's style, is on the
+site's Midnight section (`site/media/tesseract-midnight-preview.mp4`). Its
+transaction ids, blocks, sizes and proof times come from
+`results/preview-run-split.json`; the soundtrack is synthesized by
+`video/music.mjs`, with no samples. To render it again (needs ffmpeg and
+the pre-installed Playwright):
+
+```
+node video/render.mjs ../../site/media/tesseract-midnight-preview.mp4
+node video/render.mjs --stills /tmp/stills    # one PNG per section, to check layout
+```
+
 ## Findings
 
 **F0. There was no `src/wots.rs`.** WOTS+ lived privately inside
@@ -294,6 +306,7 @@ src/config.ts                     Preview endpoints; refuses any chain but "Midn
 src/keys.ts, src/wallet.ts        wallet from an environment secret (after Midnight's Node.js wallet guide)
 src/measure.ts                    proof timing and transaction-size recording
 src/witnesses.ts                  the registrant secret, kept in the encrypted private state store
+video/                            the run as a video: scene.html (frames), music.mjs (soundtrack), render.mjs
 ```
 
 The vectors are six cases: two valid signatures under different keys, a

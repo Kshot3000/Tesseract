@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tesseract WOTS+ on Midnight Preview: video scene</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Spectral:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<style>html,body{margin:0;background:#fff}canvas{display:block}</style>
+</head>
+<body>
+<canvas id="c" width="1280" height="720"></canvas>
+<script type="module">
+// One frame of the video for any time t, in the look of the Tesseract site
+// and white paper: white paper ground, warm black ink, ultramarine leading,
+// vermilion for what is still open; Spectral, Inter, JetBrains Mono for
+// digests. draw(t) is deterministic, so render.mjs can step through it
+// frame by frame. The data (transaction ids, blocks, sizes, proof times,
+// the signature's digest) comes from the run's results file via setData.
+import { SECTIONS as S, DURATION, TX_LINE_TIMES } from './timeline.mjs';
+
+const W = 1280, H = 720, X0 = 80, X1 = 1200;
+const cv = document.getElementById('c');
+const g = cv.getContext('2d');
+const SERIF = 'Spectral', SANS = 'Inter', MONO = '"JetBrains Mono"';
+const C = {
+  bg: '#ffffff', tint: '#f5f6fa', ink: '#14110f', muted: '#585d6b', rule: '#dfe1e8',
+  blue: '#1d2bd8', blueSoft: '#e8eafd', warm: '#b8400e', warmSoft: '#fcece4',
+  violet: '#6a3fb5', green: '#0b7354', grey: '#8a8f9c', grid: 'rgba(29,43,216,.07)',
+};
+let D = null;
+let A = 1; // the current scene's opacity; every helper multiplies by it
+
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const ease = (x) => { x = clamp(x); return x * x * (3 - 2 * x); };
+const HEX = '0123456789abcdef';
+
+function text(str, x, y, font, color, align = 'left', alpha = 1) {
+  g.globalAlpha = A * alpha;
+  g.font = font; g.textAlign = align; g.fillStyle = color;
+  g.fillText(str, x, y);
+  g.globalAlpha = 1;
+  return g.measureText(str).width;
+}
+// Wrapped paragraph; returns the y after the last line.
+function para(str, x, y, maxW, lh, font, color, alpha = 1) {
+  g.font = font;
+  let line = '';
+  for (const w of str.split(' ')) {
+    const next = line ? line + ' ' + w : w;
+    if (g.measureText(next).width > maxW && line) { text(line, x, y, font, color, 'left', alpha); y += lh; line = w; }
+    else line = next;
+  }
+  if (line) text(line, x, y, font, color, 'left', alpha);
+  return y + lh;
+}
+// Text that appears with a short rise, from t0.
+function rise(t, t0, fn, d = 0.6) {
+  const p = ease((t - t0) / d);
+  if (p <= 0) return;
+  const a0 = A; A *= p;
+  g.save(); g.translate(0, (1 - p) * 10); fn(); g.restore();
+  A = a0;
+}
+function rect(x, y, w, h, fill, stroke, lw = 1, alpha = 1) {
+  g.globalAlpha = A * alpha;
+  if (fill) { g.fillStyle = fill; g.fillRect(x, y, w, h); }
+  if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.strokeRect(x + lw / 2, y + lw / 2, w - lw, h - lw); }
+  g.globalAlpha = 1;
+}
+function line(x0, y0, x1, y1, color, lw = 1, alpha = 1) {
+  g.globalAlpha = A * alpha; g.strokeStyle = color; g.lineWidth = lw;
+  g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); g.globalAlpha = 1;
+}
+function dot(x, y, r, fill, alpha = 1) {
+  g.globalAlpha = A * alpha; g.fillStyle = fill;
+  g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
+}
+// A figure plate: the site's tinted box on graph paper.
+function plate(x, y, w, h) {
+  rect(x, y, w, h, C.tint);
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  g.globalAlpha = A; g.strokeStyle = C.grid; g.lineWidth = 1; g.beginPath();
+  for (let gx = x + 27.5; gx < x + w; gx += 28) { g.moveTo(gx, y); g.lineTo(gx, y + h); }
+  for (let gy = y + 27.5; gy < y + h; gy += 28) { g.moveTo(x, gy); g.lineTo(x + w, gy); }
+  g.stroke(); g.restore(); g.globalAlpha = 1;
+  rect(x, y, w, h, null, C.rule);
+}
+function caption(n, str, y) {
+  const w = text(`Fig. ${n}.`, X0, y, `600 15px ${SANS}`, C.ink);
+  text(str, X0 + w + 7, y, `15px ${SANS}`, C.muted);
+}
+function heading(str, y, t, t0) {
+  rise(t, t0, () => text(str, X0, y, `500 42px ${SERIF}`, C.ink));
+}
+
+// Fig. 1: the site's tesseract, projected 4D -> 3D -> 2D, turning with t.
+const VERTS = [], EDGES = [];
+for (let i = 0; i < 16; i++) VERTS.push([i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1, i & 8 ? 1 : -1]);
+for (let i = 0; i < 16; i++) for (let b = 0; b < 4; b++) { const j = i ^ (1 << b); if (j > i) EDGES.push([i, j, b]); }
+function tesseract(t, cx, cy, R, shadow = true) {
+  const rot = (p, a, i, j) => { const c = Math.cos(a), s = Math.sin(a), u = p[i], v = p[j]; p[i] = u * c - v * s; p[j] = u * s + v * c; };
+  const xw = 0.55 + t * 0.32, zw = 0.25 + t * 0.19, yz = 0.35 + t * 0.05, xy = 0.15;
+  const P = VERTS.map((v0) => {
+    const p = v0.slice();
+    rot(p, xw, 0, 3); rot(p, zw, 2, 3); rot(p, yz, 1, 2); rot(p, xy, 0, 1);
+    const k4 = 3 / (3 - p[3] * 0.6), z = p[2] * k4, k3 = 5 / (5 - z * 0.8);
+    return { x: cx + p[0] * k4 * k3 * R, y: cy + p[1] * k4 * k3 * R, d: z + p[3], w: p[3] };
+  });
+  g.lineCap = 'round';
+  if (shadow) {
+    const floor = cy + R * 2.05;
+    g.globalAlpha = A * 0.13; g.strokeStyle = C.ink; g.lineWidth = 1; g.beginPath();
+    for (const [i, j] of EDGES) { g.moveTo(P[i].x, floor + P[i].d * R * 0.09); g.lineTo(P[j].x, floor + P[j].d * R * 0.09); }
+    g.stroke();
+  }
+  const sorted = EDGES.map((e) => ({ e, d: (P[e[0]].d + P[e[1]].d) / 2 })).sort((a, b) => a.d - b.d);
+  const k = R / 95; // line weights scale with the figure
+  for (const { e, d } of sorted) {
+    const a = P[e[0]], b = P[e[1]], u = clamp((d + 3.2) / 6.4), isW = e[2] === 3;
+    g.strokeStyle = isW ? C.blue : C.ink;
+    g.globalAlpha = A * ((isW ? 0.5 : 0.28) + u * 0.6);
+    g.lineWidth = ((isW ? 1 : 0.9) + u * 1.4) * k;
+    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+  }
+  for (const p of P) {
+    const u = clamp((p.d + 3.2) / 6.4);
+    dot(p.x, p.y, (1.8 + u * 2.4) * k, p.w > 0 ? C.blue : C.ink, 0.45 + u * 0.55);
+  }
+  g.globalAlpha = 1;
+}
+
+// The brand mark from the site's navigation bar.
+function mark(x, y, s) {
+  g.globalAlpha = A; g.lineWidth = 1.6 * s / 26; g.lineJoin = 'round';
+  const u = s / 32;
+  g.strokeStyle = C.ink; g.beginPath(); g.roundRect(x + 3 * u, y + 3 * u, 26 * u, 26 * u, 2 * u); g.stroke();
+  g.strokeStyle = C.blue; g.beginPath(); g.roundRect(x + 10 * u, y + 10 * u, 12 * u, 12 * u, u);
+  for (const [a, b, c, d] of [[3, 3, 10, 10], [29, 3, 22, 10], [3, 29, 10, 22], [29, 29, 22, 22]]) { g.moveTo(x + a * u, y + b * u); g.lineTo(x + c * u, y + d * u); }
+  g.stroke(); g.globalAlpha = 1;
+}
+
+// The 35 base-16 digits of the digest the run verified: 32 nibbles, then
+// the checksum sum(15 - d) in three big-endian digits (wots::digits).
+function digits() {
+  const d = [...D.digest.slice(0, 32)].map((h) => parseInt(h, 16));
+  const csum = d.reduce((a, x) => a + 15 - x, 0);
+  return [...d, (csum >> 8) & 15, (csum >> 4) & 15, csum & 15];
+}
+
+// Figs. 2 and 3: the chains. Column i starts at its digit (the signature
+// value, ink) and the verifier hashes it up to step 15 (the public key).
+const CH = { dx: 29, y0: 584, dy: 22 };
+CH.x0 = W / 2 - (35 * CH.dx) / 2;
+function chains(t, t0, groups) {
+  const ds = digits(), { x0, dx, y0, dy } = CH;
+  for (let i = 0; i < 35; i++) {
+    const x = x0 + i * dx;
+    const p = ease((t - t0 - i * 0.05) / 1.5);
+    const reached = ds[i] + p * (15 - ds[i]);
+    if (reached > ds[i]) line(x, y0 - ds[i] * dy, x, y0 - reached * dy, C.blue, 1.6, 0.75);
+    for (let s = 0; s <= 15; s++) {
+      const y = y0 - s * dy;
+      if (s < ds[i]) dot(x, y, 2, C.grey, 0.35);
+      else if (s === ds[i]) dot(x, y, 5, C.ink);
+      else if (s === 15 && p >= 1) { dot(x, y, 6, C.blue); }
+      else if (s <= reached) dot(x, y, 3.2, C.blue);
+      else dot(x, y, 2.4, C.grey, 0.55);
+    }
+    text(HEX[ds[i]], x, y0 + 28, `13px ${MONO}`, i < 32 ? C.muted : C.violet, 'center');
+  }
+  if (groups <= 0) return;
+  // Twelve groups of three; the 36th slot is padding, which the contract ignores.
+  const pad = clamp(groups * 12 - 11);
+  if (pad > 0) {
+    const x = x0 + 35 * dx;
+    g.setLineDash([3, 3]);
+    line(x, y0 - 15 * dy, x, y0, C.grey, 1, pad);
+    g.setLineDash([]);
+    text('pad', x, y0 + 28, `italic 13px ${SERIF}`, C.grey, 'center', pad);
+  }
+  for (let k = 0; k < 12; k++) {
+    const a = clamp(groups * 12 - k);
+    if (a <= 0) continue;
+    const x = x0 + k * 3 * dx - 13, w = 3 * dx - 3, top = y0 - 15 * dy - 17, h = 15 * dy + 34;
+    rect(x, top, w, h, C.blue, null, 1, 0.06 * a);
+    rect(x, top, w, h, null, C.blue, 1.5, a);
+    text(`g${k}`, x + w / 2, top - 9, `500 13px ${MONO}`, C.blue, 'center', a);
+  }
+}
+
+function header(t) {
+  mark(X0, 22, 24);
+  text('Tesseract', X0 + 34, 41, `600 19px ${SERIF}`, C.ink);
+  text('WOTS+ on Midnight Preview', X1, 40, `14px ${SANS}`, C.muted, 'right');
+  line(0, 62, W, 62, C.rule);
+}
+function footer(n) {
+  text('Midnight Preview testnet  ·  10 December 2026  ·  issue #126', X0, 704, `12.5px ${SANS}`, C.grey);
+  text(`${n} / 6`, X1, 704, `12.5px ${SANS}`, C.grey, 'right');
+}
+// Opacity of a scene that runs from t0 to t1.
+const sceneA = (t, t0, t1, d = 0.45) => clamp(Math.min((t - t0) / d + 1, (t1 - t) / d));
+
+function draw(t) {
+  g.globalAlpha = 1; g.fillStyle = C.bg; g.fillRect(0, 0, W, H);
+  const pageA = clamp(t / 0.8) * clamp((DURATION - t) / 1.2);
+
+  // Running header and footer, as on a journal page (not over the outro).
+  A = pageA * clamp((S.outro - t) / 0.5 + 1) * clamp((t - 0.3) / 0.8);
+  header(t);
+  const n = t < S.chains ? 1 : t < S.split ? 2 : t < S.terminal ? 3 : t < S.stats ? 4 : t < S.scope ? 5 : 6;
+  footer(n);
+
+  // 1. Title page: what this is, and Fig. 1.
+  if (t < S.chains + 0.5) {
+    A = pageA * sceneA(t, 0, S.chains);
+    rise(t, 0.5, () => text('A research prototype for Cardano and Midnight', X0, 190, `16px ${SANS}`, C.muted));
+    rise(t, 0.9, () => {
+      text('Hash-based signatures,', X0, 262, `500 54px ${SERIF}`, C.ink);
+      text('verified on', X0, 328, `500 54px ${SERIF}`, C.ink);
+      text('Midnight Preview', X0, 394, `500 54px ${SERIF}`, C.blue);
+    }, 0.8);
+    rise(t, 2.0, () => para('A Tesseract WOTS+ signature, checked inside a Compact contract and proven with Midnight\'s own proof server: sixteen transactions on the Preview testnet.',
+      X0, 452, 520, 31, `20px ${SERIF}`, C.ink));
+    rise(t, 0.3, () => {
+      plate(690, 100, 510, 520);
+      tesseract(t, 945, 345, 92);
+      text('16 vertices, 32 edges', 1186, 124, `13px ${SANS}`, C.muted, 'right');
+      text('x  y  z  w', 706, 604, `italic 15px ${SERIF}`, C.muted);
+      g.save(); g.translate(610, 0); caption(1, 'A tesseract turning in four dimensions.', 648); g.restore();
+    }, 0.8);
+  }
+
+  // 2 and 3. The chains of the signature we verified, then the split.
+  if (t >= S.chains - 0.5 && t < S.terminal + 0.5) {
+    A = pageA * sceneA(t, S.chains, S.terminal);
+    plate(X0, 178, X1 - X0, 456);
+    const groups = t > S.split + 2.2 ? ease((t - S.split - 2.2) / 2.2) : 0;
+    chains(t, S.chains + 1.0, groups);
+    if (t < S.split + 0.3) {
+      const a0 = A; A *= clamp((S.split + 0.3 - t) / 0.3);
+      heading('A WOTS+ signature is 35 hash chains', 118, t, S.chains);
+      rise(t, S.chains + 0.5, () => text('The verifier hashes each signature value (ink) up to the public key (blue): n = 16 bytes, w = 16, SHA-256 inside Compact.', X0, 156, `16px ${SANS}`, C.muted));
+      rise(t, S.chains + 1.2, () => {
+        const w = text('Fig. 2.', X0, 666, `600 15px ${SANS}`, C.ink);
+        const w2 = text('The signature checked on Preview. Its digest is', X0 + w + 7, 666, `15px ${SANS}`, C.muted);
+        const w3 = text(D.digest, X0 + w + w2 + 13, 666, `14px ${MONO}`, C.ink);
+        text('; the last three digits are the checksum.', X0 + w + w2 + w3 + 13, 666, `15px ${SANS}`, C.muted);
+      });
+      A = a0;
+    }
+    if (t >= S.split) {
+      const s = t - S.split;
+      const a0 = A; A *= clamp(s / 0.35);
+      heading('One proof was too big, so the check is split', 118, t, S.split);
+      rise(t, S.split + 0.4, () => {
+        const w = text('One transaction: k = 23, 8.4 million rows.', X0, 156, `500 16px ${SANS}`, C.warm);
+        if (s > 1.2) line(X0 - 2, 151, X0 - 2 + (w + 4) * ease((s - 1.2) / 0.5), 151, C.warm, 1.6);
+        text('Not provable on 16 GB.', X0 + w + 10, 156, `16px ${SANS}`, C.muted);
+        if (s > 2.0) rise(t, S.split + 2.0, () => text('Instead: twelve groups of three chains, k = 19 each.', X0 + w + 196, 156, `600 16px ${SANS}`, C.blue));
+      });
+      rise(t, S.split + 3.4, () => caption(3, 'Each group is its own transaction: 484,107 circuit rows, a 5,420 B proof, 73 to 78 s to prove.', 666));
+      A = a0;
+    }
+  }
+
+  // 4. The transactions land.
+  if (t >= S.terminal - 0.5 && t < S.stats + 0.5) {
+    A = pageA * sceneA(t, S.terminal, S.stats);
+    heading('Sixteen transactions on Midnight Preview', 118, t, S.terminal);
+    rise(t, S.terminal + 0.4, () => {
+      const w = text('Contract', X0, 154, `15px ${SANS}`, C.muted);
+      text(`${D.contract.slice(0, 16)}…${D.contract.slice(-4)}`, X0 + w + 8, 154, `14px ${MONO}`, C.ink);
+    });
+    const TX = X0, TW = 800, cols = [TX, TX + 196, TX + 300, TX + 650, TX + TW];
+    rise(t, S.terminal + 0.2, () => {
+      ['Step', 'Block', 'Transaction', 'Size'].forEach((h, i) => text(h, i === 3 ? cols[4] - 30 : cols[i], 196, `600 13px ${SANS}`, C.muted, i === 3 ? 'right' : 'left'));
+      line(TX, 205, TX + TW, 205, C.ink);
+    });
+    let shown = 0, proving = 0;
+    D.txs.forEach((tx, i) => {
+      const at = TX_LINE_TIMES[i];
+      if (t < at) return;
+      shown++;
+      if (i >= 2) proving += tx.proofMs;
+      const y = 228 + i * 27;
+      const flash = Math.exp(-(t - at) * 3);
+      rect(TX, y - 18, TW, 26, C.blueSoft, null, 1, flash);
+      const a0 = A; A *= ease((t - at) / 0.25);
+      const last = i === 15;
+      text(tx.name, cols[0], y, `${last || i < 3 ? 500 : 400} 15px ${SANS}`, C.ink);
+      text(String(tx.block), cols[1], y, `14px ${MONO}`, C.muted);
+      text(`${tx.txId.slice(0, 26)}…`, cols[2], y, `14px ${MONO}`, C.ink);
+      text(tx.size.toLocaleString('en-US') + ' B', cols[4] - 30, y, `14px ${MONO}`, C.muted, 'right');
+      text('✓', cols[4] - 4, y, `600 15px ${SANS}`, C.green, 'right');
+      line(TX, y + 9, TX + TW, y + 9, C.rule);
+      A = a0;
+    });
+    // Right column: the running count.
+    const RX = 930;
+    rise(t, S.terminal + 0.4, () => {
+      text('Succeeded on chain', RX, 196, `600 13px ${SANS}`, C.muted);
+      line(RX, 205, X1, 205, C.ink);
+      text(`${shown}`, RX, 290, `500 76px ${SERIF}`, C.ink);
+      const w = g.measureText(`${shown}`).width;
+      text('/ 16', RX + w + 10, 290, `500 38px ${SERIF}`, C.muted);
+      rect(RX, 312, X1 - RX, 3, C.rule);
+      rect(RX, 312, (X1 - RX) * shown / 16, 3, C.blue);
+      text('Proving time, this verification', RX, 352, `13px ${SANS}`, C.muted);
+      text(`${Math.round(proving / 1000)} s`, RX, 386, `500 30px ${SERIF}`, C.ink);
+    });
+    if (t > TX_LINE_TIMES[15] + 0.3) {
+      rise(t, TX_LINE_TIMES[15] + 0.3, () => {
+        rect(RX, 420, X1 - RX, 168, C.blueSoft);
+        rect(RX, 420, 3, 168, C.blue);
+        text('Signature verified', RX + 22, 458, `500 24px ${SERIF}`, C.blue);
+        text('on chain.', RX + 22, 488, `500 24px ${SERIF}`, C.blue);
+        para('Ledger: verifications = 1. The digest matches the Rust reference.', RX + 22, 522, X1 - RX - 40, 22, `15px ${SANS}`, C.ink);
+      });
+    }
+  }
+
+  // 5. What it cost: the site's ruled key figures.
+  if (t >= S.stats - 0.5 && t < S.scope + 0.5) {
+    A = pageA * sceneA(t, S.stats, S.scope);
+    heading('What one post-quantum signature check cost', 132, t, S.stats);
+    const cells = [
+      ['Transactions', '14', '', 'begin, twelve groups, finish'],
+      ['On chain', '138,183', 'B', 'all fourteen, finalized'],
+      ['Proving', '939', 's', 'Midnight proof server, 4 vCPU'],
+      ['Largest circuit', 'k = 19', '', '484,107 rows, down from 8.4 million'],
+      ['Register a PQ key', '9,406', 'B', 'one transaction, 1.5 s to prove'],
+      ['Succeeded', '16 / 16', '', 'deploy and registration included'],
+    ];
+    const cw = (X1 - X0) / 3;
+    rise(t, S.stats + 0.3, () => line(X0, 184, X1, 184, C.ink));
+    cells.forEach(([dt, dd, unit, p], i) => {
+      const col = i % 3, row = Math.floor(i / 3);
+      const x = X0 + col * cw + (col ? 24 : 0), y = 184 + row * 172;
+      rise(t, S.stats + 0.5 + i * 0.28, () => {
+        if (col) line(X0 + col * cw, y, X0 + col * cw, y + 150, C.rule);
+        if (row) line(X0 + col * cw, y, X0 + (col + 1) * cw, y, C.rule);
+        text(dt, x, y + 34, `14px ${SANS}`, C.muted);
+        const w = text(dd, x, y + 96, `500 54px ${SERIF}`, i === 3 ? C.blue : C.ink);
+        if (unit) text(unit, x + w + 8, y + 96, `500 27px ${SERIF}`, C.muted);
+        text(p, x, y + 128, `14px ${SANS}`, C.muted);
+      });
+    });
+    rise(t, S.stats + 2.6, () => text('Measured on Midnight Preview, blocks 475,860 to 476,178. One transaction, at k = 23, needed more than 16 GB to prove.', X0, 560, `15px ${SANS}`, C.muted));
+  }
+
+  // 6. What it shows, and what it does not: the site's status notes.
+  if (t >= S.scope - 0.5 && t < S.outro + 0.5) {
+    A = pageA * sceneA(t, S.scope, S.outro);
+    heading('What this shows, and what it does not', 168, t, S.scope);
+    rise(t, S.scope + 0.6, () => {
+      rect(X0, 216, X1 - X0, 128, C.blueSoft); rect(X0, 216, 3, 128, C.blue);
+      text('It shows', X0 + 26, 252, `600 16px ${SANS}`, C.blue);
+      para('Tesseract\'s hash-based WOTS+ signature check runs on Midnight\'s own stack: a Compact contract, the proof server, the Preview chain.', X0 + 26, 286, 1060, 30, `21px ${SERIF}`, C.ink);
+    });
+    rise(t, S.scope + 1.6, () => {
+      rect(X0, 366, X1 - X0, 136, C.warmSoft); rect(X0, 366, 3, 136, C.warm);
+      text('It does not', X0 + 26, 402, `600 16px ${SANS}`, C.warm);
+      para('deploy Tesseract consensus. It is testnet only, with test funds only. And Midnight\'s proof of the check is still a classical SNARK, so the chain is not post-quantum end to end.', X0 + 26, 436, 1060, 30, `21px ${SERIF}`, C.ink);
+    });
+    rise(t, S.scope + 2.6, () => text('Every claim in the white paper carries one of four labels: proven, cited, measured, conjectured. This one is measured.', X0, 548, `15px ${SANS}`, C.muted));
+  }
+
+  // 7. Outro.
+  if (t >= S.outro - 0.5) {
+    A = pageA * clamp((t - S.outro) / 0.6 + 0.2);
+    tesseract(t, W / 2, 205, 66, false);
+    rise(t, S.outro + 0.3, () => {
+      text('Tesseract', W / 2, 452, `500 64px ${SERIF}`, C.ink, 'center');
+      text('Post-quantum Ouroboros for Cardano and Midnight', W / 2, 494, `italic 23px ${SERIF}`, C.muted, 'center');
+    }, 0.8);
+    rise(t, S.outro + 1.2, () => {
+      text('White paper  kshot3000.github.io/Tesseract', W / 2, 556, `16px ${SANS}`, C.blue, 'center');
+      text('Code  github.com/Kshot3000/Tesseract  ·  issue #126', W / 2, 586, `16px ${SANS}`, C.muted, 'center');
+    });
+  }
+  A = 1;
+}
+
+window.setData = (d) => { D = d; };
+window.draw = draw;
+await document.fonts.ready;
+await Promise.all([`500 42px ${SERIF}`, `600 19px ${SERIF}`, `italic 15px ${SERIF}`, `20px ${SERIF}`,
+  `16px ${SANS}`, `500 16px ${SANS}`, `600 16px ${SANS}`, `14px ${MONO}`, `500 13px ${MONO}`].map((f) => document.fonts.load(f)));
+window.ready = true;
+</script>
+</body>
+</html>

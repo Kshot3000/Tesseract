@@ -1,5 +1,10 @@
-//! Strict wire decoding for everything a node receives from peers
-//! (SPEC §6a): headers, blocks, votes, period anchors and certificates.
+//! Strict wire decoding for the peer-message forms decoded so far
+//! (SPEC §6a): headers, blocks, votes, period anchors, Telescope
+//! certificates, the justification headers shipped with a
+//! descendant-support certificate, and AURA seals. Not yet decoded here:
+//! standalone registration gossip, Substrate headers, GRANDPA
+//! justifications, and the Peras, full-collection and lottery certificate
+//! envelopes.
 //!
 //! The rest of the crate validates in-memory values. A real node first has
 //! to turn untrusted bytes into those values, and that step is where
@@ -11,9 +16,13 @@
 //!   `tests/adversarial.rs` harness feeds random bytes, truncations and
 //!   structure-aware mutations to check this.
 //! * **Bounded.** A length prefix is compared with the length the protocol
-//!   parameters require *before* anything is allocated, and every length is
-//!   checked against the bytes actually remaining. An attacker cannot make
-//!   a node allocate more than the size of the message it sent.
+//!   parameters require and checked against the bytes actually remaining
+//!   before it drives an allocation; the one exception is a Telescope
+//!   certificate's votes vector, sized from the distinct seats in the chain
+//!   already received before the ballot bytes are shown to be present.
+//!   Decoded allocation is linear in the message received, never driven by
+//!   an unchecked length prefix; work is linear too, except for sorting a
+//!   Telescope chain, which adds an `n log n` term in its length.
 //! * **Canonical.** Each value has exactly one encoding: flag bytes must be
 //!   0 or 1, tags must be known, path lengths must equal the protocol's
 //!   depth, offsets and periods must be in range, seat lists must be in
@@ -28,9 +37,10 @@ use crate::block::{Block, Header, HeaderBody, OpCert, Registration, COLD_SIG_LEN
 use crate::hash::Hash;
 use crate::hashkes::{self, HashKesSignature, Node, PeriodAnchor, SlotSig, N};
 use crate::ivrf::{self, IvrfProof};
+use crate::justification::Justification;
 use crate::kes::{self, KesSig, KesSignature};
 use crate::params::Params;
-use crate::vote::{Ballot, Committee, ShortVote, TelescopeCert, TelescopeParams, Vote};
+use crate::vote::{Ballot, Committee, ShortVote, Support, TelescopeCert, TelescopeParams, Vote};
 
 /// Largest header a node will try to decode. The biggest header any scheme
 /// produces is 4,757 bytes (hybrid, ML-DSA-44 KES); Cardano's constitution
@@ -512,4 +522,118 @@ pub fn decode_telescope_short(
     c: &Committee,
 ) -> R<TelescopeCert<ShortVote>> {
     telescope(bytes, p, c, short_vote, |v: &ShortVote| v.seat)
+}
+
+/// Decode a descendant-support Telescope certificate of full votes: each
+/// ballot is the 32-byte block the vote signs, then the vote
+/// (`vote::Support`). The chain rules are the plain certificate's.
+pub fn decode_telescope_support(
+    bytes: &[u8],
+    p: &TelescopeParams,
+    c: &Committee,
+) -> R<TelescopeCert<Support>> {
+    telescope(
+        bytes,
+        p,
+        c,
+        |r, c| {
+            Ok(Support {
+                block: r.hash()?,
+                vote: vote(r, c)?,
+            })
+        },
+        |s: &Support| s.vote.seat,
+    )
+}
+
+/// The short-vote form of [`decode_telescope_support`].
+pub fn decode_telescope_support_short(
+    bytes: &[u8],
+    p: &TelescopeParams,
+    c: &Committee,
+) -> R<TelescopeCert<Support<ShortVote>>> {
+    telescope(
+        bytes,
+        p,
+        c,
+        |r, c| {
+            Ok(Support {
+                block: r.hash()?,
+                vote: short_vote(r, c)?,
+            })
+        },
+        |s: &Support<ShortVote>| s.vote.seat,
+    )
+}
+
+// ------------------------------------------------------------ justifications
+
+/// Wire form of a justification, the layout `Justification::encoded_len`
+/// states: a 2-byte header count, then each header behind a 2-byte length.
+/// None when the value cannot be carried in that layout, or when the
+/// decoder would refuse its framing anyway: more headers than the count
+/// holds, a header over [`MAX_HEADER_BYTES`], or headers not strictly
+/// increasing in the canonical `(block_no, hash)` order (a reordering or
+/// a duplicate). This takes no `Params`, so it does not check the headers
+/// themselves: one with, say, a wrong-length iVRF path or an out-of-range
+/// KES period can still encode here and be refused by the decoder.
+pub fn encode_justification(j: &Justification) -> Option<Vec<u8>> {
+    let count = u16::try_from(j.headers.len()).ok()?;
+    let mut encoded = Vec::new();
+    let mut prev = None;
+    for h in &j.headers {
+        let bytes = h.encode();
+        if bytes.len() > MAX_HEADER_BYTES {
+            return None;
+        }
+        let key = (h.body.block_no, h.hash());
+        if prev.is_some_and(|p| p >= key) {
+            return None;
+        }
+        prev = Some(key);
+        encoded.push(bytes);
+    }
+    let mut out = Vec::with_capacity(2 + encoded.iter().map(|b| 2 + b.len()).sum::<usize>());
+    out.extend_from_slice(&count.to_le_bytes());
+    for bytes in &encoded {
+        out.extend_from_slice(&u16::try_from(bytes.len()).ok()?.to_le_bytes());
+        out.extend_from_slice(bytes);
+    }
+    Some(out)
+}
+
+/// Decode the justification headers shipped with a descendant-support
+/// certificate. The inverse of [`encode_justification`] only for canonical
+/// values whose headers also decode under the supplied parameters: the
+/// count is checked against the bytes left before anything is allocated,
+/// each header must fit its length prefix exactly and be at most
+/// [`MAX_HEADER_BYTES`], and headers must arrive in canonical
+/// `(block_no, hash)` order `Justification::build` produces, strictly
+/// increasing, so a duplicate or a reordering is refused rather than
+/// decoded to a second encoding of the same set.
+pub fn decode_justification(bytes: &[u8], p: &Params) -> R<Justification> {
+    let mut r = Reader::new(bytes);
+    let count = usize::from(r.u16()?);
+    // Every entry carries at least its 2-byte length.
+    if count.saturating_mul(2) > r.remaining() {
+        return Err(WireError::Truncated);
+    }
+    let mut headers: Vec<Header> = Vec::new();
+    for _ in 0..count {
+        let len = usize::from(r.u16()?);
+        if len > MAX_HEADER_BYTES {
+            return Err(WireError::TooLarge);
+        }
+        let mut hr = Reader::new(r.take(len)?);
+        let h = header(&mut hr, p)?;
+        hr.finish()?;
+        if let Some(prev) = headers.last() {
+            if (prev.body.block_no, prev.hash()) >= (h.body.block_no, h.hash()) {
+                return Err(WireError::NotCanonical("justification headers"));
+            }
+        }
+        headers.push(h);
+    }
+    r.finish()?;
+    Ok(Justification { headers })
 }

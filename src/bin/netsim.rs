@@ -384,11 +384,24 @@
 //! connected component and the isolated-node count. With `topo` absent
 //! the run is the full mesh, byte-identical (pinned by a regression
 //! test).
+//!
+//! `blocktopo=<mode>` (issue #162) makes the honest block channel
+//! topology-bound with the same grammar and adjacency construction:
+//! the leader's block reaches only its topological neighbours (hop 1,
+//! `1 + delay` slots after forging), and a node that first genuinely
+//! accepts a block relays it once to its neighbours excluding the
+//! sender (`delay` slots after acceptance); blocks awaiting a parent,
+//! duplicates and rejections are not relayed. `blocktopo=mesh` (or
+//! absent) is the default direct-delivery model, byte-identical
+//! (pinned by a regression test); the report line prints only under a
+//! ring/rand graph. Adversary modes publish and release blocks on
+//! their own paths and are not modelled: a ring/rand `blocktopo=` with `adv>0`
+//! exits 2 (`blocktopo=mesh` is the default model and stays allowed) (bench/results/block-topology.md).
 
 use std::collections::{HashMap, HashSet};
 
 use tesseract::block::{Block, Registration};
-use tesseract::chain::{ChainStore, FinalizeError};
+use tesseract::chain::{Added, ChainStore, FinalizeError};
 use tesseract::forge::Forger;
 use tesseract::hash::{h, Hash};
 use tesseract::justification::Justification;
@@ -507,6 +520,11 @@ fn best_supported(
 struct Msg {
     at: u64,
     to: usize,
+    /// The node the block was sent from (issue #162): the forger for an
+    /// originating publish, the forwarding node for a relay copy. Under
+    /// `blocktopo=` a first-receipt forward excludes the sender; the
+    /// field is inert when the flag is absent.
+    from: usize,
     block: Block,
 }
 
@@ -636,6 +654,9 @@ struct Topo {
     kind: String,
     /// adj[i] = node i's topological neighbours, index order.
     adj: Vec<Vec<usize>>,
+    /// True for the full mesh (flag absent or `mesh`): every other node
+    /// in index order — the default model, byte-identical.
+    is_mesh: bool,
 }
 
 impl Topo {
@@ -646,6 +667,7 @@ impl Topo {
         Topo {
             kind: "mesh (every other node — the default model)".into(),
             adj,
+            is_mesh: true,
         }
     }
 }
@@ -658,9 +680,11 @@ impl Topo {
 /// the draw is the first 4 bytes of h("netsim/topo", [nonce, i, j])
 /// read as u32, below round(deg/(n−1)·2^32) — derived from the run
 /// nonce, never from the splitmix64 stream. Connectivity is computed
-/// over the topology itself; the `eclipse=` cut applies on top at send
-/// time, so it is not part of these figures.
-fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
+/// over the topology itself; the `eclipse=` cut applies on top at
+/// registration send time only (it does not cut the block channel),
+/// so it is not part of these figures. `label` names the flag in
+/// error messages (`topo` or `blocktopo`).
+fn build_topo(label: &str, flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
     enum Kind {
         Mesh,
         Ring(usize),
@@ -670,26 +694,28 @@ fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
         None | Some("mesh") => Kind::Mesh,
         Some(v) => {
             let (name, arg) = v.split_once(':').unwrap_or_else(|| {
-                eprintln!("topo={v} — expected topo=mesh, topo=ring:<k> or topo=rand:<deg>");
+                eprintln!(
+                    "{label}={v} — expected {label}=mesh, {label}=ring:<k> or {label}=rand:<deg>"
+                );
                 std::process::exit(2);
             });
             match name {
                 "ring" => match arg.parse() {
                     Ok(k) => Kind::Ring(k),
                     Err(_) => {
-                        eprintln!("topo={v} — ring expects an integer k (topo=ring:<k>)");
+                        eprintln!("{label}={v} — ring expects an integer k ({label}=ring:<k>)");
                         std::process::exit(2);
                     }
                 },
                 "rand" => match arg.parse() {
                     Ok(deg) => Kind::Rand(deg),
                     Err(_) => {
-                        eprintln!("topo={v} — rand expects an integer deg (topo=rand:<deg>)");
+                        eprintln!("{label}={v} — rand expects an integer deg ({label}=rand:<deg>)");
                         std::process::exit(2);
                     }
                 },
                 other => {
-                    eprintln!("unknown topo={other} (mesh, ring:<k>, rand:<deg>)");
+                    eprintln!("unknown {label}={other} (mesh, ring:<k>, rand:<deg>)");
                     std::process::exit(2);
                 }
             }
@@ -704,7 +730,9 @@ fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
         Kind::Mesh => return Topo::mesh(n),
         Kind::Ring(k) => {
             if !(1..n).contains(&k) {
-                eprintln!("topo=ring:{k} needs 1 ≤ k < {n} (k ≥ (n−1)/2 degenerates to the mesh)");
+                eprintln!(
+                    "{label}=ring:{k} needs 1 ≤ k < {n} (k ≥ (n−1)/2 degenerates to the mesh)"
+                );
                 std::process::exit(2);
             }
             let mut pairs: HashSet<(usize, usize)> = HashSet::new();
@@ -723,7 +751,7 @@ fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
         }
         Kind::Rand(deg) => {
             if !(1..n).contains(&deg) {
-                eprintln!("topo=rand:{deg} needs 1 ≤ deg < {n} (deg = n−1 is the mesh)");
+                eprintln!("{label}=rand:{deg} needs 1 ≤ deg < {n} (deg = n−1 is the mesh)");
                 std::process::exit(2);
             }
             // threshold = round(deg/(n−1) · 2^32), exact in u64
@@ -781,7 +809,11 @@ fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
         n,
         isolated
     ));
-    Topo { kind, adj }
+    Topo {
+        kind,
+        adj,
+        is_mesh: false,
+    }
 }
 
 /// One draw from a splitmix64 stream — the deterministic source for
@@ -1049,10 +1081,11 @@ fn carrying_for(mp: &Mempool, slot: u64, params: &Params) -> Vec<Registration> {
         .collect()
 }
 
-fn deliver(inbox: &mut Vec<Msg>, at: u64, to: usize, block: &Block) {
+fn deliver(inbox: &mut Vec<Msg>, at: u64, to: usize, from: usize, block: &Block) {
     inbox.push(Msg {
         at,
         to,
+        from,
         block: block.clone(),
     });
 }
@@ -1239,6 +1272,17 @@ fn main() {
     // candidates to a seeded topology (see `build_topo`). The flag is
     // parsed here and the topology built once the run nonce exists.
     let topo_flag: Option<&str> = args.get("topo").map(String::as_str);
+    // blocktopo=<mode> — topology-bound honest block propagation (issue
+    // #162): the honest published-block path delivers to topological
+    // neighbours and forwards on first receipt, instead of to every
+    // node. Same grammar and adjacency construction as `topo=` (same
+    // run nonce, so the graph is a pure function of (seed, config));
+    // registration gossip is untouched (`topo=` stays independent).
+    // Adversary modes publish and release blocks on their own paths,
+    // which this flag does not model: a ring/rand value combined with
+    // `adv>0` exits 2 rather than silently claiming coverage
+    // (`blocktopo=mesh` is the default model, so it stays allowed).
+    let blocktopo_flag: Option<&str> = args.get("blocktopo").map(String::as_str);
     // hops=<h> — the relay model (issue #95): a registration advances
     // one hop per delay step and dies after h send events. Absent, or
     // h = 1, no re-send ever fires: the single-hop model, unchanged.
@@ -1248,6 +1292,13 @@ fn main() {
         late.map(|(_, e)| e.saturating_sub(1) * params.slots_per_epoch - params.stability_window);
     let late_submit_slot = late_deadline.map(|d| d.saturating_sub(10));
     let adv = (alpha > 0.0).then_some(0usize);
+    if blocktopo_flag.is_some_and(|f| f != "mesh") && adv.is_some() {
+        eprintln!(
+            "blocktopo={} covers the honest block-delivery path only; with adv>0 the adversary modes publish and release blocks on their own paths (withhold release, LAM segment release, grind publish, equivocate twins, coordinate halves), which this flag does not model — run blocktopo= without adv, or leave the block channel topology-free",
+            blocktopo_flag.unwrap()
+        );
+        std::process::exit(2);
+    }
     let mode = match args.get("mode").map(String::as_str) {
         None | Some("withhold") => Mode::Withhold,
         Some("equivocate") => Mode::Equivocate,
@@ -1267,7 +1318,15 @@ fn main() {
     };
     // The gossip candidate peer set (issue #122): a pure function of
     // the run nonce and the flag — the mesh when `topo` is absent.
-    let topo = build_topo(topo_flag, n, &nonce);
+    let topo = build_topo("topo", topo_flag, n, &nonce);
+    // The topology-bound block channel (issue #162): the same
+    // adjacency construction over the same nonce — a pure function of
+    // (seed, config). `None` or the mesh is the default model (direct
+    // delivery to every other node, no relay); ring/rand activate the
+    // hop-by-hop channel with first-receipt forwarding.
+    let blocktopo: Option<Topo> =
+        blocktopo_flag.map(|f| build_topo("blocktopo", Some(f), n, &nonce));
+    let blocktopo_active: Option<&Topo> = blocktopo.as_ref().filter(|t| !t.is_mesh);
     let mut genesis = Ledger::new(params.clone(), nonce);
     let mut pools: Vec<Forger> = (0..n)
         .map(|i| Forger::new(&[(i + 101) as u8; 32], &params))
@@ -1317,6 +1376,13 @@ fn main() {
     let (mut abandoned, mut prefix_broken_slots) = (0u64, 0u64);
     let (mut produced, mut battles, mut releases) = (0u64, 0u64, 0u64);
     let mut invalid = 0u64;
+    // Topology-bound block channel counters (issue #162): first-hop
+    // deliveries scheduled from the leader's publish, and relayed
+    // deliveries scheduled from first-receipt forwarding. Printed
+    // only under `blocktopo=` with a ring/rand topology, so the
+    // default report stays byte-identical.
+    let mut bt_first_hop = 0u64;
+    let mut bt_forwards = 0u64;
     let (mut equivocations, mut ground) = (0u64, 0u64);
     // Registrations waiting to land in a block, and the bookkeeping the
     // mempools' re-submission path needs: every forged block by hash, and
@@ -1766,11 +1832,40 @@ fn main() {
             for m in inbox.drain(..) {
                 if m.at <= slot && nodes[m.to].contains(&m.block.header.body.prev) {
                     match nodes[m.to].add_block(&m.block) {
-                        Ok(_) => {
+                        Ok(added) => {
                             // The recipient's mempool records the block's
                             // registrations as in-flight from this moment.
                             mempools[m.to].include_block(&m.block);
                             progressed = true;
+                            // Topology-bound block channel (issue
+                            // #162): first genuine acceptance — any
+                            // result other than Duplicate stores the
+                            // block — relays it once to the
+                            // recipient's topological neighbours,
+                            // excluding the sender, arriving `delay`
+                            // slots after acceptance. Every later
+                            // copy is a Duplicate and is not relayed,
+                            // so a node forwards at most once per
+                            // block. Blocks still awaiting a parent
+                            // never reach this arm (they stay
+                            // queued), and rejections are not
+                            // relayed. Inert without `blocktopo=`.
+                            if let Some(bt) = blocktopo_active {
+                                if added != Added::Duplicate {
+                                    for &to in &bt.adj[m.to] {
+                                        if to == m.from {
+                                            continue;
+                                        }
+                                        keep.push(Msg {
+                                            at: slot + delay,
+                                            to,
+                                            from: m.to,
+                                            block: m.block.clone(),
+                                        });
+                                        bt_forwards += 1;
+                                    }
+                                }
+                            }
                         }
                         Err(tesseract::ledger::Error::NoAnchor { .. }) => {
                             rejected_noanchor += 1;
@@ -2456,7 +2551,7 @@ fn main() {
                         } else {
                             slot + 1 + delay + cross
                         };
-                        deliver(&mut inbox, at, to, &block);
+                        deliver(&mut inbox, at, to, i, &block);
                     }
                 }
                 if led {
@@ -2538,8 +2633,26 @@ fn main() {
             }
             all_blocks.insert(block.header.hash(), block.clone());
             if Some(i) != adv {
-                for to in (0..n).filter(|&t| t != i) {
-                    deliver(&mut inbox, slot + 1 + delay, to, &block);
+                // Topology-bound block channel (issue #162): under
+                // `blocktopo=<ring|rand>` the block goes to the
+                // leader's topological neighbours only (hop 1,
+                // arriving one delay step after forging); each
+                // recipient relays it once on first genuine
+                // acceptance (the delivery loop above). Without the
+                // flag — or with `blocktopo=mesh` — the default
+                // model: every other node, directly, no relay.
+                match blocktopo_active {
+                    Some(bt) => {
+                        for &to in &bt.adj[i] {
+                            deliver(&mut inbox, slot + 1 + delay, to, i, &block);
+                            bt_first_hop += 1;
+                        }
+                    }
+                    None => {
+                        for to in (0..n).filter(|&t| t != i) {
+                            deliver(&mut inbox, slot + 1 + delay, to, i, &block);
+                        }
+                    }
                 }
                 continue;
             }
@@ -2561,13 +2674,13 @@ fn main() {
                         // Outside any segment the LAM adversary
                         // publishes immediately, like an honest pool.
                         for to in (0..n).filter(|&t| t != i) {
-                            deliver(&mut inbox, slot + 1 + delay, to, &block);
+                            deliver(&mut inbox, slot + 1 + delay, to, i, &block);
                         }
                     }
                 }
                 Mode::Grind => {
                     for to in (0..n).filter(|&t| t != i) {
-                        deliver(&mut inbox, slot + 1 + delay, to, &block);
+                        deliver(&mut inbox, slot + 1 + delay, to, i, &block);
                     }
                 }
                 Mode::Equivocate => {
@@ -2606,13 +2719,13 @@ fn main() {
                                 } else {
                                     (&rival, &block)
                                 };
-                                deliver(&mut inbox, slot + 1 + delay, to, first);
-                                deliver(&mut inbox, slot + 1 + 2 * delay + 2, to, second);
+                                deliver(&mut inbox, slot + 1 + delay, to, i, first);
+                                deliver(&mut inbox, slot + 1 + 2 * delay + 2, to, i, second);
                             }
                         }
                         None => {
                             for to in (0..n).filter(|&t| t != i) {
-                                deliver(&mut inbox, slot + 1 + delay, to, &block);
+                                deliver(&mut inbox, slot + 1 + delay, to, i, &block);
                             }
                         }
                     }
@@ -2635,7 +2748,7 @@ fn main() {
                     // Recipients' mempools record the block on delivery;
                     // the forger's own recorded it at forge time.
                     for to in (0..n).filter(|&t| t != a) {
-                        deliver(&mut inbox, slot + 1, to, &b);
+                        deliver(&mut inbox, slot + 1, to, a, &b);
                     }
                 }
                 fork = priv_tip;
@@ -2667,7 +2780,7 @@ fn main() {
                         // delivery; the forger's own recorded it at
                         // forge time.
                         for to in (0..n).filter(|&t| t != a) {
-                            deliver(&mut inbox, slot + 1, to, &b);
+                            deliver(&mut inbox, slot + 1, to, a, &b);
                         }
                     }
                     lam_releases += 1;
@@ -2979,6 +3092,15 @@ fn main() {
         println!(
             "gossip topology: {}; registration-gossip sends reach topological neighbours only (block propagation unaffected)",
             topo.kind
+        );
+    }
+    // Topology-bound block channel (issue #162): printed only under
+    // `blocktopo=` with a ring/rand topology, so the default report
+    // stays byte-identical.
+    if let Some(bt) = blocktopo_active {
+        println!(
+            "block topology: {}; honest block channel: first-hop deliveries {bt_first_hop}, relayed deliveries {bt_forwards} (a node relays a block it first accepts once to its topological neighbours excluding the sender, arriving delay slots after acceptance; blocks awaiting a parent, duplicates and rejections are not relayed; registration gossip unaffected)",
+            bt.kind
         );
     }
     if let Some(f) = fanout {

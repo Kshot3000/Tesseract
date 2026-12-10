@@ -30,7 +30,9 @@ Draft 0.7 fits the post-quantum finality evidence to each chain:
   verification now runs inside a Midnight contract, in its SHA-256 instance because Compact has
   no BLAKE2b. On Midnight Preview it took 14 transactions (138 KB, 15.7 minutes of proving):
   in one transaction it is a $k = 23$ circuit that Midnight's tooling could not prove on a
-  16 GB machine (section 11).
+  16 GB machine. With its chains over Midnight's circuit-native field hash it took one
+  transaction (9.6 KB, a 19.5 s proof), with a key that is not Tesseract's and a hash Midnight
+  does not promise to keep across upgrades (section 11).
 
 ## Abstract
 
@@ -1091,7 +1093,7 @@ finding the gaps *between* the model and the deployed system:
 | Finality protocol: prevote/precommit, catch-up, slashing, authority-set handover | Section 8.5; SPEC §8b | Peras and GRANDPA finality |
 | The vote threshold $n_f$ a compressed Peras certificate may prove | Section 8.6; SPEC §8a | Peras certificate size |
 | Substrate encoding not checked against a running Midnight node | Section 11; `bench/results/chains.md` | Midnight integration |
-| WOTS+ verification in a Midnight contract: no BLAKE2b in Compact; one transaction is a $k = 23$ circuit Midnight's tooling cannot prove on 16 GB, so Preview verification takes 14 transactions | Section 11; `demo/midnight-preview`; issue #126 | Midnight integration |
+| WOTS+ verification in a Midnight contract: no BLAKE2b in Compact; one transaction is a $k = 23$ circuit Midnight's tooling cannot prove on 16 GB, so Preview verification takes 14 transactions. Over the field hash it takes one, with a key that is not Tesseract's and a hash not promised across upgrades | Section 11; `demo/midnight-preview`; issue #126 | Midnight integration |
 | Own-schedule lookahead: LAM gains above its stake at 20% to 30%; no mitigation adopted | Section 8.3; `docs/threat-model.md` A7 | Chain quality and rewards |
 | Funds and pools whose owners never migrate | Section 5; `docs/threat-model.md` §8 | Cutover policy |
 | Committee sampling for vote certificates | Section 4.9 | Certificate soundness inside a protocol |
@@ -1224,6 +1226,19 @@ ids in the demo's README (issue #126). Four findings shape any Midnight integrat
   for each 3-chain group); a registration took one transaction of 9,406 B and a 1.5 s proof.
   The chain ends are public between steps, but they are public-key values, not signature
   values, and a verification is no longer atomic.
+- *Over Midnight's field hash, it fits in one transaction.* Almost all of the cost is SHA-256 in
+  a circuit. One 15-step chain is a $k = 17$ circuit with SHA-256, $k = 16$ with Keccak-256 and
+  $k = 10$ with `transientHash`, Compact's hash for circuits, whose output is a field element.
+  With the chains and the key compression over `transientHash`, and the digest, digits,
+  checksum, registry and one-time rule unchanged, the whole verification is one $k = 17$
+  circuit. On Preview it took one transaction of 9,646 B and a 19.5 s proof, against 14
+  transactions and 939 s. Three catches. The key is a third parameter set, neither BLAKE2b nor
+  SHA-256, and its signature is 35 field elements (about 1,120 B). Midnight documents
+  `transientHash` as "not guaranteed to persist between upgrades" and not for deriving state, so
+  a change would leave every registered key unable to verify until it is registered again (a
+  loss of liveness, not of safety). And the hash is algebraic, with far less cryptanalysis behind
+  it than SHA-256 or BLAKE2b. It is the cheap way to check a post-quantum signature inside
+  Midnight; the SHA-256 split contract is the conservative one.
 - *The proof is classical.* Midnight attests "this WOTS+ signature verifies" with its
   elliptic-curve zk-SNARK, and fees are paid with classical wallet keys, so on Midnight today
   the check is post-quantum but the evidence for it is not. In exchange, the signature stays a
@@ -1288,6 +1303,7 @@ In order:
 | 28 | A post-quantum Peras certificate with the exact 3/4 quorum is 272 KB with short hash-KES votes at 500 seats | Measured |
 | 29 | A Midnight header sealed with hash KES under Substrate's AURA checks is 845 B (1,527 B for an author's first block of a period), against 186 B with sr25519 and 2,542 B with ML-DSA-44 | Measured |
 | 30 | Tesseract's WOTS+ (SHA-256 instance) verifies inside a Midnight Compact contract, agreeing with the Rust reference on all test vectors; on Midnight Preview one verification took 14 transactions (138,183 B, 939 s of proving), a registration one (9,406 B) | Measured on Midnight Preview (testnet); the one-transaction $k = 23$ form is compiled and executed locally but not proven |
+| 31 | With its chains over Midnight's field hash (`transientHash`), a WOTS+ verification is one $k = 17$ circuit; on Midnight Preview it took one transaction of 9,646 B and a 19.5 s proof | Measured on Midnight Preview (testnet); a different key from Tesseract's, and `transientHash` is not guaranteed to persist between Midnight upgrades |
 
 ## References
 

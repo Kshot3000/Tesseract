@@ -29,6 +29,9 @@ Tracking issue: [#126](https://github.com/Kshot3000/Tesseract/issues/126).
 | Proof time and size, `verifyWots` | not measured: no keys (F7 predicts it cannot be proven with this stack) |
 | Deploy to Preview; land a registration and a WOTS+ verification | **done with the split contract** (`npm run demo:split`): deploy, registration and a 14-transaction verification, all 16 `SucceedEntirely`; see "On Midnight Preview" |
 | One-transaction `verifyWots` on Preview | not done: no keys (F2, F7) |
+| Field-hash contract (F8): compiles, `npm run vectors:field`, `npm run simulate:field` | done: the circuits agree with `src/wots-field.ts` on all 6 cases; all 30 checks pass |
+| Field-hash `verifyWotsField` proving keys and proofs | done: k=17, prover key 180,529,074 B; proof 18.7–24.5 s, 5,420 B (`results/local-proving-field.json`) |
+| Field-hash verification on Preview (`npm run demo:field`) | **done in one transaction**: 9,646 B, 19.5 s of proving; all 3 transactions `SucceedEntirely`; see "On Midnight Preview" |
 
 Everything here was measured with compactc 0.37.0 and proof server 9.0.2 in
 a cloud session (4 vCPU, 16 GB RAM), except the cost table at the top of F2,
@@ -83,6 +86,29 @@ Registration is one transaction of 9,406 B with a 1.5 s proof.
 The run did not submit a tampered signature: in the split contract only
 `finishVerify` can refuse one, after 13 paid transactions. Local execution
 of the same compiled contract refuses it (`npm run simulate:split`).
+
+**The field-hash contract (F8), in one transaction.** On the same day,
+`npm run demo:field` deployed `tesseract_wots_field`, registered the field
+vectors' "valid" key commitment and verified that vector's signature with
+one `verifyWotsField` transaction. Afterwards the ledger read
+`verifications = 1`, with the same `lastDigest`. Full record:
+`results/preview-run-field.json`.
+
+Contract address: `f7a0812efcc5b86c0a30df8bc40e40f251255645512da2ecf9d0aa2f7871ae4f`
+
+| Transaction | Block | Proof (s) | Size (B) | Transaction id |
+|---|---|---|---|---|
+| `deploy` | 480191 | none | 8,168 | `00e023ac688d8d85bee108f7e080da1c63e3a670b8d06ef8326e0a3f53e4dbf270` |
+| `registerPqKey` | 480195 | 1.8 | 9,399 | `003150591cdd77da76f7e5af3645242ee15077ce7582bd1d9bf07fa1c7bd127f3a` |
+| `verifyWotsField` | 480313 | 19.5 | 9,646 | `004eecf4c1fd7cc4f89118deb5362c41c72be84b8f16991a6aab7a3a1e41065104` |
+
+One verification: 1 transaction, 9,646 B and 19.5 s of proving, against
+14 transactions, 138,183 B and 939 s for the split contract. The key is a
+different one, with the catches F8 lists. This run checked its tampered
+signature before the key was active, so the local refusal it records is
+the activation rule's (`registrant has no active key yet`), not the
+signature check's; `demo` now makes that check after activation, and
+`npm run simulate:field` checks the signature refusal.
 
 A 57-second video of this run, in the project site's style, is on the
 site's Midnight section (`site/media/tesseract-midnight-preview.mp4`). Its
@@ -307,7 +333,9 @@ root, so the registry is unchanged. `verifyWotsField` is one **k=17**
 circuit with a 180,529,074 B prover key: the size of the split contract's
 `beginVerify`, against k=23 for `verifyWots`. Proven locally, it takes
 18.7 to 24.5 s and one 5,420 B proof (`results/local-proving-field.json`),
-against 14 proofs and 939 s for the split contract.
+against 14 proofs and 939 s for the split contract. On Preview it verified
+in one transaction of 9,646 B with a 19.5 s proof (block 480313, "On
+Midnight Preview").
 
 Keys and signatures come from `src/wots-field.ts`, which computes the
 chains with compact-runtime's hash builtins, independently of the

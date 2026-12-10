@@ -57,5 +57,33 @@
       }
     ]
   },
-  "keyActivatesAt": 1796902438
+  "keyActivatesAt": 1796902438,
+  "tamperedSignature": "refused locally: ContractExecutionError: failed assert: registrant has no active key yet",
+  "verifyWotsField": {
+    "txId": "004eecf4c1fd7cc4f89118deb5362c41c72be84b8f16991a6aab7a3a1e41065104",
+    "txHash": "71dce893a3ff8e6ba261a04b1bf421b43ba78f7c3d645c43c8dea74867dddba1",
+    "blockHeight": 480313,
+    "blockTimestamp": 1796902494000,
+    "status": "SucceedEntirely",
+    "proofs": [
+      {
+        "ms": 19496,
+        "unprovenBytes": 2914,
+        "provenBytes": 6380
+      }
+    ],
+    "submits": [
+      {
+        "txId": "004eecf4c1fd7cc4f89118deb5362c41c72be84b8f16991a6aab7a3a1e41065104",
+        "finalizedBytes": 9646
+      }
+    ]
+  },
+  "ledgerAfter": {
+    "verifications": "1",
+    "lastDigest": "e662589c63c90aec139e361b87514040",
+    "lastMessage": "54657373657261637420574f54532b206f6e204d69646e696768742064656d6f",
+    "expectedDigest": "e662589c63c90aec139e361b87514040"
+  },
+  "finished": "2026-12-10T11:35:09.366Z"
 }

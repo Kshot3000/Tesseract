@@ -44,3 +44,15 @@ export const toWotsSig = (sig: string[]): WotsSig => {
 /** verifyWots's arguments after the registrant id, for one vector case. */
 export const verifyArgs = (v: Vectors, c: VectorCase) =>
   [unhex(v.pub_seed), BigInt(c.layer), BigInt(c.period), BigInt(c.offset), unhex(c.message), toWotsSig(c.signature)] as const;
+
+/** The split contract's inputs for one case: beginVerify's arguments after
+ * the registrant id, and verifyChains's 7 groups of 5 chain values (chains
+ * 5g..5g+4, in the order wots::sign emits them). */
+export const splitArgs = (v: Vectors, c: VectorCase) => {
+  if (c.signature.length !== 35) throw new Error('a WOTS+ signature has 35 chain values');
+  const xs = c.signature.map(unhex);
+  return {
+    begin: [unhex(v.pub_seed), BigInt(c.layer), BigInt(c.period), BigInt(c.offset), unhex(c.message)] as const,
+    groups: Array.from({ length: 7 }, (_, g) => xs.slice(5 * g, 5 * g + 5)),
+  };
+};

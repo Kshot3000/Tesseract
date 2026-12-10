@@ -3,12 +3,17 @@
 // vectors before anything is spent on Preview.
 //
 //     npm run compile && npm run simulate
+//     npm run compile:split && npm run simulate:split
+//
+// The split variant runs every verification as beginVerify, 7 x
+// verifyChains and finishVerify, and adds checks of its own (sessions,
+// groups).
 //
 // Block time is set explicitly for each call (seconds), so the activation
 // delay can be tested without waiting.
 import * as RT from '@midnight-ntwrk/compact-runtime';
-import { loadContract } from './contract.js';
-import { caseNamed, hex, loadVectors, unhex, verifyArgs, type VectorCase } from './vectors.js';
+import { VARIANT, loadContract } from './contract.js';
+import { caseNamed, hex, loadVectors, splitArgs, unhex, verifyArgs, type VectorCase } from './vectors.js';
 import { newPrivateState, witnesses, type DemoPrivateState } from './witnesses.js';
 
 const DELAY = 60n;
@@ -58,6 +63,16 @@ const rejects = async (what: string, msg: string, f: () => Promise<unknown>) => 
 };
 
 const L = () => ledger(state);
+
+// Verify case `c` under `registrant`: one verifyWots call, or the nine
+// calls of the split contract.
+const verify = async (who: DemoPrivateState, time: number, registrant: Uint8Array, c: VectorCase) => {
+  if (VARIANT === 'single') return call(who, 'verifyWots', time, registrant, ...verifyArgs(v, c));
+  const { begin, groups } = splitArgs(v, c);
+  await call(who, 'beginVerify', time, registrant, ...begin);
+  for (const [g, sigs] of groups.entries()) await call(who, 'verifyChains', time, registrant, BigInt(g), sigs);
+  return call(who, 'finishVerify', time, registrant);
+};
 const aliceId: Uint8Array = pureCircuits.registrantId(alice.registrantSecret);
 const valid = caseNamed(v, 'valid');
 const second = caseNamed(v, 'valid-second-key');
@@ -81,7 +96,7 @@ await call(alice, 'registerPqKey', T0, kc(valid), 1n, BigInt(T0 + 10));
 check(hex(L().lastRegistrant) === hex(aliceId), 'registration recorded under the registrant id');
 const activeAt = T0 + 10 + Number(DELAY);
 await rejects('verify before activation', 'no active key yet', () =>
-  call(alice, 'verifyWots', activeAt - 1, aliceId, ...verifyArgs(v, valid)));
+  verify(alice, activeAt - 1, aliceId, valid));
 await rejects('re-register with the same counter', 'counter must exceed the pending', () =>
   call(alice, 'registerPqKey', T0 + 1, kc(second), 1n, BigInt(T0 + 20)));
 
@@ -89,33 +104,61 @@ await rejects('re-register with the same counter', 'counter must exceed the pend
 const t1 = activeAt + 1;
 for (const name of ['tampered-signature', 'wrong-message', 'wrong-offset']) {
   await rejects(`verify ${name}`, 'does not verify', () =>
-    call(alice, 'verifyWots', t1, aliceId, ...verifyArgs(v, caseNamed(v, name))));
+    verify(alice, t1, aliceId, caseNamed(v, name)));
 }
 await rejects('verify under an unknown registrant', 'unknown registrant', () =>
-  call(mallory, 'verifyWots', t1, pureCircuits.registrantId(mallory.registrantSecret), ...verifyArgs(v, valid)));
-await call(alice, 'verifyWots', t1, aliceId, ...verifyArgs(v, valid));
+  verify(mallory, t1, pureCircuits.registrantId(mallory.registrantSecret), valid));
+await verify(alice, t1, aliceId, valid);
 check(L().verifications === 1n, 'a valid signature verifies');
 check(hex(L().lastDigest) === valid.digest, 'the ledger records the signed digest');
 check(hex(L().lastMessage) === valid.message, 'the ledger records the message');
-await call(alice, 'verifyWots', t1, aliceId, ...verifyArgs(v, valid));
+await verify(alice, t1, aliceId, valid);
 check(L().verifications === 2n, 'the same signature verifies again (same digest)');
 // A genuine signature by the same one-time key on a second message: the
 // reuse that lets anyone forge, refused because the key has signed already.
 await rejects('verify a second message under the same one-time key', 'already signed a different digest', () =>
-  call(alice, 'verifyWots', t1, aliceId, ...verifyArgs(v, caseNamed(v, 'reuse-same-key'))));
+  verify(alice, t1, aliceId, caseNamed(v, 'reuse-same-key')));
 
 // Rotation: a higher counter replaces the key after the delay; the old key
 // stays current until then.
 await call(alice, 'registerPqKey', t1, kc(second), 2n, BigInt(t1 + 10));
-await call(alice, 'verifyWots', t1 + 5, aliceId, ...verifyArgs(v, valid));
+await verify(alice, t1 + 5, aliceId, valid);
 check(L().verifications === 3n, 'the old key stays current while the new one is pending');
 const t2 = t1 + 10 + Number(DELAY) + 1;
 await rejects('verify under the replaced key', 'does not verify', () =>
-  call(alice, 'verifyWots', t2, aliceId, ...verifyArgs(v, valid)));
-await call(alice, 'verifyWots', t2, aliceId, ...verifyArgs(v, second));
+  verify(alice, t2, aliceId, valid));
+await verify(alice, t2, aliceId, second);
 check(L().verifications === 4n, 'the new key is current after the delay');
 await rejects('register a lower counter than the current', 'counter must exceed the current', () =>
   call(alice, 'registerPqKey', t2, kc(valid), 2n, BigInt(t2 + 10)));
+
+// Split-only rules: sessions belong to their caller, every group must be
+// verified before finishing, and finishing closes the session.
+if (VARIANT === 'split') {
+  const t3 = t2 + 1;
+  const { begin, groups } = splitArgs(v, second);
+  await call(alice, 'beginVerify', t3, aliceId, ...begin);
+  for (const g of [0, 1, 2, 3, 4, 5]) await call(alice, 'verifyChains', t3, aliceId, BigInt(g), groups[g]);
+  await rejects('finish with a chain group unverified', 'has not been verified yet', () =>
+    call(alice, 'finishVerify', t3, aliceId));
+  await rejects('verify a chain group that does not exist', 'no such chain group', () =>
+    call(alice, 'verifyChains', t3, aliceId, 7n, groups[6]));
+  await rejects("write a group of another caller's session", 'no open session', () =>
+    call(mallory, 'verifyChains', t3, aliceId, 6n, groups[6]));
+  await rejects("finish another caller's session", 'no open session', () =>
+    call(mallory, 'finishVerify', t3, aliceId));
+  // A wrong value in one group: the group is accepted (a circuit cannot know
+  // the right end on its own), and finishVerify refuses the whole signature.
+  const bad = groups[6].map((x, j) => (j === 2 ? Uint8Array.from(x, (b, i) => (i === 0 ? b ^ 1 : b)) : x));
+  await call(alice, 'verifyChains', t3, aliceId, 6n, bad);
+  await rejects('finish with a tampered chain value', 'does not verify', () => call(alice, 'finishVerify', t3, aliceId));
+  // Re-verifying the group with the right values repairs the session.
+  await call(alice, 'verifyChains', t3, aliceId, 6n, groups[6]);
+  await call(alice, 'finishVerify', t3, aliceId);
+  check(L().verifications === 5n, 'a session completes once every group holds the right ends');
+  check(L().sessions.size() === 0n && L().groups.size() === 0n, 'finishing closes the session and removes its groups');
+  await rejects('finish a closed session', 'no open session', () => call(alice, 'finishVerify', t3, aliceId));
+}
 
 if (failures) {
   console.error(`${failures} check(s) failed`);

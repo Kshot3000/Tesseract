@@ -1171,6 +1171,12 @@ fn main() {
     let delay = arg(&args, "delay", 2.0) as u64;
     let alpha = arg(&args, "adv", 0.0);
     let k = arg(&args, "k", params.security_param as f64) as u64;
+    // Issue #200: opt-in settled-state pruning period in slots.
+    // `prune=<slots>` makes every node call `ChainStore::prune_settled()`
+    // at the end of each slot that is a positive multiple of the period.
+    // Default 0: pruning is never called (SPEC §8a: an explicit operator
+    // call), and the report stays byte-identical to the pre-#200 binary.
+    let prune_period = arg(&args, "prune", 0.0) as u64;
     let settle = arg(&args, "settle", k as f64) as u64;
     let target = arg(&args, "target", (settle + 1).min(k) as f64) as u64;
     let give_up = arg(&args, "give_up", 3.0) as u64;
@@ -1520,6 +1526,10 @@ fn main() {
     let mut rejected_noanchor = 0u64;
     let mut rejected_noanchor_watch: std::collections::HashMap<usize, u64> = Default::default();
     let mut rejected_other = 0u64;
+    // Issue #200: settled-state pruning counters. Printed only under
+    // `prune=`, so the default report stays byte-identical.
+    let mut prune_parent_refused = 0u64;
+    let mut prune_target_refused = 0u64;
 
     // Finality gadget state (fin=1). Vote keys are separate hash-KES keys,
     // one KES slot per round; the adversary's twin is a clone of pool 0's.
@@ -1982,6 +1992,15 @@ fn main() {
                                 *rejected_noanchor_watch.entry(m.to).or_default() += 1;
                             }
                         }
+                        Err(tesseract::ledger::Error::PrunedParent) => {
+                            // Issue #200: the parent's state was pruned
+                            // as settled before this block arrived. Any
+                            // chain through that parent would roll back
+                            // more than k, so refusing loses no
+                            // adoptable chain (only reachable under the
+                            // opt-in prune= control).
+                            prune_parent_refused += 1;
+                        }
                         Err(_) => {
                             rejected_other += 1;
                         }
@@ -2140,7 +2159,12 @@ fn main() {
                                 }
                                 Err(FinalizeError::Conflict) => fin_refused += 1,
                                 Err(FinalizeError::Unknown) => {}
-                                Err(FinalizeError::PrunedTarget) => fin_refused += 1,
+                                Err(FinalizeError::PrunedTarget) => {
+                                    fin_refused += 1;
+                                    // Issue #200: only reachable under
+                                    // the opt-in prune= control.
+                                    prune_target_refused += 1;
+                                }
                             }
                             continue;
                         }
@@ -2204,7 +2228,12 @@ fn main() {
                                 }
                                 Err(FinalizeError::Conflict) => fin_refused += 1,
                                 Err(FinalizeError::Unknown) => {}
-                                Err(FinalizeError::PrunedTarget) => fin_refused += 1,
+                                Err(FinalizeError::PrunedTarget) => {
+                                    fin_refused += 1;
+                                    // Issue #200: only reachable under
+                                    // the opt-in prune= control.
+                                    prune_target_refused += 1;
+                                }
                             }
                         }
                     }
@@ -2237,9 +2266,13 @@ fn main() {
                             }
                             Err(FinalizeError::Conflict) => fin_refused += 1,
                             Err(FinalizeError::Unknown) => {}
-                            // netsim never prunes, so a pruned target
-                            // cannot occur here; count it as refused.
-                            Err(FinalizeError::PrunedTarget) => fin_refused += 1,
+                            // A pruned target can only occur under the
+                            // opt-in prune= control (issue #200); count
+                            // it as refused.
+                            Err(FinalizeError::PrunedTarget) => {
+                                fin_refused += 1;
+                                prune_target_refused += 1;
+                            }
                         }
                     }
                 }
@@ -3007,6 +3040,18 @@ fn main() {
                 fin_conflict_slots += 1;
             }
         }
+
+        // Issue #200: opt-in settled-state pruning. At each positive
+        // multiple of `prune`, every node drops the states of its
+        // tip-ancestors more than k behind it (SPEC §8a: an explicit
+        // operator call). Inert without the flag — the default path
+        // never calls `prune_settled`, and the report stays
+        // byte-identical.
+        if prune_period > 0 && slot > 0 && slot % prune_period == 0 {
+            for i in 0..n {
+                nodes[i].prune_settled();
+            }
+        }
     }
 
     // Report from honest nodes' point of view.
@@ -3444,6 +3489,25 @@ fn main() {
                 alpha * 100.0
             ),
         }
+    }
+    if prune_period > 0 {
+        // Issue #200: settled-state pruning observations. Every node
+        // ran `prune_settled()` at the end of each slot that is a
+        // positive multiple of `prune`; the control run (no flag)
+        // never calls it. Retained = stored blocks still carrying a
+        // ledger state (tip states, exactly-k-behind ancestors,
+        // side branches); genesis is kept separately and not counted
+        // in either figure.
+        let dropped: u64 = nodes.iter().map(|s| s.pruned_states).sum();
+        let retained: usize = nodes.iter().map(|s| s.stored_states()).sum();
+        let blocks: usize = nodes.iter().map(|s| s.block_count()).sum();
+        let tip_intact = nodes.iter().all(|s| s.state_at(&s.tip_hash()).is_some());
+        println!(
+            "settled-state pruning (issue #200): prune={prune_period} slots; {dropped} states dropped; {retained} of {blocks} stored blocks retain state across {n} nodes; tip states intact: {tip_intact}"
+        );
+        println!(
+            "pruning refusals: {prune_parent_refused} blocks rejected on a pruned parent; {prune_target_refused} finality refusals on a pruned target"
+        );
     }
 }
 

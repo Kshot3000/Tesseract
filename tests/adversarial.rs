@@ -308,6 +308,31 @@ fn peras() -> Peras {
     }
 }
 
+/// Peras Telescope proofs over 30 of 40 seats, full and short, at the
+/// 64-bit parameters of `peras.rs`'s own test — `choose_telescope(30, 13,
+/// 64, 20, 1 << 16)`, which picks a 57-reference chain over 26 distinct
+/// votes. Issue #207 bit-sweeps these two envelopes; the 16-bit `peras()`
+/// fixture above stays for the other forms.
+fn peras64() -> Peras {
+    let (pc, book, votes) = peras_votes(40, 30);
+    let p = choose_telescope(30, 13, 64, 20, 1 << 16).expect("feasible");
+    let telescope =
+        PerasTelescopeCert::prove(&pc, &p, PERAS_ROUND, PERAS_POINT, &votes).expect("certifies");
+    let shorts: Vec<ShortVote> = votes.iter().map(ShortVote::from).collect();
+    let telescope_short =
+        PerasTelescopeCert::prove_short(&pc, &p, PERAS_ROUND, PERAS_POINT, &shorts)
+            .expect("certifies");
+    assert_eq!(telescope.verify(&pc, &p), Ok(()));
+    assert_eq!(telescope_short.verify_short(&pc, &book, &p), Ok(()));
+    Peras {
+        pc,
+        book,
+        p,
+        telescope,
+        telescope_short,
+    }
+}
+
 fn enc_vote(v: &Vote) -> Vec<u8> {
     let mut b = Vec::new();
     v.encode(&mut b);
@@ -1547,6 +1572,74 @@ fn no_mutated_peras_certificate_envelope_is_accepted() {
     assert_eq!(f.telescope_short.cert.chain.len(), 17);
     assert_eq!(f.telescope_short.cert.votes.len(), 13);
     assert_eq!(ts.len(), 8_068);
+    sweep(
+        &ts,
+        &MASKS,
+        usize::MAX,
+        |m| match wire::decode_peras_telescope_cert_short(m, &f.p, c2) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_telescope_cert(&x),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify_short(&f.pc, &f.book, &f.p).is_ok()
+            }
+        },
+    );
+}
+
+/// Bit-sweep of the two Peras Telescope envelope forms at the 64-bit
+/// parameters of `peras.rs`'s own test (issue #207): masks `0x01`, `0x80`
+/// and `0xff` at every byte of the full and short certificates — 31,782 B
+/// and 16,130 B, a 57-reference chain over 26 distinct votes proved from
+/// 30 votes of 40 equal-weight seats — through the PR #186 decoders into
+/// `PerasTelescopeCert::verify` and `verify_short` for the decoded round
+/// and point. Everything that decodes must re-encode to its own bytes.
+/// The prediction (issue #207, step 1): zero accepted mutations — head
+/// and start flips fail the chain's first bin check, chain-seat and vote
+/// seat flips are refused at decode or break the bin/target or the
+/// increasing-seat rule, and signature-byte flips break the hash-KES
+/// check. Observed (issue #207, 2026-12-10, release, this host): the
+/// prediction held — zero accepted mutations in both forms; everything
+/// that decoded re-encoded to its own bytes. Encoded sizes swept at every
+/// byte, asserted below so the claim cannot drift from the fixtures.
+/// Scope: one deterministic fixture per form and three XOR masks per byte
+/// (not each bit individually). The unequal-weight and above-quorum plain
+/// forms of issue #205 are not swept here.
+#[test]
+fn no_mutated_peras_telescope_envelope_at_64bit_params_is_accepted() {
+    // Telescope forms: 40 equal-weight seats, proved from 30 votes at the
+    // 64-bit parameters `peras.rs`'s own test uses; each certificate
+    // carries only its chain's distinct votes, asserted below. The
+    // fixture asserts both originals verify.
+    let f = peras64();
+    let c2 = &f.pc.committee;
+    let tf = wire::encode_peras_telescope_cert(&f.telescope);
+    assert_eq!(f.telescope.cert.chain.len(), 57);
+    assert_eq!(f.telescope.cert.votes.len(), 26);
+    assert_eq!(tf.len(), 31_782);
+    sweep(
+        &tf,
+        &MASKS,
+        usize::MAX,
+        |m| match wire::decode_peras_telescope_cert(m, &f.p, c2) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_telescope_cert(&x),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify(&f.pc, &f.p).is_ok()
+            }
+        },
+    );
+    let ts = wire::encode_peras_telescope_cert(&f.telescope_short);
+    assert_eq!(f.telescope_short.cert.chain.len(), 57);
+    assert_eq!(f.telescope_short.cert.votes.len(), 26);
+    assert_eq!(ts.len(), 16_130);
     sweep(
         &ts,
         &MASKS,

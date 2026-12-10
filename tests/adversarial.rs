@@ -13,7 +13,9 @@
 //!   valid header, vote, anchor and short plain certificate, at a spread
 //!   sample (limit 4,000 positions) of a full plain certificate, at
 //!   every byte of each of the four Peras certificate envelopes (plain
-//!   and Telescope, full and short), and the low bit at a spread sample
+//!   and Telescope, full and short), of the two Telescope envelopes at
+//!   the 64-bit parameters of `peras.rs`'s own test (issue #207), and
+//!   the low bit at a spread sample
 //!   (limit 1,500) of an encoded block, never yield something the node
 //!   accepts: the decoder refuses it, or it decodes to a *different*
 //!   value that validation rejects.
@@ -26,9 +28,11 @@
 //!   justifications, lottery and Peras certificates, Substrate headers
 //!   and AURA seals. A full-collection certificate has no count prefix, so its
 //!   vote-boundary prefixes are smaller certificates and only the other
-//!   prefixes are refused. Blocks get only the
-//!   prefixes shorter than the header plus the complete payload-length
-//!   field, and no padding case.
+//!   prefixes are refused. Blocks: every proper prefix of the era-1
+//!   hybrid fixture under all three KES schemes, plus trailing-padding
+//!   shapes (registration-boundary prefixes and complete appended
+//!   registrations decode, then fail `apply_block`); see SPEC §6a for
+//!   the exact era/scheme scope.
 //! * **Fuzzing.** Random bytes and structure-aware mutations (byte sets,
 //!   inserts, deletes, splices within each target's corpus, length-field
 //!   rewrites) never panic a decoder, anything that does decode re-encodes
@@ -54,7 +58,7 @@ use tesseract::forge::Forger;
 use tesseract::grandpa::{DigestItem, SubstrateHeader};
 use tesseract::hashkes::{HashKesSecret, PeriodAnchor};
 use tesseract::justification::Justification;
-use tesseract::ledger::Ledger;
+use tesseract::ledger::{Error, Ledger};
 use tesseract::params::{Era, EraSchedule, KesScheme, Params};
 use tesseract::peras::{cast_vote, PerasCert, PerasCommittee, PerasTelescopeCert, Point};
 use tesseract::profile::{demo_chain, vote_key_seed, Protocol};
@@ -291,6 +295,31 @@ fn peras_plain() -> (PerasCommittee, AnchorBook, PerasCert) {
 fn peras() -> Peras {
     let (pc, book, votes) = peras_votes(40, 30);
     let p = choose_telescope(30, 13, 16, 8, 64).expect("feasible");
+    let telescope =
+        PerasTelescopeCert::prove(&pc, &p, PERAS_ROUND, PERAS_POINT, &votes).expect("certifies");
+    let shorts: Vec<ShortVote> = votes.iter().map(ShortVote::from).collect();
+    let telescope_short =
+        PerasTelescopeCert::prove_short(&pc, &p, PERAS_ROUND, PERAS_POINT, &shorts)
+            .expect("certifies");
+    assert_eq!(telescope.verify(&pc, &p), Ok(()));
+    assert_eq!(telescope_short.verify_short(&pc, &book, &p), Ok(()));
+    Peras {
+        pc,
+        book,
+        p,
+        telescope,
+        telescope_short,
+    }
+}
+
+/// Peras Telescope proofs over 30 of 40 seats, full and short, at the
+/// 64-bit parameters of `peras.rs`'s own test — `choose_telescope(30, 13,
+/// 64, 20, 1 << 16)` (u=57); this fixture's chain references 26 distinct
+/// votes. Issue #207 bit-sweeps these two envelopes; the 16-bit `peras()`
+/// fixture above stays for the other forms.
+fn peras64() -> Peras {
+    let (pc, book, votes) = peras_votes(40, 30);
+    let p = choose_telescope(30, 13, 64, 20, 1 << 16).expect("feasible");
     let telescope =
         PerasTelescopeCert::prove(&pc, &p, PERAS_ROUND, PERAS_POINT, &votes).expect("certifies");
     let shorts: Vec<ShortVote> = votes.iter().map(ShortVote::from).collect();
@@ -718,8 +747,10 @@ fn truncated_or_padded_messages_do_not_decode() {
     for (state, b) in era_blocks(KesScheme::HashWots) {
         let p = &state.params;
         truncations_and_padding(&b.header.encode(), |x| wire::decode_header(x, p));
-        // A block's last registration can legitimately be followed by
-        // another, so padding is checked by the fuzzer; prefixes here.
+        // Prefixes shorter than header plus payload-length field, all
+        // eras (for the empty era-0/2 blocks that is every proper
+        // prefix); the era-1 sweep and padding shapes are pinned in
+        // block_prefixes_and_padding_beyond_header_are_pinned.
         let bb = wire::encode_block(&b);
         let hl = b.header.encode().len();
         for n in 0..hl + 8 {
@@ -735,6 +766,167 @@ fn truncated_or_padded_messages_do_not_decode() {
     truncations_and_padding(&wire::encode_telescope(&v.short_cert), |x| {
         wire::decode_telescope_short(x, &v.p, &v.c)
     });
+}
+
+/// SPEC §6a (issue #202): pin every proper prefix of the era-1 hybrid
+/// block — the fixture carrying registrations and a non-empty payload —
+/// under all three KES schemes, plus trailing padding. The decoder reads
+/// registrations until its bytes run out, so a prefix ending exactly at a
+/// registration boundary (including the one right after the payload, which
+/// decodes to the same block with zero registrations) legitimately decodes
+/// and re-encodes to its own bytes; every other proper prefix is refused.
+/// Every such truncated decode is then refused by the real predicate
+/// `apply_block` with `WrongBodyHash`: the header's `body_hash` commits to
+/// the full body, so only the complete block passes (asserted as the
+/// control). Trailing bytes are not refused as a class: the body has no
+/// registration count, so any sequence of complete registrations appended
+/// — including 73 zero bytes, an all-zero commitment — decodes as a larger
+/// block and is refused only by `apply_block`; a bad tag, or a partial
+/// registration anywhere in the tail, is refused by the decoder.
+#[test]
+fn block_prefixes_and_padding_beyond_header_are_pinned() {
+    use std::time::Instant;
+    let t0 = Instant::now();
+    let mut prefixes = 0usize;
+    let mut boundaries = 0usize;
+    for kes in [
+        KesScheme::MlDsa44,
+        KesScheme::HashWots,
+        KesScheme::HashAnchored,
+    ] {
+        let blocks = era_blocks(kes);
+        let (state, b) = &blocks[1]; // era 1 is the hybrid: registrations + payload
+        let b0 = boundaries;
+        let p = &state.params;
+        assert!(!b.registrations.is_empty() && !b.payload.is_empty());
+        let bb = wire::encode_block(b);
+        let hl = b.header.encode().len();
+        // Registration boundaries: after the payload (zero registrations)
+        // and after each complete registration; the last is the block end.
+        let mut bounds = vec![hl + 8 + b.payload.len()];
+        for r in &b.registrations {
+            bounds.push(*bounds.last().unwrap() + enc_reg(r).len());
+        }
+        assert_eq!(*bounds.last().unwrap(), bb.len());
+        // Control: the complete block decodes to itself and applies to
+        // this state, so the refusals below are the truncation/padding,
+        // not a state the block never fit. (`WrongBodyHash` is
+        // `apply_block`'s first check, and each call below gets a fresh
+        // clone, so no earlier check or mutation can mask it.)
+        assert_eq!(wire::decode_block(&bb, p).unwrap(), *b);
+        assert_eq!(state.clone().apply_block(b), Ok(()));
+        // 0..len is every proper prefix, the empty one included, so the
+        // prefix count equals the block length.
+        for n in 0..bb.len() {
+            let res = wire::decode_block(&bb[..n], p);
+            if let Some(k) = bounds.iter().position(|&x| x == n) {
+                let d = res.unwrap_or_else(|e| {
+                    panic!("{kes:?}: boundary prefix of {n} bytes refused: {e:?}")
+                });
+                assert_eq!(
+                    wire::encode_block(&d),
+                    bb[..n].to_vec(),
+                    "{kes:?}: boundary prefix {n} is not the encoding of a block"
+                );
+                // Exactly the same block with its first k registrations
+                // (k < all of them: the last boundary is the full block,
+                // not a proper prefix).
+                assert_eq!(d.header, b.header);
+                assert_eq!(d.payload, b.payload);
+                assert_eq!(d.registrations, b.registrations[..k]);
+                let mut st = state.clone();
+                assert_eq!(
+                    st.apply_block(&d),
+                    Err(Error::WrongBodyHash),
+                    "{kes:?}: boundary prefix {n} applied"
+                );
+                boundaries += 1;
+            } else {
+                assert!(res.is_err(), "{kes:?}: prefix of {n} bytes decoded");
+            }
+            prefixes += 1;
+        }
+        // Trailing bytes the decoder refuses, with the exact error: a
+        // partial registration (1 zero byte; 128 zeros are one complete
+        // 73-byte commitment plus 55 partial bytes; a real registration
+        // plus a partial one) is Truncated, and an unknown tag -- alone,
+        // in a blob, or after a complete registration -- is BadTag.
+        assert_eq!(enc_reg(&b.registrations[0]).len(), 73); // commitment
+        let bad_tag = WireError::BadTag {
+            what: "registration",
+            got: 0xff,
+        };
+        let mut complete_partial = enc_reg(&b.registrations[0]);
+        complete_partial.push(0);
+        let mut complete_bad = enc_reg(&b.registrations[0]);
+        complete_bad.push(0xff);
+        for (extra, want) in [
+            (vec![0u8], WireError::Truncated),
+            (vec![0xffu8], bad_tag.clone()),
+            (vec![0u8; 128], WireError::Truncated),
+            (vec![0xffu8; 64], bad_tag.clone()),
+            (complete_partial, WireError::Truncated),
+            (complete_bad, bad_tag),
+        ] {
+            let mut padded = bb.clone();
+            padded.extend_from_slice(&extra);
+            assert_eq!(
+                wire::decode_block(&padded, p),
+                Err(want),
+                "{kes:?}: {} trailing bytes",
+                extra.len()
+            );
+        }
+        // Trailing bytes that legitimately decode: any sequence of
+        // complete registrations. Each fixture registration appended on
+        // its own (commitment and opcert, plus anchor where present), 73
+        // zero bytes (an all-zero commitment -- padding is NOT refused as
+        // a class), and 146 zero bytes (two of them). Each re-encodes to
+        // its own bytes and is refused only by apply_block.
+        let zero = Registration::Commitment {
+            pool: [0; 32],
+            epoch: 0,
+            commitment: [0; 32],
+        };
+        let mut decoding: Vec<(Vec<u8>, Vec<Registration>)> = b
+            .registrations
+            .iter()
+            .map(|r| (enc_reg(r), vec![r.clone()]))
+            .collect();
+        decoding.push((vec![0u8; 73], vec![zero.clone()]));
+        decoding.push((vec![0u8; 146], vec![zero.clone(), zero]));
+        let padding_decodes = decoding.len();
+        for (extra, added) in decoding {
+            let mut padded = bb.clone();
+            padded.extend_from_slice(&extra);
+            let d = wire::decode_block(&padded, p).expect("complete registrations appended");
+            assert_eq!(d.header, b.header);
+            assert_eq!(d.payload, b.payload);
+            assert_eq!(
+                &d.registrations[..b.registrations.len()],
+                &b.registrations[..]
+            );
+            assert_eq!(&d.registrations[b.registrations.len()..], &added[..]);
+            assert_eq!(wire::encode_block(&d), padded);
+            let mut st = state.clone();
+            assert_eq!(st.apply_block(&d), Err(Error::WrongBodyHash));
+        }
+        println!(
+            "Obs {kes:?}: block {} B (header {} B, payload {} B, {} registrations, body tail {} B): {} proper prefixes tested, {} legitimate boundary decodes (all WrongBodyHash under apply_block), 6 trailing shapes refused by decoder (Truncated/BadTag), {} complete-registration paddings decode then WrongBodyHash, complete block applies",
+            bb.len(),
+            hl,
+            b.payload.len(),
+            b.registrations.len(),
+            bb.len() - hl - 8 - b.payload.len(),
+            bb.len(),
+            boundaries - b0,
+            padding_decodes
+        );
+    }
+    println!(
+        "Obs block prefix sweep: {prefixes} proper prefixes over 3 hybrid-block fixtures, {boundaries} legitimate boundary decodes, all refused by apply_block; {:?} total",
+        t0.elapsed()
+    );
 }
 
 /// Standalone registration gossip (SPEC §6a): all three real forms decode
@@ -1470,8 +1662,8 @@ fn peras_telescope_certificates_decode_strictly() {
 /// Telescope forms are proved from 30 votes of 40 equal-weight seats
 /// at the fixture's loose 16-bit parameters, each certificate carrying
 /// a 17-reference chain over 13 distinct votes. The 64-bit parameters
-/// of `peras.rs`'s own test, unequal weights and above-quorum plain
-/// certificates are not swept here.
+/// of `peras.rs`'s own test are swept separately below (issue #207);
+/// unequal weights and above-quorum plain certificates are not swept.
 #[test]
 fn no_mutated_peras_certificate_envelope_is_accepted() {
     // Plain forms: 8 equal-weight seats, 6 votes — exactly the 3/4
@@ -1547,6 +1739,84 @@ fn no_mutated_peras_certificate_envelope_is_accepted() {
     assert_eq!(f.telescope_short.cert.chain.len(), 17);
     assert_eq!(f.telescope_short.cert.votes.len(), 13);
     assert_eq!(ts.len(), 8_068);
+    sweep(
+        &ts,
+        &MASKS,
+        usize::MAX,
+        |m| match wire::decode_peras_telescope_cert_short(m, &f.p, c2) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_telescope_cert(&x),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify_short(&f.pc, &f.book, &f.p).is_ok()
+            }
+        },
+    );
+}
+
+/// Bit-sweep of the two Peras Telescope envelope forms at the 64-bit
+/// parameters of `peras.rs`'s own test (issue #207): masks `0x01`, `0x80`
+/// and `0xff` at every byte of the full and short certificates — 31,782 B
+/// and 16,130 B, a 57-reference chain over 26 distinct votes proved from
+/// 30 votes of 40 equal-weight seats — through the PR #186 decoders into
+/// `PerasTelescopeCert::verify` and `verify_short` for the decoded round
+/// and point (the short form against the fixture's registered anchors, so
+/// a mutated head is judged as the certificate it now names, not the
+/// original). Everything that decodes must re-encode to its own bytes.
+/// The prediction (issue #207, step 1, checkpointed before the sweep was
+/// written): zero accepted mutations — out-of-range starts and seats and
+/// vote seats other than the chain's distinct seats are refused at decode,
+/// and what decodes was expected to fail the chain's bin/target, coverage
+/// or final-filter checks or the hash-KES signature check; the sweep
+/// observes acceptance only, not which check refused each mutation.
+/// Observed (issue #207, 2026-12-10, release, this host): the
+/// prediction held — zero accepted mutations in both forms; everything
+/// that decoded re-encoded to its own bytes. Encoded sizes swept at every
+/// byte, asserted below so the claim cannot drift from the fixtures.
+/// Scope: one deterministic fixture per form and three XOR masks per byte
+/// (not each bit individually). The unequal-weight and above-quorum plain
+/// forms of issue #205 are not swept here.
+#[test]
+fn no_mutated_peras_telescope_envelope_at_64bit_params_is_accepted() {
+    // Telescope forms: 40 equal-weight seats, proved from 30 votes at the
+    // 64-bit parameters `peras.rs`'s own test uses; each certificate
+    // carries only its chain's distinct votes, asserted below. The
+    // fixture asserts both originals verify.
+    let f = peras64();
+    // The parameters SPEC §6a quotes, pinned so a `choose_telescope`
+    // change cannot leave the claim describing a different sweep.
+    assert_eq!(
+        (f.p.n_p, f.p.n_f, f.p.u, f.p.starts, f.p.threshold),
+        (30, 13, 57, 821, 1 << 59)
+    );
+    let c2 = &f.pc.committee;
+    let tf = wire::encode_peras_telescope_cert(&f.telescope);
+    assert_eq!(f.telescope.cert.chain.len(), 57);
+    assert_eq!(f.telescope.cert.votes.len(), 26);
+    assert_eq!(tf.len(), 31_782);
+    sweep(
+        &tf,
+        &MASKS,
+        usize::MAX,
+        |m| match wire::decode_peras_telescope_cert(m, &f.p, c2) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_telescope_cert(&x),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify(&f.pc, &f.p).is_ok()
+            }
+        },
+    );
+    let ts = wire::encode_peras_telescope_cert(&f.telescope_short);
+    assert_eq!(f.telescope_short.cert.chain.len(), 57);
+    assert_eq!(f.telescope_short.cert.votes.len(), 26);
+    assert_eq!(ts.len(), 16_130);
     sweep(
         &ts,
         &MASKS,

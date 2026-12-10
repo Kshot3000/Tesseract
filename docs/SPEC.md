@@ -317,7 +317,9 @@ Flipping bits (masks `0x01`, `0x80`, `0xff`) at every byte of a valid
 header, vote, anchor and short-vote certificate, at 4,000 spread
 positions of a full-vote certificate, at every byte of each of the
 four Peras certificate envelopes (plain and Telescope, full and
-short), and the low bit at 1,500 spread positions of a block body,
+short), of the two Telescope envelopes at the 64-bit parameters of
+`peras.rs`'s own test (issue #207), and the low bit at 1,500 spread
+positions of a block body,
 never yields an input the node accepts: the decoder refuses it, or it
 decodes to a different value that the ledger or vote verifier
 rejects. Truncations and padding fail
@@ -329,28 +331,67 @@ vote-boundary prefixes decoding to smaller certificates as above.
 Full-collection and lottery certificates are not bit-swept; their
 fixtures also pin duplicate and out-of-order seats, a seat at the
 committee bound, and a lottery attempt at and past `r_max` and a vote
-count other than `u`. Peras certificates are bit-swept (issue #189):
+count other than `u`. Peras certificates are bit-swept (issues #189, #207):
 every byte of each of the four envelope forms under masks `0x01`, `0x80` and
 `0xff`, against the real verifiers (`PerasCert::verify` and `verify_short`,
 `PerasTelescopeCert::verify` and `verify_short`) for the decoded round and
 point — no mutation was accepted, and everything that decoded
-re-encoded to its own bytes. That is one deterministic fixture per
-form and three XOR masks per byte, not each bit individually: the
+re-encoded to its own bytes. The two Telescope envelope forms are swept
+again at the 64-bit parameters of `peras.rs`'s own test (issue #207):
+`choose_telescope(30, 13, 64, 20, 1 << 16)` picks u=57, starts=821 and
+threshold 2^59 (q = 2^-5; the test asserts those parameters), proved
+from 30 votes of 40 equal-weight seats, and that fixture's certificates
+carry a 57-reference chain over 26 distinct votes — 31,782 bytes full
+and 16,130 bytes short, 143,736 mutations, again no mutation accepted
+and everything that decoded re-encoded to its own bytes (the short form
+verified against the fixture's registered anchors, for the decoded
+round and point as above). That is one deterministic fixture per form
+per parameter set and three XOR masks per byte, not each bit
+individually: the
 plain forms carry 6 votes from 8 equal-weight seats, exactly the 3/4
-quorum, and the Telescope forms are proved from 30 votes of 40
-equal-weight seats at loose 16-bit parameters, each certificate
-carrying a 17-reference chain over 13 distinct votes; the 64-bit
-parameters of `peras.rs`'s own test, unequal weights and
-above-quorum plain certificates are not swept. Their fixtures also
+quorum, and the 16-bit Telescope forms are proved from 30 votes of 40
+equal-weight seats, each certificate carrying a 17-reference chain over
+13 distinct votes; unequal weights and above-quorum plain certificates
+are not swept (issue #205). Their fixtures also
 pin a count one past and one short of the votes present, a
 count past the committee's seats, duplicate and out-of-order seats, a
 seat at the committee bound, the inner Telescope start and chain bounds,
 and a moved point decoding to votes that sign a different block. Standalone registrations are not
 bit-swept; their fixture also pins an unknown tag, trailing bytes, a
 non-canonical classical-key flag, an anchor period at the parameter bound
-and a WOTS+ count the parameters do not fix. Blocks get
+and a WOTS+ count the parameters do not fix. Blocks got
 only the prefixes shorter than the header plus the complete payload-length
-field, and no padding case. A seeded fuzzer feeds random bytes and structure-aware mutations
+field, and no padding case; that hole is closed for the fixture below
+(issue #202, Measured): every proper prefix (the empty one included, so
+the count equals the block length) of the era-1 hybrid block at
+`Params::small()` — the fixture carrying registrations and a non-empty
+17-byte payload — is tested under each of the three KES schemes
+(12,598 / 10,057 / 10,102 prefixes; 32,757 in total; 5.4 s in one run on
+a Windows box, a machine timing, not an invariant). The empty era-0/2
+blocks are not re-swept there: the pre-existing test covers every proper
+prefix of those under HashWots only (their length is the header plus the
+payload-length field), and era-0/2 under the other two schemes are
+round-tripped, not prefix-swept as blocks. The decoder refuses every
+era-1 prefix except those ending exactly at a registration boundary short
+of the full block — 7 across the three fixtures: immediately after the
+payload, and after each complete registration but the last — and those 7
+decode to the same header and payload with exactly the registrations
+before the boundary, and re-encode to their own bytes: the decoder reads
+registrations until its bytes run out, so they are the exact encodings of
+the same block with fewer registrations. All 7 truncated decodes are then
+refused by `apply_block` with `WrongBodyHash`, because the header's
+`body_hash` commits to the full body; the complete block applying to the
+same state is asserted as the control. Trailing padding is not refused
+as a class, since the body carries no registration count: a partial
+registration (1 zero byte; 128 zeros, one complete 73-byte commitment
+plus 55 partial bytes; a complete registration plus a partial one) fails
+`Truncated` and an unknown tag (1 or 64 bytes `0xff`, or one after a
+complete registration) fails `BadTag`, but any sequence of complete
+registrations appended decodes — each fixture registration on its own,
+73 zero bytes (an all-zero commitment) and 146 zero bytes (two) are
+pinned — and each is refused only by `apply_block` with `WrongBodyHash`.
+No decoder defect was found; `src/wire.rs` is unchanged. A seeded fuzzer feeds random
+bytes and structure-aware mutations
 (byte sets, length-field rewrites, inserts, deletes, splices within each
 target's corpus — headers and blocks mix schemes, the other corpora are one
 message kind) to every decoder and checks that nothing panics, that anything

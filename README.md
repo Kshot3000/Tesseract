@@ -109,3 +109,12 @@ SPEC §11 with the reasoning:
 11. ~~Carry registrations in blocks~~ (done: iVRF commitments and operational
     certificates are block-body transactions, timed from the landing slot and
     local to the carrying block's branch; SPEC §12).
+
+## License
+
+Tesseract is licensed under the [Apache License, Version 2.0](LICENSE). See
+[NOTICE](NOTICE). This covers the code, the specification and the white paper
+in this repository. Dependencies keep their own licenses. The Midnight demo's
+npm dependencies include a few GPL-3.0 packages that come in through the
+Midnight SDK (`@substrate/connect`, `smoldot`, `@subsquid/*`). They are
+fetched by `npm install` and are not part of this repository.

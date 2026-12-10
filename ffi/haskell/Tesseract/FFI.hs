@@ -19,6 +19,13 @@
 --
 -- Verification functions are pure: the C calls they make have no side
 -- effects.
+
+-- A key may be shared between threads: each Rust handle carries its own
+-- lock and calls on it serialize, so two threads asking for the same
+-- hash-KES slot get one signature between them, not two. A call waits
+-- for any call already running on the same key, including a period's
+-- slow bottom-tree build, and a 'Reserve' callback must not use the key
+-- it is reserving for.
 --
 -- Research prototype. Not audited. Not for production.
 module Tesseract.FFI

@@ -67,7 +67,10 @@ fn vote_path_seed_restore_reopens_a_released_round() {
     // Restore as coded for this path: a fresh key from the same seed.
     let mut k2 = HashKesSecret::generate(&vote_seed(), 2, ROUNDS);
     let v2 = vote::cast(&mut k2, &c, 0, round, &b2);
-    assert!(v2.is_some(), "seed-only restore must re-open (period 0, offset 3)");
+    assert!(
+        v2.is_some(),
+        "seed-only restore must re-open (period 0, offset 3)"
+    );
     let v2 = v2.unwrap();
 
     // Both signatures verify under the path's real verifier.
@@ -195,10 +198,7 @@ fn aura_path_seed_restore_reopens_a_released_turn() {
     assert_eq!(st.check_header(&cfg, &h1, slot), Ok((slot, 0)));
     assert_eq!(
         st.check_header(&cfg, &h2, slot),
-        Err(AuraError::SlotNotIncreasing {
-            slot,
-            parent: slot
-        })
+        Err(AuraError::SlotNotIncreasing { slot, parent: slot })
     );
     let mut fresh = AuraChainState::default();
     assert_eq!(
@@ -259,7 +259,10 @@ fn grandpa_path_seed_restore_reopens_a_released_round() {
     // Restore as coded for this path: a fresh key from the same seed.
     let mut k2 = HashKesSecret::generate(&seed, 2, ROUNDS);
     let sp2 = grandpa::sign_precommit(&mut k2, &vs, 0, round, p2);
-    assert!(sp2.is_some(), "seed-only restore must re-open (period 0, offset 3)");
+    assert!(
+        sp2.is_some(),
+        "seed-only restore must re-open (period 0, offset 3)"
+    );
     let sp2 = sp2.unwrap();
 
     // Both signatures verify through the exact closure

@@ -10,8 +10,8 @@
 //!   full-collection, lottery and Peras certificates and Substrate headers do so
 //!   in their own fixtures.
 //! * **Bit sweeps.** Masks `0x01`, `0x80` and `0xff` at every byte of a
-//!   valid header, vote, anchor and short plain certificate, at a spread
-//!   sample (limit 4,000 positions) of a full plain certificate, at
+//!   valid header, vote, anchor, short plain and full plain certificate
+//!   (the full-vote form every-byte since issue #213), at
 //!   every byte of each of the four Peras certificate envelopes (plain
 //!   and Telescope, full and short), of the two Telescope envelopes at
 //!   the 64-bit parameters of `peras.rs`'s own test (issue #207), and
@@ -724,15 +724,33 @@ fn no_mutated_vote_anchor_or_certificate_is_accepted() {
             }
         });
     }
-    sweep(
-        &wire::encode_telescope(&v.cert),
-        &MASKS,
-        4_000,
-        |m| match wire::decode_telescope(m, &v.p, &v.c) {
-            Err(_) => false,
-            Ok(x) => verify_telescope(&v.c, &v.p, ROUND, &BLOCK, &x),
-        },
+    // The fixture and counts SPEC §6a quotes for issue #213, pinned so a
+    // `choose_telescope` or fixture change cannot leave the claim
+    // describing a different sweep. `mutations` counts calls the sweep
+    // actually makes, `decoded` those that reached the verifier.
+    assert_eq!((v.c.seats(), v.votes.len()), (60, 54));
+    assert_eq!(
+        (v.p.n_p, v.p.n_f, v.p.u, v.p.starts, v.p.threshold),
+        (54, 20, 14, 56, 0x4c1b_f828_c6dc_5400)
     );
+    assert_eq!(v.cert.chain.len(), 14);
+    assert_eq!(v.cert.votes.len(), 13);
+    assert!(v.cert.votes.iter().all(|x| x.encoded_len() == 1_216));
+    let full = wire::encode_telescope(&v.cert);
+    assert_eq!(full.len(), 15_840);
+    assert_eq!(v.cert.encoded_len(), full.len());
+    let (mut mutations, mut decoded) = (0usize, 0usize);
+    sweep(&full, &MASKS, usize::MAX, |m| {
+        mutations += 1;
+        match wire::decode_telescope(m, &v.p, &v.c) {
+            Err(_) => false,
+            Ok(x) => {
+                decoded += 1;
+                verify_telescope(&v.c, &v.p, ROUND, &BLOCK, &x)
+            }
+        }
+    });
+    assert_eq!((mutations, decoded), (47_520, 46_827));
     sweep(
         &wire::encode_telescope(&v.short_cert),
         &MASKS,

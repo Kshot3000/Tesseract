@@ -286,6 +286,55 @@ one label per assumption:
    is part of this Gap. The iVRF adversary's per-slot options are fixed by its commitment,
    so its only lever is publish-or-withhold, as in Praos — but "same lever" is an
    observation, not the redone bound.
+   Inventory of the inputs a redone bound would need (issue #154 — records the inputs,
+   claims no bound, changes no code or parameter). What the classical argument counts,
+   from sources already cited in this repo: Praos Theorem 8 and its Corollary 3
+   (whitepaper section 6.1, Cited) count the adversarial parties `t`, the VRF queries per
+   slot `q`, the beacon resample budget `r ~= 8tkq/(1+epsilon)`, the lifetime `L`, the
+   semi-synchronous delay `Delta`, and the maximum stake shift `sigma` over the epoch;
+   CPS-0021 (Cited above for ECVRF-based Praos) quantifies grinding feasibility as
+   escalating beyond a ~20% adversarial-stake threshold; Gaži, Quader & Russell, "Taming
+   Iterative Grinding Attacks on Blockchain Beacons" (ePrint 2025/1974, ASIACRYPT 2025;
+   Cited via the research note on issue #154, 2026-12-10) counts a beacon's candidate
+   set, natural grinding capacity, failure rate and strike time, and reports Praos-beacon
+   security up to about 12% adversarial stake without any assumption bounding grinding
+   computation (about 15% under the paper's stated density assumption; both figures per
+   the note, whose public abstract confirms the ~12% figure — the note states neither
+   transfers to Tesseract without the mapping below). Measured in this repo: the netsim
+   grinding adversary (`mode=grind`, SPEC section 8a) prices each block it leads before
+   the cutoff — its next-epoch key already committed (rule 7.1) and stake already
+   snapshotted (rule 7.0) — and at 30% stake dropped 36 blocks, finishing just under its
+   stake share (29.1%): one strategy at one stake level, not a bound.
+   Counterpart of each counted object in this repo, or Gap: (i) per-slot query count —
+   each commitment pins one openable value per slot index (assumption 1, Proven;
+   `src/ivrf.rs` `verify` pins path length and Merkle membership, unit-tested), so an
+   adversarial pool contributes at most one nonce output per committed (pool, slot) per
+   epoch; the redone counting over distinct induced `eta_e` values stays Gap. (ii) The
+   resample lever — the nonce construction is Praos's own (SPEC section 8: pre-cutoff
+   blocks fold `y_nonce` into `acc`, `eta_{e+1}` folds `acc`), and with rules 7.0/7.1 the
+   pool's only lever is publish-or-withhold (SPEC section 5; threat model A3/Q5); Lemma 2
+   applies per candidate nonce (whitepaper, note to Lemma 2), and whitepaper section 6.3
+   item 1 records the expectation that the same counting argument works — Conjectured,
+   not proven. (iii) Per-epoch key rotation — a fresh tree per epoch from `seed_e =
+   H("ivrf/epoch-seed", master, e)` (`src/ivrf.rs`), committed per epoch (rule 7.1):
+   whether the registration schedule fits the counting argument is assumption 9 / open
+   problem 2, a dependency. (iv) Stake snapshot timing and the shift term `sigma` — rule
+   7.0 fixes the snapshot before any block feeding `eta_e` exists, so a stake change
+   counts only from a later epoch; its model-fit is assumption 8 (issue #155 inventory),
+   a dependency. (v) Lifetime, delay, rollback (`L`, `Delta`, `k`) — chain-level
+   parameters the VRF swap does not change, but `Delta`'s dependence on header size is
+   open problem 4. (vi) Fit to the iterated-beacon abstraction — whether Tesseract's
+   epoch nonce fits the ePrint 2025/1974 grindable-beacon abstraction (candidate set,
+   grinding capacity, failure rate, strike time), and which parts of that framework
+   depend on ECVRF output properties, has not been mapped: Gap.
+   What a redone bound would still need, beyond what rules 7.0/7.1 already fix
+   (commitments and thresholds before any input to `eta_e` exists; the commitment settled
+   deeper than the rollback bound `k`): the counting argument itself for the iVRF output
+   definition (this Gap); the QROM version of Lemma 2 (assumption 4), since Lemma 2 is
+   applied per candidate nonce; the model-fit of the per-epoch registration schedule
+   (assumption 9) and of the rule 7.0 snapshot (assumption 8); and, for the
+   iterated-beacon route, the abstraction mapping above. No composition claim;
+   Conjecture 9 unchanged; this assumption stays Gap.
 6. **Leader privacy for honest pools — Proven (ROM).** In the random-oracle model an
    honest pool's unrevealed values are uniform and independent of everything the adversary
    has seen (whitepaper section 4.3, note to Lemma 2), so honest leaders stay hidden until
@@ -414,3 +463,5 @@ prepared in advance and ready to activate on short notice.
 - NIST FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), SP 800-208 (XMSS/LMS)
 - David, Gazi, Kiayias, Russell, Ouroboros Praos (Eurocrypt 2018); Badertscher et al., Ouroboros
   Genesis (CCS 2018)
+- Gaži, Quader, Russell, Taming Iterative Grinding Attacks on Blockchain Beacons
+  (ePrint 2025/1974; ASIACRYPT 2025): https://eprint.iacr.org/2025/1974

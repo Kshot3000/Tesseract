@@ -160,7 +160,9 @@ of committee weight voted for one exact block point in one round: every
 signature is checked against `vote_point(chain, round, point)` — bound to the
 chain id, the protocol tag, the round, the slot and the header hash — and the
 weight check is exact (`weight * 4 >= total * 3`, i.e. ≥ 3/4; 375 at 500
-seats; CIP-0140's parameter table phrases the threshold as τ > 3n/4).
+seats). That is one seat weaker than CIP-0140's literal parameter constraint
+τ > 3n/4 at n = 500 (τ ≥ 376); the arithmetic below maps the repo's exact
+form, not a CIP-conformant threshold.
 Measured at 500 equal-weight seats: 528,050 B full, 272,300 B short
 (`bench/results/chains.md`).
 
@@ -173,11 +175,9 @@ itself, not merely that a certificate exists (all Cited):
    perasQuorumThreshold and perasTargetCommitteeSize, such that an adversary
    never attains sufficient weight in the committee to equivocate
    certificates" (design doc §2.2.2 [peras]). The value comes from quorum
-   intersection: "τ is chosen to be 3/4 of the total votes, based on a
-   standard quorum intersection argument against an attacker controlling a
-   fraction α < 1/2 of the stake" (Peras paper [peras-paper]; CIP-0140:
-   "τ > 3n/4 — Guard against a minority (< 50%) of adversarial voters"
-   [cip140]). Two 3/4 certificates must overlap in at least 1/2 of the
+   intersection (CIP-0140: "τ > 3n/4 — Guard against a minority (< 50%) of
+   adversarial voters" [cip140]). Two 3/4 certificates must overlap in at
+   least 1/2 of the
    committee, so at α < 1/2 the overlap contains honest weight — and an
    honest seat votes once per round, so it cannot be in both.
 2. **The fast-path boundary.** A 3/4 quorum is attainable only when honest
@@ -186,9 +186,11 @@ itself, not merely that a certificate exists (all Cited):
    whenever quorums are blocked (CIP-0140 [cip140]); the design doc
    parameterizes the cooldown-restart windows T_cq/T_cp for "at most
    1 − perasQuorumThreshold = 25 % stake" (§A.2.1 [peras]). The repo
-   measures the same boundary: at a 30% coordinating adversary each network
-   half reaches only ~60–65% of stake, no quorum forms on either branch, and
-   the run falls back to plain Praos (SPEC §8a; Measured).
+   measures a case past that boundary: at a 30% coordinating adversary each
+   network half plus the adversary's equivocated vote for that half sums to
+   roughly 65% of stake, honest nodes record only 4 certificates in the whole
+   run, and the fast path stays off on the split branches (SPEC §8a;
+   Measured).
 3. **Why the cooldown exists.** Stopping voting after a failed round is what
    stops the certificate-up-the-sleeve and balancing attacks: without it,
    "adversaries can execute a balancing attack by growing two forks with
@@ -197,40 +199,44 @@ itself, not merely that a certificate exists (all Cited):
    attacks "get more effective if the cryptographic scheme used for
    certificates requires votes of weight larger than perasQuorumThreshold to
    certify a quorum, which is for example the case for ALBA due to its
-   n_p/n_f parameters" (§A.1 [peras]) — directly relevant to the Telescope
-   form below.
+   n_p/n_f parameters" (§A.1 [peras]). The measured rows below set `n_p`
+   equal to the repo quorum rather than above it, so that warning does not
+   transfer as a larger vote-count requirement; probabilistic proof failure
+   is the added completeness cost.
 
-What does *not* depend on the quorum size: the boost accounting itself
-(chain weight = length + B per certificate, [peras-paper]; the repo's
-`record_boost`/`chain_weight`, SPEC §8a) and the k-bounded rollback rule.
-Whether a certificate is trustworthy evidence — that it cannot be equivocated
-or forged below quorum — is where the quorum size enters.
+The boost formula itself contains no threshold term (chain weight = length
++ B per certificate [cip140]; the repo's `record_boost`/`chain_weight`, SPEC
+§8a). That does not make the surrounding safety parameters threshold-free:
+whether a certificate is trustworthy evidence, and how often one can form or
+be withheld, is where the quorum size enters.
 
-Committee context (Cited): Peras seats are stake-weighted via sortition,
-target size 900 with τ = ⌈3n/4⌉ = 675, chosen so the no-quorum probability at
-10% adversarial stake is ~1 ppm (TR#2 [tr2]; CIP-0140 [cip140]); the
-committee must be one where "an adversary with total stake α can not get
-significantly more than α relative weight" (§2.2.1 [peras]), and τ(r) =
-(τ_base + τ_margin) · expected total voting weight, because under VRF
-eligibility the actual weight is known only a posteriori (§2.1 [peras]).
+Committee context (Cited, versions kept distinct): TR#2's 2024 example used
+900 parties with τ = ⌈3n/4⌉ = 675 and a ~1 ppm no-quorum probability if 10%
+do not vote for the majority block [tr2]. The current design doc instead
+lists a feasible target of 500 to 1000 seats and says the exact weighted
+committee-election scheme is not yet decided; it must be one where "an
+adversary with total stake α can not get significantly more than α relative
+weight" (§2.2.1 [peras]). Its τ(r) = (τ_base + τ_margin) · expected total
+voting weight (§2.1 [peras]); actual weight may be known only a posteriori
+for some schemes, VRF eligibility being the example.
 
 ### Seat arithmetic at 500 equal-weight seats
 
 Stated assumptions (Arithmetic, not measured): n = 500 equal-weight seats —
 the measured setting of `bench/results/chains.md`; the Telescope path
 requires equal weights (`PerasTelescopeCert::verify` rejects unequal ones).
-The adversary holds `a` seats. A seat votes at most once per round (one KES
-slot); a malicious seat can reuse its one-time key to make many valid votes
+The adversary holds `a` seats. An honest seat votes at most once per round
+(one KES slot); a malicious seat can reuse its one-time key to make many valid votes
 in one round (`src/vote.rs` doc), but certificates count *distinct seats*
 (votes are deduped by seat; Telescope hashes key by seat). Soundness errors
-are separate and negligible: Telescope's union bound is ≤ 2^-128 per
-(round, block), times the number of candidate blocks tried; the exact form
-adds nothing beyond signature unforgeability.
+are conditioned out of the seat arithmetic: Telescope's union bound is
+≤ 2^-128 per (round, block), times the number of candidate blocks tried; the
+exact form adds nothing beyond signature unforgeability.
 
-**Honest votes one valid certificate guarantees.** A certificate proves ≥
-`n_f + 1` distinct seats voted (exact: ≥ 375); at most `a` of them are
-adversarial, so it guarantees ≥ `n_f + 1 − a` honest votes (exact: ≥ 375 −
-a). This is the rule above — "set `n_f = h + a - 1` to assure `h` honest
+**Honest votes one valid certificate guarantees.** Conditional on the
+soundness bound, a Telescope certificate proves ≥ `n_f + 1` distinct seats
+voted (exact: ≥ 375); at most `a` of them are adversarial, so it guarantees
+≥ max(0, `n_f + 1 − a`) honest votes (exact: ≥ max(0, 375 − a)). This is the rule above — "set `n_f = h + a - 1` to assure `h` honest
 votes" — inverted.
 
 | adversarial seats `a` | exact 375 | `> 250` | `> 300` |
@@ -242,16 +248,17 @@ votes" — inverted.
 | 249 (49.8%) | 126 | 2 | 52 |
 
 **Where two conflicting certificates become arithmetically possible.** Two
-certificates for different blocks in the same round each hold ≥ `n_f + 1`
-distinct seats. An honest seat is in at most one; only adversarial seats can
-be in both, so 2(`n_f` + 1) ≤ n + `a` is required, i.e. `a` ≥ 2(`n_f` + 1) −
-n. Equivalently: the two sets overlap in ≥ 2(`n_f` + 1) − n seats, and the
-overlap contains an honest seat only below that bound — the same
-quorum-intersection argument as the exact form, with the threshold moved.
+certificates for different blocks in the same round each imply ≥ `n_f + 1`
+distinct voting seats, conditional on soundness (a Telescope certificate
+does not list that full set). An honest seat is in at most one; only
+adversarial seats can be in both, so 2(`n_f` + 1) ≤ n + `a` is required,
+i.e. `a` ≥ 2(`n_f` + 1) − n. Equivalently, the implied sets overlap in at
+least that many seats; below the bound the overlap is forced to contain an
+honest seat, which is impossible.
 
 | form | overlap bound | conflicts possible from | safe adversary share |
 |---|---|---|---|
-| exact 375 | 2·375 − 500 = 250 seats | a ≥ 250 (50%) | α < 50% — CIP-0140's "< 50%" bound |
+| exact 375 | 2·375 − 500 = 250 seats | a ≥ 250 (50%) | α < 50% |
 | `> 250` | 2·251 − 500 = 2 seats | a ≥ 2 (0.4%) | α < 0.4% |
 | `> 300` | 2·301 − 500 = 102 seats | a ≥ 102 (20.4%) | α < 20.4% |
 
@@ -259,41 +266,48 @@ At n = 500 the counting is tight: two disjoint 251-seat sets need 502 seats,
 so `> 250` forbids *disjoint* conflicting sets by arithmetic alone; two
 conflicting `> 250` certificates can exist only through key-reuse overlap on
 ≥ 2 adversarial seats. The exact form's 250-seat overlap bound is exactly
-the α < 1/2 intersection argument the Peras paper cites.
+the α < 1/2 intersection argument.
 
 **What the prover needs.** The measured rows (`bench/results/chains.md`)
 choose `n_p` = 375 — the exact quorum count — for both `n_f` values
 (`choose_telescope(375, n_f, 128, 40, 2^16)`; u = 228 at `n_f` = 250, u =
-413 at `n_f` = 300, Measured). So as measured, the prover must hold 375
-valid votes on the (round, block) for the modeled 2^-40 proof failure, even
-though the certificate then proves only `> 250` (or `> 300`). Below `n_p`
-the modeled failure rate does not hold — the exact-target partition stall
-(SPEC §12: 1,655 of 1,678 proofs failed, branches drawing "below the
-lottery's assumed n_p") is the repo's measured instance. `choose_telescope`
-requires `n_f < n_p`; a smaller `n_p` would certify with fewer votes (the
-`n_p` = 450 rows above) at the cost of a longer chain `u`.
+413 at `n_f` = 300, Measured). So as measured, the modeled ≤ 2^-40 proof
+failure assumes 375 valid votes on the (round, block), even though the
+certificate then proves only `> 250` (or `> 300`). Below `n_p` a proof may
+still be found, but that failure bound is not established. The repo's
+exact-target partition run is a toy-scale instance of below-`n_p` failure:
+the original figures were 1,655 of 1,678 proofs failed, with recorded drift
+to 1,625 of 1,658 on main 91ffeba (SPEC §12). `choose_telescope` requires
+`n_f < n_p`; whether a smaller `n_p` meets the same soundness, reliability
+and start cap, and at what chain length and size, is unmeasured here.
 
-**Fast-path attainability.** With full honest concentration on one block, a
-certificate forms iff 500 − a ≥ the required votes: exact needs a ≤ 125
-(25% — CIP-0140's fast-path threshold), `> 300` needs a ≤ 199 (39.8%),
-`> 250` needs a ≤ 249 (49.8%) (Arithmetic). A weaker `n_f` keeps the fast
-path alive at a higher adversary share, and pays with the smaller honest
-guarantees and the earlier conflict bound above.
+**Fast-path attainability.** The proved floor is not the prover's input
+requirement. If the adversary abstains and all honest seats concentrate on
+one block, honest votes alone can exceed 300 only at a ≤ 199 and exceed 250
+only at a ≤ 249; those are necessary vote-count ceilings, not certificate
+attainability. For the measured Telescope parameters, the modeled
+completeness bound assumes `n_p` = 375 votes, so it applies only at a ≤ 125
+— the same honest-only ceiling as the repo's exact form, plus proof-failure
+probability. These rows therefore do **not** show a weaker `n_f` keeping the
+fast path alive at a higher adversary share; that would require different,
+feasible `n_p` parameters and a new measurement.
 
 ### What remains unsettled (Gaps)
 
 - **Which `n_f`, if any, Peras's safety argument tolerates.** The original
   Gap (SPEC §8a/§12). The map above prices the choice; it does not make it.
   Protocol decision — DECISION NEEDED.
-- **Committee selection / sortition fit.** Peras committees are stake-weighted
-  via VRF sortition, target 900 seats, τ from *expected* weight plus a safety
-  margin (design doc §2.1–2.2 [peras]). The Telescope path requires
+- **Committee selection / sortition fit.** The current design has a weighted
+  committee whose exact election scheme is undecided, a feasible target of
+  500 to 1000 seats, and τ from *expected* weight plus a safety margin
+  (design doc §2.1–2.2 [peras]). The Telescope path requires
   equal-weight seats and the measured setting is 500 equal-weight seats. The
   seat arithmetic does not transfer to a stake-weighted committee without
   re-derivation (weight fractions, not seat counts).
-- **Cooldown interaction.** The design doc names the direction — `n_p`/`n_f`
-  gaps make quorum-prevention attacks more effective (§A.1 [peras]) — but no
-  number here measures how a weaker `n_f` changes cooldown frequency, healing
+- **Cooldown interaction.** The design doc's warning applies when a scheme
+  requires more voting weight than the quorum threshold (§A.1 [peras]); the
+  measured `n_p` equals the repo quorum, and no number here measures how
+  proof failure or different parameters change cooldown frequency, healing
   or the 25% boundary in the netsim, which models cooldown only behind the
   exact 3/4 quorum (SPEC §8a).
 - **Stake weighting.** Every figure above counts equal-weight seats. The
@@ -301,8 +315,7 @@ guarantees and the earlier conflict bound above.
   with a margin; mapping `> n_f` seat guarantees onto weighted committees is
   open.
 
-Label: Cited = the Peras paper (Badertscher, Coretti et al.
-[peras-paper]), CIP-0140 [cip140], the Peras design doc [peras] and Peras
+Label: Cited = CIP-0140 [cip140], the Peras design doc [peras] and Peras
 Technical Report #2 [tr2], as quoted; Measured = repo figures quoted from
 `bench/results/chains.md` and SPEC, unchanged; Arithmetic = derived above
 from the stated assumptions; Gap = unsettled, listed. No parameter adopted;
@@ -511,7 +524,6 @@ Credit: the scheme-tag binding follows UMBRA's crypto-agility rule
 (Kshot3000/UMBRA, `docs/ARCHITECTURE_CRITIQUE.md` §6).
 
 [peras]: https://tweag.github.io/cardano-peras/peras-design.pdf
-[peras-paper]: https://www.iog.io/papers/adaptively-secure-fast-settlement-with-dynamic-participation-and-self-healing
 [cip140]: https://cips.cardano.org/cip/CIP-0140
 [tr2]: https://peras.cardano-scaling.org/assets/files/tech-report-2-2d49ec6ee63d53a98a885e9109950e99.pdf
 [alba]: https://eprint.iacr.org/2023/1655

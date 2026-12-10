@@ -672,9 +672,11 @@ behind it: no online switch can roll back past such a block, so its
 state can never be needed to validate a block on a chain the online
 rule might adopt. Side-branch states are all kept — a side branch can
 still become the tip through the finality gadget or the density rule
-— and both of those paths refuse a target whose state was pruned
-(`FinalizeError::PrunedTarget`, a silent `false` from
-`adopt_genesis`) rather than switching to a stateless tip. The
+— and no switch lands on a stateless tip: `adopt_genesis` and
+`adopt_heaviest` refuse a stateless candidate with a silent `false`,
+and `finalize` checks its switch destination
+(`FinalizeError::PrunedTarget`; a pruned ancestor of the tip still
+finalizes, and whether the error is reachable at all is issue #204). The
 header/parent skeleton is kept, so ancestry, heights, rollback
 accounting and the density rule above still resolve for pruned
 blocks, and the genesis state is kept (one state, not per-block
@@ -685,9 +687,20 @@ back more than `k`. Unit tests pin the boundary on both sides
 (exactly-`k`-behind states stay live and a fork from one still
 validates and switches; older states are dropped and children on them
 are rejected). Labelled honestly: pruning is an explicit operator
-call, the simulator does not call it, and no simulator number measures
-its effect; the tip-state invariant it relies on is argued in the
-`chain.rs` docs, not machine-checked.
+call, so the simulator does not call it by default and the default run
+never measures it. An opt-in control (`prune=<slots>`, issue #200) makes
+every node call `prune_settled()` on a cadence; measured at
+`Params::small()` (k = 20, seed 0, counts aggregated over 10 node
+stores), pruning dropped 2,440–2,830 of 3,601 stored blocks' states
+(honest) and 1,681–2,011 of 2,657 (30% withhold, 0 releases — not a
+deep-reorg test), with every outcome line identical to the matched
+control, including `fin=1` cells (2,270 / 1,638 finalizations, safety
+held, none forcing a rollback), tip states intact at run end, and zero
+counted `PrunedParent`/`PrunedTarget` refusals
+(`bench/results/settled-pruning.md`; Measured, not a storage proof).
+The tip-state invariant it relies on is argued in the `chain.rs` docs,
+not machine-checked, and `FinalizeError::PrunedTarget` has no test
+pinning it (a Gap, issue #204).
 
 **Peras certificates (`src/peras.rs`).** A Peras certificate with
 post-quantum votes: hash-KES votes for one block point in one round, bound

@@ -148,17 +148,18 @@ Findings, against the step-1 predictions (a)-(d):
 
 - **Target hash differs at every finalization; target height never does.**
   2,270/2,270 (s0), 2,460/2,460 (s1), 2,370/2,370 (s2) finalizations have a
-  different target block hash, while height differs at 0 of them. The chain
-  shape (leaders, parenthood, heights) is identical; every block's content —
-  hence its hash — differs from the first finalization onward. The first
+  different target block hash, while height differs at 0 of them. This is a
+  statement about the finalized targets, not every forged block or body:
+  the reviewer re-trace below finds most target bodies unchanged, with the
+  hash difference inherited through `prev`. The first
   divergence is the first finalization itself (slot 103 on s0, slot 43 on s1
   and s2), where the two trees already carry different target hashes and
   different `k`. Prediction (a) confirmed.
 - **Votes cast are identical.** 3,550 (s0) and 3,580 (s1, s2) on both trees,
-  0 invalid, 0 equivocating. The per-round vote pool is unchanged; what is
-  re-randomised is which seats the certificate's telescope window carries.
-  Prediction (b) confirmed (vote set unchanged; the certificate seat set is
-  the mechanism, not a separate change).
+  0 invalid, 0 equivocating. Aggregate totals alone do not prove prediction
+  (b), so the reviewer re-trace below also compares each certificate's input
+  seats and the node's round votes directly; both are unchanged. What is
+  re-randomised is which of those seats the telescope window carries.
 - **`cert_len` is an exact function of `k`.** Across all 14,200 traced
   records (both trees, three seeds) `cert_len == 116 + 662·k` with zero
   violations. Observed certificate lengths are only {4,750, 5,412, 6,074,
@@ -177,51 +178,95 @@ Findings, against the step-1 predictions (a)-(d):
   all three seeds (table above). Predictions (c) and (d) confirmed.
 
 Registration counts in the target body differ at only 20/2,270 finalizations
-(s0): the hash divergence is a difference in registration landing (which
-seats' commitments ride in which block), not in counts, and it propagates down
-the chain through parenthood. The one content difference at the first
-finalization is enough to re-hash every descendant.
+(s0). Counts alone cannot say whether the remaining hash divergence is a
+change in which registrations landed, their order in the body, or only the
+parent hash; the reviewer re-trace separates those cases.
+
+### Reviewer re-trace, including the private-chain row (Measured)
+
+An independent print-only trace at the same two trees recorded, for every
+counted finalization, the certificate's input seats, the node's round votes
+as seat -> target height, each carried vote's wire length, and the target's
+block number/slot, pool, leader value, body hash, payload and ordered
+registration encodings (hashed for comparison). It covered the three honest
+seeds above and the fourth drift-1 row from #142, 20% private-chain seed 0
+(`adv=0.2`, otherwise the same command). The private-chain row has 1,737
+finalizations and 3,510 votes cast on both trees; mean evidence moves
+6,423.87 -> 6,430.73 B (+6.86 B, #142's rounded +7 B), `k` differs at
+621/1,737 finalizations, and the total delta is +11,916 B = 662 x (+18),
+exactly 662·ΣΔk. In all four runs the printed chain and finality figures are
+otherwise identical between the trees, apart from PR #78's additional
+zero-valued own-node recovery counter.
+
+Across all 8,837 aligned finalizations (17,674 records over both trees):
+target height, block number and slot, pool, leader value, opcert counter,
+scheme, payload, certificate input seats and round votes (seat -> target
+height) never differ; the target hash differs at every one; the chain is
+always 56 references, every carried ShortVote is 662 B, and
+`cert_len == 116 + 662·k` has zero violations. Prediction (b) is therefore
+confirmed at the certificate-input level, not inferred from vote totals.
+
+The body comparison narrows the origin. Among distinct finalized targets,
+the body hash differs at only 4/227 (honest s0), 3/246 (s1), 0/237 (s2) and
+1/193 (private-chain s0), so most differing target hashes have an unchanged
+body and an already-different `prev`. Honest s2 makes the point cleanly: no traced target body
+changes, and its first target (height 3) already has a different parent, so
+the originating difference is at or before an ancestor that was not itself a
+direct finalization target. Where a first target body does change (honest
+s0/s1 and private-chain s0), it carries the same 10-registration set in a
+different order — per-node pending order can put the forger's own submission
+ahead of gossiped peers, and bodies encode registrations in order. Landing
+can change too: on honest s0 the old tree's 10 registrations at height 102
+are, on the new tree, the disjoint 1 + 9 at heights 102 and 103. Registration
+order and landing are both observed origins; neither is needed at every
+target, because the parent hash carries the divergence onward.
 
 ## Step 4 — conclusion (Measured)
 
 The drift is a measurement artefact of telescope-window re-randomisation, not
 a change to the protocol or to the certificate structure.
 
-1. PR #78 (per-node mempools + registration gossip) changed which
-   registrations land in which block bodies. Block content therefore differs
-   from the first finalization onward: every target hash differs while every
-   target height and every recorded chain outcome is identical. The only code
-   change between 21bb73f and 91ffeba is PR #78's registration routing, so
-   that routing change is the cause of the hash divergence (Measured + the
-   bisect in #142 step 2).
+1. PR #78 (per-node mempools + registration gossip) changed registration
+   order in some bodies and, in at least the honest-s0 case above, which
+   block a registration lands in. Most finalized target bodies are unchanged,
+   but every traced target hash differs — directly where its body changed,
+   otherwise with `prev` already different — while target heights, certificate inputs and
+   the recorded chain outcomes are identical. The only runtime-code change
+   between 21bb73f and 91ffeba is PR #78's `src/bin/netsim.rs` registration
+   routing (the other differences are docs, site and tests), so that routing
+   change is the cause of the hash divergence (Measured + the bisect in #142
+   step 2).
 2. The telescope bins and walk start hash the target block (src/vote.rs:465-482),
    so each finalization's certificate window is re-randomised: the carried
-   seat set and `k` change (Δk ∈ {-3..+2}, mean -0.057 on s0) while the votes
-   cast are unchanged.
+   seat set and `k` can change (honest Δk ∈ {-3..+2}, mean -0.057 on s0;
+   private-chain Δk ∈ {-2..+2}) while the certificate input seats are
+   unchanged.
 3. At these parameters the per-vote wire length is fixed (662 B, measured), so
    certificate length is exactly `116 + 662·k`. The whole mean drift is
-   `662 × Δmean-k`: -37.91 B on s0, +32.29 B on s1, -53.07 B on s2 — matching
-   #142's recorded -38 / +32 / -53 B. The per-vote cost model and the
-   certificate structure are untouched.
+   `662 × Δmean-k`: -37.91 B on honest s0, +32.29 B on s1, -53.07 B on s2 and
+   +6.86 B on private-chain s0 — matching #142's recorded -38 / +32 / -53 /
+   +7 B. The per-vote cost model and the certificate structure are untouched.
 
 Consequence for the published table: the honest rows of
 bench/results/finality-cert.md (6,485 / 6,462 / 6,504 B) were measured at
-21bb73f; the same command on current main gives 6,447 / 6,494 / 6,451 B on
-seeds 0/1/2. The figures are seed-sensitive through the
-block-content → telescope-window path. This does not change any claim about
-certificate size, the evidence-cost model, or quantum resistance — the drift
+21bb73f; the same commands at 91ffeba give 6,447 / 6,494 / 6,451 B on
+honest seeds 0/1/2 and 6,431 B rather than 6,424 B on private-chain seed 0
+(step 2 also checked honest seed 0 on main b1f076d: 6,447 B). The exact means
+are tree-sensitive through the block-hash → telescope-window path. This does
+not change any structural claim about certificate size, the evidence-cost
+model, or quantum resistance — the drift
 moves only which votes a window happens to carry, not what a vote costs. The
 published table is left as-is (a valid measurement at its tree); this file
-records the tree-dependence. This closes #142's Gap: the mechanism is
-Measured, not conjectured.
+records the tree-dependence. This closes #142's drift-1 Gap for all four
+recorded rows: the mechanism is Measured, not conjectured.
 
 Out of scope, unchanged: the equivocator-row drift (#142 drift 2), already
 recorded in docs/SPEC.md §12.
 
 ## Step 5 — gates on this branch (Measured)
 
-Both gates were run on this branch's working tree with this results file's
-complete content present. Neither gate reads this file: `cargo test
+Both gates were run on this branch's working tree before the reviewer
+re-trace correction. Neither gate reads this file: `cargo test
 --release` compiles and runs the crate's tests, and this branch changes no
 code at any point (the only file added is `bench/results/evidence-bytes-drift.md`);
 `check_evidence.py` validates a fixed set of published tables (cert-model,
@@ -238,7 +283,7 @@ branch; the only file added is `bench/results/evidence-bytes-drift.md`.
 
 ## Appendix — raw trace at the first divergent finalization
 
-The first finalization of each run (both trees, same seed). Fields: complete
+The first finalization of each honest run (both trees, same seed). Fields: complete
 target hash, target height, k = votes carried, cert_len, carried seats,
 registrations in the target body.
 

@@ -19,6 +19,15 @@ import { caseNamed, loadVectors, unhex, verifyArgs } from './vectors.js';
 import { newPrivateState, witnesses } from './witnesses.js';
 
 const RUNS = Number(process.env.PROVE_RUNS ?? '3');
+// Circuits to prove (default both); a circuit without proving keys is skipped.
+const ONLY = (process.env.PROVE_CIRCUITS ?? 'registerPqKey,verifyWots').split(',');
+const hasKeys = (c: DemoCircuit) => {
+  try {
+    return statSync(`${MANAGED_DIR}/keys/${c}.prover`).size > 0;
+  } catch {
+    return false;
+  }
+};
 const T0 = Math.floor(Date.now() / 1000);
 const COIN = '0'.repeat(64);
 
@@ -66,10 +75,11 @@ const measure = async (circuit: DemoCircuit, preimage: Uint8Array, executeMs: nu
 };
 
 // registerPqKey: activation at once (delay 0) so verifyWots can follow.
+const want = (c: DemoCircuit) => ONLY.includes(c) && hasKeys(c);
 const reg = await run('registerPqKey', T0, unhex(valid.key_commitment), 1n, BigInt(T0 + 10));
-const regM = await measure('registerPqKey', reg.preimage, reg.executeMs);
+const regM = want('registerPqKey') ? await measure('registerPqKey', reg.preimage, reg.executeMs) : 'not proven (no keys or not selected)';
 const ver = await run('verifyWots', T0 + 20, id, ...verifyArgs(v, valid));
-const verM = await measure('verifyWots', ver.preimage, ver.executeMs);
+const verM = want('verifyWots') ? await measure('verifyWots', ver.preimage, ver.executeMs) : 'not proven (no keys or not selected)';
 
 const proofServerVersion = await (await fetch(`${CONFIG.proofServer}/version`)).text();
 const out = {

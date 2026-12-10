@@ -275,6 +275,76 @@ one label per assumption:
    standard-model proof of adversarial-key pseudorandomness for the iVRF either. A quantum
    adversary's oracle queries change the error terms at minimum; the bound has not been
    redone.
+   Inventory of the proof obligations a QROM version of Lemma 2 would need
+   (issue #161 — records the obligations, claims no bound, changes no code or
+   parameter). What Lemma 2 states and proves classically (whitepaper section
+   4.3, Proven in the classical ROM): a random oracle `H` with 256-bit output
+   and an adversary making at most `q` queries under any domain tag (SPEC
+   section 5: `ivrf/epoch-seed`, `ivrf/value`, `ivrf/leaf`, `merkle/node`,
+   `ivrf/leader`, `ivrf/nonce`); the game fixes the adversary's commitments
+   and thresholds first, samples `eta_e` uniformly and independently of the
+   adversary's view, then asks for openings; the conclusion is that each
+   adversarial leader event is implied by an independent coin with the honest
+   bias except with probability `(2q^2 + q)/2^256`. The classical proof splits
+   queries into early (before `eta_e`) and late, fixes the value early queries
+   already open before `eta_e` exists, and bounds three bad events: two
+   queries colliding (`q^2/2^257`, with Lemma 1 giving at most one opening per
+   commitment outside it), a late answer equaling an earlier answer or a
+   commitment (`q^2/2^256`), and an early query carrying `eta_e` in the nonce
+   position (`q/2^256`); outside them the answers at the distinct output points
+   are independent and uniform. Step by step, what carries over and what does
+   not:
+   (a) Timing and model conditions, oracle-model independent as conditions:
+   the commitment is fixed before the nonce exists (rule 7.1), the stake and
+   hence every threshold is fixed before any input to `eta_e` exists (rule
+   7.0), and `eta_e` is hashed into both outputs (SPEC section 5) — protocol
+   facts, but their model fit on every adoptable chain is assumption 8 (issue
+   #155 inventory) and assumption 9 (issue #159), and the game's early/late
+   split itself needs a quantum definition: which superposition queries count
+   as "before" the nonce is revealed.
+   (b) Counting and error-term steps that must be redone, none carrying over
+   as stated: the collision birthday count (the quantum-collision result this
+   repo cites, Zhandry QIC 2015, is a `Theta(2^(n/3))`-query
+   collision-finding bound for an `n`-bit random function — whitepaper section
+   4.1 — a different quantity from the probability that `q` quantum queries
+   collide; Lemma 1's uniqueness consequence does carry over, whitepaper
+   section 7 item 1, but the probability bookkeeping does not); the
+   late-answer uniformity count (a quantum adversary finding a preimage later
+   is a Grover-style search — about `2^128` quantum queries for a 256-bit
+   output, whitepaper section 4.1 — not a `q`-query uniform-answer argument);
+   the nonce-position count (the one-way-to-hiding route this repo cites —
+   Unruh JACM 2015; Ambainis, Hamburg, Unruh Crypto 2019 — bounds the chance
+   a quantum adversary's queries touch inputs containing a high-min-entropy
+   value it had not seen, and whitepaper section 7 item 1 sketches an error
+   about `q*sqrt(q/2^256)` in place of `q/2^256`: Conjectured there, not
+   adopted here, and not a proof); and the final step's independence and
+   uniformity of the oracle answers at the distinct output points, which in
+   the QROM needs the QROM argument machinery rather than fresh-point lazy
+   sampling.
+   (c) The missing standard-model alternative: assumption 4 records that no
+   standard-model proof of adversarial-key pseudorandomness for the iVRF
+   exists in the paper or this repo (the paper's Theorem 5.2 is honest-key
+   only), so no oracle-free route is currently on file to inventory. Any
+   future proof must state its adversary query model (quantum queries,
+   semi-classical or not, and what `q` counts), what is fixed before the
+   nonce on every adoptable chain (assumptions 8 and 9), and the failure
+   events whose probabilities are summed, before any error term could be
+   quoted. No replacement bound is supplied here.
+   Scope boundary: this inventory covers adversarial-key leader
+   unpredictability (assumption 3 against a quantum adversary) only. The QROM
+   status of honest-pool leader privacy (assumption 6), of independent
+   leader/nonce outputs (assumption 7), of Proposition 10's certificate
+   soundness — which whitepaper section 12 item 3 pairs with Lemma 2 in the
+   QROM lift — and of quantum UC composition (whitepaper section 7 item 2,
+   Conjectured) are adjacent questions not inventoried here.
+   Dependencies on the other §4.6 Gaps, noted not merged: the candidate-nonce
+   counting bound (assumption 5, issue #154) — Lemma 2 is applied per
+   candidate nonce, so a QROM version composes with the redone counting
+   across the resample budget; the rule 7.0 model fit (assumption 8, issue
+   #155) and the rule 7.1 rotation schedule (assumption 9, issue #159) — both
+   supply the "fixed before the beacon" condition the QROM game still has to
+   define. No composition claim; Conjecture 9 unchanged; this assumption stays
+   Gap.
 5. **A truly random per-round seed — Gap.** The Algorand setting assumes the seed is
    truly random. Praos derives the epoch nonce from the chain itself, and the adversary
    can bias it by choosing which of its pre-cutoff blocks to publish (Praos models this as
@@ -476,3 +546,7 @@ prepared in advance and ready to activate on short notice.
 - NIST FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), SP 800-208 (XMSS/LMS)
 - David, Gazi, Kiayias, Russell, Ouroboros Praos (Eurocrypt 2018); Badertscher et al., Ouroboros
   Genesis (CCS 2018)
+- Unruh, Revocable Quantum Timed-Release Encryption (Journal of the ACM 2015; one-way to hiding
+  lemma)
+- Ambainis, Hamburg, Unruh, Quantum Security Proofs Using Semi-classical Oracles (Crypto 2019)
+- Zhandry, A Note on the Quantum Collision and Set Equality Problems (QIC 2015)

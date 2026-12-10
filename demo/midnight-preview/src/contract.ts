@@ -4,9 +4,9 @@
 // Two variants of the same contract, chosen with DEMO_VARIANT:
 //   single (default)  managed/tesseract_wots: verifyWots checks a signature in
 //                     one transaction (one k = 23 circuit).
-//   split             managed/tesseract_wots_split: beginVerify, 7 x
-//                     verifyChains and finishVerify check it in nine
-//                     transactions (largest circuit k = 20).
+//   split             managed/tesseract_wots_split: beginVerify, 12 x
+//                     verifyChains and finishVerify check it in 14
+//                     transactions (largest circuit k = 19).
 import { existsSync } from 'node:fs';
 
 export type Variant = 'single' | 'split';

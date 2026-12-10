@@ -29,7 +29,8 @@
     "demo": "tsx src/demo.ts",
     "demo:split": "DEMO_VARIANT=split tsx src/demo.ts",
     "prove-local": "tsx src/prove-local.ts",
-    "prove-local:split": "DEMO_VARIANT=split tsx src/prove-local.ts"
+    "prove-local:split": "DEMO_VARIANT=split tsx src/prove-local.ts",
+    "selftest:large-key": "DEMO_VARIANT=split tsx src/selftest-large-key.ts"
   },
   "engines": {
     "node": ">=22.12"

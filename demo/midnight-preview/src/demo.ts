@@ -14,7 +14,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import * as Rx from 'rxjs';
 import { deployContract, findDeployedContract } from '@midnightntwrk/midnight-js-contracts';
-import { httpClientProofProvider } from '@midnightntwrk/midnight-js-http-client-proof-provider';
 import { indexerPublicDataProvider } from '@midnightntwrk/midnight-js-indexer-public-data-provider';
 import { levelPrivateStateProvider } from '@midnightntwrk/midnight-js-level-private-state-provider';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
@@ -29,6 +28,8 @@ import { ttlOneHour } from '@midnightntwrk/midnight-js-utils';
 import { CONFIG, EXPLORERS, NETWORK_ID, assertPreview } from './config.js';
 import { CIRCUITS, CONTRACT_NAME, MANAGED_DIR, VARIANT, loadContract, type DemoCircuit } from './contract.js';
 import { deriveWalletKeys, readSeed } from './keys.js';
+import { largeKeyProofProvider } from './large-key-proving.js';
+import { selfTestOnContract } from './selftest-large-key.js';
 import { mark, recordingMidnightProvider, since, timedProofProvider } from './measure.js';
 import { caseNamed, hex, loadVectors, splitArgs, unhex, verifyArgs } from './vectors.js';
 import { buildWallet, loadWalletState, saveWalletState, submitWithRetry, walletStateFile } from './wallet.js';
@@ -41,6 +42,7 @@ const NOT_BEFORE_LEAD = Number(process.env.NOT_BEFORE_LEAD_SECONDS ?? '600');
 const FEE_BUDGET = BigInt(process.env.FEE_BUDGET_SPECK ?? '5000000000000000'); // 5 DUST
 const PROOF_TIMEOUT_MS = Number(process.env.PROOF_TIMEOUT_MS ?? String(60 * 60 * 1000));
 const PRIVATE_STATE_ID = 'tesseractWotsDemo';
+const LARGE_KEY_THRESHOLD = 64 * 2 ** 20;
 
 const password = process.env.PRIVATE_STATE_PASSWORD;
 if (!password) throw new Error('Set PRIVATE_STATE_PASSWORD (a secret, at least 16 characters).');
@@ -51,6 +53,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 await assertPreview();
 log('node reports chain "Midnight Preview"');
+log(`large-key request builder agrees with createProvingPayload on ${await selfTestOnContract(LARGE_KEY_THRESHOLD)} key sizes`);
 
 // 1. Wallet: the existing Preview wallet, from the environment secret.
 const keys = deriveWalletKeys(readSeed());
@@ -106,8 +109,11 @@ const providers: MidnightProviders<DemoCircuit> = {
   }),
   publicDataProvider: indexerPublicDataProvider(CONFIG.indexerHttpUrl, CONFIG.indexerWsUrl),
   zkConfigProvider,
+  // Requests for prover keys of 64 MiB or more are built outside
+  // WebAssembly (F7), after a check that the result is byte-identical to
+  // Midnight.js's own.
   proofProvider: timedProofProvider(
-    httpClientProofProvider({ url: CONFIG.proofServer, zkConfigProvider, timeout: PROOF_TIMEOUT_MS }),
+    largeKeyProofProvider(CONFIG.proofServer, zkConfigProvider, PROOF_TIMEOUT_MS, LARGE_KEY_THRESHOLD),
   ),
   walletProvider,
   midnightProvider,
@@ -227,7 +233,7 @@ if (VARIANT === 'single') {
   const ver = await contract.callTx.verifyWots(id, ...verifyArgs(v, valid));
   record('verifyWots', ver.public, m);
 } else {
-  // Nine transactions. A resumed run (CONTRACT_ADDRESS) continues an open
+  // 14 transactions. A resumed run (CONTRACT_ADDRESS) continues an open
   // session on the same digest and skips the groups already verified.
   const { begin, groups } = splitArgs(v, valid);
   const sid: Uint8Array = pureCircuits.sessionId(id, id);

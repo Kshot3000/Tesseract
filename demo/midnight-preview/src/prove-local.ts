@@ -15,9 +15,9 @@
 // submit anything; on-chain inclusion is measured by `npm run demo`.
 import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import * as RT from '@midnight-ntwrk/compact-runtime';
-import { httpClientProvingProvider } from '@midnightntwrk/midnight-js-http-client-proof-provider';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
 import { CONFIG } from './config.js';
+import { largeKeyProvingProvider, selfTest } from './large-key-proving.js';
 import { CIRCUITS, MANAGED_DIR, VARIANT, loadContract, type DemoCircuit } from './contract.js';
 import { caseNamed, loadVectors, splitArgs, unhex, verifyArgs } from './vectors.js';
 import { newPrivateState, witnesses } from './witnesses.js';
@@ -59,7 +59,12 @@ const run = async (circuit: DemoCircuit, time: number, ...args: unknown[]) => {
 };
 
 const zk = new NodeZkConfigProvider<DemoCircuit>(MANAGED_DIR);
-const prover = httpClientProvingProvider(CONFIG.proofServer, zk, { timeout: 2 * 60 * 60 * 1000 });
+// Prover keys over 1 GiB cannot go through Midnight.js's request builder
+// (F7); largeKeyProvingProvider builds those requests itself.
+// PROVE_SPLICE_THRESHOLD_BYTES lowers the size from which requests are built
+// that way (the Preview run uses 64 MiB).
+const SPLICE_THRESHOLD = process.env.PROVE_SPLICE_THRESHOLD_BYTES ? Number(process.env.PROVE_SPLICE_THRESHOLD_BYTES) : undefined;
+const prover = largeKeyProvingProvider(CONFIG.proofServer, zk, 2 * 60 * 60 * 1000, SPLICE_THRESHOLD);
 
 const sizes = (dir: string) =>
   Object.fromEntries(readdirSync(dir).map((f) => [f, statSync(`${dir}/${f}`).size]));
@@ -83,6 +88,12 @@ const want = (c: DemoCircuit) => ONLY.includes(c) && hasKeys(c);
 const SKIPPED = 'not proven (no keys or not selected)';
 const measured: Record<string, unknown> = {};
 const reg = await run('registerPqKey', T0, unhex(valid.key_commitment), 1n, BigInt(T0 + 10));
+const km = await zk.get('registerPqKey');
+// A small self-test only: WebAssembly memory never shrinks, so testing at
+// 2^30 here would leave gigabytes held while the proof server needs them
+// (`npm run selftest:large-key` runs the full-size test on its own).
+const selfTestCases = selfTest(reg.preimage, { proverKey: km.proverKey, verifierKey: km.verifierKey, ir: km.zkir }, 64 * 2 ** 20);
+console.log(`large-key request builder agrees with createProvingPayload on ${selfTestCases} key sizes`);
 measured.registerPqKey = want('registerPqKey') ? await measure('registerPqKey', reg.preimage, reg.executeMs) : SKIPPED;
 if (VARIANT === 'single') {
   const ver = await run('verifyWots', T0 + 20, id, ...verifyArgs(v, valid));
@@ -119,9 +130,13 @@ const out = {
   compiler: '0.37.0',
   machine: { cpus: (await import('node:os')).cpus().length, memGiB: Math.round((await import('node:os')).totalmem() / 2 ** 30) },
   variant: VARIANT,
+  largeKeyRequestBuilder: `byte-identical to createProvingPayload on ${selfTestCases} key sizes up to 64 MiB`,
   ...measured,
   keyBytes: sizes(`${MANAGED_DIR}/keys`),
 };
 mkdirSync('results', { recursive: true });
-writeFileSync(`results/local-proving${VARIANT === 'split' ? '-split' : ''}.json`, JSON.stringify(out, null, 2) + '\n');
+// A partial run (PROVE_CIRCUITS or a splice threshold) does not overwrite
+// the full results.
+const partial = process.env.PROVE_CIRCUITS || SPLICE_THRESHOLD !== undefined;
+writeFileSync(`results/local-proving${VARIANT === 'split' ? '-split' : ''}${partial ? '-partial' : ''}.json`, JSON.stringify(out, null, 2) + '\n');
 console.log(JSON.stringify(out, null, 2));

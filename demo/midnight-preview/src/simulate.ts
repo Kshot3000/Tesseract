@@ -5,7 +5,7 @@
 //     npm run compile && npm run simulate
 //     npm run compile:split && npm run simulate:split
 //
-// The split variant runs every verification as beginVerify, 7 x
+// The split variant runs every verification as beginVerify, 12 x
 // verifyChains and finishVerify, and adds checks of its own (sessions,
 // groups).
 //
@@ -64,8 +64,8 @@ const rejects = async (what: string, msg: string, f: () => Promise<unknown>) => 
 
 const L = () => ledger(state);
 
-// Verify case `c` under `registrant`: one verifyWots call, or the nine
-// calls of the split contract.
+// Verify case `c` under `registrant`: one verifyWots call, or the
+// 14 calls of the split contract.
 const verify = async (who: DemoPrivateState, time: number, registrant: Uint8Array, c: VectorCase) => {
   if (VARIANT === 'single') return call(who, 'verifyWots', time, registrant, ...verifyArgs(v, c));
   const { begin, groups } = splitArgs(v, c);
@@ -138,22 +138,23 @@ if (VARIANT === 'split') {
   const t3 = t2 + 1;
   const { begin, groups } = splitArgs(v, second);
   await call(alice, 'beginVerify', t3, aliceId, ...begin);
-  for (const g of [0, 1, 2, 3, 4, 5]) await call(alice, 'verifyChains', t3, aliceId, BigInt(g), groups[g]);
+  for (const g of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) await call(alice, 'verifyChains', t3, aliceId, BigInt(g), groups[g]);
   await rejects('finish with a chain group unverified', 'has not been verified yet', () =>
     call(alice, 'finishVerify', t3, aliceId));
   await rejects('verify a chain group that does not exist', 'no such chain group', () =>
-    call(alice, 'verifyChains', t3, aliceId, 7n, groups[6]));
+    call(alice, 'verifyChains', t3, aliceId, 12n, groups[11]));
   await rejects("write a group of another caller's session", 'no open session', () =>
-    call(mallory, 'verifyChains', t3, aliceId, 6n, groups[6]));
+    call(mallory, 'verifyChains', t3, aliceId, 11n, groups[11]));
   await rejects("finish another caller's session", 'no open session', () =>
     call(mallory, 'finishVerify', t3, aliceId));
   // A wrong value in one group: the group is accepted (a circuit cannot know
   // the right end on its own), and finishVerify refuses the whole signature.
-  const bad = groups[6].map((x, j) => (j === 2 ? Uint8Array.from(x, (b, i) => (i === 0 ? b ^ 1 : b)) : x));
-  await call(alice, 'verifyChains', t3, aliceId, 6n, bad);
+  const flip = (gr: Uint8Array[], slot: number) =>
+    gr.map((x, j) => (j === slot ? Uint8Array.from(x, (b, i) => (i === 0 ? b ^ 1 : b)) : x));
+  await call(alice, 'verifyChains', t3, aliceId, 11n, flip(groups[11], 0));
   await rejects('finish with a tampered chain value', 'does not verify', () => call(alice, 'finishVerify', t3, aliceId));
-  // Re-verifying the group with the right values repairs the session.
-  await call(alice, 'verifyChains', t3, aliceId, 6n, groups[6]);
+  // The padding slot (chain 35, which does not exist) takes no part.
+  await call(alice, 'verifyChains', t3, aliceId, 11n, flip(groups[11], 2));
   await call(alice, 'finishVerify', t3, aliceId);
   check(L().verifications === 5n, 'a session completes once every group holds the right ends');
   check(L().sessions.size() === 0n && L().groups.size() === 0n, 'finishing closes the session and removes its groups');

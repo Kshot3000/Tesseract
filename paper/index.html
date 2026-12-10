@@ -65,7 +65,7 @@
       <a class="btn" href="tesseract-whitepaper-draft-0.7.pdf">Download PDF</a>
       <a class="btn ghost" href="../">Project site</a>
     </div>
-    <p class="meta">About 66 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
+    <p class="meta">About 68 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
   </div>
   <div class="stats"><a class="stat" href="#81-headers-measured"><b>1,598 B</b><span>post-quantum block header, 30% smaller</span></a><a class="stat" href="#84-votes-and-certificates-measured"><b>134 KB</b><span>vote certificate for a 500-seat committee</span></a><a class="stat" href="#13-claim-register"><b>30</b><span>claims, each with its evidence label</span></a><a class="stat" href="#62-the-claim"><b>1</b><span>open proof: Praos with the iVRF</span></a></div>
 </section>
@@ -107,7 +107,7 @@ classical random-oracle model, and list exactly what a full proof still needs.</
     </section>
     <aside class="news" aria-label="What changed in this draft">
       <p class="news-h">New in draft 0.7</p>
-      <p>Draft 0.7 fits the post-quantum finality evidence to each chain:</p><ul class="solved"><li><strong>Midnight: post-quantum GRANDPA justifications.</strong> Substrate's justification format and verification rules, with hash-KES precommits: 54 KB at 100 authorities, against 255 KB for ML-DSA-44 dropped into today's format (section 11).</li><li><strong>Cardano: post-quantum Peras certificates.</strong> Peras's 3/4 quorum over hash-KES votes: 272 KB at 500 seats, or 128 KB as a Telescope proof if Peras's safety can work with a weaker threshold (section 8.6).</li><li><strong>Finality proofs carry their own evidence.</strong> Certificates ship the block headers a verifier needs, and checking them from those headers alone, without the chain, changed no decision in 20 simulator runs: 0 of 32,350 proofs failed, at about 0.1 headers per finalization (section 8.5).</li><li><strong>Operators who vote on both chains get separate keys,</strong> so no one-time key ever signs twice (section 11).</li><li><strong>Also new since draft 0.6:</strong> a code-level side-channel review of every path that holds keys, which finds no secret-dependent control flow and one gap, no erasure of secrets from memory, now fixed: every type that holds key material zeroes it when dropped or evolved (PR #84, section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or 56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in the simulator, which changes no chain outcome (PR #85, section 8.3). An eclipse of a pool's KES period anchors did lock that pool out (PR #92); headers that carry their own anchor when their branch lacks it now remove the lockout (section 8.3). A syncing node now checks headers on several cores, 2.3 to 2.7 times faster on four (section 8.2), and a diffusion model puts the anchored header's cost at 0.3 to 2% of the time a block takes to reach 95% of relays (section 8.1). Midnight's block seals are now hash-KES signatures with Substrate's header checks: 845 B headers, against 186 B with sr25519 and 2,542 B with ML-DSA-44 (section 11). WOTS+ verification now runs inside a Midnight contract, in its SHA-256 instance because Compact has no BLAKE2b, as a <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>23</mn></mrow></math> circuit; it is not yet deployed (section 11).</li></ul>
+      <p>Draft 0.7 fits the post-quantum finality evidence to each chain:</p><ul class="solved"><li><strong>Midnight: post-quantum GRANDPA justifications.</strong> Substrate's justification format and verification rules, with hash-KES precommits: 54 KB at 100 authorities, against 255 KB for ML-DSA-44 dropped into today's format (section 11).</li><li><strong>Cardano: post-quantum Peras certificates.</strong> Peras's 3/4 quorum over hash-KES votes: 272 KB at 500 seats, or 128 KB as a Telescope proof if Peras's safety can work with a weaker threshold (section 8.6).</li><li><strong>Finality proofs carry their own evidence.</strong> Certificates ship the block headers a verifier needs, and checking them from those headers alone, without the chain, changed no decision in 20 simulator runs: 0 of 32,350 proofs failed, at about 0.1 headers per finalization (section 8.5).</li><li><strong>Operators who vote on both chains get separate keys,</strong> so no one-time key ever signs twice (section 11).</li><li><strong>Also new since draft 0.6:</strong> a code-level side-channel review of every path that holds keys, which finds no secret-dependent control flow and one gap, no erasure of secrets from memory, now fixed: every type that holds key material zeroes it when dropped or evolved (PR #84, section 9); header verification measured on a second machine at 0.11 to 0.13 ms, or 56 to 60 µs with period anchors (PR #86, section 8.2); and a gossip-layer eclipse of one pool in the simulator, which changes no chain outcome (PR #85, section 8.3). An eclipse of a pool's KES period anchors did lock that pool out (PR #92); headers that carry their own anchor when their branch lacks it now remove the lockout (section 8.3). A syncing node now checks headers on several cores, 2.3 to 2.7 times faster on four (section 8.2), and a diffusion model puts the anchored header's cost at 0.3 to 2% of the time a block takes to reach 95% of relays (section 8.1). Midnight's block seals are now hash-KES signatures with Substrate's header checks: 845 B headers, against 186 B with sr25519 and 2,542 B with ML-DSA-44 (section 11). WOTS+ verification now runs inside a Midnight contract, in its SHA-256 instance because Compact has no BLAKE2b. On Midnight Preview it took 14 transactions (138 KB, 15.7 minutes of proving): in one transaction it is a <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>23</mn></mrow></math> circuit that Midnight's tooling could not prove on a 16 GB machine (section 11).</li></ul>
     </aside>
     <div class="legend" aria-label="Claim labels used in this paper">
       <p>Every claim carries a label:</p><ul><li><span class="lbl proven">Proven</span></li><li><span class="lbl cited">Cited</span></li><li><span class="lbl measured">Measured</span></li><li><span class="lbl estimate">Estimate</span></li><li><span class="lbl conjectured">Conjectured</span></li><li><span class="lbl gap">Gap</span></li></ul>
@@ -1444,7 +1444,7 @@ finding the gaps <em>between</em> the model and the deployed system:</p>
 <td>Midnight integration</td>
 </tr>
 <tr>
-<td>WOTS+ verification in a Midnight contract: no BLAKE2b in Compact, a <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>23</mn></mrow></math> circuit, not yet deployed on Preview</td>
+<td>WOTS+ verification in a Midnight contract: no BLAKE2b in Compact; one transaction is a <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>23</mn></mrow></math> circuit Midnight's tooling cannot prove on 16 GB, so Preview verification takes 14 transactions</td>
 <td>Section 11; <code>demo/midnight-preview</code>; issue #126</td>
 <td>Midnight integration</td>
 </tr>
@@ -1507,8 +1507,9 @@ format, GRANDPA justifications for Midnight and Peras certificates for Cardano (
 end-to-end side-channel review at code level (PR #84), with its one gap fixed: secrets are erased
 from memory when dropped or evolved; the period-anchor lockout under eclipse (PR #98);
 single-core header sync, now pre-checked in parallel (SPEC §7c); post-quantum AURA block
-seals for Midnight (section 11); and a remote stall through far-future commitments, found by
-fuzzing the verifier (section 9, SPEC §6a).</p>
+seals for Midnight (section 11); a remote stall through far-future commitments, found by
+fuzzing the verifier (section 9, SPEC §6a); and WOTS+ verification inside a Midnight contract,
+run on Midnight Preview (section 11, issue #126).</p>
 <h2 id="11-midnight">11. Midnight</h2>
 <p>Midnight is a Substrate partner chain with AURA (round-robin authorship, sr25519) and GRANDPA
 (finality votes, Ed25519). AURA's schedule is public, so it needs no VRF: replacing sr25519 with
@@ -1626,10 +1627,12 @@ one-time keys, one per round, and a one-time key that signs two different messag
 So each operator derives a separate vote key for each chain, protocol and key epoch from one
 master secret (<code>src/profile.rs</code>), and GRANDPA's prevote and precommit, both cast every round, get
 separate keys too.</p>
-<p><strong>Tesseract's WOTS+ inside a Midnight contract</strong><span class="claim"><span class="lbl measured">Measured</span><span class="lbl-note">in part; not deployed</span></span> To test
+<p><strong>Tesseract's WOTS+ inside a Midnight contract</strong><span class="claim"><span class="lbl measured">Measured</span><span class="lbl-note">on Midnight Preview</span></span> To test
 whether the primitive runs on Midnight's own stack, <code>demo/midnight-preview</code> verifies a WOTS+
 signature inside a Compact contract and registers post-quantum key commitments with section 3's
-counter and activation-delay rules. Three findings shape any Midnight integration (issue #126):</p>
+counter and activation-delay rules. On Midnight Preview, a testnet, it deployed the contract,
+registered a key and verified a signature on chain: 16 transactions, all successful, with their
+ids in the demo's README (issue #126). Four findings shape any Midnight integration:</p>
 <ul>
 <li><em>No BLAKE2b in Compact.</em> Compact's hashes are SHA-256 (<code>persistentHash</code>), Keccak-256,
   SHA-512 and a field-native hash, and it has no bitwise operators to build BLAKE2b from. The
@@ -1637,18 +1640,33 @@ counter and activation-delay rules. Three findings shape any Midnight integratio
   (<code>src/wots.rs</code>); the contract and the Rust reference agree on all six shared test vectors. A
   Tesseract key verifies on Midnight unchanged only if Midnight adds BLAKE2b or Tesseract adds a
   SHA-256 parameter set.</li>
-<li><em>Verification in one transaction is a very large circuit.</em> All 35 chains of 15 steps are
+<li><em>Verification in one transaction is too large a circuit.</em> All 35 chains of 15 steps are
   computed and selected, 1,065 SHA-256 blocks. Compiled with Compact 0.37.0 it is a <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>23</mn></mrow></math>
   circuit (about 8.4 million rows; Midnight's public parameters stop at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>25</mn></mrow></math>), against
-  <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>13</mn></mrow></math> for a registration. Generating its proving keys did not complete on a 16 GB machine.
-  Splitting a verification over nine transactions of about <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>19</mn></mrow></math> is the fallback.</li>
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>13</mn></mrow></math> for a registration. Generating its proving keys did not complete on a 16 GB
+  machine. Extrapolating from smaller circuits, it would not prove either: prover keys double with each
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math> (722 MB at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>19</mn></mrow></math>, 1.44 GB at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>20</mn></mrow></math>, so about 11.5 GB at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>23</mn></mrow></math>), Midnight.js
+  cannot send a prover key over about 1 GiB to the proof server, and the proof server needed
+  9 GB to prove at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>19</mn></mrow></math> and more than 14.6 GB at <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>20</mn></mrow></math>. Past 2 GiB a third wall appears:
+  Midnight.js loads prover keys with Node's file reader, which refuses larger files. The demo
+  works around the two client-side walls: it reads large keys in chunks, checks them against the
+  compiler's manifest, and builds the proving request without Midnight.js's 32-bit WebAssembly.
+  This path was tested with a 4.4 GB stand-in key. Whether the proof server can prove the
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>23</mn></mrow></math> circuit on a larger machine has not been measured.</li>
+<li><em>Split, it runs.</em> The contract's split form checks the same signature in 14 transactions:
+  one fixes the digest and its digits, 12 each walk 3 chains (<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>19</mn></mrow></math>, 484,107 rows), and one
+  compresses the 35 chain ends and checks them against the registered key. On Preview a
+  verification took 138,183 B in 14 transactions and 939 s of proving on four cores (73 to 78 s
+  for each 3-chain group); a registration took one transaction of 9,406 B and a 1.5 s proof.
+  The chain ends are public between steps, but they are public-key values, not signature
+  values, and a verification is no longer atomic.</li>
 <li><em>The proof is classical.</em> Midnight attests "this WOTS+ signature verifies" with its
   elliptic-curve zk-SNARK, and fees are paid with classical wallet keys, so on Midnight today
   the check is post-quantum but the evidence for it is not. In exchange, the signature stays a
   private input: the ledger records only that it verified, and on which digest.</li>
 </ul>
-<p>No transaction has been submitted to Midnight Preview yet; proof times, transaction sizes and
-transaction ids will be added when the deployment runs.</p>
+<p>The demo shows the primitive executes on Midnight's stack. It does not deploy Tesseract
+consensus on Midnight.</p>
 <p>What is still missing for Midnight: GRANDPA's two-phase rounds and catch-up, the authority-set
 handover, and an integration with Substrate itself; the Substrate encoding here has not been
 checked against headers from a running Midnight node. Midnight's ledger proof system is also curve-based and needs its
@@ -1708,7 +1726,7 @@ authorisation for unshielded spending); both are outside consensus and outside T
 <tr data-k="measured"><td class="num">27</td><td>A post-quantum GRANDPA justification with Substrate's verification rules is 54 KB with short hash-KES precommits at 100 authorities</td><td><span class="lbl measured">Measured</span></td></tr>
 <tr data-k="measured"><td class="num">28</td><td>A post-quantum Peras certificate with the exact 3/4 quorum is 272 KB with short hash-KES votes at 500 seats</td><td><span class="lbl measured">Measured</span></td></tr>
 <tr data-k="measured"><td class="num">29</td><td>A Midnight header sealed with hash KES under Substrate's AURA checks is 845 B (1,527 B for an author's first block of a period), against 186 B with sr25519 and 2,542 B with ML-DSA-44</td><td><span class="lbl measured">Measured</span></td></tr>
-<tr data-k="measured"><td class="num">30</td><td>Tesseract's WOTS+ (SHA-256 instance) verifies inside a Midnight Compact contract as a <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>23</mn></mrow></math> circuit, agreeing with the Rust reference on all test vectors</td><td><span class="lbl measured">Measured</span><span class="lbl-note">(compiled and executed locally); not yet proven or deployed on Preview</span></td></tr>
+<tr data-k="measured"><td class="num">30</td><td>Tesseract's WOTS+ (SHA-256 instance) verifies inside a Midnight Compact contract, agreeing with the Rust reference on all test vectors; on Midnight Preview one verification took 14 transactions (138,183 B, 939 s of proving), a registration one (9,406 B)</td><td><span class="lbl measured">Measured</span><span class="lbl-note">on Midnight Preview (testnet); the one-transaction k&#x0003D;23 form is compiled and executed locally but not proven</span></td></tr>
 </tbody>
 </table></div>
 <h2 id="references">References</h2>

@@ -345,6 +345,29 @@
 //! count (printed only when `hops` is set) and, under `fanout=<f>`,
 //! the reachability of nodes the direct send missed, which now learn
 //! by relay instead of waiting for a block body to carry them.
+//!
+//! `topo=<mode>` models the candidate peer set itself (issue #122;
+//! SPEC §12 'Forks' — until now every gossip packet restricted who is
+//! picked, when or how often a copy moves, but the eligible set was
+//! always the full mesh): `topo=ring:<k>` makes node i's topological
+//! neighbours i±1..i±k (mod n); `topo=rand:<deg>` makes each unordered
+//! pair {i,j} a link with probability deg/(n−1), the draw being the
+//! first 4 bytes of h("netsim/topo", [nonce, i, j]) read as u32 below
+//! round(deg/(n−1)·2^32) — derived from the run nonce, never from the
+//! splitmix64 stream, so fanout selection stays reproducible from
+//! (seed, config) and the topology is a pure function of the run.
+//! Every registration-gossip send — originating, relay hop, rollback
+//! re-gossip — then reaches only `from`'s topological neighbours
+//! (minus sender and eclipsed nodes); `fanout=`/`fanoutadv=` bound
+//! selection within that set, `eclipse=`/`aeclipse=` cut on top of it.
+//! Block propagation stays uniform and topology-free (the same scope
+//! convention as `fanout=`/`eclipse=`/`hops=`). A disconnected
+//! topology is a result, not an error: registrations cannot reach
+//! nodes outside their component except through block bodies, and the
+//! report (printed only when `topo` is set) states the largest
+//! connected component and the isolated-node count. With `topo` absent
+//! the run is the full mesh, byte-identical (pinned by a regression
+//! test).
 
 use std::collections::{HashMap, HashSet};
 
@@ -583,6 +606,168 @@ fn reg_pool(reg: &Registration) -> Hash {
     }
 }
 
+/// The candidate peer set of registration gossip (issue #122): the
+/// topological neighbours each node can gossip to, replacing the
+/// implicit full mesh of SPEC §12. `mesh` (flag absent) is every other
+/// node in index order — today's model, byte-identical.
+struct Topo {
+    /// The flag's mode, realised shape (links, mean degree) and
+    /// connectivity (largest connected component — an isolated node
+    /// counts as a component of one; a disconnected topology is a
+    /// result, not an error, since registrations cannot reach nodes
+    /// outside their component except through block bodies — and the
+    /// isolated-node count), as stated in the report line.
+    kind: String,
+    /// adj[i] = node i's topological neighbours, index order.
+    adj: Vec<Vec<usize>>,
+}
+
+impl Topo {
+    fn mesh(n: usize) -> Topo {
+        let adj = (0..n)
+            .map(|i| (0..n).filter(|&j| j != i).collect())
+            .collect();
+        Topo {
+            kind: "mesh (every other node — the default model)".into(),
+            adj,
+        }
+    }
+}
+
+/// Build the topology from the `topo=` flag (issue #122). Absent or
+/// `mesh`: the full mesh, unchanged. `ring:<k>` (1 ≤ k < n): node i's
+/// neighbours are i±1..i±k (mod n), undirected, duplicates collapsed
+/// (k ≥ (n−1)/2 degenerates to the mesh). `rand:<deg>` (1 ≤ deg < n):
+/// each unordered pair {i,j} is a link with probability deg/(n−1) —
+/// the draw is the first 4 bytes of h("netsim/topo", [nonce, i, j])
+/// read as u32, below round(deg/(n−1)·2^32) — derived from the run
+/// nonce, never from the splitmix64 stream. Connectivity is computed
+/// over the topology itself; the `eclipse=` cut applies on top at send
+/// time, so it is not part of these figures.
+fn build_topo(flag: Option<&str>, n: usize, nonce: &Hash) -> Topo {
+    enum Kind {
+        Mesh,
+        Ring(usize),
+        Rand(usize),
+    }
+    let kind = match flag {
+        None | Some("mesh") => Kind::Mesh,
+        Some(v) => {
+            let (name, arg) = v.split_once(':').unwrap_or_else(|| {
+                eprintln!("topo={v} — expected topo=mesh, topo=ring:<k> or topo=rand:<deg>");
+                std::process::exit(2);
+            });
+            match name {
+                "ring" => match arg.parse() {
+                    Ok(k) => Kind::Ring(k),
+                    Err(_) => {
+                        eprintln!("topo={v} — ring expects an integer k (topo=ring:<k>)");
+                        std::process::exit(2);
+                    }
+                },
+                "rand" => match arg.parse() {
+                    Ok(deg) => Kind::Rand(deg),
+                    Err(_) => {
+                        eprintln!("topo={v} — rand expects an integer deg (topo=rand:<deg>)");
+                        std::process::exit(2);
+                    }
+                },
+                other => {
+                    eprintln!("unknown topo={other} (mesh, ring:<k>, rand:<deg>)");
+                    std::process::exit(2);
+                }
+            }
+        }
+    };
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut link = |i: usize, j: usize| {
+        adj[i].push(j);
+        adj[j].push(i);
+    };
+    let mut kind = match kind {
+        Kind::Mesh => return Topo::mesh(n),
+        Kind::Ring(k) => {
+            if !(1..n).contains(&k) {
+                eprintln!("topo=ring:{k} needs 1 ≤ k < {n} (k ≥ (n−1)/2 degenerates to the mesh)");
+                std::process::exit(2);
+            }
+            let mut pairs: HashSet<(usize, usize)> = HashSet::new();
+            for i in 0..n {
+                for d in 1..=k {
+                    let j = (i + d) % n;
+                    pairs.insert((i.min(j), i.max(j)));
+                }
+            }
+            for &(a, b) in &pairs {
+                link(a, b);
+            }
+            format!(
+                "ring k={k} — node i's topological neighbours are i±1..i±k (mod {n}), undirected"
+            )
+        }
+        Kind::Rand(deg) => {
+            if !(1..n).contains(&deg) {
+                eprintln!("topo=rand:{deg} needs 1 ≤ deg < {n} (deg = n−1 is the mesh)");
+                std::process::exit(2);
+            }
+            // threshold = round(deg/(n−1) · 2^32), exact in u64
+            let threshold = (deg as u64 * (1u64 << 32)) / (n as u64 - 1);
+            for i in 0..n {
+                for j in i + 1..n {
+                    let dig = h(
+                        "netsim/topo",
+                        &[&nonce[..], &i.to_le_bytes(), &j.to_le_bytes()],
+                    );
+                    let v = u32::from_le_bytes(dig[..4].try_into().unwrap()) as u64;
+                    if v < threshold {
+                        link(i, j);
+                    }
+                }
+            }
+            format!(
+                "rand deg={deg} — each unordered pair of the {n} nodes a link with probability {deg}/{}",
+                n - 1
+            )
+        }
+    };
+    for row in adj.iter_mut() {
+        row.sort_unstable();
+    }
+    let edges: usize = adj.iter().map(|a| a.len()).sum::<usize>() / 2;
+    let isolated = adj.iter().filter(|a| a.is_empty()).count();
+    // Largest connected component (an isolated node is a component of
+    // one), by iterative DFS over the adjacency lists.
+    let mut seen = vec![false; n];
+    let mut largest = 0usize;
+    for s in 0..n {
+        if seen[s] {
+            continue;
+        }
+        let mut comp = 0usize;
+        let mut stack = vec![s];
+        seen[s] = true;
+        while let Some(v) = stack.pop() {
+            comp += 1;
+            for &w in &adj[v] {
+                if !seen[w] {
+                    seen[w] = true;
+                    stack.push(w);
+                }
+            }
+        }
+        largest = largest.max(comp);
+    }
+    kind.push_str(&format!(
+        " ({} links, mean degree {:.2}); largest connected component {} of {} nodes, isolated: {}",
+        edges,
+        2.0 * edges as f64 / n as f64,
+        largest,
+        n,
+        isolated
+    ));
+    Topo { kind, adj }
+}
+
 /// One draw from a splitmix64 stream — the deterministic source for
 /// fanout peer selection (issue #90). Seeded once per run from the
 /// run seed, so recipient sets are reproducible run over run.
@@ -594,24 +779,26 @@ fn splitmix64(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// The recipients of one gossip send from node `from`: every peer
-/// except the sender and the eclipsed node, in index order — or, with
-/// `fanout=<f>` set and `f` below the peer count, `f` of those peers.
+/// The recipients of one gossip send from node `from`: `from`'s
+/// topological neighbours (issue #122; the full mesh when `topo` is
+/// absent) except the eclipsed nodes, in index order — or, with
+/// `fanout=<f>` set and `f` below the candidate count, `f` of those.
 /// The unbounded path consumes no draws and preserves the original
-/// order exactly.
+/// order exactly (the mesh adjacency lists are built in index order,
+/// so `topo=mesh`/absent reproduces the pre-#122 recipient sets).
 ///
 /// Uniform selection (issue #90, `fanout=<f>`): the `f` recipients are
 /// picked by the seeded splitmix64 stream (partial Fisher–Yates).
 /// Adversarial selection (issue #113, `fanoutadv=<f>`): the `f`
 /// recipients are the ones that minimise distinct new holders of the
-/// gossiped registration — the peers in `holders.0` whose pending set
-/// already contains `holders.1` come first (index order), remaining
+/// gossiped registration — the candidates in `holders.0` whose pending
+/// set already contains `holders.1` come first (index order), remaining
 /// slots go to non-holders (index order). The adversarial path
 /// consumes no draws; `holders` is only read when `adversarial` is
 /// set, and every call site has the mempools and the registration
 /// identity at hand.
 fn gossip_recipients(
-    n: usize,
+    topo: &Topo,
     from: usize,
     eclipse: u64,
     fanout: Option<usize>,
@@ -619,8 +806,10 @@ fn gossip_recipients(
     holders: Option<(&[Mempool], mempool::Identity)>,
     rng: &mut u64,
 ) -> Vec<usize> {
-    let mut peers: Vec<usize> = (0..n)
-        .filter(|&to| to != from && !mask_has(eclipse, to))
+    let mut peers: Vec<usize> = topo.adj[from]
+        .iter()
+        .copied()
+        .filter(|&to| !mask_has(eclipse, to))
         .collect();
     if let Some(f) = fanout {
         if f < peers.len() {
@@ -669,10 +858,11 @@ struct Gossip {
 }
 
 /// The delivery rules for registration gossip: the gossip-layer
-/// eclipse (issue #79), the bounded fanout (issue #90) and — under
-/// `fanoutadv=<f>` — adversarial recipient selection (issue #113).
+/// eclipse (issue #79), the bounded fanout (issue #90) — under
+/// `fanoutadv=<f>` — adversarial recipient selection (issue #113),
+/// and the candidate peer set (issue #122, `topo=`).
 #[derive(Clone, Copy)]
-struct GossipPolicy {
+struct GossipPolicy<'a> {
     eclipse: u64,
     fanout: Option<usize>,
     /// Adversarial recipient selection (issue #113): `true` when the
@@ -680,6 +870,9 @@ struct GossipPolicy {
     /// that minimise distinct new holders of the gossiped registration
     /// (see `gossip_recipients`).
     adversarial: bool,
+    /// The candidate peer set (issue #122): `topo.adj[from]` replaces
+    /// the implicit full mesh. Mesh reproduces today's model exactly.
+    topo: &'a Topo,
 }
 
 /// A set of pool indices as a bitmask (issue #100: an eclipse can
@@ -721,7 +914,7 @@ fn submit_reg(
     reg: Registration,
     slot: u64,
     delay: u64,
-    policy: GossipPolicy,
+    policy: GossipPolicy<'_>,
 ) {
     mempools[from].submit(reg.clone());
     if mask_has(policy.eclipse, from) {
@@ -734,7 +927,7 @@ fn submit_reg(
     let prop = gossip.next_prop;
     gossip.next_prop += 1;
     let recipients = gossip_recipients(
-        mempools.len(),
+        policy.topo,
         from,
         policy.eclipse,
         policy.fanout,
@@ -938,6 +1131,12 @@ fn main() {
     );
     let adv_select = fanoutadv.is_some();
     let fanout = fanout.or(fanoutadv);
+    // topo=<mode> — the candidate peer set for registration gossip
+    // (issue #122): `mesh` (absent, the default) is today's full-mesh
+    // model; `ring:<k>` and `rand:<deg>` restrict each node's gossip
+    // candidates to a seeded topology (see `build_topo`). The flag is
+    // parsed here and the topology built once the run nonce exists.
+    let topo_flag: Option<&str> = args.get("topo").map(String::as_str);
     // hops=<h> — the relay model (issue #95): a registration advances
     // one hop per delay step and dies after h send events. Absent, or
     // h = 1, no re-send ever fires: the single-hop model, unchanged.
@@ -964,6 +1163,9 @@ fn main() {
     } else {
         h("netsim/seed", &[&seed.to_le_bytes()])
     };
+    // The gossip candidate peer set (issue #122): a pure function of
+    // the run nonce and the flag — the mesh when `topo` is absent.
+    let topo = build_topo(topo_flag, n, &nonce);
     let mut genesis = Ledger::new(params.clone(), nonce);
     let mut pools: Vec<Forger> = (0..n)
         .map(|i| Forger::new(&[(i + 101) as u8; 32], &params))
@@ -1040,6 +1242,7 @@ fn main() {
         eclipse,
         fanout,
         adversarial: adv_select,
+        topo: &topo,
     };
     // Rollback re-queues that restored a registration to the mempool of
     // the node belonging to the pool that submitted it, and — for the
@@ -1365,7 +1568,7 @@ fn main() {
                     if hop < hop_limit {
                         if gossip.forwarded.insert((to, mempool::identity(&reg), prop)) {
                             let recipients = gossip_recipients(
-                                n,
+                                gossip_policy.topo,
                                 to,
                                 gossip_policy.eclipse,
                                 gossip_policy.fanout,
@@ -1939,7 +2142,7 @@ fn main() {
                         Vec::new()
                     } else {
                         gossip_recipients(
-                            n,
+                            gossip_policy.topo,
                             i,
                             gossip_policy.eclipse,
                             gossip_policy.fanout,
@@ -2635,6 +2838,15 @@ fn main() {
     if rejected_other > 0 {
         println!(
             "blocks delivered but rejected for a reason other than a missing anchor: {rejected_other}"
+        );
+    }
+    // Topology (issue #122): printed only under `topo=`, so the
+    // default report stays byte-identical. Block propagation is
+    // topology-free, so the cut applies to registration gossip only.
+    if topo_flag.is_some() {
+        println!(
+            "gossip topology: {}; registration-gossip sends reach topological neighbours only (block propagation unaffected)",
+            topo.kind
         );
     }
     if let Some(f) = fanout {

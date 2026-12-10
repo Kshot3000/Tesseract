@@ -277,3 +277,56 @@ fn rotation_recovers_onto_a_newly_enrolled_anchor_only() {
     assert_eq!(pool.kes_public_key(), new_key);
     assert_eq!(recovery.high_water(&new_key).unwrap(), None);
 }
+
+#[test]
+fn recovery_rotation_cannot_reuse_a_kes_key_this_forger_has_held() {
+    let p = params();
+    let seed = [121; 32];
+    let store = temp_store("rotate-reuse", &p);
+    let anchor = enrolled(&p, &seed);
+    let (mut ledger, mut pool) = setup(&p, &seed, store.clone(), &anchor);
+    let slots = leads(&mut ledger, &pool, &p, 0, 0, 2);
+    let rotated_key = |s: &[u8; 32]| {
+        tesseract::kes::KesKey::generate(
+            KesScheme::HashWots,
+            s,
+            p.max_kes_periods,
+            p.slots_per_kes_period,
+        )
+        .public_key()
+    };
+
+    // Recover onto a genuinely new key and release one signature.
+    let key_a = rotated_key(&[122; 32]);
+    let anchor_a = Arc::new(InMemoryMonotonicAnchor::new(key_a));
+    pool.rotate_kes_with_anchor(&mut ledger, &[122; 32], 0, None, anchor_a.clone())
+        .unwrap();
+    assert!(pool.forge(&mut ledger, slots[0], b"original").is_some());
+    assert_eq!(anchor_a.high_water(&key_a).unwrap(), Some(at(&p, slots[0])));
+
+    // Reusing that rotation seed with a fresh, empty anchor enrolled
+    // for the same public key must not reset the checkpoint and anchor
+    // around a key whose one-time leaf was already released.
+    let fresh_a = Arc::new(InMemoryMonotonicAnchor::new(key_a));
+    assert!(pool
+        .rotate_kes_with_anchor(&mut ledger, &[122; 32], 0, None, fresh_a.clone())
+        .is_err());
+    assert_eq!(pool.kes_public_key(), key_a);
+    assert_eq!(fresh_a.high_water(&key_a).unwrap(), None);
+    assert!(pool
+        .forge(&mut ledger, slots[0], b"different-after-seed-reuse")
+        .is_none());
+    assert!(pool.forge(&mut ledger, slots[1], b"future").is_some());
+
+    // Nor can the forger rotate away and later rotate back to key A in
+    // the same process.
+    let key_b = rotated_key(&[123; 32]);
+    let anchor_b = Arc::new(InMemoryMonotonicAnchor::new(key_b));
+    pool.rotate_kes_with_anchor(&mut ledger, &[123; 32], 0, None, anchor_b)
+        .unwrap();
+    let fresh_a_again = Arc::new(InMemoryMonotonicAnchor::new(key_a));
+    assert!(pool
+        .rotate_kes_with_anchor(&mut ledger, &[122; 32], 0, None, fresh_a_again)
+        .is_err());
+    assert_eq!(pool.kes_public_key(), key_b);
+}

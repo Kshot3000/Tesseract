@@ -14,6 +14,8 @@ export type VectorCase = {
   key_commitment: string;
   signature: string[];
   valid: boolean;
+  /** Tree vectors only: the leaf's authentication path. */
+  path?: { sibling: string; parent: number }[];
 };
 
 export type Vectors = { instance: string; pub_seed: string; test_secret: string; cases: VectorCase[] };
@@ -23,7 +25,7 @@ export const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
 /** The vectors for this variant: SHA-256 chains, or field-hash chains
  * (vectors/wots-field.json, from src/vectors-field.ts). */
-export const loadVectors = (instance: 'sha256' | 'field' = VARIANT === 'field' ? 'field' : 'sha256'): Vectors =>
+export const loadVectors = (instance: 'sha256' | 'field' | 'tree' = VARIANT === 'field' || VARIANT === 'tree' ? VARIANT : 'sha256'): Vectors =>
   JSON.parse(readFileSync(new URL(`../vectors/wots-${instance}.json`, import.meta.url), 'utf8')) as Vectors;
 
 export const caseNamed = (v: Vectors, name: string): VectorCase => {
@@ -38,7 +40,7 @@ export type WotsSig = { msg: (Uint8Array | bigint)[][]; csum: (Uint8Array | bigi
 
 export const toWotsSig = (sig: string[], instance = 'sha256'): WotsSig => {
   if (sig.length !== 35) throw new Error('a WOTS+ signature has 35 chain values');
-  const xs = instance === 'field' ? sig.map(BigInt) : sig.map(unhex);
+  const xs = instance === 'sha256' || instance === 'blake2b' ? sig.map(unhex) : sig.map(BigInt);
   return {
     msg: Array.from({ length: 16 }, (_, k) => [xs[2 * k], xs[2 * k + 1]]),
     csum: xs.slice(32, 35),
@@ -46,8 +48,12 @@ export const toWotsSig = (sig: string[], instance = 'sha256'): WotsSig => {
 };
 
 /** verifyWots's arguments after the registrant id, for one vector case. */
-export const verifyArgs = (v: Vectors, c: VectorCase) =>
-  [unhex(v.pub_seed), BigInt(c.layer), BigInt(c.period), BigInt(c.offset), unhex(c.message), toWotsSig(c.signature, v.instance)] as const;
+export const verifyArgs = (v: Vectors, c: VectorCase) => {
+  const args = [unhex(v.pub_seed), BigInt(c.layer), BigInt(c.period), BigInt(c.offset), unhex(c.message), toWotsSig(c.signature, v.instance)] as const;
+  // The tree variant also takes the leaf's authentication path.
+  if (v.instance !== 'tree') return args;
+  return [...args, (c.path ?? []).map((s) => ({ sibling: BigInt(s.sibling), parent: BigInt(s.parent) }))] as const;
+};
 
 /** The split contract's inputs for one case: beginVerify's arguments after
  * the registrant id, and verifyChains's 12 groups of 3 chain values (chains

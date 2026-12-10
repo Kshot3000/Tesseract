@@ -5,6 +5,7 @@
 //     npm run compile && npm run simulate
 //     npm run compile:split && npm run simulate:split
 //     npm run compile:field && npm run vectors:field && npm run simulate:field
+//     npm run compile:tree && npm run vectors:tree && npm run simulate:tree
 //
 // The split variant runs every verification as beginVerify, 12 x
 // verifyChains and finishVerify, and adds checks of its own (sessions,
@@ -83,12 +84,20 @@ const kc = (c: VectorCase) => unhex(c.key_commitment);
 // reference; for the field variant, src/wots-field.ts, which
 // vectors-field.ts checks circuit by circuit).
 const ps = unhex(v.pub_seed);
-if (VARIANT === 'field') {
+if (VARIANT === 'field' || VARIANT === 'tree') {
   for (const c of v.cases) {
     const digest = pureCircuits.messageDigest(ps, BigInt(c.period), BigInt(c.offset), unhex(c.message));
     check(hex(digest) === c.digest, `messageDigest matches the Rust reference (${c.name})`);
-    const root = pureCircuits.fhImpliedPublicKey(ps, BigInt(c.layer), BigInt(c.period), BigInt(c.offset), digest, verifyArgs(v, c)[5]);
-    check((root.toString() === c.public_key) === c.valid, `fhImpliedPublicKey ${c.valid ? 'is' : 'is not'} the key (${c.name})`);
+    let root: bigint | undefined = pureCircuits.fhImpliedPublicKey(ps, BigInt(c.layer), BigInt(c.period), BigInt(c.offset), digest, verifyArgs(v, c)[5]);
+    if (VARIANT === 'tree') {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        root = pureCircuits.fhRootFromPath(ps, BigInt(c.layer), BigInt(c.period), root, BigInt(c.offset), (verifyArgs(v, c) as any)[6]);
+      } catch {
+        root = undefined;
+      }
+    }
+    check((root?.toString() === c.public_key) === c.valid, `the implied ${VARIANT === 'tree' ? 'root' : 'key'} ${c.valid ? 'is' : 'is not'} the key (${c.name})`);
   }
   check(hex(pureCircuits.fhKeyCommitment(ps, BigInt(valid.public_key))) === valid.key_commitment, 'fhKeyCommitment matches the reference');
 } else for (const c of v.cases) {
@@ -97,7 +106,7 @@ if (VARIANT === 'field') {
   const pk = pureCircuits.impliedPublicKey(ps, BigInt(c.layer), BigInt(c.period), BigInt(c.offset), digest, verifyArgs(v, c)[5]);
   check((hex(pk) === c.public_key) === c.valid, `impliedPublicKey ${c.valid ? 'is' : 'is not'} the key (${c.name})`);
 }
-if (VARIANT !== 'field') check(hex(pureCircuits.keyCommitment(ps, unhex(valid.public_key))) === valid.key_commitment, 'keyCommitment matches the Rust reference');
+if (VARIANT !== 'field' && VARIANT !== 'tree') check(hex(pureCircuits.keyCommitment(ps, unhex(valid.public_key))) === valid.key_commitment, 'keyCommitment matches the Rust reference');
 
 // Registration: a future notBefore is required; the key is pending until
 // notBefore + DELAY.
@@ -170,6 +179,25 @@ if (VARIANT === 'split') {
   check(L().verifications === 5n, 'a session completes once every group holds the right ends');
   check(L().sessions.size() === 0n && L().groups.size() === 0n, 'finishing closes the session and removes its groups');
   await rejects('finish a closed session', 'no open session', () => call(alice, 'finishVerify', t3, aliceId));
+}
+
+// Tree-only rules: one registration covers every leaf of its tree, each
+// leaf signs one digest, and the path must lead from the offset's leaf to
+// the registered root.
+if (VARIANT === 'tree') {
+  const t3 = t2 + 1;
+  await call(alice, 'registerPqKey', t3, kc(valid), 3n, BigInt(t3 + 10));
+  const t4 = t3 + 10 + Number(DELAY) + 1;
+  await verify(alice, t4, aliceId, caseNamed(v, 'valid-other-leaf'));
+  check(L().verifications === 5n, 'a second leaf of a registered tree verifies, with no new registration');
+  await verify(alice, t4, aliceId, valid);
+  check(L().verifications === 6n, "the first leaf's signature still verifies (same digest)");
+  await rejects('a second digest on a used leaf, after rotating back', 'already signed a different digest', () =>
+    verify(alice, t4, aliceId, caseNamed(v, 'reuse-same-key')));
+  await rejects('verify with a wrong sibling in the path', 'does not verify', () =>
+    verify(alice, t4, aliceId, caseNamed(v, 'wrong-path')));
+  await rejects("verify with parent indices that do not follow from the offset", 'path does not match the index', () =>
+    verify(alice, t4, aliceId, caseNamed(v, 'path-index-mismatch')));
 }
 
 if (failures) {

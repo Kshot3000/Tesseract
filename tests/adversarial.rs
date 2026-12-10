@@ -614,10 +614,6 @@ fn every_message_round_trips() {
 // ------------------------------------------------------------ every byte
 
 const MASKS: [u8; 3] = [0x01, 0x80, 0xff];
-/// Position policy for the Peras envelope sweep: every byte of all four
-/// forms ran clean (issue #189), so no spread cap is needed; the cap
-/// exists for messages too large to sweep byte-for-byte in CI.
-const TELESCOPE_SWEEP_LIMIT: usize = usize::MAX;
 
 #[test]
 fn no_mutated_header_is_accepted() {
@@ -1465,18 +1461,26 @@ fn peras_telescope_certificates_decode_strictly() {
 /// increasing-seat rule or the signature, proof flips break the
 /// hash-KES or Telescope chain check. Observed (issue #189, 2026-12-10,
 /// release): the prediction held — zero accepted mutations in all four
-/// forms. Encoded sizes swept at every byte: plain full 7,346 B, plain
-/// short 3,734 B, Telescope full 15,894 B, Telescope short 8,068 B;
-/// the whole test ran in ~124 s.
+/// forms. Encoded sizes swept at every byte, asserted below so the
+/// claim cannot drift from the fixtures: plain full 7,346 B, plain
+/// short 3,734 B, Telescope full 15,894 B, Telescope short 8,068 B.
+/// Scope: one deterministic fixture per form and three XOR masks per
+/// byte (not each bit individually) — the plain forms carry 6 votes
+/// from 8 equal-weight seats, exactly the 3/4 quorum, and the
+/// Telescope forms are proved from 30 votes of 40 equal-weight seats
+/// at the fixture's loose 16-bit parameters, each certificate carrying
+/// a 17-reference chain over 13 distinct votes. The 64-bit parameters
+/// of `peras.rs`'s own test, unequal weights and above-quorum plain
+/// certificates are not swept here.
 #[test]
 fn no_mutated_peras_certificate_envelope_is_accepted() {
-    // Plain forms: 8 seats, 6 votes — exactly the 3/4 quorum, small on
-    // purpose so every mutation that decodes verifies signature by
-    // signature. Every byte, all three masks.
+    // Plain forms: 8 equal-weight seats, 6 votes — exactly the 3/4
+    // quorum. The fixture asserts both originals verify, so the
+    // predicate is not vacuously false. Every byte, all three masks.
     let (pc, book, cert) = peras_plain();
     let c = &pc.committee;
     let full = wire::encode_peras_cert(&cert).unwrap();
-    eprintln!("peras plain full: {} bytes", full.len());
+    assert_eq!(full.len(), 7_346);
     sweep(
         &full,
         &MASKS,
@@ -1495,7 +1499,7 @@ fn no_mutated_peras_certificate_envelope_is_accepted() {
     );
     let short = cert.to_short();
     let short_bytes = wire::encode_peras_cert(&short).unwrap();
-    eprintln!("peras plain short: {} bytes", short_bytes.len());
+    assert_eq!(short_bytes.len(), 3_734);
     sweep(
         &short_bytes,
         &MASKS,
@@ -1513,17 +1517,20 @@ fn no_mutated_peras_certificate_envelope_is_accepted() {
         },
     );
 
-    // Telescope forms: 40 seats, 30 votes, the loose 16-bit params the
-    // fixture uses (64-bit params would make every mutation that
-    // decodes verify a far longer chain).
+    // Telescope forms: 40 equal-weight seats, proved from 30 votes at
+    // the loose 16-bit params the fixture uses; each certificate
+    // carries only its chain's distinct votes, asserted below. The
+    // fixture asserts both originals verify.
     let f = peras();
     let c2 = &f.pc.committee;
     let tf = wire::encode_peras_telescope_cert(&f.telescope);
-    eprintln!("peras telescope full: {} bytes", tf.len());
+    assert_eq!(f.telescope.cert.chain.len(), 17);
+    assert_eq!(f.telescope.cert.votes.len(), 13);
+    assert_eq!(tf.len(), 15_894);
     sweep(
         &tf,
         &MASKS,
-        TELESCOPE_SWEEP_LIMIT,
+        usize::MAX,
         |m| match wire::decode_peras_telescope_cert(m, &f.p, c2) {
             Err(_) => false,
             Ok(x) => {
@@ -1537,11 +1544,13 @@ fn no_mutated_peras_certificate_envelope_is_accepted() {
         },
     );
     let ts = wire::encode_peras_telescope_cert(&f.telescope_short);
-    eprintln!("peras telescope short: {} bytes", ts.len());
+    assert_eq!(f.telescope_short.cert.chain.len(), 17);
+    assert_eq!(f.telescope_short.cert.votes.len(), 13);
+    assert_eq!(ts.len(), 8_068);
     sweep(
         &ts,
         &MASKS,
-        TELESCOPE_SWEEP_LIMIT,
+        usize::MAX,
         |m| match wire::decode_peras_telescope_cert_short(m, &f.p, c2) {
             Err(_) => false,
             Ok(x) => {

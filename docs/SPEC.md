@@ -312,12 +312,15 @@ descendant-support certificates, justifications, full-collection,
 lottery and Peras certificates and Substrate headers round-trip in their
 own fixtures, the full-collection and lottery envelopes into
 `verify_full` and `verify_alba` from bytes and the four Peras forms
-(plain and Telescope, full and short) into their real verifiers. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
-every byte of a valid header, vote, anchor and short-vote certificate, at 4,000
-spread positions of a full-vote certificate, at every byte of each of the four
-Peras certificate envelopes (plain and Telescope, full and short), and the low bit at 1,500 spread
-positions of a block body, never yields an input the node accepts: the decoder refuses it, or it decodes to a different
-value that the ledger or vote verifier rejects. Truncations and padding fail
+(plain and Telescope, full and short) into their real verifiers.
+Flipping bits (masks `0x01`, `0x80`, `0xff`) at every byte of a valid
+header, vote, anchor and short-vote certificate, at 4,000 spread
+positions of a full-vote certificate, at every byte of each of the
+four Peras certificate envelopes (plain and Telescope, full and
+short), and the low bit at 1,500 spread positions of a block body,
+never yields an input the node accepts: the decoder refuses it, or it
+decodes to a different value that the ledger or vote verifier
+rejects. Truncations and padding fail
 for the messages pinned that way (headers, standalone registrations, votes,
 short votes, anchors, short plain and support certificates, justifications,
 lottery and Peras certificates, Substrate headers and AURA seals); a full
@@ -330,8 +333,16 @@ count other than `u`. Peras certificates are bit-swept (issue #189):
 every byte of each of the four envelope forms under masks `0x01`, `0x80` and
 `0xff`, against the real verifiers (`PerasCert::verify` and `verify_short`,
 `PerasTelescopeCert::verify` and `verify_short`) for the decoded round and
-point — no mutation was accepted, and everything that decoded re-encoded to
-its own bytes. Their fixtures also pin a count one past and one short of the votes present, a
+point — no mutation was accepted, and everything that decoded
+re-encoded to its own bytes. That is one deterministic fixture per
+form and three XOR masks per byte, not each bit individually: the
+plain forms carry 6 votes from 8 equal-weight seats, exactly the 3/4
+quorum, and the Telescope forms are proved from 30 votes of 40
+equal-weight seats at loose 16-bit parameters, each certificate
+carrying a 17-reference chain over 13 distinct votes; the 64-bit
+parameters of `peras.rs`'s own test, unequal weights and
+above-quorum plain certificates are not swept. Their fixtures also
+pin a count one past and one short of the votes present, a
 count past the committee's seats, duplicate and out-of-order seats, a
 seat at the committee bound, the inner Telescope start and chain bounds,
 and a moved point decoding to votes that sign a different block. Standalone registrations are not

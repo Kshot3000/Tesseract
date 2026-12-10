@@ -207,6 +207,24 @@ fn hash_kes_sig(r: &mut Reader, max_periods: u32, slots_per_period: u64) -> R<Ha
     })
 }
 
+/// Decode one standalone hash-KES signature, the bytes
+/// `HashKesSignature::encode` writes. Headers carry the same form, with a
+/// tag in front. This is for callers that carry signatures on their own,
+/// such as the C ABI in `ffi/`.
+pub fn decode_hash_kes_signature(
+    bytes: &[u8],
+    max_periods: u32,
+    slots_per_period: u64,
+) -> R<HashKesSignature> {
+    if bytes.len() > MAX_HEADER_BYTES {
+        return Err(WireError::TooLarge);
+    }
+    let mut r = Reader::new(bytes);
+    let s = hash_kes_sig(&mut r, max_periods, slots_per_period)?;
+    r.finish()?;
+    Ok(s)
+}
+
 fn slot_sig(r: &mut Reader, slots_per_period: u64) -> R<SlotSig> {
     Ok(SlotSig {
         wots: r.nodes("wots signature", hashkes::LEN)?,
@@ -288,6 +306,29 @@ pub fn decode_header(bytes: &[u8], p: &Params) -> R<Header> {
     Ok(h)
 }
 
+/// Wire form of an iVRF proof, as headers carry it: the revealed value,
+/// a one-byte path length, then the path.
+pub fn encode_ivrf_proof(p: &IvrfProof) -> Vec<u8> {
+    let mut b = Vec::with_capacity(33 + 32 * p.path.len());
+    b.extend_from_slice(&p.value);
+    b.push(p.path.len() as u8);
+    for n in &p.path {
+        b.extend_from_slice(n);
+    }
+    b
+}
+
+/// Decode a standalone iVRF proof for an epoch of `slots_per_epoch` slots.
+/// The path must have exactly the depth that epoch's tree has, so a proof
+/// cannot pick its own tree shape.
+pub fn decode_ivrf_proof(bytes: &[u8], slots_per_epoch: u64) -> R<IvrfProof> {
+    let mut r = Reader::new(bytes);
+    let value = r.hash()?;
+    let path = r.hashes("ivrf path", ivrf::depth_for(slots_per_epoch))?;
+    r.finish()?;
+    Ok(IvrfProof { value, path })
+}
+
 // ------------------------------------------------------------ blocks
 
 fn opcert(r: &mut Reader) -> R<OpCert> {
@@ -309,6 +350,15 @@ fn opcert(r: &mut Reader) -> R<OpCert> {
         start_period,
         cold_sig,
     })
+}
+
+/// Decode a standalone operational certificate, the bytes `OpCert::encode`
+/// writes. Its cold signature is checked by `OpCert::verify`, not here.
+pub fn decode_opcert(bytes: &[u8]) -> R<OpCert> {
+    let mut r = Reader::new(bytes);
+    let oc = opcert(&mut r)?;
+    r.finish()?;
+    Ok(oc)
 }
 
 /// Wire form of a block: the header, then the body bytes its `body_hash`
@@ -451,6 +501,25 @@ fn anchor(r: &mut Reader, max_periods: u32) -> R<PeriodAnchor> {
         top_wots: r.nodes("top wots signature", hashkes::LEN)?,
         top_path: r.nodes("top path", depth(u64::from(max_periods)))?,
     })
+}
+
+/// Decode a hash-KES period anchor for a key with `max_periods` periods.
+/// The inverse of `PeriodAnchor::encode`. `decode_anchor` does the same for
+/// a vote committee's key parameters.
+pub fn decode_period_anchor(bytes: &[u8], max_periods: u32) -> R<PeriodAnchor> {
+    let mut r = Reader::new(bytes);
+    let a = anchor(&mut r, max_periods)?;
+    r.finish()?;
+    Ok(a)
+}
+
+/// Decode the per-slot half of a hash-KES signature, as `SlotSig::encode`
+/// writes it, for periods of `slots_per_period` slots.
+pub fn decode_slot_sig(bytes: &[u8], slots_per_period: u64) -> R<SlotSig> {
+    let mut r = Reader::new(bytes);
+    let s = slot_sig(&mut r, slots_per_period)?;
+    r.finish()?;
+    Ok(s)
 }
 
 /// Decode a vote-key period anchor. The inverse of `PeriodAnchor::encode`.

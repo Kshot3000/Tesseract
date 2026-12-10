@@ -17,3 +17,15 @@ jobs:
       - run: cargo run --release --bin sim
       - run: cargo run --release --bin netsim -- delay=2 adv=0.3
       - run: python3 scripts/check_evidence.py
+  ffi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ghc
+      - run: cargo fmt --check --manifest-path ffi/Cargo.toml
+      - run: cargo clippy --manifest-path ffi/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --release --manifest-path ffi/Cargo.toml
+      - run: REQUIRE_GHC=1 ffi/run-tests.sh

@@ -189,11 +189,11 @@ signature covers it, together with the domain string.
 
 The peer-message forms decoded so far — headers, blocks, votes, period
 anchors, Telescope certificates in their plain and descendant-support forms,
-the justification headers shipped with a descendant-support certificate, and
-Midnight AURA seals — are decoded by `src/wire.rs` before any validity rule
-runs. Not yet decoded there: standalone registration gossip (registrations
-decode only inside a block), Substrate headers (AURA decodes only the seal,
-not the header carrying it), GRANDPA justifications, and the Peras,
+the justification headers shipped with a descendant-support certificate,
+Substrate headers, and Midnight AURA seals — are decoded by `src/wire.rs`
+before any validity rule runs. Not yet decoded there: standalone
+registration gossip (registrations decode only inside a block), GRANDPA
+justifications, and the Peras,
 full-collection and lottery certificate envelopes, which still have encoded
 lengths but no wire decoder. Automated, increasingly AI-assisted, bug-hunting goes after this code
 first, so the decoders follow three rules:
@@ -212,14 +212,21 @@ first, so the decoders follow three rules:
    Telescope chain, which adds an `n log n` term in its length. A
    justification has no total cap beyond its `u16` header count
    and the per-header cap, and no rule that every shipped header be used;
-   a transport-level message cap is future work.
+   a transport-level message cap is future work. A Substrate header's cap
+   is the caller's, refused unread above it — no Midnight limit is claimed
+   — and its compact digest count and byte-string lengths are checked
+   against the bytes left before they size an allocation.
 3. **Canonical.** One encoding per value. Flags are 0 or 1, tags are known
    (KES: `0xff` none, `0` ML-DSA, `1` hash, `2` anchored slot signature;
    registration: `0` commitment, `1` opcert, `2` period anchor), KES periods and slot offsets are in range, seats are below the
    committee size, a certificate's votes appear once per distinct chain seat in
    increasing seat order, a justification's headers arrive strictly increasing
-   in `(block_no, hash)` order with no slack inside a length prefix, and
-   trailing bytes are an error. So
+   in `(block_no, hash)` order with no slack inside a length prefix, a
+   Substrate header's SCALE compact integers are in the encoder's minimal
+   form, its block number fits `u32`, and only the digest tags the prototype
+   models are accepted (`0` other, `4` consensus, `5` seal, `6` pre-runtime;
+   an unmodelled tag is refused, not skipped), and trailing bytes are an
+   error. So
    `decode(b) = Ok(x)` implies `encode(x) = b`, and the header hash names
    exactly one byte string.
 
@@ -237,6 +244,10 @@ Support    = voted block 32 | Vote or ShortVote (the ballot a descendant
 Justification = header count u16 | (header length u16 | Header)*
 AuraSeal   = 1 | HashKesSignature
              | 2 | SlotSig
+SubstrateHeader = parent 32 | compact number | state root 32
+             | extrinsics root 32 | compact count | DigestItem*
+DigestItem = 0 | compact length | bytes
+             | 4, 5 or 6 | engine id 4 | compact length | bytes
 ```
 
 The layouts carry no in-band tag for a certificate's form (plain or
@@ -244,17 +255,22 @@ descendant-support, full or short votes), and a certificate does not name
 its round or certified target. Caller framing chooses the decoder and
 pairs a justification with the certificate, round and target it belongs to.
 
-Decoding says nothing about validity: a decoded header still goes through §7.
+Decoding says nothing about validity: a decoded header still goes through
+§7, and a decoded Substrate header through AURA's checks (§9). The
+Substrate layout is the prototype encoder's; it has not been checked
+against a running Midnight node, and no compatibility is claimed.
 
 `tests/adversarial.rs` checks the rules in CI. Headers and blocks round-trip
 in every era and KES scheme; votes, anchors, plain and descendant-support
-certificates and justifications round-trip in their own fixtures. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
+certificates, justifications and Substrate headers round-trip in their
+own fixtures. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
 every byte of a valid header, vote, anchor and short-vote certificate, at 4,000
 spread positions of a full-vote certificate, and the low bit at 1,500 spread
 positions of a block body, never yields an input the node accepts: the decoder refuses it, or it decodes to a different
 value that the ledger or vote verifier rejects. Truncations and padding fail
 for the messages pinned that way (headers, votes, short votes, anchors, short
-plain and support certificates, justifications and AURA seals). Blocks get
+plain and support certificates, justifications, Substrate headers and
+AURA seals). Blocks get
 only the prefixes shorter than the header plus the complete payload-length
 field, and no padding case. A seeded fuzzer feeds random bytes and structure-aware mutations
 (byte sets, length-field rewrites, inserts, deletes, splices within each
@@ -277,6 +293,11 @@ that existed at §6a's merge ran 3,000,000 per target clean before merging, in
 release and, at 100,000, in a debug
 build that traps integer overflow). AURA seals get the same bit sweep,
 truncation and fuzzing, and so does every bit of the AURA slot digest.
+Substrate headers are not bit-swept: their fixture pins every compact-mode
+edge of the block number, non-minimal compact forms, an unmodelled digest
+tag, counts and lengths the remaining bytes cannot hold, and the caller's
+cap, and real full- and short-seal AURA headers go from bytes through the
+decoder into `check_header`, with the header corpus fuzzed against it.
 
 Running the verifier on fuzzed input found one bug, a remote stall, now
 fixed. A header's epoch nonce is folded forward one epoch at a time, and

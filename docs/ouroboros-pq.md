@@ -230,8 +230,13 @@ states the consequence of OTS reuse and §8 gives the module conformance require
 repo's 13-byte (period, highest signed offset) checkpoint is written atomically before
 release and corrupt/out-of-range states fail closed (src/hashkes.rs, src/checkpoint.rs), but
 a well-formed older state loads as current. A local q has no more rollback evidence than
-(period, offset): closing either residual still needs an external monotonic anchor or a
-recovery/rotation path (Gap, §7 item 5).
+(period, offset). For the repo's block-forging hash KES the chosen primary defense is now
+an external monotonic anchor (src/anchor.rs, issue #219; SPEC §12): key-bound high-water
+outside the restorable image, reserved write-ahead, fail-closed, rotation as recovery
+only. What remains Gap is everything the reference trait cannot prove — a production
+adapter's atomicity/durability/separation, the unanchored vote/AURA/GRANDPA keys, and a
+malicious holder of an exportable key (§7 item 5). An LMS signing state would need the
+same external anchor around q; none is built here.
 
 **Two structural mismatches** [Cited + Conjectured]:
 
@@ -671,8 +676,15 @@ prepared in advance and ready to activate on short notice.
 3. **PQ aggregate certificates** for Peras, Leios and Mithril that are small enough to gossip.
 4. **Network delay.** Re-measure `Delta` with 3-15 KB headers. Pipelining (header first,
    proofs lazily) might help but changes the validation model.
-5. **Stateful-key safety.** A node restored from backup could reuse KES or VRF leaves. Needs
-   operational tooling (monotonic slot guard, hardware counters) and a recovery path.
+5. **Stateful-key safety.** A node restored from backup could reuse KES or VRF leaves. The
+   block-forging hash KES now has the chosen primary defense in the reference code — an
+   external monotonic anchor (key-bound (period, offset) high-water outside the restorable
+   image, write-ahead reservation, fail-closed, rotation onto a newly enrolled anchor as
+   recovery; src/anchor.rs, issue #219, SPEC §12) — measured against an in-memory model
+   adapter only. Still Gap: a production adapter (separate signer, TPM/HSM counter,
+   append-only witness) proven atomic, durable, and outside the image; anchoring the
+   vote/AURA/GRANDPA keys and any VRF leaf state; and non-exportable keys or
+   signing-through-the-anchor against a malicious key holder.
 6. **Hardware heterogeneity.** Phone-class validators need constant-time ML-DSA and fast hashing.
    Benchmark on ARM (phone SoCs), x86 and GPUs, which the Tesseract prototype is set up to do.
 7. **Midnight's proof system and wallet keys.** Out of scope here, but they need a PQ plan too.

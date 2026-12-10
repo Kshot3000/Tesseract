@@ -432,10 +432,14 @@ round and point. A
 descendant-support certificate and its justification also round-trip
 end to end from bytes: votes sign a real chain's tip, the decoded
 certificate certifies an ancestor through the decoded headers alone.
-`TESSERACT_FUZZ_ITERS` sets its length (default 3,000 per target; the targets
+`TESSERACT_FUZZ_ITERS` sets its length (default 3,000 per target). The targets
 that existed at §6a's merge ran 3,000,000 per target clean before merging, in
-release and, at 100,000, in a debug
-build that traps integer overflow). AURA seals get the same bit sweep,
+release and, at 100,000, in a debug build that traps integer overflow. On
+2026-12-10 the full 23-instance target set at 5527823 ran 3,000,000 cases
+per instance in release, clean (Measured;
+bench/results/fuzz-extended-209.md) — registrations canonical-only as
+above, and no per-target decoded counts are printed; no extended debug run
+over the current targets is recorded yet (issue #218). AURA seals get the same bit sweep,
 truncation and fuzzing, and so does every bit of the AURA slot digest.
 Substrate headers are not bit-swept: their fixture pins every compact-mode
 edge of the block number, non-minimal compact forms, an unmodelled digest

@@ -7,7 +7,7 @@
 //! * **Round trip.** Headers and blocks decode back to what was encoded
 //!   in every era and KES scheme; standalone registrations, votes,
 //!   anchors, plain and descendant-support certificates, justifications,
-//!   full-collection and lottery certificates and Substrate headers do so
+//!   full-collection, lottery and Peras certificates and Substrate headers do so
 //!   in their own fixtures.
 //! * **Bit sweeps.** Masks `0x01`, `0x80` and `0xff` at every byte of a
 //!   valid header, vote, anchor and short plain certificate, at a spread
@@ -16,13 +16,13 @@
 //!   yield something the node accepts: the decoder refuses it, or it
 //!   decodes to a *different* value that validation rejects.
 //!   Descendant-support certificates, justifications, standalone
-//!   registrations and full-collection and lottery certificates are not
-//!   bit-swept.
+//!   registrations and full-collection, lottery and Peras certificates
+//!   are not bit-swept.
 //! * **Truncation and padding**, for the messages pinned that way: headers,
 //!   standalone registrations, votes, short votes, anchors, short plain
 //!   and support certificates,
-//!   justifications, lottery certificates, Substrate headers and AURA
-//!   seals. A full-collection certificate has no count prefix, so its
+//!   justifications, lottery and Peras certificates, Substrate headers
+//!   and AURA seals. A full-collection certificate has no count prefix, so its
 //!   vote-boundary prefixes are smaller certificates and only the other
 //!   prefixes are refused. Blocks get only the
 //!   prefixes shorter than the header plus the complete payload-length
@@ -54,6 +54,8 @@ use tesseract::hashkes::{HashKesSecret, PeriodAnchor};
 use tesseract::justification::Justification;
 use tesseract::ledger::Ledger;
 use tesseract::params::{Era, EraSchedule, KesScheme, Params};
+use tesseract::peras::{cast_vote, PerasCert, PerasCommittee, PerasTelescopeCert, Point};
+use tesseract::profile::{demo_chain, vote_key_seed, Protocol};
 use tesseract::vote::{
     anchor_for, cast, choose_params, choose_telescope, prove, prove_telescope, verify_alba,
     verify_full, verify_short_vote, verify_telescope, verify_telescope_short,
@@ -218,6 +220,90 @@ fn alba(v: &Votes) -> (AlbaParams, AlbaCert) {
     let cert = prove(&p, ROUND, &BLOCK, &v.votes).expect("honest set certifies");
     assert!(verify_alba(&v.c, &p, ROUND, &BLOCK, &cert));
     (p, cert)
+}
+
+const PERAS_ROUND: u64 = 1;
+const PERAS_POINT: Point = Point {
+    slot: 4200,
+    hash: [5; 32],
+};
+
+struct Peras {
+    pc: PerasCommittee,
+    book: AnchorBook,
+    p: TelescopeParams,
+    telescope: PerasTelescopeCert,
+    telescope_short: PerasTelescopeCert<ShortVote>,
+}
+
+/// `n_votes` real Peras votes for one point from `n_seats` equal-weight
+/// seats, the way `peras.rs` builds them, anchors registered.
+fn peras_votes(n_seats: usize, n_votes: usize) -> (PerasCommittee, AnchorBook, Vec<Vote>) {
+    let chain = demo_chain("cardano");
+    let mut keys: Vec<HashKesSecret> = (0..n_seats)
+        .map(|i| {
+            let master = [i as u8 + 1; 32];
+            HashKesSecret::generate(
+                &vote_key_seed(&master, &chain, Protocol::CardanoPeras, 0),
+                2,
+                8,
+            )
+        })
+        .collect();
+    let pc = PerasCommittee {
+        chain,
+        committee: Committee {
+            keys: keys.iter().map(|k| k.public_key()).collect(),
+            max_periods: 2,
+            rounds_per_period: 8,
+            scheme_id: 3,
+        },
+        weights: vec![1; n_seats],
+    };
+    let mut book = AnchorBook::default();
+    for (i, k) in keys.iter_mut().enumerate() {
+        let a = anchor_for(k, &pc.committee, PERAS_ROUND).unwrap();
+        book.register(&pc.committee, i as u32, a).unwrap();
+    }
+    let votes = (0..n_votes)
+        .map(|i| cast_vote(&mut keys[i], &pc, i as u32, PERAS_ROUND, &PERAS_POINT).unwrap())
+        .collect();
+    (pc, book, votes)
+}
+
+/// A plain Peras certificate at exactly the 3/4 quorum — 6 of 8 seats, so
+/// a dropped vote is below it. Small on purpose: the fuzzer verifies
+/// every mutation that decodes, signature by signature.
+fn peras_plain() -> (PerasCommittee, AnchorBook, PerasCert) {
+    let (pc, book, votes) = peras_votes(8, 6);
+    let cert = PerasCert::new(PERAS_ROUND, PERAS_POINT, votes);
+    assert_eq!(cert.verify(&pc), Ok(()));
+    assert_eq!(cert.to_short().verify_short(&pc, &book), Ok(()));
+    (pc, book, cert)
+}
+
+/// Peras Telescope proofs over 30 of 40 seats, full and short, at the
+/// loose 16-bit parameters the other certificate fixtures here use —
+/// `peras.rs`'s own 64-bit test parameters would make the fuzzer verify
+/// a far longer chain on every mutation that decodes.
+fn peras() -> Peras {
+    let (pc, book, votes) = peras_votes(40, 30);
+    let p = choose_telescope(30, 13, 16, 8, 64).expect("feasible");
+    let telescope =
+        PerasTelescopeCert::prove(&pc, &p, PERAS_ROUND, PERAS_POINT, &votes).expect("certifies");
+    let shorts: Vec<ShortVote> = votes.iter().map(ShortVote::from).collect();
+    let telescope_short =
+        PerasTelescopeCert::prove_short(&pc, &p, PERAS_ROUND, PERAS_POINT, &shorts)
+            .expect("certifies");
+    assert_eq!(telescope.verify(&pc, &p), Ok(()));
+    assert_eq!(telescope_short.verify_short(&pc, &book, &p), Ok(()));
+    Peras {
+        pc,
+        book,
+        p,
+        telescope,
+        telescope_short,
+    }
 }
 
 fn enc_vote(v: &Vote) -> Vec<u8> {
@@ -930,6 +1016,50 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
         wire::encode_alba_cert,
         |_, x| verify_alba(&v.c, &alba_p, ROUND, &BLOCK, x),
     );
+    // Peras envelopes name their own round and point, so the predicates
+    // are the real verifiers on the decoded value. The plain corpus sits
+    // exactly at the 3/4 quorum (6 of 8 equal-weight seats) and holds
+    // no further valid vote, so a count change that drops a vote is
+    // below quorum rather than a smaller valid certificate, and a
+    // changed round, slot or hash is a point no vote signs.
+    let (peras_pc, peras_book, peras_cert) = peras_plain();
+    let peras_corpus = vec![wire::encode_peras_cert(&peras_cert).unwrap()];
+    decoded += fuzz(
+        "peras cert",
+        0x9e4a,
+        &peras_corpus,
+        |b| wire::decode_peras_cert(b, &peras_pc.committee),
+        |x| wire::encode_peras_cert(x).unwrap(),
+        |_, x| x.verify(&peras_pc).is_ok(),
+    );
+    let peras_short_corpus = vec![wire::encode_peras_cert(&peras_cert.to_short()).unwrap()];
+    decoded += fuzz(
+        "short peras cert",
+        0x9e4b,
+        &peras_short_corpus,
+        |b| wire::decode_peras_cert_short(b, &peras_pc.committee),
+        |x| wire::encode_peras_cert(x).unwrap(),
+        |_, x| x.verify_short(&peras_pc, &peras_book).is_ok(),
+    );
+    let peras = peras();
+    let peras_tele_corpus = vec![wire::encode_peras_telescope_cert(&peras.telescope)];
+    decoded += fuzz(
+        "peras telescope",
+        0x9e4c,
+        &peras_tele_corpus,
+        |b| wire::decode_peras_telescope_cert(b, &peras.p, &peras.pc.committee),
+        wire::encode_peras_telescope_cert,
+        |_, x| x.verify(&peras.pc, &peras.p).is_ok(),
+    );
+    let peras_tele_short_corpus = vec![wire::encode_peras_telescope_cert(&peras.telescope_short)];
+    decoded += fuzz(
+        "short peras telescope",
+        0x9e4d,
+        &peras_tele_short_corpus,
+        |b| wire::decode_peras_telescope_cert_short(b, &peras.p, &peras.pc.committee),
+        wire::encode_peras_telescope_cert,
+        |_, x| x.verify_short(&peras.pc, &peras.book, &peras.p).is_ok(),
+    );
     // The first three blocks are one hash-KES chain: the last two headers
     // justify the tip against the first block. A canonical superset would
     // legitimately justify the same ancestry, so the predicate pins the
@@ -1129,6 +1259,190 @@ fn lottery_certificates_decode_strictly() {
     assert_eq!(
         wire::decode_alba_cert(&seat, &p, &v.c).err(),
         Some(WireError::OutOfRange("seat"))
+    );
+}
+
+/// The Peras plain envelope (SPEC §6a): round, slot, hash, a 2-byte
+/// count, then the votes, full or short. The count is a decoder rule —
+/// exact, and refused past the committee's seats — while the 3/4 quorum
+/// and the signatures stay the verifiers'.
+#[test]
+fn peras_certificates_decode_strictly() {
+    let (pc, book, cert) = peras_plain();
+    let c = &pc.committee;
+    let bytes = wire::encode_peras_cert(&cert).unwrap();
+    assert_eq!(bytes.len(), cert.encoded_len());
+    assert_eq!(bytes.len(), 50 + 6 * enc_vote(&cert.votes[0]).len());
+    let back = wire::decode_peras_cert(&bytes, c).unwrap();
+    assert_eq!((back.round, back.point), (PERAS_ROUND, PERAS_POINT));
+    assert_eq!(back.votes, cert.votes);
+    assert_eq!(back.verify(&pc), Ok(()));
+    truncations_and_padding(&bytes, |x| wire::decode_peras_cert(x, c));
+
+    // The count, at bytes 48..50, against the bytes present and the
+    // committee: one more vote than is there, one fewer, past the seats.
+    for (count, err) in [
+        (7u16, WireError::Truncated),
+        (5, WireError::TrailingBytes),
+        (0, WireError::TrailingBytes),
+        (9, WireError::OutOfRange("peras vote count")),
+        (u16::MAX, WireError::OutOfRange("peras vote count")),
+    ] {
+        let mut b = bytes.clone();
+        b[48..50].copy_from_slice(&count.to_le_bytes());
+        assert_eq!(wire::decode_peras_cert(&b, c).err(), Some(err), "{count}");
+    }
+    // Decoding is not validity: the empty certificate and a 5-vote one
+    // decode and fail the quorum, and a moved point decodes to votes
+    // that sign a different block.
+    let empty = wire::decode_peras_cert(
+        &bytes[..48]
+            .iter()
+            .chain(&[0, 0])
+            .copied()
+            .collect::<Vec<_>>(),
+        c,
+    )
+    .unwrap();
+    assert!(empty.votes.is_empty() && empty.verify(&pc).is_err());
+    let few = PerasCert::new(PERAS_ROUND, PERAS_POINT, cert.votes[..5].to_vec());
+    let few = wire::decode_peras_cert(&wire::encode_peras_cert(&few).unwrap(), c).unwrap();
+    assert!(few.verify(&pc).is_err());
+    let mut moved = bytes.clone();
+    moved[8..16].copy_from_slice(&(PERAS_POINT.slot + 1).to_le_bytes());
+    assert!(wire::decode_peras_cert(&moved, c)
+        .unwrap()
+        .verify(&pc)
+        .is_err());
+
+    // A duplicate seat, a reordering, and a seat at the committee bound.
+    let mut dup = cert.clone();
+    dup.votes[1] = dup.votes[0].clone();
+    assert_eq!(
+        wire::decode_peras_cert(&wire::encode_peras_cert(&dup).unwrap(), c).err(),
+        Some(WireError::NotCanonical("certificate votes"))
+    );
+    let mut swapped = cert.clone();
+    swapped.votes.swap(0, 1);
+    assert_eq!(
+        wire::decode_peras_cert(&wire::encode_peras_cert(&swapped).unwrap(), c).err(),
+        Some(WireError::NotCanonical("certificate votes"))
+    );
+    let mut seat = bytes;
+    seat[50..54].copy_from_slice(&(c.seats() as u32).to_le_bytes());
+    assert_eq!(
+        wire::decode_peras_cert(&seat, c).err(),
+        Some(WireError::OutOfRange("seat"))
+    );
+
+    // The short form, into the anchor book's verifier.
+    let short = cert.to_short();
+    let bytes = wire::encode_peras_cert(&short).unwrap();
+    assert_eq!(bytes.len(), short.encoded_len());
+    let back = wire::decode_peras_cert_short(&bytes, c).unwrap();
+    assert_eq!((back.round, back.point), (PERAS_ROUND, PERAS_POINT));
+    assert_eq!(back.votes, short.votes);
+    assert_eq!(back.verify_short(&pc, &book), Ok(()));
+    truncations_and_padding(&bytes, |x| wire::decode_peras_cert_short(x, c));
+    for (count, err) in [
+        (7u16, WireError::Truncated),
+        (5, WireError::TrailingBytes),
+        (9, WireError::OutOfRange("peras vote count")),
+    ] {
+        let mut b = bytes.clone();
+        b[48..50].copy_from_slice(&count.to_le_bytes());
+        assert_eq!(
+            wire::decode_peras_cert_short(&b, c).err(),
+            Some(err),
+            "{count}"
+        );
+    }
+    let mut dup = short.clone();
+    dup.votes[1] = dup.votes[0].clone();
+    assert_eq!(
+        wire::decode_peras_cert_short(&wire::encode_peras_cert(&dup).unwrap(), c).err(),
+        Some(WireError::NotCanonical("certificate votes"))
+    );
+    let mut seat = bytes;
+    seat[50..54].copy_from_slice(&(c.seats() as u32).to_le_bytes());
+    assert_eq!(
+        wire::decode_peras_cert_short(&seat, c).err(),
+        Some(WireError::OutOfRange("seat"))
+    );
+}
+
+/// The Peras Telescope envelope (SPEC §6a): round, slot, hash, then the
+/// plain Telescope certificate through its own decoder, full or short.
+/// That the proof shows more than `n_f` equal-weight seats voted stays
+/// the verifiers'.
+#[test]
+fn peras_telescope_certificates_decode_strictly() {
+    let f = peras();
+    let c = &f.pc.committee;
+    let bytes = wire::encode_peras_telescope_cert(&f.telescope);
+    assert_eq!(bytes.len(), f.telescope.encoded_len());
+    assert_eq!(bytes.len(), 48 + f.telescope.cert.encoded_len());
+    let back = wire::decode_peras_telescope_cert(&bytes, &f.p, c).unwrap();
+    assert_eq!((back.round, back.point), (PERAS_ROUND, PERAS_POINT));
+    assert_eq!(back.cert.start, f.telescope.cert.start);
+    assert_eq!(back.cert.chain, f.telescope.cert.chain);
+    assert_eq!(back.cert.votes, f.telescope.cert.votes);
+    assert_eq!(back.verify(&f.pc, &f.p), Ok(()));
+    truncations_and_padding(&bytes, |x| wire::decode_peras_telescope_cert(x, &f.p, c));
+
+    // The inner decoder's rules, past the 48-byte head: a start at its
+    // bound, a chain seat at the committee bound, votes out of chain
+    // order.
+    let mut start = bytes.clone();
+    start[48..52].copy_from_slice(&f.p.starts.to_le_bytes());
+    assert_eq!(
+        wire::decode_peras_telescope_cert(&start, &f.p, c).err(),
+        Some(WireError::OutOfRange("telescope start"))
+    );
+    let mut seat = bytes.clone();
+    seat[52..54].copy_from_slice(&(c.seats() as u16).to_le_bytes());
+    assert_eq!(
+        wire::decode_peras_telescope_cert(&seat, &f.p, c).err(),
+        Some(WireError::OutOfRange("seat"))
+    );
+    assert!(f.telescope.cert.votes.len() >= 2);
+    let mut swapped = f.telescope.clone();
+    swapped.cert.votes.swap(0, 1);
+    assert_eq!(
+        wire::decode_peras_telescope_cert(&wire::encode_peras_telescope_cert(&swapped), &f.p, c)
+            .err(),
+        Some(WireError::NotCanonical("telescope votes"))
+    );
+    // A moved point decodes; the proof is for the named block no longer.
+    let mut moved = bytes;
+    moved[8..16].copy_from_slice(&(PERAS_POINT.slot + 1).to_le_bytes());
+    assert!(wire::decode_peras_telescope_cert(&moved, &f.p, c)
+        .unwrap()
+        .verify(&f.pc, &f.p)
+        .is_err());
+
+    // The short form, into the anchor book's verifier.
+    let bytes = wire::encode_peras_telescope_cert(&f.telescope_short);
+    assert_eq!(bytes.len(), f.telescope_short.encoded_len());
+    let back = wire::decode_peras_telescope_cert_short(&bytes, &f.p, c).unwrap();
+    assert_eq!((back.round, back.point), (PERAS_ROUND, PERAS_POINT));
+    assert_eq!(back.cert.start, f.telescope_short.cert.start);
+    assert_eq!(back.cert.chain, f.telescope_short.cert.chain);
+    assert_eq!(back.cert.votes, f.telescope_short.cert.votes);
+    assert_eq!(back.verify_short(&f.pc, &f.book, &f.p), Ok(()));
+    truncations_and_padding(&bytes, |x| {
+        wire::decode_peras_telescope_cert_short(x, &f.p, c)
+    });
+    let mut swapped = f.telescope_short.clone();
+    swapped.cert.votes.swap(0, 1);
+    assert_eq!(
+        wire::decode_peras_telescope_cert_short(
+            &wire::encode_peras_telescope_cert(&swapped),
+            &f.p,
+            c
+        )
+        .err(),
+        Some(WireError::NotCanonical("telescope votes"))
     );
 }
 

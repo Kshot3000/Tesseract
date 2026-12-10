@@ -191,12 +191,15 @@ The peer-message forms decoded so far — headers, blocks, standalone
 registrations, votes, period anchors, Telescope certificates in their plain
 and descendant-support forms, the justification headers shipped with a
 descendant-support certificate, the full-collection and ALBA lottery
-certificate envelopes, Substrate headers, and Midnight AURA seals —
+certificate envelopes, the Peras certificate envelopes in their plain and
+Telescope forms, full and short votes, Substrate headers, and Midnight
+AURA seals —
 are decoded by `src/wire.rs` before any validity rule runs. A standalone
 registration goes through the same decoder as a block body's, so the gossip
-and in-block forms cannot drift apart. Not yet decoded there: GRANDPA
-justifications and the Peras certificate envelopes, which still have
-encoded lengths but no wire decoder. Automated, increasingly AI-assisted, bug-hunting goes after this code
+and in-block forms cannot drift apart, and a Peras Telescope certificate's
+inner certificate goes through the plain Telescope decoder. Not yet decoded
+there: GRANDPA justifications, which still have an encoded length but no
+wire decoder. Automated, increasingly AI-assisted, bug-hunting goes after this code
 first, so the decoders follow three rules:
 
 1. **Total.** Every decoder returns `Result`; no input panics.
@@ -227,14 +230,22 @@ first, so the decoders follow three rules:
    fixed-size under the committee, so a full collection's count is the
    bytes present, bounded by the committee's seats because its seats
    strictly increase below the committee size, and a lottery certificate
-   is exactly the `u` votes its parameters fix.
+   is exactly the `u` votes its parameters fix. The Peras envelopes have
+   no total cap of their own either: a plain certificate's `u16` count is
+   refused past the committee's seats and checked against the bytes left
+   before a vote is read, the vector growing only as votes arrive, and a
+   Telescope certificate is the plain decoder's bounds past a fixed
+   48-byte head. The decoders take the committee alone, not the
+   `PerasCommittee`: the chain id and the weights are the verifier's.
 3. **Canonical.** One encoding per value. Flags are 0 or 1, tags are known
    (KES: `0xff` none, `0` ML-DSA, `1` hash, `2` anchored slot signature;
    registration: `0` commitment, `1` opcert, `2` period anchor), KES periods and slot offsets are in range, seats are below the
    committee size, a Telescope certificate's votes appear once per distinct
    chain seat in increasing seat order, a full-collection or lottery
    certificate's votes arrive strictly increasing in seat (a lottery
-   attempt below `r_max`, exactly `u` votes), a justification's headers
+   attempt below `r_max`, exactly `u` votes), a Peras plain certificate's
+   count is exact and its votes strictly increasing in seat, a
+   justification's headers
    arrive strictly increasing
    in `(block_no, hash)` order with no slack inside a length prefix, a
    Substrate header's SCALE compact integers are in the encoder's minimal
@@ -259,6 +270,8 @@ Support    = voted block 32 | Vote or ShortVote (the ballot a descendant
 Justification = header count u16 | (header length u16 | Header)*
 FullCert   = Vote* (no count: a vote is fixed-size under the committee)
 AlbaCert   = attempt u32 | Vote · u
+PerasCert  = round u64 | slot u64 | hash 32 | vote count u16 | (Vote or ShortVote)*
+PerasTelescopeCert = round u64 | slot u64 | hash 32 | Telescope
 AuraSeal   = 1 | HashKesSignature
              | 2 | SlotSig
 SubstrateHeader = parent 32 | compact number | state root 32
@@ -268,10 +281,15 @@ DigestItem = 0 | compact length | bytes
 ```
 
 The layouts carry no in-band tag for a certificate's form (Telescope,
-full-collection or lottery; plain or descendant-support; full or short
-votes), and a certificate does not name its round or certified target.
-Caller framing chooses the decoder and pairs a justification with the
-certificate, round and target it belongs to. The count-free full
+full-collection, lottery or Peras; plain or descendant-support; full or
+short votes), and only a Peras envelope names its round and certified
+block. Caller framing chooses the decoder and pairs a justification with
+the certificate, round and target it belongs to. A Peras plain
+certificate's 2-byte count caps it at 65,535 votes, so its encoder
+refuses more rather than truncating, as a justification's does; a
+certificate below the 3/4 quorum, the empty one included, decodes,
+since the quorum, the signatures, the weights and the Telescope proof
+are the verifiers'. The count-free full
 collection has consequences, kept rather than papered over: the empty
 input is the empty certificate, a prefix ending on a vote boundary is a
 smaller certificate, and an extra in-order vote a larger one — whether
@@ -290,23 +308,28 @@ against a running Midnight node, and no compatibility is claimed.
 in every era and KES scheme; standalone registrations (all three forms,
 each equal to the same registration decoded inside its block, plus an
 opcert without a classical key), votes, anchors, plain and
-descendant-support certificates, justifications, full-collection and
-lottery certificates and Substrate headers round-trip in their own
-fixtures, the two envelopes into `verify_full` and `verify_alba` from
-bytes. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
+descendant-support certificates, justifications, full-collection,
+lottery and Peras certificates and Substrate headers round-trip in their
+own fixtures, the full-collection and lottery envelopes into
+`verify_full` and `verify_alba` from bytes and the four Peras forms
+(plain and Telescope, full and short) into their real verifiers. Flipping bits (masks `0x01`, `0x80`, `0xff`) at
 every byte of a valid header, vote, anchor and short-vote certificate, at 4,000
 spread positions of a full-vote certificate, and the low bit at 1,500 spread
 positions of a block body, never yields an input the node accepts: the decoder refuses it, or it decodes to a different
 value that the ledger or vote verifier rejects. Truncations and padding fail
 for the messages pinned that way (headers, standalone registrations, votes,
 short votes, anchors, short plain and support certificates, justifications,
-lottery certificates, Substrate headers and AURA seals); a full
+lottery and Peras certificates, Substrate headers and AURA seals); a full
 collection's non-boundary prefixes and partial trailing votes fail, its
 vote-boundary prefixes decoding to smaller certificates as above.
 Full-collection and lottery certificates are not bit-swept; their
 fixtures also pin duplicate and out-of-order seats, a seat at the
 committee bound, and a lottery attempt at and past `r_max` and a vote
-count other than `u`. Standalone registrations are not
+count other than `u`. Peras certificates are not bit-swept either; their
+fixtures also pin a count one past and one short of the votes present, a
+count past the committee's seats, duplicate and out-of-order seats, a
+seat at the committee bound, the inner Telescope start and chain bounds,
+and a moved point decoding to votes that sign a different block. Standalone registrations are not
 bit-swept; their fixture also pins an unknown tag, trailing bytes, a
 non-canonical classical-key flag, an anchor period at the parameter bound
 and a WOTS+ count the parameters do not fix. Blocks get
@@ -318,7 +341,7 @@ message kind) to every decoder and checks that nothing panics, that anything
 that decodes re-encodes to the same bytes, and that the test predicate for
 that target (`apply`, the parallel sync path `apply_blocks`, vote, anchor and
 certificate verification in the plain, descendant-support,
-full-collection and lottery forms, the justification ancestry oracle,
+full-collection, lottery and Peras forms, the justification ancestry oracle,
 AURA `check_header`) neither panics nor
 accepts a changed generated case. Standalone registrations are the
 exception, fuzzed for panics and canonical re-encoding only, with no
@@ -331,7 +354,11 @@ pins its two-header chain, since a canonical superset would legitimately
 justify the same ancestry, and full-collection fuzzing pins the quorum to
 its corpus's vote count, the corpus holding no further valid vote, since
 a boundary prefix or an extra valid vote would legitimately be a smaller
-or larger certificate. A
+or larger certificate, and the Peras plain corpus sits exactly at the 3/4
+quorum and holds no further valid vote, since a count change dropping a
+vote from a certificate above quorum would legitimately still verify;
+the Peras predicates are otherwise the real verifiers on the decoded
+round and point. A
 descendant-support certificate and its justification also round-trip
 end to end from bytes: votes sign a real chain's tip, the decoded
 certificate certifies an ancestor through the decoded headers alone.

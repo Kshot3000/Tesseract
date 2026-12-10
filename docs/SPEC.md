@@ -350,22 +350,36 @@ bit-swept; their fixture also pins an unknown tag, trailing bytes, a
 non-canonical classical-key flag, an anchor period at the parameter bound
 and a WOTS+ count the parameters do not fix. Blocks got
 only the prefixes shorter than the header plus the complete payload-length
-field, and no padding case; that hole is closed (issue #202, Measured):
-every proper prefix of the era-1 hybrid block — the fixture carrying
-registrations and a non-empty 17-byte payload — is tested under each of the
-three KES schemes (12,598 / 10,057 / 10,102 prefixes; 32,757 in total,
-5.4 s on a Windows box), plus trailing padding of 1 byte `0x00`, 1 byte
-`0xff`, 128 zero bytes and 64 bytes `0xff`. The decoder refuses every
-prefix except those ending exactly at a registration boundary — 7 across
-the three fixtures: immediately after the payload, and after each complete
-registration — and those 7 decode and re-encode to their own bytes: the
-decoder reads registrations until its bytes run out, so they are the exact
-encodings of the same block with fewer registrations. All 7 truncated
-decodes are then refused by `apply_block` with `WrongBodyHash`, because the
-header's `body_hash` commits to the full body and only the complete block
-passes. Garbage padding is refused; a complete registration appended decodes
-as one registration more, and `apply_block` refuses it likewise. No decoder
-defect was found; `src/wire.rs` is unchanged. A seeded fuzzer feeds random
+field, and no padding case; that hole is closed for the fixture below
+(issue #202, Measured): every proper prefix (the empty one included, so
+the count equals the block length) of the era-1 hybrid block at
+`Params::small()` — the fixture carrying registrations and a non-empty
+17-byte payload — is tested under each of the three KES schemes
+(12,598 / 10,057 / 10,102 prefixes; 32,757 in total; 5.4 s in one run on
+a Windows box, a machine timing, not an invariant). The empty era-0/2
+blocks are not re-swept there: the pre-existing test covers every proper
+prefix of those under HashWots only (their length is the header plus the
+payload-length field), and era-0/2 under the other two schemes are
+round-tripped, not prefix-swept as blocks. The decoder refuses every
+era-1 prefix except those ending exactly at a registration boundary short
+of the full block — 7 across the three fixtures: immediately after the
+payload, and after each complete registration but the last — and those 7
+decode to the same header and payload with exactly the registrations
+before the boundary, and re-encode to their own bytes: the decoder reads
+registrations until its bytes run out, so they are the exact encodings of
+the same block with fewer registrations. All 7 truncated decodes are then
+refused by `apply_block` with `WrongBodyHash`, because the header's
+`body_hash` commits to the full body; the complete block applying to the
+same state is asserted as the control. Trailing padding is not refused
+as a class, since the body carries no registration count: a partial
+registration (1 zero byte; 128 zeros, one complete 73-byte commitment
+plus 55 partial bytes; a complete registration plus a partial one) fails
+`Truncated` and an unknown tag (1 or 64 bytes `0xff`, or one after a
+complete registration) fails `BadTag`, but any sequence of complete
+registrations appended decodes — each fixture registration on its own,
+73 zero bytes (an all-zero commitment) and 146 zero bytes (two) are
+pinned — and each is refused only by `apply_block` with `WrongBodyHash`.
+No decoder defect was found; `src/wire.rs` is unchanged. A seeded fuzzer feeds random
 bytes and structure-aware mutations
 (byte sets, length-field rewrites, inserts, deletes, splices within each
 target's corpus — headers and blocks mix schemes, the other corpora are one

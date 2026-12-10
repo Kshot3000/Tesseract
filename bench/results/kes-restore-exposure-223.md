@@ -76,6 +76,50 @@ Net prediction: all three paths release a re-sign at an already-released
 SPEC §12 "not wired to an anchor" exposure at the key-reuse level. The Gap
 stays a Gap: measurement only, no wiring adopted in this packet.
 
-## Step 2 — test + observed run
+## Step 2 — test + observed run (Measured)
 
-(to be appended from the run itself)
+`tests/kes_restore_exposure.rs` (new file; `tests/checkpoint.rs` untouched —
+#158 is a separate lane), written from the frozen step-1 model above.
+
+Host: Windows 11, i9-11900KF @ 3.50GHz (the calibration host), rustc 1.100.0
+(0ef1bc386 2026-11-09), release profile, 2026-12-10 ~20:27 UTC.
+
+Command: `cargo test --release --test kes_restore_exposure`
+
+Verbatim output:
+
+```
+running 3 tests
+test grandpa_path_seed_restore_reopens_a_released_round ... ok
+test vote_path_seed_restore_reopens_a_released_round ... ok
+test aura_path_seed_restore_reopens_a_released_turn ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+```
+
+Per-path outcomes, quoted from the run itself (all three step-1 predictions
+held):
+
+- **Vote (`vote::cast`)**: live key released the first vote for round 3
+  (period 0, offset 3) and refused a different block there (control); a
+  fresh key from the same seed **released** a different block at the same
+  (period 0, offset 3); **both votes verify** under `verify_vote`.
+- **AURA (`aura::seal`)**: live key released the first full seal for slot
+  1,000 (turn 0: period 0, offset 0) and refused a different block there
+  (control); a fresh key from the same seed **released** the re-seal;
+  **both full seals verify** under `hashkes::verify_and_anchor` on the
+  author key; via `AuraChainState::check_header`, the branch that imported
+  the first seal refuses the second with `SlotNotIncreasing { slot: 1000,
+  parent: 1000 }` (branch slot ordering — not the key's no-reuse guard),
+  and a fresh branch state **accepts** the re-signed seal.
+- **GRANDPA (`grandpa::sign_precommit` → `vote::cast`)**: live key released
+  the first precommit for round 3 and refused a different target there
+  (control); a fresh key from the same seed **released** the re-sign at the
+  same (period 0, offset 3); **both verify** through the exact closure
+  `GrandpaJustification::verify` passes as `check` (`vote::verify_vote`
+  against the committee at the precommit point).
+
+Labels: the three per-path outcomes above are **Measured** (deterministic
+fixtures, this run). The unwired state of the three paths stays a **Gap**
+(SPEC §12); no anchor/checkpoint wiring is adopted or claimed by this
+packet.

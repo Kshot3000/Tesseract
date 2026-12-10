@@ -12,7 +12,6 @@ use crate::block::{
 };
 use crate::checkpoint::CheckpointStore;
 use crate::hash::{h, Hash};
-use crate::hashkes::HashKesState;
 use crate::ivrf::{IvrfKey, IvrfOutput};
 use crate::kes::{KesKey, KesScheme};
 use crate::ledger::{Error, Ledger};
@@ -191,49 +190,27 @@ impl Forger {
         let high = anchor
             .high_water(&f.kes.public_key())
             .map_err(|e| invalid(format!("monotonic anchor refused at startup: {e}")))?;
-        match high {
-            None => {
-                if local.period != 0 || local.last_signed.is_some() {
-                    return Err(invalid(
-                        "local checkpoint has signing history the anchor never reserved".into(),
-                    ));
-                }
-            }
-            Some(h) => {
-                if h.period >= params.max_kes_periods || h.offset >= params.slots_per_kes_period {
-                    return Err(invalid(format!(
-                        "anchor high-water {h:?} is outside this key"
-                    )));
-                }
-                let local_signed = local.last_signed.map(|offset| HighWater {
-                    period: local.period,
-                    offset,
-                });
-                if local.period > h.period || local_signed.is_some_and(|l| l > h) {
-                    return Err(invalid(format!(
-                        "local checkpoint {local:?} is ahead of anchor high-water {h:?}"
-                    )));
-                }
-                if local_signed != Some(h) {
-                    // The anchor is ahead: an image rollback, or a crash
-                    // between reservation and the local checkpoint.
-                    // Fast-forward to the mark and persist it; positions
-                    // at or below it stay burned either way.
-                    let state = HashKesState {
-                        period: h.period,
-                        last_signed: Some(h.offset),
-                    };
-                    f.kes = KesKey::restore_hash(
-                        &Self::kes_seed(seed),
-                        params.max_kes_periods,
-                        params.slots_per_kes_period,
-                        &state,
-                    )
-                    .ok_or_else(|| invalid("anchor state does not describe this key".into()))?;
-                    if let Some(store) = &f.store {
-                        store.save(&state)?;
-                    }
-                }
+        let resume = crate::anchor::resume_state(
+            local,
+            high,
+            params.max_kes_periods,
+            params.slots_per_kes_period,
+        )
+        .map_err(|e| invalid(e.to_string()))?;
+        if resume != local {
+            // The anchor is ahead: an image rollback, or a crash between
+            // reservation and the local checkpoint. Fast-forward to the
+            // mark and persist it; positions at or below it stay burned
+            // either way.
+            f.kes = KesKey::restore_hash(
+                &Self::kes_seed(seed),
+                params.max_kes_periods,
+                params.slots_per_kes_period,
+                &resume,
+            )
+            .ok_or_else(|| invalid("anchor state does not describe this key".into()))?;
+            if let Some(store) = &f.store {
+                store.save(&resume)?;
             }
         }
         f.anchor = Some(anchor);

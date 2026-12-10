@@ -1,0 +1,23 @@
+[package]
+name = "tesseract-ffi"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "C ABI for Tesseract's post-quantum primitives: hash KES, iVRF, the leader check and SLH-DSA operational certificates"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "tesseract_ffi"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+tesseract = { path = ".." }
+num-bigint = "0.4"
+zeroize = "1"
+
+# Its own workspace, so the Tesseract crate and its CI stay as they are.
+[workspace]
+
+[profile.release]
+debug = false

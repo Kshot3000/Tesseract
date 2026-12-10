@@ -301,6 +301,25 @@ fn emptied_pool_stops_leading_after_the_snapshot() {
     assert_eq!(leads(&mut ledger, &pools[0], 2 * slots, 3 * slots), 0); // epoch 2: zero
 }
 
+/// Rule 7.0's exact boundary: `stake_for` includes `stake_log` entries with
+/// slot strictly before the first slot of epoch `e-1`. A change landing AT
+/// that first slot — the slot that could carry the first block feeding
+/// `η_e` — is excluded from epoch `e`'s snapshot and counts from epoch
+/// `e+1`.
+#[test]
+fn a_stake_change_at_the_exact_cutoff_counts_from_the_next_epoch() {
+    let (mut ledger, pools) = setup(2);
+    let id = pools[0].pool_id();
+    let spe = ledger.params.slots_per_epoch;
+    // Epoch 3's cutoff is 2*spe, the first slot of epoch 2.
+    ledger.set_stake(&id, 0, 2 * spe).unwrap();
+    assert_eq!(ledger.stake_for(&id, 2), (100, 200));
+    // Exactly at the cutoff: excluded from epoch 3's snapshot.
+    assert_eq!(ledger.stake_for(&id, 3), (100, 200));
+    // Counts from epoch 4 on.
+    assert_eq!(ledger.stake_for(&id, 4), (0, 100));
+}
+
 #[test]
 fn commitment_must_settle_before_the_nonce_forms() {
     let (mut ledger, mut pools) = setup(1);
@@ -313,6 +332,33 @@ fn commitment_must_settle_before_the_nonce_forms() {
         Err(Error::LateCommitment { .. })
     ));
     pools[0].commit(&mut ledger, 3, Some(deadline - w)).unwrap();
+}
+
+/// Rule 7.1: "the first registration for an epoch is final." A second
+/// commitment for the same (pool, epoch) is accepted without error but
+/// does not replace the first — `apply` verifies the leader proof against
+/// the stored commitment, so the pool still leads with the proof for the
+/// first one (a swap would make this header fail `BadLeaderProof`). The
+/// mempool side of the same rule is pinned by
+/// `submit_dedups_by_identity_and_the_first_one_wins` (tests/mempool.rs).
+#[test]
+fn the_first_commitment_for_an_epoch_is_final() {
+    let (mut ledger, mut pools) = setup(1);
+    let spe = ledger.params.slots_per_epoch;
+    let w = ledger.params.stability_window;
+    let id = pools[0].pool_id();
+    // On-time slot for epoch 3: s + w <= 2*spe, the first slot of epoch 2,
+    // the epoch whose blocks feed η_3.
+    let ok = 2 * spe - w;
+    let first = pools[0].prepare_commitment(3, spe);
+    ledger.register_commitment(&id, 3, first, Some(ok)).unwrap();
+    // A rival commitment for the same epoch: accepted, but ignored.
+    ledger
+        .register_commitment(&id, 3, [7u8; 32], Some(ok))
+        .unwrap();
+    // The pool leads epoch 3 with the proof for the FIRST commitment.
+    let h = forge_at(&mut ledger, &mut pools, 0, 3 * spe);
+    assert!(ledger.apply(&h).is_ok());
 }
 
 #[test]

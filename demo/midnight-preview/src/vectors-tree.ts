@@ -9,7 +9,7 @@
 //     npm run compile:tree && npm run vectors:tree
 //     npm run native && npm run compile:tree17 && npm run vectors:tree17
 //
-// A tree of 2^10 is 1,024 WOTS+ key generations, about 540,000 hashes:
+// A tree of 2^10 is 1,024 WOTS+ key generations, about 575,000 hashes:
 // some 100 s on 4 child processes here. With the native builder
 // (native/, `npm run native`) it is about 6 s, and 2^17 about 14 minutes.
 // The native builder is not trusted: its leaves are spot-checked against

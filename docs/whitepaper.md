@@ -1244,7 +1244,7 @@ ids in the demo's README (issue #126). Four findings shape any Midnight integrat
   tree whose root is registered. Over the field hash, a tree of $2^{10}$ keys, with nodes
   addressed as in `hashkes::Tree`, adds 10 hashes to the circuit and leaves it at $k = 17$. On
   Preview one registration was followed by two verifications, of different leaves, each one
-  transaction of 9,645 B with an 18.6 s proof. The cost moves to key generation: about 540,000
+  transaction of 9,645 B with an 18.6 s proof. The cost moves to key generation: about 575,000
   field hashes for the tree, 101 to 104 s on four cores through Midnight's JavaScript runtime.
   A tree of $2^{17}$ keys, the size of Tesseract's bottom tree, would need a native
   implementation of the hash.

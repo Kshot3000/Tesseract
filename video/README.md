@@ -13,3 +13,5 @@ node video/render.mjs --stills /tmp/stills 12.5,30,40     # PNG frames, to check
 ```
 
 The figures on screen come from the white paper (draft 0.8). The Midnight ledger lines are read from `demo/midnight-preview/results/preview-run-tree17.json`, and the renderer refuses to run unless every one of those transactions succeeded. Each number keeps the evidence label it has in the paper. The network attacks were run in the project's simulator, and the video says so.
+
+A second video, *Tesseract: Odyssey* (80 seconds, with the features added since), lives in [`odyssey/`](odyssey/README.md).

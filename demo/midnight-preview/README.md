@@ -188,6 +188,70 @@ any proof or fee. Then it waits out the activation delay (60 s by default,
 `ACTIVATION_DELAY_SECONDS`) and verifies the valid signature on chain. It
 records each transaction's id, block, proving time and serialized size.
 
+## Running on a local machine (handoff)
+
+For running the demo on a persistent machine instead of a cloud session.
+The cloud-proxy flags in "Reproduce" are not needed here. A persistent
+machine also keeps the state that a cloud container loses between runs.
+
+**Needs:** Linux x86-64 (for another platform, take the matching asset
+from the same Compact release), Node.js 22.12 or later, Docker, git, and
+about 8 GB of free RAM. Key generation for `verifyWots` peaks near 5 GB and
+runs mostly on one core.
+
+```sh
+git clone https://github.com/Kshot3000/Tesseract && cd Tesseract
+git checkout ccr-900e87f3-nbyo3d          # until the demo is merged to main
+
+# Compact compiler 0.37.0, checksum-pinned (the same steps as the cloud setup script)
+curl -fsSL -o /tmp/compactc.zip https://github.com/midnightntwrk/compact/releases/download/compactc-v0.37.0/compactc_v0.37.0_x86_64-unknown-linux-musl.zip
+echo "883166d4f9aff4eca22173728335d6697dc5ff00ca447892905b57d903391f27  /tmp/compactc.zip" | sha256sum -c -
+mkdir -p ~/.local/compactc-0.37.0 && unzip -oq /tmp/compactc.zip -d ~/.local/compactc-0.37.0
+export PATH="$HOME/.local/compactc-0.37.0:$PATH" && compactc --version   # 0.37.0
+
+# Proof server 9.0.2 (ledger 9), reachable from this machine only
+docker run -d --name proof-server -p 127.0.0.1:6300:6300 midnightntwrk/proof-server:9.0.2
+
+cd demo/midnight-preview
+npm ci
+npm run crosscheck     # model vs Rust vectors; no compiler needed
+npm run compile        # managed/tesseract_wots, with proving keys
+npm run simulate       # every contract rule, locally
+npm run prove-local    # proof time and size; results/local-proving.json
+```
+
+**The wallet.** Use the Preview *testing* wallet only: its phrase must
+control nothing on mainnet. Put the secret in the shell environment from
+a secret store or password manager, never in a file in this repository:
+
+```sh
+export WALLET_SEED=...              # hex seed, or WALLET_MNEMONIC=... for a phrase
+export PRIVATE_STATE_PASSWORD=...   # 16+ characters, 3 of 4 character classes
+npm run sync                        # tNIGHT and DUST balances only
+npm run demo                        # deploy, register, wait, verify
+```
+
+If the wallet holds tNIGHT but no DUST yet, `demo` registers the tNIGHT for
+DUST generation and waits until it has enough to pay fees (5 DUST by
+default; `FEE_BUDGET_SPECK`).
+
+**State to keep on the machine.** Back up `midnight-level-db/` (encrypted
+with `PRIVATE_STATE_PASSWORD`). It holds the demo's registrant secret and the
+deployed contract's maintenance key. Without it, a later run cannot act as
+the same registrant, and it deploys and registers afresh. `wallet-state-*.json`
+only speeds up syncing. All of these are git-ignored.
+
+**Resuming.** If a run stops after its registration has landed, start it
+again with `CONTRACT_ADDRESS=<address from results/preview-run.json>`. It
+attaches to that contract, skips a registration that is already there, and
+continues to the verification.
+
+**Hand back.** Commit `results/preview-run.json` and
+`results/local-proving.json`, which hold no secret: transaction ids,
+blocks, times, sizes. Then put the transaction ids and the measured
+numbers in "Status" and in issue #126. Label them as measured on Preview,
+with the machine they were proven on.
+
 ## Toolchain (Preview, per Midnight's compatibility matrix)
 
 compiler 0.37.0 (language 0.29.0), compact-runtime

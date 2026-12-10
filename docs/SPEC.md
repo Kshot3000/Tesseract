@@ -376,10 +376,23 @@ the count equals the block length) of the era-1 hybrid block at
 17-byte payload — is tested under each of the three KES schemes
 (12,598 / 10,057 / 10,102 prefixes; 32,757 in total; 5.4 s in one run on
 a Windows box, a machine timing, not an invariant). The empty era-0/2
-blocks are not re-swept there: the pre-existing test covers every proper
-prefix of those under HashWots only (their length is the header plus the
-payload-length field), and era-0/2 under the other two schemes are
-round-tripped, not prefix-swept as blocks. The decoder refuses every
+blocks are now prefix-swept under the other two schemes too (issue
+#212, Measured): every proper prefix of the era-0 (classical) and era-2
+(PQ-only) empty fixtures at `Params::small()` — one deterministic
+fixture per era and scheme, no payload, no registrations, so the wire
+form is the header plus the 8-byte payload-length field — under MlDsa44
+(612 / 4,477 prefixes) and HashAnchored (612 / 1,254; 6,955 in total,
+sizes and counts asserted by the test;
+2.2 s in one run on a Windows box, a machine timing, not an invariant)
+is refused by the decoder as `Truncated`; none legitimately decodes,
+because the blocks carry no registrations, so no registration-boundary
+prefix exists as in the era-1 fixture, and the complete block is the
+control (it decodes to itself and applies). Era-0 headers carry no KES
+signature (the classical scheme has none), so their size is the same
+under both schemes (604 B header, 612 B block);
+era-2 headers carry the scheme's own signature (MlDsa44 4,469 B header,
+HashAnchored 1,246 B). HashWots era-0/2 prefixes remain covered by the
+pre-existing truncation test. The decoder refuses every
 era-1 prefix except those ending exactly at a registration boundary short
 of the full block — 7 across the three fixtures: immediately after the
 payload, and after each complete registration but the last — and those 7
@@ -427,10 +440,14 @@ round and point. A
 descendant-support certificate and its justification also round-trip
 end to end from bytes: votes sign a real chain's tip, the decoded
 certificate certifies an ancestor through the decoded headers alone.
-`TESSERACT_FUZZ_ITERS` sets its length (default 3,000 per target; the targets
+`TESSERACT_FUZZ_ITERS` sets its length (default 3,000 per target). The targets
 that existed at §6a's merge ran 3,000,000 per target clean before merging, in
-release and, at 100,000, in a debug
-build that traps integer overflow). AURA seals get the same bit sweep,
+release and, at 100,000, in a debug build that traps integer overflow. On
+2026-12-10 the full 23-instance target set at 5527823 ran 3,000,000 cases
+per instance in release, clean (Measured;
+bench/results/fuzz-extended-209.md) — registrations canonical-only as
+above, and no per-target decoded counts are printed; no extended debug run
+over the current targets is recorded yet (issue #218). AURA seals get the same bit sweep,
 truncation and fuzzing, and so does every bit of the AURA slot digest.
 Substrate headers are not bit-swept: their fixture pins every compact-mode
 edge of the block number, non-minimal compact forms, an unmodelled digest

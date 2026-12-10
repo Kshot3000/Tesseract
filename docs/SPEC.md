@@ -1214,7 +1214,14 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   scenario measured (bench/results/adversarial-fanout-knowledge.md),
   gossip is single-hop by default and relay forwarding is once per
   propagation (no epidemic re-forwarding), and every send still
-  arrives after the same delay. Two pools
+  arrives after the same delay. Topology and pending-only adversarial
+  selection composed are measured too (issue #134;
+  bench/results/combined-gossip-cuts.md): across the 30 honest and
+  equivocate combined-vs-topology-only pairs, the recorded chain length,
+  rollback, per-epoch, prefix and adversary-share figures were unchanged,
+  while gossip deliveries and re-submissions moved; block propagation
+  remained topology-free, so this does not measure a topology-bound block
+  channel. Two pools
   eclipsed at once are now measured too (issue #100;
   bench/results/two-pool-eclipse.md): `eclipse=<p1>,<p2>` and
   `aeclipse=<p1>,<p2>` cut both pools simultaneously, and in the

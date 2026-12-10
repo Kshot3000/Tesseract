@@ -3,6 +3,7 @@
 //!
 //! NOT FOR PRODUCTION. Not audited; parts of the design are open research.
 
+pub mod anchor;
 pub mod aura;
 pub mod block;
 pub mod chain;

@@ -1,15 +1,18 @@
 //! Block production: what a stake pool runs.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use ed25519_dalek::{Signer as _, SigningKey};
 
+use crate::anchor::{HighWater, MonotonicAnchor};
 use crate::block::{
     body_hash, encode_body, Block, ColdKey, Header, HeaderBody, OpCert, Registration,
 };
 use crate::checkpoint::CheckpointStore;
 use crate::hash::{h, Hash};
+use crate::hashkes::HashKesState;
 use crate::ivrf::{IvrfKey, IvrfOutput};
 use crate::kes::{KesKey, KesScheme};
 use crate::ledger::{Error, Ledger};
@@ -42,6 +45,13 @@ pub struct Forger {
     /// memory only; a forger built with [`Forger::restored`] persists the
     /// checkpoint before releasing every signature.
     store: Option<CheckpointStore>,
+    /// External monotonic anchor for the hash KES (SPEC §12, issue
+    /// #219), outside the restorable image. `None` keeps only the
+    /// local checkpoint's crash/restart guarantee; a forger built
+    /// with [`Forger::restored_with_anchor`] reserves every signing
+    /// position on the anchor before creating the signature, and
+    /// releases nothing when the anchor refuses or is unavailable.
+    anchor: Option<Arc<dyn MonotonicAnchor>>,
 }
 
 impl Drop for Forger {
@@ -83,6 +93,7 @@ impl Forger {
             slots_per_kes_period,
             scheme,
             store: None,
+            anchor: None,
         }
     }
 
@@ -129,6 +140,103 @@ impl Forger {
                 }
             }
         }
+        Ok(f)
+    }
+
+    /// This forger's KES public key: the identity an external monotonic
+    /// anchor is enrolled for (SPEC §12, issue #219).
+    pub fn kes_public_key(&self) -> Hash {
+        self.kes.public_key()
+    }
+
+    /// [`Forger::restored`] plus the external monotonic anchor that is
+    /// the primary rollback defense (SPEC §12, issue #219): the anchor
+    /// lives outside the restorable image and binds this key's identity
+    /// to the highest `(period, offset)` ever reserved for it.
+    ///
+    /// Startup reconciliation, fail-closed:
+    ///
+    /// - anchor unavailable, enrolled for another key, or holding a
+    ///   position this key cannot have: error, no forger;
+    /// - local checkpoint ahead of the anchor (or any signed history
+    ///   under an anchor that has reserved nothing): error — signatures
+    ///   may have been released unanchored, so neither state can be
+    ///   trusted to bound the other; recovery is key rotation onto a
+    ///   newly enrolled anchor, not guessing;
+    /// - anchor ahead of the local checkpoint (the image-rollback
+    ///   case): the key is fast-forwarded to the anchor's high-water
+    ///   mark and that state persisted locally, so no position at or
+    ///   below the mark can be signed again.
+    ///
+    /// From then on `forge` reserves each position on the anchor
+    /// *before* creating the signature; a refused or unavailable
+    /// anchor releases nothing. Hash KES only: the ML-DSA KES has no
+    /// one-time keys to anchor, and asking is an error rather than a
+    /// silently unanchored forger.
+    pub fn restored_with_anchor(
+        seed: &Hash,
+        params: &Params,
+        store: CheckpointStore,
+        anchor: Arc<dyn MonotonicAnchor>,
+    ) -> Result<Self, std::io::Error> {
+        if !params.kes_scheme().is_hash() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a monotonic anchor guards hash-KES one-time keys; this scheme has none",
+            ));
+        }
+        let mut f = Forger::restored(seed, params, store)?;
+        let local = f.kes.hash_checkpoint().expect("hash KES");
+        let invalid = |m: String| std::io::Error::new(std::io::ErrorKind::InvalidData, m);
+        let high = anchor
+            .high_water(&f.kes.public_key())
+            .map_err(|e| invalid(format!("monotonic anchor refused at startup: {e}")))?;
+        match high {
+            None => {
+                if local.period != 0 || local.last_signed.is_some() {
+                    return Err(invalid(
+                        "local checkpoint has signing history the anchor never reserved".into(),
+                    ));
+                }
+            }
+            Some(h) => {
+                if h.period >= params.max_kes_periods || h.offset >= params.slots_per_kes_period {
+                    return Err(invalid(format!(
+                        "anchor high-water {h:?} is outside this key"
+                    )));
+                }
+                let local_signed = local.last_signed.map(|offset| HighWater {
+                    period: local.period,
+                    offset,
+                });
+                if local.period > h.period || local_signed.is_some_and(|l| l > h) {
+                    return Err(invalid(format!(
+                        "local checkpoint {local:?} is ahead of anchor high-water {h:?}"
+                    )));
+                }
+                if local_signed != Some(h) {
+                    // The anchor is ahead: an image rollback, or a crash
+                    // between reservation and the local checkpoint.
+                    // Fast-forward to the mark and persist it; positions
+                    // at or below it stay burned either way.
+                    let state = HashKesState {
+                        period: h.period,
+                        last_signed: Some(h.offset),
+                    };
+                    f.kes = KesKey::restore_hash(
+                        &Self::kes_seed(seed),
+                        params.max_kes_periods,
+                        params.slots_per_kes_period,
+                        &state,
+                    )
+                    .ok_or_else(|| invalid("anchor state does not describe this key".into()))?;
+                    if let Some(store) = &f.store {
+                        store.save(&state)?;
+                    }
+                }
+            }
+        }
+        f.anchor = Some(anchor);
         Ok(f)
     }
 
@@ -189,12 +297,60 @@ impl Forger {
         start_period: u32,
         now: Option<u64>,
     ) -> Result<(), Error> {
+        if self.anchor.is_some() {
+            // The anchor is enrolled for the old key; rotating under it
+            // would either fail every reservation or, worse, tempt a
+            // caller to drop the anchor. Recovery rotates onto a newly
+            // enrolled anchor (SPEC §12, issue #219).
+            return Err(Error::MonotonicAnchor(
+                "anchored forger: rotate with rotate_kes_with_anchor".into(),
+            ));
+        }
+        self.rotate_kes_inner(ledger, seed, start_period, now, None)
+    }
+
+    /// [`Forger::rotate_kes`] onto a newly enrolled external monotonic
+    /// anchor: the recovery path when an anchor is lost or its state
+    /// cannot be reconciled with the local checkpoint (SPEC §12, issue
+    /// #219). The anchor must be enrolled for the *new* key and have
+    /// reserved nothing for it; anything else fails closed before the
+    /// old key is touched.
+    pub fn rotate_kes_with_anchor(
+        &mut self,
+        ledger: &mut Ledger,
+        seed: &Hash,
+        start_period: u32,
+        now: Option<u64>,
+        anchor: Arc<dyn MonotonicAnchor>,
+    ) -> Result<(), Error> {
+        self.rotate_kes_inner(ledger, seed, start_period, now, Some(anchor))
+    }
+
+    fn rotate_kes_inner(
+        &mut self,
+        ledger: &mut Ledger,
+        seed: &Hash,
+        start_period: u32,
+        now: Option<u64>,
+        anchor: Option<Arc<dyn MonotonicAnchor>>,
+    ) -> Result<(), Error> {
         let kes = KesKey::generate(
             self.scheme,
             seed,
             self.max_kes_periods,
             self.slots_per_kes_period,
         );
+        if let Some(a) = &anchor {
+            match a.high_water(&kes.public_key()) {
+                Ok(None) => {}
+                Ok(Some(h)) => {
+                    return Err(Error::MonotonicAnchor(format!(
+                        "recovery anchor already holds {h:?} for the new key"
+                    )))
+                }
+                Err(e) => return Err(Error::MonotonicAnchor(e.to_string())),
+            }
+        }
         let params = ledger.params.clone();
         let opcerts = issue_all(
             &self.cold,
@@ -208,6 +364,7 @@ impl Forger {
             ledger.register_opcert(&self.pool_id(), oc.clone(), now)?;
         }
         self.kes = kes;
+        self.anchor = anchor;
         self.opcerts = opcerts;
         self.counter += 1;
         self.start_period = start_period;
@@ -361,7 +518,24 @@ impl Forger {
                 } else {
                     p.kes_scheme()
                 };
-                let sig = self.kes.sign(form, p.slot_in_kes_period(slot), &signed)?;
+                let offset = p.slot_in_kes_period(slot);
+                if let Some(anchor) = &self.anchor {
+                    // External monotonic anchor (SPEC §12, issue #219):
+                    // reserve the position outside the restorable image
+                    // BEFORE creating the signature. The local guard is
+                    // checked first only so a position this process
+                    // already knows is spent is not re-asked; the anchor
+                    // is the authority, and any refusal or unavailability
+                    // releases nothing.
+                    let local = self.kes.hash_checkpoint()?;
+                    if local.period != period || local.last_signed.is_some_and(|l| offset <= l) {
+                        return None;
+                    }
+                    anchor
+                        .reserve(&self.kes.public_key(), HighWater { period, offset })
+                        .ok()?;
+                }
+                let sig = self.kes.sign(form, offset, &signed)?;
                 // Write-ahead (SPEC §12): persist the signing progress
                 // BEFORE releasing the signature. If the checkpoint cannot
                 // be stored, the header is not returned: releasing a

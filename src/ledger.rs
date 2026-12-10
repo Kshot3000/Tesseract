@@ -70,6 +70,9 @@ pub enum Error {
     BadKesSignature,
     /// The hash KES checkpoint could not be persisted (SPEC §12).
     CheckpointIo(String),
+    /// The external monotonic anchor refused or could not be honoured
+    /// (SPEC §12, issue #219): signing state is in doubt, fail closed.
+    MonotonicAnchor(String),
     /// The parent block is stored, but its ledger state has been pruned
     /// as settled (SPEC §8a), so a child cannot be validated against it.
     PrunedParent,

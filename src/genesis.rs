@@ -1,0 +1,366 @@
+//! A chain's genesis as public data.
+//!
+//! A ledger at genesis holds the protocol parameters, the genesis nonce,
+//! and each pool's cold key, stake and starting registrations:
+//! operational certificates, the iVRF commitments for the first two
+//! epochs, and, under anchored hash KES, the first period anchor. None of
+//! that is secret. [`Genesis`] carries exactly that, with an encoding
+//! (`Genesis::encode`, `wire::decode_genesis`), so that anyone can rebuild
+//! the genesis ledger and validate a chain from block 1 without any
+//! pool's keys. That includes a node in another process, or a light client
+//! compiled to WASM (`wasm/`).
+//!
+//! `Forger::register` builds its pool's entry with
+//! `Forger::genesis_pool` and applies it with [`GenesisPool::apply`], so a
+//! ledger built through the simulator and one rebuilt from a decoded
+//! genesis go through the same calls.
+
+use crate::block::{pool_id, Registration};
+use crate::hash::Hash;
+use crate::ledger::{Error, Ledger};
+use crate::params::Params;
+
+/// One pool at genesis.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GenesisPool {
+    /// SLH-DSA cold verification key (`block::COLD_VK_LEN` bytes).
+    pub cold_vk: Vec<u8>,
+    pub stake: u64,
+    /// Applied in order, as genesis registrations: current at once, with no
+    /// activation delay.
+    pub registrations: Vec<Registration>,
+}
+
+impl GenesisPool {
+    /// Register this pool and its registrations in `ledger`. Every
+    /// registration must name this pool.
+    pub fn apply(&self, ledger: &mut Ledger) -> Result<Hash, Error> {
+        let id = ledger.register_pool(self.cold_vk.clone(), self.stake, None);
+        for r in &self.registrations {
+            match r {
+                Registration::Commitment {
+                    pool,
+                    epoch,
+                    commitment,
+                } if *pool == id => ledger.register_commitment(pool, *epoch, *commitment, None)?,
+                Registration::OpCert { pool, opcert } if *pool == id => {
+                    ledger.register_opcert(pool, opcert.clone(), None)?
+                }
+                Registration::Anchor { pool, anchor } if *pool == id => {
+                    ledger.register_anchor(pool, anchor.clone())?
+                }
+                _ => return Err(Error::UnknownPool),
+            }
+        }
+        Ok(id)
+    }
+
+    pub fn pool_id(&self) -> Hash {
+        pool_id(&self.cold_vk)
+    }
+}
+
+/// Everything needed to rebuild a chain's genesis ledger.
+#[derive(Clone, Debug)]
+pub struct Genesis {
+    pub params: Params,
+    pub nonce: Hash,
+    pub pools: Vec<GenesisPool>,
+}
+
+/// Leading bytes of an encoded genesis, and its format version.
+pub const GENESIS_MAGIC: &[u8; 4] = b"TSRG";
+pub const GENESIS_VERSION: u8 = 1;
+
+impl Genesis {
+    /// The genesis ledger.
+    pub fn ledger(&self) -> Result<Ledger, Error> {
+        let mut l = Ledger::new(self.params.clone(), self.nonce);
+        for p in &self.pools {
+            p.apply(&mut l)?;
+        }
+        Ok(l)
+    }
+
+    /// Encoding: magic, version, the parameters field by field, the nonce,
+    /// then each pool (cold key, stake, a registration count and the
+    /// registrations as `Registration::encode` writes them).
+    /// `wire::decode_genesis` is the strict inverse.
+    pub fn encode(&self) -> Vec<u8> {
+        let p = &self.params;
+        let mut b = Vec::new();
+        b.extend_from_slice(GENESIS_MAGIC);
+        b.push(GENESIS_VERSION);
+        for v in [
+            p.slots_per_epoch,
+            p.active_slot_coeff.0,
+            p.active_slot_coeff.1,
+            p.slots_per_kes_period,
+        ] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        b.extend_from_slice(&p.max_kes_periods.to_le_bytes());
+        for v in [
+            p.nonce_cutoff,
+            p.security_param,
+            p.stability_window,
+            p.opcert_activation_delay,
+        ] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        let eras = p.era_schedule.entries();
+        b.push(eras.len() as u8);
+        for (slot, id) in eras {
+            b.extend_from_slice(&slot.to_le_bytes());
+            b.push(*id);
+        }
+        match &p.checkpoint {
+            None => b.push(0),
+            Some((block_no, h)) => {
+                b.push(1);
+                b.extend_from_slice(&block_no.to_le_bytes());
+                b.extend_from_slice(h);
+            }
+        }
+        b.extend_from_slice(&self.nonce);
+        b.extend_from_slice(&(self.pools.len() as u16).to_le_bytes());
+        for pool in &self.pools {
+            b.extend_from_slice(&pool.cold_vk);
+            b.extend_from_slice(&pool.stake.to_le_bytes());
+            b.extend_from_slice(&(pool.registrations.len() as u16).to_le_bytes());
+            for r in &pool.registrations {
+                r.encode(&mut b);
+            }
+        }
+        b
+    }
+}
+
+/// Bounds a decoded genesis's parameters must meet, so that no ledger
+/// arithmetic divides by zero or indexes past a key. These are sanity
+/// bounds for decoding a configuration, not a statement of which
+/// parameters are secure: that is SPEC §5 and §8.
+pub fn params_sane(p: &Params) -> bool {
+    let (num, den) = p.active_slot_coeff;
+    p.slots_per_epoch > 0
+        && num > 0
+        && num.checked_mul(2).is_some_and(|d| d <= den)
+        && (1..=1 << 20).contains(&p.slots_per_kes_period)
+        && (1..=1 << 16).contains(&p.max_kes_periods)
+        && p.nonce_cutoff > 0
+        && p.nonce_cutoff < p.slots_per_epoch
+        && p.security_param > 0
+        && p.stability_window < p.slots_per_epoch
+}
+
+/// An honest chain simulated from a fresh genesis, by [`simulate`].
+pub struct Simulation {
+    /// The genesis, as public data.
+    pub genesis: Genesis,
+    pub blocks: Vec<crate::block::Block>,
+    /// The pools' forgers, as they stand after the last block (test key
+    /// material only).
+    pub forgers: Vec<crate::forge::Forger>,
+    /// The ledger after the last block.
+    pub state: Ledger,
+}
+
+/// Simulate an honest chain from a fresh genesis: `pools` forgers with
+/// equal stake (seeds `[seed_base + i; 32]`, test material only), every
+/// slot of `epochs` epochs, iVRF commitments two epochs ahead and, under
+/// anchored hash KES, each period's anchor one period ahead.
+/// `genesis.ledger()` followed by `apply_block` on each block reproduces
+/// the chain. Used by the tests and by the light-client vector generator
+/// (`wasm/`).
+pub fn simulate(params: &Params, pools: usize, epochs: u64, seed_base: u8) -> Simulation {
+    use crate::forge::Forger;
+    use crate::kes::KesScheme;
+    let nonce = [42; 32];
+    let mut forgers: Vec<Forger> = (0..pools)
+        .map(|i| Forger::new(&[seed_base.wrapping_add(i as u8); 32], params))
+        .collect();
+    let mut genesis = Genesis {
+        params: params.clone(),
+        nonce,
+        pools: Vec::new(),
+    };
+    for f in forgers.iter_mut() {
+        let mut entry = f.genesis_pool(100);
+        for epoch in [0, 1] {
+            entry.registrations.push(Registration::Commitment {
+                pool: f.pool_id(),
+                epoch,
+                commitment: f.prepare_commitment(epoch, params.slots_per_epoch),
+            });
+        }
+        genesis.pools.push(entry);
+    }
+    let mut state = genesis.ledger().expect("simulated genesis applies");
+    let anchored = params.kes_scheme() == KesScheme::HashAnchored;
+    // Epoch 2's commitments ride in the first blocks (the loop below
+    // starts at slot 1, so its epoch-start step never runs for epoch 0).
+    let mut pending: Vec<Registration> = forgers
+        .iter_mut()
+        .map(|f| Registration::Commitment {
+            pool: f.pool_id(),
+            epoch: 2,
+            commitment: f.prepare_commitment(2, params.slots_per_epoch),
+        })
+        .collect();
+    let mut blocks = Vec::new();
+    for slot in 1..epochs * params.slots_per_epoch {
+        if params.slot_in_epoch(slot) == 0 {
+            let e = params.epoch_of(slot) + 2;
+            for f in forgers.iter_mut() {
+                let commitment = f.prepare_commitment(e, params.slots_per_epoch);
+                pending.push(Registration::Commitment {
+                    pool: f.pool_id(),
+                    epoch: e,
+                    commitment,
+                });
+            }
+        }
+        if anchored && params.slot_in_kes_period(slot) == 0 {
+            let next = params.kes_period_of(slot) + 1;
+            for f in forgers.iter_mut() {
+                pending.extend(f.anchor(next));
+            }
+        }
+        let Some(i) = (0..pools).find(|&i| forgers[i].check_leader(&mut state, slot).is_some())
+        else {
+            continue;
+        };
+        let mut view = state.clone();
+        let block = forgers[i]
+            .forge_block(&mut view, slot, std::mem::take(&mut pending))
+            .expect("leader forges");
+        state.apply_block(&block).expect("honest block applies");
+        blocks.push(block);
+    }
+    Simulation {
+        genesis,
+        blocks,
+        forgers,
+        state,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::forge::Forger;
+    use crate::kes::KesScheme;
+    use crate::wire::{decode_genesis, WireError};
+
+    #[test]
+    fn decoded_genesis_rebuilds_the_chain() {
+        for kes in [KesScheme::HashAnchored, KesScheme::HashWots] {
+            let params = Params::small().with_kes(kes);
+            let Simulation {
+                genesis: g, blocks, ..
+            } = simulate(&params, 3, 2, 90);
+            assert!(blocks.len() > 100, "{kes:?}: {} blocks", blocks.len());
+            let bytes = g.encode();
+            let d = decode_genesis(&bytes).unwrap();
+            assert_eq!(d.encode(), bytes);
+            let mut l = d.ledger().unwrap();
+            for b in &blocks {
+                l.apply_block(b).unwrap();
+            }
+            assert_eq!(l.tip().unwrap().0, blocks.last().unwrap().header.hash());
+        }
+    }
+
+    #[test]
+    fn register_and_genesis_pool_build_the_same_ledger() {
+        // A ledger set up the old way (Forger::register, Forger::commit)
+        // accepts the simulated chain and ends in the same state.
+        for kes in [KesScheme::HashAnchored, KesScheme::HashWots] {
+            let params = Params::small().with_kes(kes);
+            let Simulation {
+                genesis: g, blocks, ..
+            } = simulate(&params, 3, 1, 90);
+            let mut direct = Ledger::new(params.clone(), g.nonce);
+            for i in 0..3u8 {
+                let mut f = Forger::new(&[90 + i; 32], &params);
+                f.register(&mut direct, 100).unwrap();
+                f.commit(&mut direct, 0, None).unwrap();
+                f.commit(&mut direct, 1, None).unwrap();
+            }
+            let mut rebuilt = g.ledger().unwrap();
+            for b in &blocks {
+                direct.apply_block(b).unwrap();
+                rebuilt.apply_block(b).unwrap();
+            }
+            assert_eq!(direct.tip(), rebuilt.tip());
+            assert_eq!(direct.nonce_for(3), rebuilt.nonce_for(3));
+        }
+    }
+
+    #[test]
+    fn a_registration_for_another_pool_is_refused() {
+        let params = Params::small();
+        let mut a = Forger::new(&[7; 32], &params);
+        let mut b = Forger::new(&[8; 32], &params);
+        let mut entry = a.genesis_pool(1);
+        entry.registrations = b.genesis_pool(1).registrations;
+        let mut l = Ledger::new(params, [1; 32]);
+        assert_eq!(entry.apply(&mut l), Err(Error::UnknownPool));
+    }
+
+    #[test]
+    fn decoder_refuses_bad_genesis() {
+        let params = Params::small();
+        let g = simulate(&params, 2, 0, 1).genesis;
+        let bytes = g.encode();
+        // Every strict prefix is truncated; one extra byte is trailing.
+        for cut in [0, 4, 5, 40, bytes.len() - 1] {
+            assert!(decode_genesis(&bytes[..cut]).is_err(), "cut {cut}");
+        }
+        let mut long = bytes.clone();
+        long.push(0);
+        assert_eq!(decode_genesis(&long).err(), Some(WireError::TrailingBytes));
+        // Insane parameters.
+        for bad in [
+            Params {
+                slots_per_epoch: 0,
+                ..params.clone()
+            },
+            Params {
+                active_slot_coeff: (3, 4),
+                ..params.clone()
+            },
+            Params {
+                nonce_cutoff: params.slots_per_epoch,
+                ..params.clone()
+            },
+            Params {
+                max_kes_periods: 0,
+                ..params.clone()
+            },
+        ] {
+            let g2 = Genesis {
+                params: bad,
+                ..g.clone()
+            };
+            assert_eq!(
+                decode_genesis(&g2.encode()).err(),
+                Some(WireError::OutOfRange("genesis parameters"))
+            );
+        }
+        // Duplicate pool.
+        let mut g3 = g.clone();
+        g3.pools.push(g3.pools[0].clone());
+        assert_eq!(
+            decode_genesis(&g3.encode()).err(),
+            Some(WireError::NotCanonical("genesis pools"))
+        );
+        // Wrong magic and version.
+        let mut m = bytes.clone();
+        m[0] ^= 1;
+        assert!(decode_genesis(&m).is_err());
+        let mut v = bytes;
+        v[4] = 2;
+        assert!(decode_genesis(&v).is_err());
+    }
+}

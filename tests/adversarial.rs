@@ -2380,3 +2380,28 @@ fn justification_headers_must_be_canonical_and_bounded() {
         Some(WireError::TrailingBytes)
     );
 }
+
+/// The genesis decoder (`wire::decode_genesis`), which a light client runs
+/// on bytes it fetched. Canonical only: a genesis is trusted input pinned
+/// by hash out of band (`wasm/README.md`), and a changed stake, nonce or
+/// parameter is still a well-formed genesis, so no verifier predicate
+/// could honestly reject every changed case. What must hold is that no
+/// input panics, everything accepted re-encodes to the same bytes, and a
+/// decoded genesis that rebuilds a ledger does so without panicking.
+#[test]
+fn fuzzed_genesis_never_panics_and_decodes_canonically() {
+    use tesseract::genesis::{simulate, Genesis};
+    let corpus: Vec<Vec<u8>> = [KesScheme::HashWots, KesScheme::HashAnchored]
+        .into_iter()
+        .map(|k| {
+            simulate(&Params::small().with_kes(k), 2, 0, 3)
+                .genesis
+                .encode()
+        })
+        .collect();
+    let decoded = fuzz_canonical("genesis", 0x6e5e, &corpus, wire::decode_genesis, |g| {
+        let _ = g.ledger();
+        Genesis::encode(g)
+    });
+    assert!(decoded > 0, "fuzzer never produced a decodable genesis");
+}

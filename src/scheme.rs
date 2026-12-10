@@ -175,6 +175,11 @@ impl EraSchedule {
         Self::new(eras.iter().map(|&(s, e)| (s, id_for(e, kes))).collect())
     }
 
+    /// The validated `(first slot, scheme id)` entries, in order.
+    pub fn entries(&self) -> &[(u64, u8)] {
+        &self.0
+    }
+
     pub fn always(era: Era, kes: KesScheme) -> Self {
         Self::from_eras(&[(0, era)], kes).expect("single-era schedule is valid")
     }

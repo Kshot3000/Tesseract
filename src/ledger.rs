@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::sync::Arc;
 
 use crate::block::{pool_id, Block, Header, HeaderBody, OpCert, Registration};
 use crate::hash::{h, Hash};
@@ -134,7 +135,11 @@ pub struct Ledger {
     pub params: Params,
     /// `-ln(1 - f)` in fixed point, fixed at genesis.
     neg_ln_1mf: num_bigint::BigInt,
-    pools: BTreeMap<Hash, Pool>,
+    /// Copy-on-write: a clone shares every pool and copies only the ones
+    /// it then changes (`pool_mut`). A pool holds an ~8 KB SLH-DSA
+    /// operational certificate, so copying all of them for every block
+    /// would dominate validation at mainnet pool counts.
+    pools: BTreeMap<Hash, Arc<Pool>>,
     total_stake: u64,
     /// Finalised nonce per epoch.
     nonces: BTreeMap<u64, Hash>,
@@ -178,14 +183,14 @@ impl Ledger {
         self.stake_log.push((now, id, stake));
         self.pools.insert(
             id,
-            Pool {
+            Arc::new(Pool {
                 cold_vk,
                 stake,
                 commitments: BTreeMap::new(),
                 opcerts: BTreeMap::new(),
                 pending_opcerts: BTreeMap::new(),
                 anchors: BTreeMap::new(),
-            },
+            }),
         );
         id
     }
@@ -194,7 +199,11 @@ impl Ledger {
     /// delegation changes). It affects leader election only from the epoch
     /// whose snapshot is taken after `now` (rule 7.0).
     pub fn set_stake(&mut self, pool: &Hash, stake: u64, now: u64) -> Result<(), Error> {
-        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        let p = self
+            .pools
+            .get_mut(pool)
+            .map(Arc::make_mut)
+            .ok_or(Error::UnknownPool)?;
         self.total_stake = self.total_stake - p.stake + stake;
         p.stake = stake;
         self.stake_log.push((Some(now), *pool, stake));
@@ -287,7 +296,7 @@ impl Ledger {
                 return Err(Error::EarlyCommitment { target, slot: s });
             }
         }
-        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        let p = self.pool_mut(pool).ok_or(Error::UnknownPool)?;
         // First commitment wins: a pool cannot swap it once made.
         p.commitments.entry(target).or_insert(commitment);
         Ok(())
@@ -316,7 +325,7 @@ impl Ledger {
         now: Option<u64>,
     ) -> Result<(), Error> {
         let delay = self.params.opcert_activation_delay;
-        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        let p = self.pool_mut(pool).ok_or(Error::UnknownPool)?;
         let def = scheme::lookup(oc.scheme_id).ok_or(Error::UnknownScheme(oc.scheme_id))?;
         if def.classical != oc.classical_vk.is_some() {
             return Err(Error::CredentialMismatch);
@@ -361,7 +370,7 @@ impl Ledger {
     /// Like every registration it is branch-local.
     pub fn register_anchor(&mut self, pool: &Hash, anchor: PeriodAnchor) -> Result<(), Error> {
         let max = self.params.max_kes_periods;
-        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        let p = self.pool_mut(pool).ok_or(Error::UnknownPool)?;
         let key = p
             .opcerts
             .values()
@@ -403,17 +412,24 @@ impl Ledger {
     /// registration never activates it, and a rollback past the carrying
     /// block abandons it.
     fn promote_opcert(&mut self, pool: &Hash, scheme_id: u8, slot: u64) {
-        let Some(p) = self.pools.get_mut(pool) else {
-            return;
-        };
-        let due = matches!(
-            p.pending_opcerts.get(&scheme_id),
-            Some((_, activation)) if slot >= *activation
-        );
+        // Look first: most headers promote nothing, and taking the pool
+        // mutably would copy a shared one.
+        let due = self.pools.get(pool).is_some_and(|p| {
+            matches!(
+                p.pending_opcerts.get(&scheme_id),
+                Some((_, activation)) if slot >= *activation
+            )
+        });
         if due {
+            let p = self.pool_mut(pool).unwrap();
             let (oc, _) = p.pending_opcerts.remove(&scheme_id).unwrap();
             p.opcerts.insert(scheme_id, oc);
         }
+    }
+
+    /// A pool to change, copied first if another ledger shares it.
+    fn pool_mut(&mut self, pool: &Hash) -> Option<&mut Pool> {
+        self.pools.get_mut(pool).map(Arc::make_mut)
     }
 
     pub fn tip(&self) -> Option<(Hash, u64, u64)> {
@@ -708,7 +724,7 @@ impl Ledger {
         // the period on this branch use the short form.
         if let Some(a) = self_anchor {
             let kes_pk = oc.kes_pk;
-            if let Some(p) = self.pools.get_mut(&b.pool_id) {
+            if let Some(p) = self.pool_mut(&b.pool_id) {
                 p.anchors.insert((kes_pk, a.period), a);
             }
         }
@@ -1096,5 +1112,33 @@ impl Ledger {
             offset: p.slot_in_kes_period(b.slot),
             anchor,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clones_share_pools_until_one_changes() {
+        // Copy-on-write: a clone shares every pool, a change copies only
+        // the pool it touches, and it never shows on the other ledger.
+        let mut a = Ledger::new(crate::params::Params::small(), [0; 32]);
+        let p = a.register_pool(vec![1; 32], 10, None);
+        let q = a.register_pool(vec![2; 32], 10, None);
+        let mut b = a.clone();
+        assert!(Arc::ptr_eq(&a.pools[&p], &b.pools[&p]));
+        b.register_commitment(&p, 1, [7; 32], None).unwrap();
+        assert!(!Arc::ptr_eq(&a.pools[&p], &b.pools[&p]));
+        assert!(Arc::ptr_eq(&a.pools[&q], &b.pools[&q]));
+        assert_eq!(b.pools[&p].commitments.get(&1), Some(&[7; 32]));
+        assert_eq!(a.pools[&p].commitments.get(&1), None);
+        // The other way round, and with no copy when nothing changes.
+        a.register_commitment(&p, 1, [8; 32], None).unwrap();
+        assert_eq!(a.pools[&p].commitments.get(&1), Some(&[8; 32]));
+        assert_eq!(b.pools[&p].commitments.get(&1), Some(&[7; 32]));
+        let c = b.clone();
+        b.promote_opcert(&q, 0, 1_000_000);
+        assert!(Arc::ptr_eq(&b.pools[&q], &c.pools[&q]));
     }
 }

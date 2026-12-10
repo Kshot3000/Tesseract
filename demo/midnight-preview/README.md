@@ -252,6 +252,37 @@ blocks, times, sizes. Then put the transaction ids and the measured
 numbers in "Status" and in issue #126. Label them as measured on Preview,
 with the machine they were proven on.
 
+### On Windows with WSL
+
+Run everything inside WSL, following Midnight's Windows setup guide: WSL 2
+with an Ubuntu distribution (`wsl -l -v` shows VERSION 2), and Docker
+Desktop on the WSL 2 backend with integration turned on for that Ubuntu
+distribution. Then:
+
+* **Work in the Linux filesystem.** Clone into `~` inside Ubuntu, not under
+  `/mnt/c`, so builds are not slowed by the Windows filesystem and git
+  leaves Linux line endings alone. Use the Linux `x86_64` compiler asset
+  above. Install Node.js 22.12 or later inside Ubuntu: the Windows Node.js
+  is not on the WSL path.
+* **Give WSL enough memory.** WSL 2 gets only part of the machine's RAM by
+  default, and Docker Desktop's containers share it. Key generation needs
+  about 5 GB, and the proof server needs more while it proves
+  `verifyWots`. If either is killed, raise the limit in
+  `%UserProfile%\.wslconfig`, then run `wsl --shutdown` and reopen Ubuntu:
+
+  ```ini
+  [wsl2]
+  memory=12GB
+  ```
+* **Docker from the Ubuntu shell.** With Docker Desktop running, the
+  `docker run ... -p 127.0.0.1:6300:6300 ...` line above works as written,
+  and `http://127.0.0.1:6300` is reachable from Ubuntu. If `unzip` is
+  missing, run `sudo apt-get install -y unzip`.
+* **Keep the secret in WSL.** Set `WALLET_SEED` / `WALLET_MNEMONIC` and
+  `PRIVATE_STATE_PASSWORD` in the Ubuntu shell session only. Don't put them
+  in a Windows-side file, especially in a synced folder such as OneDrive.
+  `midnight-level-db/` lives in the Ubuntu checkout; back it up from there.
+
 ## Toolchain (Preview, per Midnight's compatibility matrix)
 
 compiler 0.37.0 (language 0.29.0), compact-runtime

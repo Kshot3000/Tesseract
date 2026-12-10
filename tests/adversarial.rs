@@ -10,8 +10,8 @@
 //!   full-collection, lottery and Peras certificates and Substrate headers do so
 //!   in their own fixtures.
 //! * **Bit sweeps.** Masks `0x01`, `0x80` and `0xff` at every byte of a
-//!   valid header, vote, anchor and short plain certificate, at a spread
-//!   sample (limit 4,000 positions) of a full plain certificate, at
+//!   valid header, vote, anchor, short plain and full plain certificate
+//!   (the full-vote form every-byte since issue #213), at
 //!   every byte of each of the four Peras certificate envelopes (plain
 //!   and Telescope, full and short), of the two Telescope envelopes at
 //!   the 64-bit parameters of `peras.rs`'s own test (issue #207), and
@@ -725,7 +725,7 @@ fn no_mutated_vote_anchor_or_certificate_is_accepted() {
     sweep(
         &wire::encode_telescope(&v.cert),
         &MASKS,
-        4_000,
+        usize::MAX,
         |m| match wire::decode_telescope(m, &v.p, &v.c) {
             Err(_) => false,
             Ok(x) => verify_telescope(&v.c, &v.p, ROUND, &BLOCK, &x),

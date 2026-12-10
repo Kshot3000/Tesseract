@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "description": "Tesseract WOTS+ verification and PQ key registration on Midnight Preview (testnet only). Proves the primitives execute on Midnight's stack; does not deploy Tesseract consensus.",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "dependencies": {
     "@midnight-ntwrk/compact-runtime": "0.22.0",
     "@midnightntwrk/midnight-js-contracts": "6.0.0",

@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Issue #134 step-3 table generator.
 
-Usage: python tables134.py [jsonl]   (default: combined-134-post131.jsonl)
+Usage: python scripts/combined_cuts_134_tables.py [jsonl]
+       (default: bench/results/combined-134-post137.jsonl)
 Prints markdown tables + structural checks to stdout.
 """
 import json, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "combined-134-post131.jsonl")
+ROOT = os.path.dirname(HERE)
+path = (
+    sys.argv[1]
+    if len(sys.argv) > 1
+    else os.path.join(ROOT, "bench", "results", "combined-134-post137.jsonl")
+)
 
 recs = {}
 for line in open(path, encoding="utf-8"):

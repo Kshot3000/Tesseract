@@ -83,10 +83,12 @@ this tree, every figure exact:
 Matrix: topology {ring:1, rand:3} x fanoutadv {1,2,3} (rand:3 {2,3}) x seeds
 {0,1,2} in the honest and equivocate scenarios; late at topology {ring:1,
 rand:1} x fanoutadv {2,3} x seeds {0,1,2} (n=3 control runs — with 2 peers
-neither published bound can bite). 42 combined runs plus 7 same-seed topo-only
-controls added for the "together vs each alone" comparison (c-honest-ring1-s1,
+neither published bound can bite). The 69 records are 42 combined runs, the
+16 published single-cut controls, 7 same-seed topo-only controls added for
+the "together vs each alone" comparison (c-honest-ring1-s1,
 c-honest-ring1-s2, c-honest-rand3-s2, c-equiv-ring1-s0, c-equiv-ring1-s2,
-c-equiv-rand3-s0, c-equiv-rand3-s2). 69 runs, every one rc=0. Driver and table
+c-equiv-rand3-s0, c-equiv-rand3-s2), and 4 mesh seed baselines. Every run
+returned rc=0. Driver and table
 generator: `scripts/combined_cuts_134.py` and `scripts/combined_cuts_134_tables.py`
 (NETSIM_BIN/NETSIM_CWD overridable); raw records committed as
 `bench/results/combined-134-post131.jsonl` and `-post137.jsonl` (69 tags each).
@@ -111,10 +113,11 @@ Tree: branch `hermes/combined-gossip-134` rebased onto origin/main `bb4692a`
   rolled back slot 1398, re-submitted, rebroadcast [0], 50 invalid, epoch-2
   pool-1 0 vs others 37 — reproduces under both bounds, both topologies.
 - **late seeds 1/2 are new baselines** (no published control; Measured): seed 1
-  — the delayed commitment still landed in-window (0 invalid; pool-1 epoch-2
-  blocks 45 vs others 31/42); seed 2 — pool-1's epoch-2 commitment never landed
-  (0 blocks, 33 invalid, no landed-then-rolled-back path): a starvation mode
-  distinct from the late-landing mode of seed 0.
+  — the delayed commitment still landed in-window and was not rolled back
+  after the deadline (0 invalid; pool-1 blocks by epoch [31, 42, 45]); seed 2
+  — pool-1's epoch-2 commitment never landed (0 epoch-2 blocks, 33 invalid,
+  no landed-then-rolled-back path): a starvation mode distinct from the
+  late-landing mode of seed 0.
 
 ### Headline: the combined cut never moved a chain outcome
 
@@ -123,16 +126,18 @@ ring:1/rand:3 x 3 seeds x each bound): chain length, rollback count, deepest
 rollback, per-epoch pool-1 block counts identical in every pair — and the
 equivocation count and adversary share (128/112 of 294 = 38.1% at seed 0,
 110/98 of 294 = 33.3% at seed 1, 132/113 of 317 = 35.6% at seed 2) identical in
-every equivocate pair. **Measured.** The combined cut changes how fast
-registrations propagate — deliveries, scheduled sends, re-submissions — and
-never changes which blocks land, what the adversary forges, or when the chain
-converges, in this model.
+every equivocate pair. **Measured.** In these runs the combined cut changes
+registration-gossip traffic — deliveries, scheduled sends and
+re-submissions — without changing any of those recorded chain-level figures.
+Block identities and convergence timing were not recorded, so this is not a
+claim that every block or convergence slot was identical.
 
 ### Together vs each alone
 
-- **vs topo-only alone**: identical whenever f ≥ the candidate count (ring:1
-  f=2/3, every seed, both scenarios — the 12 structural comparisons above).
-  Strictly less propagation when f < the candidate count: rand:3 honest
+- **vs topo-only alone**: identical on every recorded core field whenever
+  f ≥ the candidate count (ring:1 f=2/3, every seed, both scenarios — the 12
+  structural comparisons above). Pool-1 deliveries are lower in the measured
+  rand:3 cases where the bound bites: honest
   deliveries 18→6 (f=2) / 18→9 (f=3) at seed 0; 17→8 / 17→12 at seed 1;
   15→6 / 15→9 at seed 2. Equivocate shows the same shape (18→6/9, 17→8/12,
   15→6/9 deliveries) with re-submissions rising at seed 1 (12→13 at f=2,
@@ -222,9 +227,10 @@ Late (seed 0 carries the published scripted path; seeds 1/2 are new baselines):
 
 ### What this does not show
 
-- No claim beyond this model: 10 pools / 3 epochs / fixed delays. The
-  invariance above covers the figures this simulator measures; it is not a
-  proof about Cardano or Midnight.
+- No claim beyond this model: honest/equivocate at 10 pools, late at 3 pools,
+  3 epochs and fixed delays. Registration gossip is topology-bound, but block
+  propagation remains topology-free. The invariance above covers the figures
+  recorded here; it is not a proof about Cardano or Midnight.
 - The late seeds 1/2 rows have no published control to reproduce; they are
   new Measured baselines, not reproductions.
 - fanoutadv=1 at rand:3 was not run (the packet matrix is ring:1 x {1,2,3},

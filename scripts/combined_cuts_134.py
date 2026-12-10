@@ -1,15 +1,26 @@
 #!/usr/bin/env python3
 """Issue #134 runner: run netsim configs, extract report figures, append JSONL.
 
-Usage: python run134.py [--force] TAG [TAG ...]   (no TAGs = all)
-Results: combined-134.jsonl next to this script.
+Usage: python scripts/combined_cuts_134.py [--force] TAG [TAG ...]
+       (no TAGs = all)
+Results: bench/results/combined-134.jsonl by default. Build the release
+netsim binary first; RUN134_OUT, NETSIM_BIN and NETSIM_CWD override the
+repository-relative defaults.
 """
 import json, os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.environ.get("RUN134_OUT", os.path.join(HERE, "combined-134.jsonl"))
-BIN = os.environ.get("NETSIM_BIN", r"C:/Users/kyleb_ypppor6/tesseract-134/target/release/netsim.exe")
-CWD = os.environ.get("NETSIM_CWD", r"C:/Users/kyleb_ypppor6/tesseract-134")
+ROOT = os.path.dirname(HERE)
+OUT = os.environ.get(
+    "RUN134_OUT", os.path.join(ROOT, "bench", "results", "combined-134.jsonl")
+)
+BIN = os.environ.get(
+    "NETSIM_BIN",
+    os.path.join(
+        ROOT, "target", "release", "netsim.exe" if os.name == "nt" else "netsim"
+    ),
+)
+CWD = os.environ.get("NETSIM_CWD", ROOT)
 
 # scenario bases
 H_BASE = ["pools=10", "epochs=3", "adv=0", "watch=1"]          # honest (delay 2 default)

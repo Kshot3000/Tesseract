@@ -22,7 +22,8 @@
 //!
 //! [`CheckpointStore::load`] returns `Ok(None)` when no checkpoint exists yet
 //! and fails loudly on a file that cannot describe a key with the store's
-//! parameters, rather than silently restoring a too-early state.
+//! parameters. A well-formed but older state is not in that class: it loads
+//! as if current, which is the rollback boundary above.
 
 use std::fs::{self, File};
 use std::io::{self, Write};

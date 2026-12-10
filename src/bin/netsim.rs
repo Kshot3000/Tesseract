@@ -1427,9 +1427,9 @@ fn main() {
     let mut bt_rb_tie = 0u64; // rollback events: tie-break wins
     let mut bt_rb_stale = 0u64; // rollback events: forged on a superseded tip
     let mut bt_rb_late = 0u64; // rollback events: heavier chain, forged on the frontier
-    // Forge-time height snapshot per block: (forger's tip height, max tip
-    // height over all nodes at the same moment), taken before the forger's
-    // own store takes the block. Classifies `stale_tip_forge`.
+                               // Forge-time height snapshot per block: (forger's tip height, max tip
+                               // height over all nodes at the same moment), taken before the forger's
+                               // own store takes the block. Classifies `stale_tip_forge`.
     let mut bt_forge_info: HashMap<Hash, (u64, u64)> = HashMap::new();
     let (mut equivocations, mut ground) = (0u64, 0u64);
     // Registrations waiting to land in a block, and the bookkeeping the
@@ -1898,8 +1898,7 @@ fn main() {
                                 match added {
                                     Added::Duplicate => bt_dup_copies += 1,
                                     _ => {
-                                        let d =
-                                            slot.saturating_sub(m.block.header.body.slot);
+                                        let d = slot.saturating_sub(m.block.header.body.slot);
                                         bt_arrivals += 1;
                                         bt_arrival_sum += d;
                                         bt_arrival_max = bt_arrival_max.max(d);
@@ -1924,18 +1923,20 @@ fn main() {
                                             if rolled_back > 0 {
                                                 if let Some(old) = old_tip {
                                                     let bh = m.block.header.hash();
-                                                    let tie = tie_break_switch(
-                                                        &nodes[m.to], &bh, &old,
-                                                    );
+                                                    let tie =
+                                                        tie_break_switch(&nodes[m.to], &bh, &old);
+                                                    // No forge-time snapshot: the cause
+                                                    // cannot be separated, so leave the
+                                                    // event to the residual bucket
+                                                    // rather than allocating it.
                                                     let stale = bt_forge_info
                                                         .get(&bh)
-                                                        .map(|&(fh, fr)| fh < fr)
-                                                        .unwrap_or(false);
+                                                        .map(|&(fh, fr)| fh < fr);
                                                     if tie {
                                                         bt_rb_tie += 1;
-                                                    } else if stale {
+                                                    } else if stale == Some(true) {
                                                         bt_rb_stale += 1;
-                                                    } else {
+                                                    } else if stale == Some(false) {
                                                         bt_rb_late += 1;
                                                     }
                                                 }

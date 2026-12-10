@@ -1,8 +1,9 @@
 # Blocktopo arrival-delay and rollback-cause decomposition (issue #177)
 
 Measured 2026-12-10, release build of branch hermes/blocktopo-arrival-177
-at origin/main 3e38712 (the tree PR #170's figures were re-confirmed
-on before instrumenting). Scope: honest runs in this simulator under
+based on d13690c; PR #170's figures were re-confirmed on 3e38712
+before instrumenting (the intervening merge touched no netsim or
+chain code). Scope: honest runs in this simulator under
 this delay model — not a network measurement and not a Delta bound.
 The counter definitions were checkpointed on the issue before coding
 (claim comment, step-1 comment); this file reports only what the
@@ -119,12 +120,12 @@ Labelled **Measured** (this tree, these runs):
   total exactly (the residual is what defines it — see Gap below).
 - Hop-1 copies are accepted on arrival in every cell (mean = max =
   1 + delay = 3 slots): parent-waiting never occurred on a direct
-  publish here. Waiting shows up on relayed copies — hop 2 means are
-  exactly 5.0 (= 1 + 2·delay) with max 5 in the ring cells, and the
-  hop 3+ maxima (11 ring, 9/7 rand) match the graphs' diameters: a
-  hop-k copy with no waiting arrives 1 + k·delay slots after forging,
-  so the ring's max 11 is a 5-hop path (ring diameter 5) and rand:3's
-  9/7 are 4- and 3-hop paths.
+  publish here. Hop-2 copies likewise sit at their no-waiting floor
+  in every cell (mean 5.0 = 1 + 2·delay, max 5). The hop 3+ bucket
+  aggregates every longer path, so its maxima (11 ring, 9/7 rand)
+  are consistent with no-waiting paths of 1 + k·delay slots but do
+  not by themselves separate path length from parent-waiting inside
+  the bucket.
 - Duplicate copies scale with graph density: rand:3 (14/19 links)
   schedules far more redundant copies than ring:1 (10 links) — 3470
   and 7740 duplicates against 741/750, and at seed 1 the denser graph
@@ -162,7 +163,10 @@ they fired unclassified), and the arrival statistics cover the
 blocktopo channel only. Queued copies are not split by reason
 (parent-missing vs slot-never-due) nor by hop. The hop field records
 topological relays, not link delays; a copy's `at` slot already
-carries the schedule.
+carries the schedule. The stale-tip frontier snapshot is taken in
+the simulator's sequential leader loop, so in a multi-leader slot an
+earlier leader's own forge-time store can make a later leader read
+as behind the frontier; that ordering effect is not separated.
 
 ## Verdict
 

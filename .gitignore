@@ -3,3 +3,4 @@ video/music.wav
 ffi/target/
 wasm/target/
 wasm/node_modules/
+__pycache__/

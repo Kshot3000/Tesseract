@@ -1,0 +1,210 @@
+//! Fixture and Rust baseline for the GPU WOTS+ verification experiment
+//! (`bench/gpu-wots/`). Research only: synthetic, public test keys; nothing
+//! here touches a real key, the chain or consensus.
+//!
+//! cargo run --release --example gpu_wots -- gen <count> <dir> [seed]
+//!   Writes <dir>/in.bin (records), <dir>/want.bin (what Tesseract's own
+//!   `wots::pk_from_sig::<Blake2b>` returns for each record, the oracle) and
+//!   <dir>/keys.bin (each signer's public key). Every 7th record is tampered
+//!   (one bit of the signature or of the digest), so its implied key must
+//!   differ from the signer's. Every 97th record from the 5th on is an edge
+//!   case: an all-zero digest, an all-ones digest, or all-ones addresses.
+//!
+//! cargo run --release --example gpu_wots -- bench <dir> [reps]
+//!   Times `pk_from_sig` over the same records on one thread and on every
+//!   core, the baseline any GPU number must be read against.
+//!
+//! Record: ps (16) | addr 3 x u64le (24) | digest (16) | 35 chain values (560) = 616 bytes.
+use std::fs;
+use std::path::Path;
+use std::time::Instant;
+use tesseract::hash::h;
+use tesseract::wots::{self, Blake2b, Node, LEN, N};
+
+const REC: usize = N + 24 + N + LEN * N;
+const MAX: usize = 1 << 18;
+
+fn die(msg: &str) -> ! {
+    eprintln!("gpu_wots: {msg}");
+    std::process::exit(2)
+}
+
+fn node(tag: &str, seed: u64, i: u64) -> Node {
+    h(tag, &[&seed.to_le_bytes(), &i.to_le_bytes()])[..N]
+        .try_into()
+        .unwrap()
+}
+
+struct Rec {
+    ps: Node,
+    addr: [u64; 3],
+    msg: Node,
+    sig: Vec<Node>,
+}
+
+fn parse(bytes: &[u8]) -> Vec<Rec> {
+    if bytes.is_empty() || bytes.len() % REC != 0 || bytes.len() / REC > MAX {
+        die("in.bin must hold 1..262144 records of 616 bytes");
+    }
+    bytes
+        .chunks(REC)
+        .map(|r| {
+            let u = |k: usize| u64::from_le_bytes(r[N + 8 * k..N + 8 * k + 8].try_into().unwrap());
+            Rec {
+                ps: r[..N].try_into().unwrap(),
+                addr: [u(0), u(1), u(2)],
+                msg: r[N + 24..2 * N + 24].try_into().unwrap(),
+                sig: r[2 * N + 24..]
+                    .chunks(N)
+                    .map(|c| c.try_into().unwrap())
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+fn verify_all(recs: &[Rec]) -> Vec<Node> {
+    recs.iter()
+        .map(|r| wots::pk_from_sig::<Blake2b>(&r.sig, &r.ps, &r.addr, &r.msg).unwrap())
+        .collect()
+}
+
+fn gen(count: usize, dir: &Path, seed: u64) {
+    if count == 0 || count > MAX {
+        die("count must be 1..262144");
+    }
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let per = count.div_ceil(threads);
+    let parts: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..threads)
+            .map(|t| {
+                s.spawn(move || {
+                    let (mut inp, mut want, mut keys) = (vec![], vec![], vec![]);
+                    for i in (t * per)..((t + 1) * per).min(count) {
+                        let i = i as u64;
+                        // Synthetic public test keys: the "secret" is a hash of
+                        // the fixture seed, written down by this file.
+                        let secret = h(
+                            "bench/gpu-wots/secret",
+                            &[&seed.to_le_bytes(), &i.to_le_bytes()],
+                        );
+                        let ps = node("bench/gpu-wots/ps", seed, i);
+                        // Edge cases every 97 records: a digest of all zeros
+                        // (every chain runs 15 steps), of all ones (no steps),
+                        // and the largest address words.
+                        let addr = if i % 97 == 7 {
+                            [u64::MAX; 3]
+                        } else {
+                            [1, i / 4096, i % 4096]
+                        };
+                        let mut msg = match i % 97 {
+                            5 => [0u8; N],
+                            6 => [0xffu8; N],
+                            _ => node("bench/gpu-wots/msg", seed, i),
+                        };
+                        let mut sig = wots::sign::<Blake2b>(&secret, &ps, &addr, &msg);
+                        let key = wots::pk_from_sig::<Blake2b>(&sig, &ps, &addr, &msg).unwrap();
+                        if i % 7 == 3 {
+                            let b = (i as usize * 31) % (LEN * N + N);
+                            if b < N {
+                                msg[b] ^= 1 << (i % 8);
+                            } else {
+                                sig[(b - N) / N][(b - N) % N] ^= 1 << (i % 8);
+                            }
+                        }
+                        inp.extend_from_slice(&ps);
+                        for a in addr {
+                            inp.extend_from_slice(&a.to_le_bytes());
+                        }
+                        inp.extend_from_slice(&msg);
+                        for c in &sig {
+                            inp.extend_from_slice(c);
+                        }
+                        want.extend_from_slice(
+                            &wots::pk_from_sig::<Blake2b>(&sig, &ps, &addr, &msg).unwrap(),
+                        );
+                        keys.extend_from_slice(&key);
+                    }
+                    (inp, want, keys)
+                })
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    fs::create_dir_all(dir).unwrap_or_else(|e| die(&format!("{}: {e}", dir.display())));
+    for (k, name) in ["in.bin", "want.bin", "keys.bin"].iter().enumerate() {
+        let all: Vec<u8> = parts
+            .iter()
+            .flat_map(|p| [&p.0, &p.1, &p.2][k].iter().copied())
+            .collect();
+        fs::write(dir.join(name), all).unwrap_or_else(|e| die(&format!("{name}: {e}")));
+    }
+    // The tampered records must be rejected; check the fixture before use.
+    let want = fs::read(dir.join("want.bin")).unwrap();
+    let keys = fs::read(dir.join("keys.bin")).unwrap();
+    let rejected = (0..count)
+        .filter(|&i| want[16 * i..16 * i + 16] != keys[16 * i..16 * i + 16])
+        .count();
+    let tampered = (0..count as u64).filter(|i| i % 7 == 3).count();
+    if rejected != tampered {
+        die(&format!(
+            "fixture: {rejected} rejected, expected {tampered}"
+        ));
+    }
+    println!("{count} records, {tampered} tampered");
+}
+
+fn median(mut v: Vec<f64>) -> f64 {
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[v.len() / 2]
+}
+
+fn bench(dir: &Path, reps: usize) {
+    if !(1..=20).contains(&reps) {
+        die("reps must be 1..20");
+    }
+    let recs =
+        parse(&fs::read(dir.join("in.bin")).unwrap_or_else(|e| die(&format!("in.bin: {e}"))));
+    let want = fs::read(dir.join("want.bin")).unwrap_or_else(|e| die(&format!("want.bin: {e}")));
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut one = vec![];
+    let mut all = vec![];
+    for _ in 0..reps {
+        let t = Instant::now();
+        let out = verify_all(&recs);
+        one.push(t.elapsed().as_secs_f64());
+        if out.concat() != want {
+            die("single-thread output differs from want.bin");
+        }
+        let t = Instant::now();
+        let per = recs.len().div_ceil(threads);
+        let out: Vec<Node> = std::thread::scope(|s| {
+            let hs: Vec<_> = recs
+                .chunks(per)
+                .map(|c| s.spawn(move || verify_all(c)))
+                .collect();
+            hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        all.push(t.elapsed().as_secs_f64());
+        if out.concat() != want {
+            die("multi-thread output differs from want.bin");
+        }
+    }
+    // One line, parsed by run.py: threads, 1-thread median s, all-core median s.
+    println!("{threads} {:.9} {:.9}", median(one), median(all));
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let num = |s: &str| {
+        s.parse::<u64>()
+            .unwrap_or_else(|_| die(&format!("not a number: {s}")))
+    };
+    match a.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["gen", n, d] => gen(num(n) as usize, Path::new(d), 20261211),
+        ["gen", n, d, s] => gen(num(n) as usize, Path::new(d), num(s)),
+        ["bench", d] => bench(Path::new(d), 5),
+        ["bench", d, r] => bench(Path::new(d), num(r) as usize),
+        _ => die("usage: gpu_wots gen <count> <dir> [seed] | bench <dir> [reps]"),
+    }
+}

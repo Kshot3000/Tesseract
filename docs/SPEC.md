@@ -1251,6 +1251,11 @@ denominator, and a wrapping sum shrank it. Weights remain the verifier's
 own input, so this is boundary hardening, not evidence an attacker can
 rewrite an honest ledger's committee; every in-repo weighted committee uses
 weight 1 per seat, so no published number moves.
+The certificate parameters themselves fail closed the same way (issue
+#304): ALBA/Telescope `u = 0`, Telescope `n_p = 0`, and a zero full-cert
+quorum are refused by prove, verify, search and the wire decoders — before
+this an empty certificate passed vacuously and `n_p = 0` panicked on the bin
+modulo. The choosers never emit these values, so no published number moves.
 
 - **Votes.** Every `round` slots (default 20), each pool signs a real
   hash-KES vote (`src/vote.rs`) for the block `vdepth` blocks behind its tip

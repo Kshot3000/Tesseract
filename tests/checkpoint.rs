@@ -161,7 +161,7 @@ fn restored_fails_loudly_on_a_checkpoint_it_cannot_honour() {
     // Truncated file.
     fs::write(store.path(), [0xAA; 5]).unwrap();
     assert!(Forger::restored(&seed, &params, store.clone()).is_err());
-    // Well-formed encoding, but a period this key does not have.
+    // A bare identity-less state, and a period this key does not have:
     fs::write(
         store.path(),
         HashKesState {
@@ -192,7 +192,8 @@ fn image_restore_of_an_older_valid_checkpoint_reopens_released_slots() {
     let (mut ledger, mut pool) = setup(&params, &seed, Some(store.clone()));
     let slot_a = next_lead(&mut ledger, &pool, 0);
     assert!(pool.forge(&mut ledger, slot_a, b"a").is_some());
-    let snapshot = store.load().unwrap().unwrap();
+    let snapshot_state = store.load().unwrap().unwrap();
+    let snapshot = fs::read(store.path()).unwrap();
 
     // Two more leads inside the SAME KES period: the boundary under test is
     // about one period, where the one-time keys are that period's WOTS+
@@ -214,14 +215,15 @@ fn image_restore_of_an_older_valid_checkpoint_reopens_released_slots() {
         })
         .collect();
     let live = store.load().unwrap().unwrap();
-    assert!(live.last_signed.unwrap() > snapshot.last_signed.unwrap());
+    assert!(live.last_signed.unwrap() > snapshot_state.last_signed.unwrap());
 
     // Simulate a backup / filesystem / VM-snapshot restore: the store's
-    // file goes back to the older VALID checkpoint. The 13-byte encoding
-    // (period || tag || offset) carries no timestamp, monotonic counter or
-    // chain anchor, so the loader cannot tell this state from a current
-    // one — it is well-formed and in range, and is accepted.
-    fs::write(store.path(), snapshot.encode()).unwrap();
+    // file goes back, whole, to the older VALID record. The record binds
+    // the state to the pool's key history (issue #233) but carries no
+    // timestamp, monotonic counter or chain anchor, so the loader cannot
+    // tell this state from a current one — it is well-formed and in range,
+    // and is accepted. Local history is rollback-erasable by construction.
+    fs::write(store.path(), &snapshot).unwrap();
 
     // The restored forger honours the stale watermark: it refuses slot_a,
     // still covered by it...

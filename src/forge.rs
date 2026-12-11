@@ -6,13 +6,14 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use ed25519_dalek::{Signer as _, SigningKey};
 
-use crate::anchor::{HighWater, MonotonicAnchor};
+use crate::anchor::{EnrolledKey, HighWater, SignerMonotonicAnchor};
 use crate::block::{
     body_hash, encode_body, Block, ColdKey, Header, HeaderBody, OpCert, Registration,
 };
-use crate::checkpoint::CheckpointStore;
+use crate::checkpoint::{CheckpointRecord, CheckpointStore};
 use crate::genesis::GenesisPool;
 use crate::hash::{h, Hash};
+use crate::hashkes::HashKesState;
 use crate::ivrf::{IvrfKey, IvrfOutput};
 use crate::kes::{KesKey, KesScheme};
 use crate::ledger::{Error, Ledger};
@@ -45,21 +46,22 @@ pub struct Forger {
     /// memory only; a forger built with [`Forger::restored`] persists the
     /// checkpoint before releasing every signature.
     store: Option<CheckpointStore>,
-    /// External monotonic anchor for the hash KES (SPEC §12, issue
-    /// #219), outside the restorable image. `None` keeps only the
+    /// Signer-scoped external monotonic anchor for the hash KES
+    /// (SPEC §12, issues #219, #233), outside the restorable image. `None` keeps only the
     /// local checkpoint's crash/restart guarantee; a forger built
     /// with [`Forger::restored_with_anchor`] reserves every signing
     /// position on the anchor before creating the signature, and
     /// releases nothing when the anchor refuses or is unavailable.
-    anchor: Option<Arc<dyn MonotonicAnchor>>,
-    /// Every KES public key this forger has held in this process: the
-    /// initial key and each key a rotation adopted. A rotation seed
-    /// that regenerates one of them is refused (issue #224) — a fresh
-    /// checkpoint, and a fresh empty anchor enrolled for the same key,
-    /// would otherwise re-open one-time leaves already released.
-    /// In-memory only: the checkpoint carries no key identity and
-    /// rotations are not persisted, so keys held before a restart are
-    /// not known here (Gap, SPEC §12).
+    anchor: Option<Arc<dyn SignerMonotonicAnchor>>,
+    /// Every KES public key this forger has held, in adoption order: the
+    /// initial key and each key a rotation adopted. A rotation seed that
+    /// regenerates one of them is refused (issue #224) — a fresh
+    /// checkpoint around an old key would otherwise re-open one-time
+    /// leaves already released. With a checkpoint store the history is
+    /// persisted with every state (issue #233), so it survives restart;
+    /// with an anchor the external signer's history is authoritative and
+    /// this is its local copy. Only a storeless forger keeps it in memory
+    /// alone.
     held_kes_keys: Vec<Hash>,
 }
 
@@ -121,37 +123,143 @@ impl Forger {
     /// is returned (`forge`), write-ahead: no signature is ever released
     /// without a durable checkpoint behind it.
     ///
-    /// Fails only if a checkpoint exists but cannot describe this pool's key
-    /// (corrupt or out of range); no checkpoint file yet starts the key fresh,
+    /// The persisted record binds the state to every KES public key the
+    /// pool has held (issue #233). This entry point derives the pool's
+    /// first KES key, so it is refused once a rotation is on record:
+    /// restart a rotated pool with [`Forger::restored_with_kes_seed`],
+    /// supplying the current key's seed (no secret is ever persisted).
+    /// A checkpoint that cannot describe this pool's current key —
+    /// corrupt, identity-less, out of range, or naming another key
+    /// current — fails loudly; no checkpoint file yet starts fresh,
     /// exactly like [`Forger::new`]. Under the ML-DSA KES scheme there is
     /// nothing to checkpoint (per-period keys are not one-time keys), the
     /// store is never written, and any stored file is ignored.
+    ///
+    /// Local history closes ordinary restart only: the record rolls back
+    /// with the image that holds it, so an image restore to before a
+    /// rotation also restores ignorance of it. That is what the external
+    /// anchor is for ([`Forger::restored_with_anchor`]).
     pub fn restored(
         seed: &Hash,
         params: &Params,
         store: CheckpointStore,
     ) -> Result<Self, std::io::Error> {
-        let mut f = Forger::new(seed, params);
-        f.store = Some(store.clone());
-        if params.kes_scheme().is_hash() {
-            if let Some(state) = store.load()? {
-                match KesKey::restore_hash(
-                    &Self::kes_seed(seed),
-                    params.max_kes_periods,
-                    params.slots_per_kes_period,
-                    &state,
-                ) {
-                    Some(kes) => f.kes = kes,
-                    None => {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            "stored checkpoint does not describe this pool's KES key",
-                        ));
-                    }
-                }
+        Self::restored_unanchored(seed, None, params, store)
+    }
+
+    /// [`Forger::restored`] for a pool whose current KES key came from a
+    /// rotation: `kes_seed` is that key's seed, supplied by the operator
+    /// because the checkpoint record stores public keys only. Refused
+    /// unless it derives the record's current key — an earlier key's seed
+    /// cannot restart the pool, however fresh its local state would look.
+    pub fn restored_with_kes_seed(
+        seed: &Hash,
+        kes_seed: &Hash,
+        params: &Params,
+        store: CheckpointStore,
+    ) -> Result<Self, std::io::Error> {
+        Self::restored_unanchored(seed, Some(kes_seed), params, store)
+    }
+
+    fn restored_unanchored(
+        seed: &Hash,
+        kes_seed: Option<&Hash>,
+        params: &Params,
+        store: CheckpointStore,
+    ) -> Result<Self, std::io::Error> {
+        let (mut f, record, actual) = Self::restored_local(seed, kes_seed, params, store)?;
+        if let Some(r) = record {
+            if r.held_keys.last() != Some(&f.kes.public_key()) {
+                return Err(invalid(
+                    "supplied KES seed does not derive the checkpoint's current key".into(),
+                ));
             }
+            f.restore_from(
+                params,
+                &actual,
+                r.state,
+                r.held_keys,
+                r.counter,
+                r.start_period,
+            )?;
         }
         Ok(f)
+    }
+
+    /// The pool's keys, its local record if one exists, and the seed of
+    /// the KES key the caller supplied (or the pool's first). No state is
+    /// applied yet: the unanchored and anchored paths reconcile the
+    /// record under different authorities.
+    fn restored_local(
+        seed: &Hash,
+        kes_seed: Option<&Hash>,
+        params: &Params,
+        store: CheckpointStore,
+    ) -> Result<(Self, Option<CheckpointRecord>, Hash), std::io::Error> {
+        let mut f = Forger::new(seed, params);
+        let actual = kes_seed.copied().unwrap_or_else(|| Self::kes_seed(seed));
+        if actual != Self::kes_seed(seed) {
+            f.kes = KesKey::generate(
+                f.scheme,
+                &actual,
+                params.max_kes_periods,
+                params.slots_per_kes_period,
+            );
+            f.held_kes_keys = vec![f.kes.public_key()];
+            f.opcerts = issue_all(&f.cold, params, &f.classical, &f.kes, 0, 0);
+        }
+        f.store = Some(store.clone());
+        let record = if params.kes_scheme().is_hash() {
+            store.load_record()?
+        } else {
+            None
+        };
+        Ok((f, record, actual))
+    }
+
+    fn restore_from(
+        &mut self,
+        params: &Params,
+        kes_seed: &Hash,
+        state: HashKesState,
+        held_keys: Vec<Hash>,
+        counter: u64,
+        start_period: u32,
+    ) -> Result<(), std::io::Error> {
+        self.kes = KesKey::restore_hash(
+            kes_seed,
+            params.max_kes_periods,
+            params.slots_per_kes_period,
+            &state,
+        )
+        .ok_or_else(|| invalid("checkpoint state does not describe this KES key".into()))?;
+        self.held_kes_keys = held_keys;
+        self.counter = counter;
+        self.start_period = start_period;
+        self.opcerts = issue_all(
+            &self.cold,
+            params,
+            &self.classical,
+            &self.kes,
+            counter,
+            start_period,
+        );
+        Ok(())
+    }
+
+    /// Persist state and key history together, if this forger has a store
+    /// and a hash KES. The one write path, so no caller can move the state
+    /// without the history that says whose it is.
+    fn persist(&self) -> std::io::Result<()> {
+        if let (Some(store), Some(state)) = (&self.store, self.kes.hash_checkpoint()) {
+            store.save_record(&CheckpointRecord {
+                state,
+                held_keys: self.held_kes_keys.clone(),
+                counter: self.counter,
+                start_period: self.start_period,
+            })?;
+        }
+        Ok(())
     }
 
     /// This forger's KES public key: the identity an external monotonic
@@ -160,35 +268,65 @@ impl Forger {
         self.kes.public_key()
     }
 
-    /// [`Forger::restored`] plus the external monotonic anchor that is
-    /// the primary rollback defense (SPEC §12, issue #219): the anchor
-    /// lives outside the restorable image and binds this key's identity
-    /// to the highest `(period, offset)` ever reserved for it.
+    /// [`Forger::restored`] plus the signer-scoped external monotonic
+    /// anchor that is the primary rollback defense (SPEC §12, issues
+    /// #219, #233): the anchor lives outside the restorable image and
+    /// holds every KES key ever enrolled for this pool, in order, plus
+    /// the current key's highest `(period, offset)` ever reserved.
     ///
-    /// Startup reconciliation, fail-closed:
+    /// Startup reconciliation, fail-closed, with the anchor authoritative:
     ///
-    /// - anchor unavailable, enrolled for another key, or holding a
-    ///   position this key cannot have: error, no forger;
-    /// - local checkpoint ahead of the anchor (or any signed history
-    ///   under an anchor that has reserved nothing): error — signatures
-    ///   may have been released unanchored, so neither state can be
-    ///   trusted to bound the other; recovery is key rotation onto a
-    ///   newly enrolled anchor, not guessing;
-    /// - anchor ahead of the local checkpoint (the image-rollback
-    ///   case): the key is fast-forwarded to the anchor's high-water
-    ///   mark and that state persisted locally, so no position at or
-    ///   below the mark can be signed again.
+    /// - anchor unavailable, enrolled for another pool, holding a history
+    ///   that repeats a key or skips a counter, or a position this key
+    ///   cannot have: error, no forger;
+    /// - the supplied key is not the anchor's current key — an earlier key
+    ///   an image rollback brought back, or an unknown one: error. A
+    ///   rotated pool restarts with
+    ///   [`Forger::restored_with_anchor_and_kes_seed`];
+    /// - a local record whose history is not a prefix of the anchor's, or
+    ///   whose counter or start period disagrees with it, or a local state
+    ///   for the current key ahead of the anchor (signatures may have been
+    ///   released unanchored): error, neither state bounds the other;
+    /// - a local record rolled back past a rotation, or no local record:
+    ///   the current key starts from the anchor alone, fast-forwarded to
+    ///   its high-water mark, so the rollback re-opens neither the old key
+    ///   nor a position the current key already reserved. The reconciled
+    ///   record is persisted locally before the forger is returned.
     ///
-    /// From then on `forge` reserves each position on the anchor
-    /// *before* creating the signature; a refused or unavailable
-    /// anchor releases nothing. Hash KES only: the ML-DSA KES has no
-    /// one-time keys to anchor, and asking is an error rather than a
-    /// silently unanchored forger.
+    /// From then on `forge` reserves each position on the anchor *before*
+    /// creating the signature; a refused or unavailable anchor releases
+    /// nothing. Hash KES only: the ML-DSA KES has no one-time keys to
+    /// anchor, and asking is an error rather than a silently unanchored
+    /// forger.
     pub fn restored_with_anchor(
         seed: &Hash,
         params: &Params,
         store: CheckpointStore,
-        anchor: Arc<dyn MonotonicAnchor>,
+        anchor: Arc<dyn SignerMonotonicAnchor>,
+    ) -> Result<Self, std::io::Error> {
+        Self::restored_anchored(seed, None, params, store, anchor)
+    }
+
+    /// [`Forger::restored_with_anchor`] for a pool whose current KES key
+    /// came from a rotation, supplying that key's seed (see
+    /// [`Forger::restored_with_kes_seed`]). The anchor, not the local
+    /// image, says whether it is current.
+    pub fn restored_with_anchor_and_kes_seed(
+        seed: &Hash,
+        kes_seed: &Hash,
+        params: &Params,
+        store: CheckpointStore,
+        anchor: Arc<dyn SignerMonotonicAnchor>,
+    ) -> Result<Self, std::io::Error> {
+        Self::restored_anchored(seed, Some(kes_seed), params, store, anchor)
+    }
+
+    fn restored_anchored(
+        seed: &Hash,
+        kes_seed: Option<&Hash>,
+        params: &Params,
+        store: CheckpointStore,
+        anchor: Arc<dyn SignerMonotonicAnchor>,
     ) -> Result<Self, std::io::Error> {
         if !params.kes_scheme().is_hash() {
             return Err(std::io::Error::new(
@@ -196,11 +334,67 @@ impl Forger {
                 "a monotonic anchor guards hash-KES one-time keys; this scheme has none",
             ));
         }
-        let mut f = Forger::restored(seed, params, store)?;
-        let local = f.kes.hash_checkpoint().expect("hash KES");
-        let invalid = |m: String| std::io::Error::new(std::io::ErrorKind::InvalidData, m);
+        let (mut f, record, actual) = Self::restored_local(seed, kes_seed, params, store)?;
+        let pool = f.pool_id();
+        let history = anchor
+            .key_history(&pool)
+            .map_err(|e| invalid(format!("monotonic anchor refused at startup: {e}")))?;
+        let Some(current) = history.last().copied() else {
+            return Err(invalid("monotonic anchor holds no key history".into()));
+        };
+        if history
+            .iter()
+            .enumerate()
+            .any(|(i, e)| history[..i].iter().any(|o| o.key == e.key))
+            || history
+                .windows(2)
+                .any(|w| w[0].counter.checked_add(1) != Some(w[1].counter))
+        {
+            return Err(invalid(
+                "monotonic anchor history repeats a key or skips a counter".into(),
+            ));
+        }
+        if f.kes.public_key() != current.key {
+            return Err(invalid(
+                "supplied KES key is not the anchor's current key".into(),
+            ));
+        }
+        // The local state is usable only if the record is the anchor's
+        // history as far as it goes and reaches the current key. A record
+        // rolled back past a rotation describes an earlier key's state,
+        // which says nothing about this one: the anchor's mark alone does.
+        let local = match &record {
+            None => HashKesState {
+                period: 0,
+                last_signed: None,
+            },
+            Some(r) => {
+                let keys: Vec<Hash> = history.iter().map(|e| e.key).collect();
+                let Some(enrolled) = history.get(r.held_keys.len() - 1) else {
+                    return Err(invalid(
+                        "local key history is longer than the anchor's".into(),
+                    ));
+                };
+                if r.held_keys != keys[..r.held_keys.len()]
+                    || r.counter != enrolled.counter
+                    || r.start_period != enrolled.start_period
+                {
+                    return Err(invalid(
+                        "local key history does not match the anchor's".into(),
+                    ));
+                }
+                if r.held_keys.len() == history.len() {
+                    r.state
+                } else {
+                    HashKesState {
+                        period: 0,
+                        last_signed: None,
+                    }
+                }
+            }
+        };
         let high = anchor
-            .high_water(&f.kes.public_key())
+            .high_water(&pool, &current.key)
             .map_err(|e| invalid(format!("monotonic anchor refused at startup: {e}")))?;
         let resume = crate::anchor::resume_state(
             local,
@@ -209,23 +403,16 @@ impl Forger {
             params.slots_per_kes_period,
         )
         .map_err(|e| invalid(e.to_string()))?;
-        if resume != local {
-            // The anchor is ahead: an image rollback, or a crash between
-            // reservation and the local checkpoint. Fast-forward to the
-            // mark and persist it; positions at or below it stay burned
-            // either way.
-            f.kes = KesKey::restore_hash(
-                &Self::kes_seed(seed),
-                params.max_kes_periods,
-                params.slots_per_kes_period,
-                &resume,
-            )
-            .ok_or_else(|| invalid("anchor state does not describe this key".into()))?;
-            if let Some(store) = &f.store {
-                store.save(&resume)?;
-            }
-        }
+        f.restore_from(
+            params,
+            &actual,
+            resume,
+            history.iter().map(|e| e.key).collect(),
+            current.counter,
+            current.start_period,
+        )?;
         f.anchor = Some(anchor);
+        f.persist()?;
         Ok(f)
     }
 
@@ -314,34 +501,49 @@ impl Forger {
         now: Option<u64>,
     ) -> Result<(), Error> {
         if self.anchor.is_some() {
-            // The anchor is enrolled for the old key; rotating under it
-            // would either fail every reservation or, worse, tempt a
-            // caller to drop the anchor. Recovery rotates onto a newly
-            // enrolled anchor (SPEC §12, issue #219).
+            // The external history is what makes the new key provably new;
+            // rotating around it would leave the anchor naming the old key
+            // current (SPEC §12, issue #233).
             return Err(Error::MonotonicAnchor(
-                "anchored forger: rotate with rotate_kes_with_anchor".into(),
+                "anchored forger: rotate with rotate_kes_anchored".into(),
             ));
         }
-        self.rotate_kes_inner(ledger, seed, start_period, now, None)
+        self.rotate_kes_inner(ledger, seed, start_period, now)
     }
 
-    /// [`Forger::rotate_kes`] onto a newly enrolled external monotonic
-    /// anchor: the recovery path when an anchor is lost or its state
-    /// cannot be reconciled with the local checkpoint (SPEC §12, issue
-    /// #219). The anchor must be enrolled for the *new* key and have
-    /// reserved nothing for it; anything else fails closed before the
-    /// old key is touched. The key must also be genuinely new to this
-    /// forger: a seed that regenerates a key it has already held in
-    /// this process is refused (issue #224).
-    pub fn rotate_kes_with_anchor(
+    /// [`Forger::rotate_kes`] under the external anchor: the successor is
+    /// enrolled on the pool's signer-scoped anchor in one atomic
+    /// write-ahead operation (SPEC §12, issue #233), which refuses a key
+    /// the pool has ever held and a caller whose view of the current key
+    /// is stale — of two clones rotating at once, at most one enrolls.
+    ///
+    /// Ordering is the failure semantics. The local history check and the
+    /// operational-certificate registration (against a copy of the ledger)
+    /// run first, so a rotation refused before enrollment mutates nothing
+    /// and does not poison a correct retry with the same seed. A successful
+    /// enrollment is the commit point and a safe burn: the old key can
+    /// never sign again, even if this process then dies before persisting
+    /// locally — a restart supplying the new key's seed reconciles from
+    /// the anchor. There is deliberately no rotation onto a *new* anchor:
+    /// an anchor with no history cannot say a key is new, so recovery from
+    /// a lost anchor stays a named Gap, not a silent reset. Like
+    /// [`Forger::rotate_kes`] this switches at once, and enrollment burns
+    /// the old key immediately: a deployment honouring the activation
+    /// delay must enroll at activation, not at registration, which this
+    /// prototype does not model.
+    pub fn rotate_kes_anchored(
         &mut self,
         ledger: &mut Ledger,
         seed: &Hash,
         start_period: u32,
         now: Option<u64>,
-        anchor: Arc<dyn MonotonicAnchor>,
     ) -> Result<(), Error> {
-        self.rotate_kes_inner(ledger, seed, start_period, now, Some(anchor))
+        if self.anchor.is_none() {
+            return Err(Error::MonotonicAnchor(
+                "unanchored forger: rotate with rotate_kes".into(),
+            ));
+        }
+        self.rotate_kes_inner(ledger, seed, start_period, now)
     }
 
     fn rotate_kes_inner(
@@ -350,7 +552,6 @@ impl Forger {
         seed: &Hash,
         start_period: u32,
         now: Option<u64>,
-        anchor: Option<Arc<dyn MonotonicAnchor>>,
     ) -> Result<(), Error> {
         let kes = KesKey::generate(
             self.scheme,
@@ -359,52 +560,81 @@ impl Forger {
             self.slots_per_kes_period,
         );
         if self.held_kes_keys.contains(&kes.public_key()) {
-            // Seed reuse (issue #224): this forger already held that
-            // key, so its one-time leaves may be released. A fresh
-            // checkpoint — and, on the recovery path, a fresh empty
-            // anchor enrolled for the same public key — would pass
-            // every other check and re-open them. Refuse before the
-            // ledger, anchor, or checkpoint is touched.
+            // Seed reuse (issues #224, #233): this pool already held that
+            // key, in this process or on record, so its one-time leaves may
+            // be released. A fresh checkpoint around it would re-open them.
+            // Refuse before the ledger, anchor, or checkpoint is touched.
             return Err(Error::KesKeyReused);
         }
-        if let Some(a) = &anchor {
-            match a.high_water(&kes.public_key()) {
-                Ok(None) => {}
-                Ok(Some(h)) => {
-                    return Err(Error::MonotonicAnchor(format!(
-                        "recovery anchor already holds {h:?} for the new key"
-                    )))
-                }
-                Err(e) => return Err(Error::MonotonicAnchor(e.to_string())),
-            }
-        }
+        let counter = self
+            .counter
+            .checked_add(1)
+            .ok_or(Error::OpCertCounterNotIncreased)?;
         let params = ledger.params.clone();
         let opcerts = issue_all(
             &self.cold,
             &params,
             &self.classical,
             &kes,
-            self.counter + 1,
+            counter,
             start_period,
         );
+        // Preflight the whole registration on a copy: a refusal here must
+        // leave the ledger, the anchor, and the seed exactly as they were,
+        // or a correct retry could meet its own half-registered counter.
+        let mut registered = ledger.clone();
         for oc in opcerts.values() {
-            ledger.register_opcert(&self.pool_id(), oc.clone(), now)?;
+            registered.register_opcert(&self.pool_id(), oc.clone(), now)?;
         }
+        match &self.anchor {
+            Some(anchor) => {
+                // The commit point. The anchor checks its own history, not
+                // this process's copy, so a clone that never saw a rotation
+                // is refused here even though its local check passed.
+                anchor
+                    .enroll_successor(
+                        &self.pool_id(),
+                        &self.kes.public_key(),
+                        EnrolledKey {
+                            key: kes.public_key(),
+                            counter,
+                            start_period,
+                        },
+                    )
+                    .map_err(|e| match e {
+                        crate::anchor::AnchorError::KeyReused => Error::KesKeyReused,
+                        e => Error::MonotonicAnchor(e.to_string()),
+                    })?;
+            }
+            None => {
+                // Unanchored, the local record is the only history: persist
+                // the successor and its fresh state before adopting it, so
+                // a failed write rotates nothing.
+                if let (Some(store), Some(state)) = (&self.store, kes.hash_checkpoint()) {
+                    let mut held_keys = self.held_kes_keys.clone();
+                    held_keys.push(kes.public_key());
+                    store
+                        .save_record(&CheckpointRecord {
+                            state,
+                            held_keys,
+                            counter,
+                            start_period,
+                        })
+                        .map_err(|e| Error::CheckpointIo(e.to_string()))?;
+                }
+            }
+        }
+        *ledger = registered;
         self.held_kes_keys.push(kes.public_key());
         self.kes = kes;
-        self.anchor = anchor;
         self.opcerts = opcerts;
-        self.counter += 1;
+        self.counter = counter;
         self.start_period = start_period;
-        // The rotated key is independent of any checkpointed one: reset the
-        // store to the new key's fresh state, or a restart would restore a
-        // too-early state for it (SPEC §12).
-        if let (Some(store), Some(state)) = (&self.store, self.kes.hash_checkpoint()) {
-            store
-                .save(&state)
-                .map_err(|e| Error::CheckpointIo(e.to_string()))?;
-        }
-        Ok(())
+        // Anchored, the enrollment above already committed; a local write
+        // failure is reported, but the key is adopted either way and a
+        // restart reconciles from the anchor.
+        self.persist()
+            .map_err(|e| Error::CheckpointIo(e.to_string()))
     }
 
     pub fn pool_id(&self) -> Hash {
@@ -560,7 +790,11 @@ impl Forger {
                         return None;
                     }
                     anchor
-                        .reserve(&self.kes.public_key(), HighWater { period, offset })
+                        .reserve(
+                            &self.pool_id(),
+                            &self.kes.public_key(),
+                            HighWater { period, offset },
+                        )
                         .ok()?;
                 }
                 let sig = self.kes.sign(form, offset, &signed)?;
@@ -569,12 +803,8 @@ impl Forger {
                 // be stored, the header is not returned: releasing a
                 // signature whose checkpoint was lost would let a restart
                 // re-sign the slot, reusing a WOTS+ one-time key.
-                if let Some(store) = &self.store {
-                    if let Some(state) = self.kes.hash_checkpoint() {
-                        if store.save(&state).is_err() {
-                            return None;
-                        }
-                    }
+                if self.persist().is_err() {
+                    return None;
                 }
                 Some(sig)
             }
@@ -589,6 +819,10 @@ impl Forger {
             classical_sig,
         })
     }
+}
+
+fn invalid(message: String) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, message)
 }
 
 /// Issue one operational certificate for every header scheme id the era

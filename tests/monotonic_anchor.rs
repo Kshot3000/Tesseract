@@ -13,7 +13,7 @@
 use std::fs;
 use std::sync::{Arc, Barrier};
 
-use tesseract::anchor::{HighWater, InMemoryMonotonicAnchor, MonotonicAnchor};
+use tesseract::anchor::{AnchorError, HighWater, InMemorySignerAnchor, SignerMonotonicAnchor};
 use tesseract::checkpoint::CheckpointStore;
 use tesseract::forge::Forger;
 use tesseract::ledger::Ledger;
@@ -34,18 +34,24 @@ fn params() -> Params {
     Params::small().with_kes(KesScheme::HashWots)
 }
 
-/// An anchor enrolled for the KES key `seed` derives.
-fn enrolled(params: &Params, seed: &[u8; 32]) -> Arc<InMemoryMonotonicAnchor> {
-    Arc::new(InMemoryMonotonicAnchor::new(
-        Forger::new(seed, params).kes_public_key(),
+/// An anchor enrolled for the pool `seed` derives, with its first key.
+fn enrolled(params: &Params, seed: &[u8; 32]) -> Arc<InMemorySignerAnchor> {
+    let pool = Forger::new(seed, params);
+    Arc::new(InMemorySignerAnchor::new(
+        pool.pool_id(),
+        pool.kes_public_key(),
     ))
+}
+
+fn signer(params: &Params, seed: &[u8; 32]) -> [u8; 32] {
+    Forger::new(seed, params).pool_id()
 }
 
 fn setup(
     params: &Params,
     seed: &[u8; 32],
     store: CheckpointStore,
-    anchor: &Arc<InMemoryMonotonicAnchor>,
+    anchor: &Arc<InMemorySignerAnchor>,
 ) -> (Ledger, Forger) {
     let mut ledger = Ledger::new(params.clone(), [42; 32]);
     let mut pool = Forger::restored_with_anchor(seed, params, store, anchor.clone()).unwrap();
@@ -90,15 +96,18 @@ fn same_period_rollback_cannot_resign_and_future_signing_works() {
     let (mut ledger, mut pool) = setup(&p, &seed, store.clone(), &anchor);
     let slots = leads(&mut ledger, &pool, &p, 0, 0, 4);
     assert!(pool.forge(&mut ledger, slots[0], b"a").is_some());
-    let snapshot = store.load().unwrap().unwrap();
+    let snapshot = fs::read(store.path()).unwrap();
     for &s in &slots[1..3] {
         assert!(pool.forge(&mut ledger, s, b"original").is_some());
     }
-    assert_eq!(anchor.high_water(&key).unwrap(), Some(at(&p, slots[2])));
+    assert_eq!(
+        anchor.high_water(&signer(&p, &seed), &key).unwrap(),
+        Some(at(&p, slots[2]))
+    );
 
     // Image rollback: local file returns to the older valid checkpoint;
     // the anchor, outside the image, does not.
-    fs::write(store.path(), snapshot.encode()).unwrap();
+    fs::write(store.path(), &snapshot).unwrap();
     let (mut ledger2, mut pool2) = setup(&p, &seed, store.clone(), &anchor);
     // Fast-forwarded to the mark, locally persisted too.
     assert_eq!(
@@ -115,7 +124,10 @@ fn same_period_rollback_cannot_resign_and_future_signing_works() {
     }
     // Normal future signing still works and advances both states.
     assert!(pool2.forge(&mut ledger2, slots[3], b"future").is_some());
-    assert_eq!(anchor.high_water(&key).unwrap(), Some(at(&p, slots[3])));
+    assert_eq!(
+        anchor.high_water(&signer(&p, &seed), &key).unwrap(),
+        Some(at(&p, slots[3]))
+    );
 }
 
 #[test]
@@ -129,15 +141,15 @@ fn cross_period_rollback_cannot_reopen_the_later_period() {
     let p0 = leads(&mut ledger, &pool, &p, 0, 0, 2);
     let p1 = leads(&mut ledger, &pool, &p, 1, p.slots_per_kes_period, 3);
     assert!(pool.forge(&mut ledger, p0[0], b"a").is_some());
-    let snapshot = store.load().unwrap().unwrap();
-    assert_eq!(snapshot.period, 0);
+    let snapshot = fs::read(store.path()).unwrap();
+    assert_eq!(store.load().unwrap().unwrap().period, 0);
     assert!(pool.forge(&mut ledger, p0[1], b"original").is_some());
     for &s in &p1[..2] {
         assert!(pool.forge(&mut ledger, s, b"original").is_some());
     }
 
     // Roll the image back across the period boundary, to period 0.
-    fs::write(store.path(), snapshot.encode()).unwrap();
+    fs::write(store.path(), &snapshot).unwrap();
     let (mut ledger2, mut pool2) = setup(&p, &seed, store.clone(), &anchor);
     assert_eq!(store.load().unwrap().unwrap().period, 1);
     // Neither the rest of period 0 nor the released period-1 slots
@@ -168,7 +180,10 @@ fn unavailable_anchor_releases_nothing() {
     anchor.set_available(true);
     // Nothing was reserved or checkpointed for the refused slot, so it
     // is still signable once the anchor returns.
-    assert_eq!(anchor.high_water(&key).unwrap(), Some(at(&p, slots[0])));
+    assert_eq!(
+        anchor.high_water(&signer(&p, &seed), &key).unwrap(),
+        Some(at(&p, slots[0]))
+    );
     assert_eq!(store.load().unwrap().unwrap(), local);
     assert!(pool.forge(&mut ledger, slots[1], b"b").is_some());
 }
@@ -179,9 +194,15 @@ fn wrong_key_and_unsafe_mismatch_fail_closed() {
     let seed = [91; 32];
     let store = temp_store("mismatch", &p);
 
-    // Anchor enrolled for another key.
+    // Anchor enrolled for another pool, and one for this pool whose
+    // current key is not the supplied one.
     let other = enrolled(&p, &[92; 32]);
     assert!(Forger::restored_with_anchor(&seed, &p, store.clone(), other).is_err());
+    let wrong_key = Arc::new(InMemorySignerAnchor::new(
+        signer(&p, &seed),
+        Forger::new(&[92; 32], &p).kes_public_key(),
+    ));
+    assert!(Forger::restored_with_anchor(&seed, &p, store.clone(), wrong_key).is_err());
 
     // Signed history an anchor never reserved (unanchored run first):
     // neither a fresh anchor nor one behind the checkpoint is trusted.
@@ -196,7 +217,11 @@ fn wrong_key_and_unsafe_mismatch_fail_closed() {
     assert!(Forger::restored_with_anchor(&seed, &p, store.clone(), fresh).is_err());
     let behind = enrolled(&p, &seed);
     behind
-        .reserve(&Forger::new(&seed, &p).kes_public_key(), at(&p, slots[0]))
+        .reserve(
+            &signer(&p, &seed),
+            &Forger::new(&seed, &p).kes_public_key(),
+            at(&p, slots[0]),
+        )
         .unwrap();
     assert!(Forger::restored_with_anchor(&seed, &p, store.clone(), behind).is_err());
 
@@ -246,24 +271,19 @@ fn cloned_signers_cannot_both_reserve_the_same_offset() {
 }
 
 #[test]
-fn rotation_recovers_onto_a_newly_enrolled_anchor_only() {
+fn rotation_enrolls_the_successor_on_the_same_anchor_only() {
     let p = params();
     let seed = [111; 32];
     let store = temp_store("rotate", &p);
     let anchor = enrolled(&p, &seed);
+    let old_key = Forger::new(&seed, &p).kes_public_key();
     let (mut ledger, mut pool) = setup(&p, &seed, store.clone(), &anchor);
     let slots = leads(&mut ledger, &pool, &p, 0, 0, 1);
     assert!(pool.forge(&mut ledger, slots[0], b"a").is_some());
 
-    // Plain rotation under the old key's anchor is refused, as is a
-    // recovery anchor enrolled for the wrong key.
+    // Plain rotation around the external history is refused.
     assert!(pool.rotate_kes(&mut ledger, &[112; 32], 0, None).is_err());
-    assert!(pool
-        .rotate_kes_with_anchor(&mut ledger, &[112; 32], 0, None, anchor.clone())
-        .is_err());
 
-    // The new key's identity is what a fresh key from the rotation
-    // seed derives; enrol that, with nothing reserved.
     let new_key = tesseract::kes::KesKey::generate(
         KesScheme::HashWots,
         &[112; 32],
@@ -271,11 +291,23 @@ fn rotation_recovers_onto_a_newly_enrolled_anchor_only() {
         p.slots_per_kes_period,
     )
     .public_key();
-    let recovery = Arc::new(InMemoryMonotonicAnchor::new(new_key));
-    pool.rotate_kes_with_anchor(&mut ledger, &[112; 32], 0, None, recovery.clone())
+    pool.rotate_kes_anchored(&mut ledger, &[112; 32], 0, None)
         .unwrap();
     assert_eq!(pool.kes_public_key(), new_key);
-    assert_eq!(recovery.high_water(&new_key).unwrap(), None);
+    let history = anchor.key_history(&signer(&p, &seed)).unwrap();
+    assert_eq!(
+        history.iter().map(|e| e.key).collect::<Vec<_>>(),
+        vec![old_key, new_key]
+    );
+    assert_eq!(
+        anchor.high_water(&signer(&p, &seed), &new_key).unwrap(),
+        None
+    );
+    // The old key is refused for signing by the anchor itself.
+    assert_eq!(
+        anchor.reserve(&signer(&p, &seed), &old_key, at(&p, slots[0])),
+        Err(AnchorError::NotCurrentKey)
+    );
 }
 
 #[test]
@@ -296,38 +328,36 @@ fn recovery_rotation_cannot_reuse_a_kes_key_this_forger_has_held() {
         .public_key()
     };
 
-    // Recover onto a genuinely new key and release one signature.
+    // Rotate onto a genuinely new key and release one signature.
     let key_a = rotated_key(&[122; 32]);
-    let anchor_a = Arc::new(InMemoryMonotonicAnchor::new(key_a));
-    pool.rotate_kes_with_anchor(&mut ledger, &[122; 32], 0, None, anchor_a.clone())
+    pool.rotate_kes_anchored(&mut ledger, &[122; 32], 0, None)
         .unwrap();
     assert!(pool.forge(&mut ledger, slots[0], b"original").is_some());
-    assert_eq!(anchor_a.high_water(&key_a).unwrap(), Some(at(&p, slots[0])));
+    assert_eq!(
+        anchor.high_water(&signer(&p, &seed), &key_a).unwrap(),
+        Some(at(&p, slots[0]))
+    );
 
-    // Reusing that rotation seed with a fresh, empty anchor enrolled
-    // for the same public key must not reset the checkpoint and anchor
-    // around a key whose one-time leaf was already released.
-    let fresh_a = Arc::new(InMemoryMonotonicAnchor::new(key_a));
-    assert!(pool
-        .rotate_kes_with_anchor(&mut ledger, &[122; 32], 0, None, fresh_a.clone())
-        .is_err());
+    // Reusing that rotation seed must not reset the checkpoint around a
+    // key whose one-time leaf was already released.
+    assert_eq!(
+        pool.rotate_kes_anchored(&mut ledger, &[122; 32], 0, None),
+        Err(tesseract::ledger::Error::KesKeyReused)
+    );
     assert_eq!(pool.kes_public_key(), key_a);
-    assert_eq!(fresh_a.high_water(&key_a).unwrap(), None);
     assert!(pool
         .forge(&mut ledger, slots[0], b"different-after-seed-reuse")
         .is_none());
     assert!(pool.forge(&mut ledger, slots[1], b"future").is_some());
 
-    // Nor can the forger rotate away and later rotate back to key A in
-    // the same process.
+    // Nor can the forger rotate away and later rotate back to key A.
     let key_b = rotated_key(&[123; 32]);
-    let anchor_b = Arc::new(InMemoryMonotonicAnchor::new(key_b));
-    pool.rotate_kes_with_anchor(&mut ledger, &[123; 32], 0, None, anchor_b)
+    pool.rotate_kes_anchored(&mut ledger, &[123; 32], 0, None)
         .unwrap();
-    let fresh_a_again = Arc::new(InMemoryMonotonicAnchor::new(key_a));
-    assert!(pool
-        .rotate_kes_with_anchor(&mut ledger, &[122; 32], 0, None, fresh_a_again)
-        .is_err());
+    assert_eq!(
+        pool.rotate_kes_anchored(&mut ledger, &[122; 32], 0, None),
+        Err(tesseract::ledger::Error::KesKeyReused)
+    );
     assert_eq!(pool.kes_public_key(), key_b);
 }
 
@@ -355,20 +385,25 @@ fn plain_rotation_reuse_is_refused_and_a_failed_rotation_does_not_poison_the_key
     );
     assert_eq!(pool.kes_public_key(), rotated_key(&[125; 32]));
 
-    // A rotation refused for another reason (anchor enrolled for a
-    // different key) never held the new key, so retrying that same seed
-    // with its correctly enrolled anchor still works.
+    // A rotation refused before enrollment never held the new key: an
+    // unavailable anchor, and a ledger that does not know the pool, both
+    // leave the same seed usable for the correct retry (issue #233).
     let seed = [126; 32];
     let store = temp_store("rotate-retry", &p);
     let anchor = enrolled(&p, &seed);
     let (mut ledger, mut pool) = setup(&p, &seed, store, &anchor);
     let key_c = rotated_key(&[127; 32]);
-    let wrong = Arc::new(InMemoryMonotonicAnchor::new(rotated_key(&[128; 32])));
+    anchor.set_available(false);
     assert!(pool
-        .rotate_kes_with_anchor(&mut ledger, &[127; 32], 0, None, wrong)
+        .rotate_kes_anchored(&mut ledger, &[127; 32], 0, None)
         .is_err());
-    let right = Arc::new(InMemoryMonotonicAnchor::new(key_c));
-    pool.rotate_kes_with_anchor(&mut ledger, &[127; 32], 0, None, right)
+    anchor.set_available(true);
+    let mut empty = Ledger::new(p.clone(), [42; 32]);
+    assert!(pool
+        .rotate_kes_anchored(&mut empty, &[127; 32], 0, None)
+        .is_err());
+    assert_eq!(anchor.key_history(&signer(&p, &seed)).unwrap().len(), 1);
+    pool.rotate_kes_anchored(&mut ledger, &[127; 32], 0, None)
         .unwrap();
     assert_eq!(pool.kes_public_key(), key_c);
 }

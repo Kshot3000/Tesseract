@@ -108,6 +108,24 @@ mod tests {
     }
 
     #[test]
+    fn node_vectors_match_the_gpu_merkle_probe() {
+        // The same two vectors are pinned in bench/gpu-merkle/test_probe.py
+        // against the standalone C++/CUDA parent hash, so a framing or
+        // domain-tag change here (or there) fails instead of the probe
+        // silently benchmarking a hash consensus no longer uses.
+        assert_eq!(
+            crate::hash::hex(&node(&[0u8; 32], &[0u8; 32])),
+            "611ee5be362419a19ec0e05dadef54ba01368ead376d9f03993d2a8359354f0e"
+        );
+        let l: Hash = std::array::from_fn(|i| i as u8);
+        let r: Hash = std::array::from_fn(|i| (i + 32) as u8);
+        assert_eq!(
+            crate::hash::hex(&node(&l, &r)),
+            "4ec382e46b71a39741e813bec6efa17095dcac1e6b24dad94c4cc592b8ecdd05"
+        );
+    }
+
+    #[test]
     fn index_beyond_depth_is_rejected() {
         let ls = leaves(4);
         let t = MerkleTree::new(ls.clone());

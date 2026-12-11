@@ -17,6 +17,7 @@
 
 use crate::block::{pool_id, Registration};
 use crate::hash::Hash;
+use crate::leader::valid_active_slot_coeff;
 use crate::ledger::{Error, Ledger};
 use crate::params::Params;
 
@@ -143,8 +144,7 @@ impl Genesis {
 pub fn params_sane(p: &Params) -> bool {
     let (num, den) = p.active_slot_coeff;
     p.slots_per_epoch > 0
-        && num > 0
-        && num.checked_mul(2).is_some_and(|d| d <= den)
+        && valid_active_slot_coeff(num, den)
         && (1..=1 << 20).contains(&p.slots_per_kes_period)
         && (1..=1 << 16).contains(&p.max_kes_periods)
         && p.nonce_cutoff > 0

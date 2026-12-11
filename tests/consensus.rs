@@ -362,7 +362,9 @@ fn late_registration_waits_for_the_snapshot() {
     let late = Forger::new(&[77; 32], &ledger.params.clone());
     // Registered mid-epoch 1, while epoch 2's randomness is forming.
     let now = s + 50;
-    let new_id = ledger.register_pool(late.cold.vk.clone(), 10_000, Some(now));
+    let new_id = ledger
+        .register_pool(late.cold.vk.clone(), 10_000, Some(now))
+        .unwrap();
     // Epochs 1 and 2 are untouched: neither the new pool nor the total moves.
     assert_eq!(ledger.stake_for(&id, 1), (100, 200));
     assert_eq!(ledger.stake_for(&id, 2), (100, 200));

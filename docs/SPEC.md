@@ -543,6 +543,11 @@ A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is
    chain's current epoch, and a header further ahead is refused before its
    nonce is resolved (`TooFarAhead`): folding the nonce costs one hash per
    epoch, and the header must not choose how many (§6a).
+   The timing comparison is exact past `u64` (issue #296): a wire epoch
+   is unbounded, so the deadline product and `s + stability_window` are
+   computed in `u128` in the one helper the ledger and the simulator's
+   carrying filter share, instead of panicking in debug or wrapping in
+   release; a far-future epoch is then refused by the horizon, as above.
 2. `s` is greater than the tip's slot, `prev` is the tip hash, and `block_no` is the tip's plus one.
 3. `P` is registered. `π` verifies against `C_{P,e}` at index `i` under `η_e`, with path length `⌈log2 N⌉`.
 4. `y_leader < φ_f(σ_P)`.
@@ -582,6 +587,9 @@ registers the OC on chain instead:
   rollback can un-activate it, and every node agrees on which OC was current
   at every slot, even across rollbacks. Activation is branch-local, like
   the registration itself (§12).
+  An activation slot that does not fit in `u64` is refused untouched
+  (`OpCertActivationOverflow`, issue #296), never wrapped to an
+  already-passed slot; an activation exactly at `u64::MAX` is accepted.
 
 Trade-off: rotating the KES key needs an on-chain transaction *and* the
 activation delay before the pool's new headers validate — and revoking a

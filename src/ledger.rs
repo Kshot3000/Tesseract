@@ -64,6 +64,10 @@ pub enum Error {
     /// The header's body hash does not match the block's registrations.
     WrongBodyHash,
     OpCertCounterNotIncreased,
+    /// An opcert whose activation slot (`slot + opcert_activation_delay`)
+    /// does not fit in `u64` (issue #296): refused rather than panicking
+    /// in debug or wrapping to an already-passed slot in release.
+    OpCertActivationOverflow,
     StaleOpCert,
     /// Header tag differs from what the era schedule requires for its slot.
     WrongScheme {
@@ -176,6 +180,20 @@ fn promote_due(p: &mut Pool, scheme_id: u8, slot: u64) {
         let (oc, _) = p.pending_opcerts.remove(&scheme_id).unwrap();
         p.opcerts.insert(scheme_id, oc);
     }
+}
+
+/// Rule 7.1 settlement timing for a commitment to `target` landing at
+/// `slot`: `target >= 2` and `slot + stability_window` no later than the
+/// first slot of epoch `target - 1`. Computed in `u128` (issue #296):
+/// a wire epoch is an unbounded `u64`, so the deadline product and the
+/// slot sum can both pass `u64` -- in `u64` they panicked debug builds
+/// and wrapped in release. The one copy, shared by the ledger and the
+/// simulator's carrying filter, so the two cannot drift apart. The
+/// commitment horizon is a separate check in `register_commitment`.
+pub fn commitment_on_time(params: &Params, slot: u64, target: u64) -> bool {
+    target >= 2
+        && u128::from(slot) + u128::from(params.stability_window)
+            <= u128::from(target - 1) * u128::from(params.slots_per_epoch)
 }
 
 impl Ledger {
@@ -334,10 +352,7 @@ impl Ledger {
     ) -> Result<(), Error> {
         let on_time = match now {
             None => target <= 1,
-            Some(s) => {
-                let deadline = target.saturating_sub(1) * self.params.slots_per_epoch;
-                target >= 2 && s + self.params.stability_window <= deadline
-            }
+            Some(s) => commitment_on_time(&self.params, s, target),
         };
         if !on_time {
             return Err(Error::LateCommitment { target, slot: now });
@@ -416,10 +431,13 @@ impl Ledger {
                 p.opcerts.insert(oc.scheme_id, oc);
             }
             Some(slot) => {
-                // After every check above, so a refused registration
-                // promotes nothing.
+                // Checked before promotion (issue #296), so a refused
+                // registration promotes and queues nothing.
+                let activation = slot
+                    .checked_add(delay)
+                    .ok_or(Error::OpCertActivationOverflow)?;
                 promote_due(p, oc.scheme_id, slot);
-                p.pending_opcerts.insert(oc.scheme_id, (oc, slot + delay));
+                p.pending_opcerts.insert(oc.scheme_id, (oc, activation));
             }
         }
         Ok(())

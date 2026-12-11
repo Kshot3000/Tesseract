@@ -27,9 +27,12 @@ From the repository root, Linux/WSL2:
     CUDA_VISIBLE_DEVICES=0 python3 bench/gpu-merkle/run.py /tmp/tess-parent-cuda --gpu
     CUDA_VISIBLE_DEVICES=1 python3 bench/gpu-merkle/run.py /tmp/tess-parent-cuda --gpu
 
-Run sequentially; reserve whichever GPU Hermes needs, and do not disrupt
-existing inference. Use nvidia-smi to identify devices and check available
-memory. No downloads or model changes are needed beyond the installed compiler.
+Run sequentially. Hermes' model stays fully GPU-resident — never unload it
+or re-add a CPU expert-offload override to make room; the probe's buffers
+(at most 64 MiB in, 32 MiB out) run in the free VRAM, and the report must
+state the resident-server layout the numbers were measured under. Use
+nvidia-smi to identify devices and check available memory. No downloads or
+model changes are needed beyond the installed compiler.
 Both GPU invocations require CUDA, and fail if no device is available. Each
 output is checked against Python hashlib independently before any benchmark
 table is printed. Inputs are reproducible synthetic public bytes, never
@@ -56,6 +59,14 @@ A request for GPU mode against the CPU-only binary failed, with no timing table.
 No CUDA compiler or NVIDIA device was available here; CUDA build and GPU
 execution remain unverified. No measured GPU speedup, full-tree result or
 security claim is made.
+
+CI (`gpu-merkle-cpu` job) compiles the host path with warnings-as-errors and
+runs `test_probe.py`: two digest vectors pinned against the Rust `node()` in
+`src/merkle.rs` (so a framing or domain-tag change on either side fails),
+the hashlib oracle gate on small batches, wrong-output timing refusal, and
+the GPU-mode/malformed-input/bad-flag refusals. That is CPU-path regression
+coverage only — it says nothing about whether `probe.cu` compiles under
+nvcc or what a GPU does with it.
 
 ## Next steps, conditional on evidence
 

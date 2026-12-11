@@ -103,3 +103,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: REQUIRE_CXX=1 python3 -m unittest discover -s bench/gpu-merkle -p 'test_*.py' -v
+
+  gpu-wots-cpu:
+    # The WOTS+ batch probe's host path against Tesseract's own Rust
+    # wots::pk_from_sig (the gpu_wots example is the oracle and the fixture).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --example gpu_wots
+      - run: REQUIRE_CXX=1 python3 -m unittest discover -s bench/gpu-wots -p 'test_*.py' -v
+
+  cuda-compile:
+    # Compile both CUDA probes for the RTX 3090 (sm_86) with every warning an
+    # error, so a CUDA build failure shows here and not on the GPU machine.
+    # Compile only: no device, so nothing runs; GPU parity needs real hardware.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m venv /tmp/cuda && /tmp/cuda/bin/pip install nvidia-cuda-nvcc==13.5.79 nvidia-cuda-runtime==13.5.76 nvidia-cuda-crt==13.5.79 nvidia-nvvm==13.5.79
+      - name: nvcc, warnings as errors
+        run: |
+          C=$(/tmp/cuda/bin/python -c 'import nvidia, os; print(os.path.join(nvidia.__path__[0], "cu13"))')
+          export PATH="$C/bin:$PATH"
+          nvcc --version
+          for p in gpu-merkle gpu-wots; do
+            nvcc -O3 -std=c++17 -arch=sm_86 --Werror all-warnings -Xcompiler -Wall,-Wextra,-Werror \
+              -I"$C/include" -L"$C/lib" bench/$p/probe.cu -o /tmp/$p-cuda
+          done

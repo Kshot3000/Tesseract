@@ -56,7 +56,13 @@ jobs:
       - run: MAINNET=1 REQUIRE_BROWSER=1 wasm/run-tests.sh
 
   sigbench:
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: on ubuntu-26.04 (libclang 21) the
+    # bindgen 0.71.1 that oqs-sys 0.11.0 requires generates a 1-byte
+    # OQS_SIG against the header's 88 and the bindings do not compile
+    # (observed on issue #259's first CI run). Pinning the runner keeps
+    # the committed bench lockfile — the deps the recorded results were
+    # built with — instead of upgrading liboqs to chase libclang.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

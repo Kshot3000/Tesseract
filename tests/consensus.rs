@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use tesseract::block::{Block, Header};
 use tesseract::forge::Forger;
+use tesseract::kes::KesSig;
 use tesseract::ledger::{Error, Ledger, COMMITMENT_HORIZON_EPOCHS};
 use tesseract::params::{KesScheme, Params};
 
@@ -187,6 +188,94 @@ fn pending_opcert_counter_must_also_increase() {
     // A higher counter replaces the pending certificate that never activated.
     let newer = pools[0].cold.issue_opcert(0x03, None, [4; 32], 3, 0);
     ledger.register_opcert(&id, newer, Some(0)).unwrap();
+}
+
+/// Issue #286: promotion was lazy (only a header from the pool ran it), so
+/// a certificate whose activation slot had passed was discarded outright
+/// when a newer one landed before the pool forged — the old certificate
+/// stayed current for another full delay, and "current at slot s" depended
+/// on whether the pool happened to forge, not on the chain alone (§7a).
+#[test]
+fn a_due_pending_opcert_is_not_discarded_by_a_newer_registration() {
+    let (mut ledger, mut pools) = setup(1);
+    let delay = ledger.params.opcert_activation_delay;
+    let slot = next_lead(&mut ledger, &pools, 0, delay);
+    assert!(slot < 2 * delay, "test needs a lead in B's window");
+    // A's header for that slot, signed before the key is replaced.
+    let under_a = pools[0].forge(&mut ledger, slot, b"txs").unwrap();
+    let without_b = ledger.clone();
+    // B lands at slot 0, so it is current from `delay` on. The pool forges
+    // no header in between, and C lands exactly at B's activation slot.
+    pools[0]
+        .rotate_kes(&mut ledger, &[99; 32], 0, Some(0))
+        .unwrap();
+    let without_c = ledger.clone();
+    let id = ledger.params.scheme_id_at(slot);
+    let c = pools[0].cold.issue_opcert(id, None, [9; 32], 2, 0);
+    ledger
+        .register_opcert(&pools[0].pool_id(), c, Some(delay))
+        .unwrap();
+    let under_b = pools[0].forge(&mut ledger, slot, b"txs").unwrap();
+    // B took effect at `delay`, so C queues behind it instead of replacing
+    // it: B's header validates until C's own delay elapses, A's is stale,
+    // and preverify guesses the same certificate apply uses (a cache hit).
+    let cache = ledger.preverify(&[&under_b], 2);
+    assert_eq!(ledger.clone().apply_with(&under_b, &cache), Ok(true));
+    ledger.clone().apply(&under_b).unwrap();
+    assert_eq!(ledger.clone().apply(&under_a), Err(Error::StaleOpCert));
+    // Branch-local, as the registrations are: a branch that never carried
+    // B rejects its header, and one that carried B but not C accepts it.
+    assert_eq!(without_b.clone().apply(&under_b), Err(Error::StaleOpCert));
+    without_c.clone().apply(&under_b).unwrap();
+}
+
+#[test]
+fn a_pending_opcert_replaced_before_activation_never_takes_effect() {
+    // The other edge of #286, which §7a already stated: C landing one slot
+    // before B's activation replaces a B that never took effect, so A stays
+    // current until C's delay elapses.
+    let (mut ledger, mut pools) = setup(1);
+    let delay = ledger.params.opcert_activation_delay;
+    let slot = next_lead(&mut ledger, &pools, 0, delay);
+    assert!(slot < 2 * delay - 1, "test needs a lead before C activates");
+    let under_a = pools[0].forge(&mut ledger, slot, b"txs").unwrap();
+    pools[0]
+        .rotate_kes(&mut ledger, &[99; 32], 0, Some(0))
+        .unwrap();
+    let id = ledger.params.scheme_id_at(slot);
+    let c = pools[0].cold.issue_opcert(id, None, [9; 32], 2, 0);
+    ledger
+        .register_opcert(&pools[0].pool_id(), c, Some(delay - 1))
+        .unwrap();
+    let under_b = pools[0].forge(&mut ledger, slot, b"txs").unwrap();
+    assert_eq!(ledger.clone().apply(&under_b), Err(Error::StaleOpCert));
+    ledger.clone().apply(&under_a).unwrap();
+}
+
+#[test]
+fn an_anchor_registered_against_a_due_pending_opcert_still_covers_it() {
+    // Issue #286 under the anchored scheme: B's period anchor registers
+    // while B is pending (§7b accepts current-or-pending keys), B comes
+    // due, C lands before the pool forges — B is current, so its short
+    // header checks against that anchor instead of the anchor outliving a
+    // certificate that never became current.
+    let (mut ledger, mut pools) = setup_with(1, KesScheme::HashAnchored);
+    let delay = ledger.params.opcert_activation_delay;
+    let slot = next_lead(&mut ledger, &pools, 0, delay);
+    assert!(slot < 2 * delay, "test needs a lead in B's window");
+    pools[0]
+        .rotate_kes(&mut ledger, &[99; 32], 0, Some(0))
+        .unwrap();
+    let period = ledger.params.kes_period_of(slot).unwrap();
+    pools[0].register_anchor(&mut ledger, period).unwrap();
+    let id = ledger.params.scheme_id_at(slot);
+    let c = pools[0].cold.issue_opcert(id, None, [9; 32], 2, 0);
+    ledger
+        .register_opcert(&pools[0].pool_id(), c, Some(delay))
+        .unwrap();
+    let under_b = pools[0].forge(&mut ledger, slot, b"txs").unwrap();
+    assert!(matches!(under_b.kes_sig, Some(KesSig::Slot(_))));
+    ledger.clone().apply(&under_b).unwrap();
 }
 
 #[test]

@@ -121,7 +121,8 @@ pub struct Pool {
     /// per scheme id: the certificate and the first slot at which it is
     /// current (SPEC §7a activation delay). At most one can be pending per
     /// scheme; registering a newer one replaces a pending one that never
-    /// activated.
+    /// activated, and queues behind one whose activation slot has already
+    /// been reached (issue #286).
     pub pending_opcerts: BTreeMap<u8, (OpCert, u64)>,
     /// Registered KES period anchors (SPEC §7b), by (KES public key,
     /// period relative to that key's certificate). Keyed by the KES key
@@ -150,6 +151,21 @@ pub struct Ledger {
     tip: Option<(Hash, u64, u64)>, // (hash, block_no, slot)
     /// Every stake change, in order: (slot, or None at genesis; pool; new stake).
     stake_log: Vec<(Option<u64>, Hash, u64)>,
+}
+
+/// Make `p`'s pending certificate for `scheme_id` current if `slot` has
+/// reached its activation slot. The one promotion rule, run both by a
+/// header from the pool and by a newer registration landing (issue #286),
+/// so which certificate is current at a slot is a function of the
+/// registration history and the slot, never of whether the pool forged.
+fn promote_due(p: &mut Pool, scheme_id: u8, slot: u64) {
+    if matches!(
+        p.pending_opcerts.get(&scheme_id),
+        Some((_, activation)) if slot >= *activation
+    ) {
+        let (oc, _) = p.pending_opcerts.remove(&scheme_id).unwrap();
+        p.opcerts.insert(scheme_id, oc);
+    }
 }
 
 impl Ledger {
@@ -317,6 +333,15 @@ impl Ledger {
     /// it is also the honest cost: revoking a compromised hot key takes
     /// the delay, it is not instant.
     ///
+    /// A pending certificate whose activation slot `now` has reached is
+    /// made current first, and the new one queues behind it (issue #286):
+    /// promotion is otherwise lazy — a header from the pool runs it — so
+    /// without this a pool that forged nothing in between lost the due
+    /// certificate outright and the old one stayed current for another
+    /// full delay. Only a pending certificate that never took effect is
+    /// replaced. Genesis (`None`) has no slot to be due at and is current
+    /// at once, as above.
+    ///
     /// Keeping the certificate on chain, rather than in every header, saves
     /// ~2.4 KB per header (the ML-DSA cold signature is checked once, here).
     pub fn register_opcert(
@@ -352,6 +377,9 @@ impl Ledger {
                 p.opcerts.insert(oc.scheme_id, oc);
             }
             Some(slot) => {
+                // After every check above, so a refused registration
+                // promotes nothing.
+                promote_due(p, oc.scheme_id, slot);
                 p.pending_opcerts.insert(oc.scheme_id, (oc, slot + delay));
             }
         }
@@ -422,9 +450,7 @@ impl Ledger {
             )
         });
         if due {
-            let p = self.pool_mut(pool).unwrap();
-            let (oc, _) = p.pending_opcerts.remove(&scheme_id).unwrap();
-            p.opcerts.insert(scheme_id, oc);
+            promote_due(self.pool_mut(pool).unwrap(), scheme_id, slot);
         }
     }
 

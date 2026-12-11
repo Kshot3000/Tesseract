@@ -54,3 +54,41 @@ jobs:
       - run: npm install --prefix wasm --no-save --no-package-lock playwright@1.66.0
       - run: wasm/node_modules/.bin/playwright install --with-deps chromium
       - run: MAINNET=1 REQUIRE_BROWSER=1 wasm/run-tests.sh
+
+  sigbench:
+    # Pinned, not ubuntu-latest: on ubuntu-26.04 (libclang 21) the
+    # bindgen 0.71.1 that oqs-sys 0.11.0 requires generates a 1-byte
+    # OQS_SIG against the header's 88 and the bindings do not compile
+    # (observed on issue #259's first CI run). Pinning the runner keeps
+    # the committed bench lockfile — the deps the recorded results were
+    # built with — instead of upgrading liboqs to chase libclang.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      # oqs-sys builds vendored liboqs with CMake and generates bindings
+      # with bindgen, which needs libclang (issue #259). The openssl
+      # feature is off, so no OpenSSL headers are needed. Without this
+      # job bench/ was the one Rust crate no CI run compiled, and its
+      # tests only ever ran standalone (PR #250).
+      - run: sudo apt-get update && sudo apt-get install -y libclang-dev clang cmake build-essential
+      - run: cargo fmt --check --manifest-path bench/Cargo.toml
+      - run: cargo clippy --locked --manifest-path bench/Cargo.toml --all-targets -- -D warnings
+      # Compile and test only: no benchmark runs in CI and no performance
+      # number comes from a CI runner (bench/results/ stays the recorded
+      # machine runs). Debug profile on purpose — oqs-sys builds liboqs
+      # itself in Release either way, and nothing here is timed.
+      - run: cargo test --locked --manifest-path bench/Cargo.toml
+      # The real binary's CLI wiring (issue #249), without benchmarking:
+      # a typo'd flag exits 2 naming it, before any bench work.
+      - name: sigbench refuses a typo'd flag
+        run: |
+          set +e
+          out=$(cargo run --quiet --locked --manifest-path bench/Cargo.toml -- --quik 2>&1)
+          code=$?
+          set -e
+          echo "$out (exit $code)"
+          test "$code" -eq 2
+          case "$out" in *--quik*) ;; *) echo "error did not name --quik"; exit 1;; esac

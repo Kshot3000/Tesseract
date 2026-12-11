@@ -131,7 +131,16 @@ def check_table(path, rows, columns):
         fail(f"{where(path)}: {key}: raw scheme missing from the table")
 
 
-HEADERS = ROOT / "bench/results/header-sizes.md"
+# Cited comparison rows in the header table/chart: accounted for by exact
+# label so an unrecognized row cannot hide among them, but their estimates
+# have no raw file and are not verified here (issue #243).
+HEADER_REFERENCES = {
+    "docs/whitepaper.md": {
+        "Praos today (not PQ)",
+        "Cardano CIPs PR #1341 draft (ML-DSA-44 KES leaf, opcert in header)",
+    },
+    "site/index.html": {"Praos today (classical)", "Cardano CIPs PR #1341 draft"},
+}
 
 
 def header_kind(label):
@@ -142,38 +151,92 @@ def header_kind(label):
     return kes, era
 
 
-def check_header_sizes():
+def check_header_sizes(root=None):
+    """Rows are accounted for by identity, never skipped or counted (#243).
+
+    The old inner check returned silently for a kind not in the raw file,
+    so invented numbers in a published header table or chart were never
+    examined; duplicates vanished into a set, short rows crashed with
+    IndexError, an unknown raw scheme with KeyError, and duplicate raw
+    lines silently overwrote each other.
+    """
+    root = ROOT if root is None else root
     raw = {}
     names = {"HashAnchored": "anchored", "HashWots": "hash", "MlDsa44": "mldsa"}
-    for m in re.finditer(r"(\w+), (PqOnly|Hybrid)\s+scheme 0x[0-9a-f]{2}\s+(\d+) B", HEADERS.read_text()):
-        raw[(names[m.group(1)], m.group(2))] = int(m.group(3))
+    headers = (root / "bench/results/header-sizes.md").read_text()
+    for m in re.finditer(r"(\w+), (\w+)\s+scheme 0x[0-9a-f]{2}\s+(\d+) B", headers):
+        name, era = m.group(1), m.group(2)
+        if name not in names or era not in ("PqOnly", "Hybrid"):
+            fail(f"bench/results/header-sizes.md: unknown forged header {name}, {era}")
+            continue
+        kind = (names[name], era)
+        if kind in raw:
+            fail(f"bench/results/header-sizes.md: duplicate forged header {name}, {era}")
+            continue
+        raw[kind] = int(m.group(3))
     if len(raw) != 6:
-        fail(f"{HEADERS.relative_to(ROOT)}: expected 6 forged header sizes, found {len(raw)}")
+        fail(f"bench/results/header-sizes.md: expected 6 forged header sizes, found {len(raw)}")
         return 0
     checked = set()
+    references = set()
 
-    def check(where, kind, cell):
+    def is_reference(where, label):
+        if label not in HEADER_REFERENCES.get(where, ()):
+            return False
+        if (where, label) in references:
+            fail(f"{where}: {label}: duplicate reference row")
+        references.add((where, label))
+        return True
+
+    def check(where, label, kind, cell):
         if kind not in raw:
+            fail(f"{where}: {label}: header row not in the raw results")
             return
-        if num(cell) != raw[kind]:
-            fail(f"{where}: {kind} header: doc {cell!r}, raw {raw[kind]}")
+        if (where, kind) in checked:
+            fail(f"{where}: {label}: duplicate {kind} header row")
+            return
         checked.add((where, kind))
+        if num(cell) is None:
+            fail(f"{where}: {label}: malformed header size {cell!r}, raw {raw[kind]}")
+        elif num(cell) != raw[kind]:
+            fail(f"{where}: {kind} header: doc {cell!r}, raw {raw[kind]}")
 
-    spec = ROOT / "docs/SPEC.md"
-    for cells in table_rows(spec.read_text(), "| KES | PQ-only |"):
+    for cells in table_rows((root / "docs/SPEC.md").read_text(), "| KES | PQ-only |"):
+        if len(cells) < 3:
+            fail(f"docs/SPEC.md: {cells[0]}: row has {len(cells)} cells, too few to check")
+            continue
         kes, _ = header_kind(cells[0])
-        check("docs/SPEC.md", (kes, "PqOnly"), cells[1])
-        check("docs/SPEC.md", (kes, "Hybrid"), cells[2])
-    paper = ROOT / "docs/whitepaper.md"
-    for cells in table_rows(paper.read_text(), "Header bytes"):
-        check("docs/whitepaper.md", header_kind(cells[0]), cells[1])
-    site = (ROOT / "site/index.html").read_text()
-    for m in re.finditer(r'<span class="bar-name">([^<]*(?:KES|anchored)[^<]*)</span>.*?<span class="bar-val">([\d,]+)</span>', site):
-        check("site/index.html", header_kind(m.group(1)), m.group(2))
+        if kes is None:
+            fail(f"docs/SPEC.md: {cells[0]}: header row not in the raw results")
+            continue
+        if ("docs/SPEC.md", (kes, "PqOnly")) in checked:
+            fail(f"docs/SPEC.md: {cells[0]}: duplicate header row")
+            continue
+        check("docs/SPEC.md", cells[0], (kes, "PqOnly"), cells[1])
+        check("docs/SPEC.md", cells[0], (kes, "Hybrid"), cells[2])
+    for cells in table_rows((root / "docs/whitepaper.md").read_text(), "Header bytes"):
+        if len(cells) < 2:
+            fail(f"docs/whitepaper.md: {cells[0]}: row has {len(cells)} cells, too few to check")
+            continue
+        if not is_reference("docs/whitepaper.md", cells[0]):
+            check("docs/whitepaper.md", cells[0], header_kind(cells[0]), cells[1])
+    site = (root / "site/index.html").read_text()
+    chart = re.search(
+        r'<figure[^>]*aria-label="Header size by configuration, in bytes"[^>]*>(.*?)</figure>',
+        site, re.S)
+    if chart is None:
+        fail("site/index.html: header size chart not found")
+    else:
+        for m in re.finditer(r'<span class="bar-name">([^<]*)</span>(.*?)</div>', chart.group(1), re.S):
+            label = m.group(1).strip()
+            if is_reference("site/index.html", label):
+                continue
+            val = re.search(r'<span class="bar-val">([^<]*)</span>', m.group(2))
+            check("site/index.html", label, header_kind(label), val.group(1) if val else "")
     for where in ("docs/SPEC.md", "docs/whitepaper.md", "site/index.html"):
-        n = sum(1 for w, _ in checked if w == where)
-        if n != 6:
-            fail(f"{where}: {n} of 6 forged header sizes found in its table")
+        for kind in sorted(raw):
+            if (where, kind) not in checked:
+                fail(f"{where}: {kind} forged header size missing from its table")
     return len(checked)
 
 

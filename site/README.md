@@ -47,3 +47,12 @@ show one still frame. Bump `ASSET_VERSION` in the build script when
 `whitepaper.html` is now a redirect to `paper/`, so old links keep working.
 The draft 0.2 PDF stays on the `gh-pages` branch for old links but is no
 longer in this folder.
+
+## Hash lab regression tests
+
+Run `node --test site/tests/hash-lab.test.cjs` (Node 22+ and Python 3).
+The tests compare the browser implementation with Python's independent hashlib
+BLAKE2b-256, including Unicode and block boundaries. The bit-flip control
+mutates the encoded byte sequence, displays it in hexadecimal, and disables
+itself for empty input. Editing the text resets the bytes. These are demo
+tests, not a consensus security audit.

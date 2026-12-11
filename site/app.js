@@ -185,15 +185,18 @@
     grid.innerHTML = '<i></i>'.repeat(256);
     const cells = grid.children;
     let prev = null;
+    let bytes = new TextEncoder().encode(input.value);
+    const flip = document.getElementById('flip');
+    const byteReadout = document.getElementById('hash-bytes');
     const bits = hex => { let s = ''; for (const c of hex) s += parseInt(c, 16).toString(2).padStart(4, '0'); return s; };
-    function update(note) {
-      const hex = blake2b256(new TextEncoder().encode(input.value));
+    function update(note, modified = false) {
+      const hex = blake2b256(bytes);
       const b = bits(hex), pb = prev ? bits(prev) : null;
       let changed = 0;
       for (let i = 0; i < 256; i++) {
-        const flip = pb !== null && pb[i] !== b[i];
-        if (flip) changed++;
-        cells[i].className = (b[i] === '1' ? 'on' : '') + (flip ? ' flip' : '');
+        const bitChanged = pb !== null && pb[i] !== b[i];
+        if (bitChanged) changed++;
+        cells[i].className = (b[i] === '1' ? 'on' : '') + (bitChanged ? ' flip' : '');
       }
       digestEl.innerHTML = '';
       for (let i = 0; i < 64; i++) {
@@ -202,23 +205,32 @@
         if (prev && prev[i] !== hex[i]) span.className = 'x';
         digestEl.appendChild(span);
       }
-      if (prev && prev !== hex) {
-        readout.innerHTML = '';
+      if (prev !== null) {
+        readout.textContent = '';
         const strong = document.createElement('b');
         strong.textContent = changed + ' of 256 bits';
-        readout.append(note || 'The input changed.', ' ', strong, ' of the digest flipped. A good hash flips about half, 128, and you cannot predict which.');
+        readout.append(note || 'The input changed.', ' ', strong,
+          ' of the digest changed. Across many independent input changes, a good hash averages about 128.');
       }
+      flip.disabled = bytes.length === 0;
+      byteReadout.textContent = (modified ? 'Modified bytes' : 'UTF-8 bytes') + ' (' + bytes.length + '): ' +
+        Array.from(bytes, x => x.toString(16).padStart(2, '0')).join(' ');
       prev = hex;
     }
-    input.addEventListener('input', () => update('The input changed.'));
-    document.getElementById('flip').addEventListener('click', () => {
-      const v = input.value || ' ';
-      const i = v.length - 1;
-      input.value = v.slice(0, i) + String.fromCharCode(v.charCodeAt(i) ^ 1);
-      update('One input bit flipped.');
+    function fromText(note) {
+      bytes = new TextEncoder().encode(input.value);
+      update(note);
+    }
+    input.addEventListener('input', () => fromText('Text encoded as UTF-8.'));
+    flip.addEventListener('click', () => {
+      if (!bytes.length) return;
+      // Flip a bit in the actual hash input, not a UTF-16 code unit. A
+      // mutated byte sequence need not be representable by a text field.
+      bytes[bytes.length - 1] ^= 1;
+      update('One bit of the final input byte toggled.', true);
     });
     document.querySelectorAll('.presets .chip').forEach(c => c.addEventListener('click', () => {
-      input.value = c.dataset.v; update('New input.');
+      input.value = c.dataset.v; fromText('New input.');
     }));
     document.getElementById('copy').addEventListener('click', e => {
       const btn = e.currentTarget, text = prev || '';
@@ -226,10 +238,6 @@
       if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, () => {});
     });
     update();
-    // Show the avalanche from the first view: flip one bit of the sample once.
-    const v0 = input.value;
-    input.value = v0.slice(0, -1) + String.fromCharCode(v0.charCodeAt(v0.length - 1) ^ 1);
-    update('One input bit flipped.');
   }
   /* ---------- Vote certificates: measured sizes (bench/results/vote-cert.md) ---------- */
   const vbars = document.getElementById('vbars');

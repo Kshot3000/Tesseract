@@ -141,6 +141,22 @@ term by term with an error allowance, stopping as soon as the allowance decides 
 comparison. If 1,000 terms can't decide (an output within ~10^-33 of the
 boundary), the answer is "not leader". Every node gets the same result.
 
+The coefficient guard is checked arithmetic, in one predicate
+(`leader::valid_active_slot_coeff`) shared by the series itself,
+decoded-genesis sanity, and the FFI check (issue #298,
+`tests/leader_arithmetic.rs`): the series' own guard was an unchecked
+`2 * num`, so hand-built parameters overflowed in debug and in release
+wrapped past the guard — `f` above 1/2 was accepted and `f = 1` never
+returned, its series never decaying. Decoded genesis and the FFI
+already checked the doubling, so this was malformed hand-built
+configuration, not a wire or header attack; `neg_ln_one_minus` and
+`Ledger::new` keep their documented panic on an invalid coefficient.
+The public check likewise fails closed on a `c` outside `(0, 10^34)`
+(a `c` between `-ln(1/2)` and `10^34` stays accepted by a direct
+caller — inside the `exp` precondition, not producible by a valid
+`f`). No valid coefficient changes value: `f = 1/20` is pinned
+bit-exact, so no published number moves.
+
 **Security argument (informal).** Esgin et al. prove uniqueness from collision
 resistance, and pseudorandomness only for honestly generated keys, in an
 Algorand setting where they assume the per-round seed is truly random. The

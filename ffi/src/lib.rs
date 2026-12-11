@@ -929,7 +929,7 @@ pub unsafe extern "C" fn tess_leader_check(
 ) -> i32 {
     guard(|| {
         need!(output, is_leader);
-        if f_num == 0 || f_num.checked_mul(2).is_none_or(|d| d > f_den) || stake > total {
+        if !leader::valid_active_slot_coeff(f_num, f_den) || stake > total {
             return TESS_ERR_PARAM;
         }
         let c: BigInt = leader::neg_ln_one_minus(f_num, f_den);

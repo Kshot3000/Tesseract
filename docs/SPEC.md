@@ -330,7 +330,12 @@ short votes), and only a Peras envelope names its round and certified
 block. Caller framing chooses the decoder and pairs a justification with
 the certificate, round and target it belongs to. A Peras plain
 certificate's 2-byte count caps it at 65,535 votes, so its encoder
-refuses more rather than truncating, as a justification's does; a
+refuses more rather than truncating, as a justification's does; the
+same rule covers a Telescope chain seat past its 2-byte reference (the
+old cast wrote seat 65,536 as seat 0, which the decoder accepted as
+that other certificate), a genesis past its 1-byte era or 2-byte pool
+and registration counts or with a wrong-length cold key, and a
+checkpoint record past its 4-byte key count (issue #310). A
 certificate below the 3/4 quorum, the empty one included, decodes,
 since the quorum, the signatures, the weights and the Telescope proof
 are the verifiers'. The count-free full

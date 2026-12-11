@@ -15,7 +15,7 @@
 //! ledger built through the simulator and one rebuilt from a decoded
 //! genesis go through the same calls.
 
-use crate::block::{pool_id, Registration};
+use crate::block::{pool_id, Registration, COLD_VK_LEN};
 use crate::hash::Hash;
 use crate::leader::valid_active_slot_coeff;
 use crate::ledger::{Error, Ledger};
@@ -86,8 +86,17 @@ impl Genesis {
     /// Encoding: magic, version, the parameters field by field, the nonce,
     /// then each pool (cold key, stake, a registration count and the
     /// registrations as `Registration::encode` writes them).
-    /// `wire::decode_genesis` is the strict inverse.
-    pub fn encode(&self) -> Vec<u8> {
+    /// `wire::decode_genesis` is the strict inverse. None when the layout
+    /// cannot carry the value (issue #310): more eras than the 1-byte
+    /// count, more pools or registrations than a 2-byte count, or a cold
+    /// key that is not `COLD_VK_LEN` bytes (it carries no length, so a
+    /// wrong-length key would shift every following field) — as the
+    /// Peras and justification encoders refuse counts they cannot write,
+    /// rather than reporting success with truncated bytes that do not
+    /// round-trip. The registrations themselves are not checked, as a
+    /// justification does not check its headers: one the decoder would
+    /// refuse can still encode here.
+    pub fn encode(&self) -> Option<Vec<u8>> {
         let p = &self.params;
         let mut b = Vec::new();
         b.extend_from_slice(GENESIS_MAGIC);
@@ -110,7 +119,7 @@ impl Genesis {
             b.extend_from_slice(&v.to_le_bytes());
         }
         let eras = p.era_schedule.entries();
-        b.push(eras.len() as u8);
+        b.push(u8::try_from(eras.len()).ok()?);
         for (slot, id) in eras {
             b.extend_from_slice(&slot.to_le_bytes());
             b.push(*id);
@@ -124,16 +133,19 @@ impl Genesis {
             }
         }
         b.extend_from_slice(&self.nonce);
-        b.extend_from_slice(&(self.pools.len() as u16).to_le_bytes());
+        b.extend_from_slice(&u16::try_from(self.pools.len()).ok()?.to_le_bytes());
         for pool in &self.pools {
+            if pool.cold_vk.len() != COLD_VK_LEN {
+                return None;
+            }
             b.extend_from_slice(&pool.cold_vk);
             b.extend_from_slice(&pool.stake.to_le_bytes());
-            b.extend_from_slice(&(pool.registrations.len() as u16).to_le_bytes());
+            b.extend_from_slice(&u16::try_from(pool.registrations.len()).ok()?.to_le_bytes());
             for r in &pool.registrations {
                 r.encode(&mut b);
             }
         }
-        b
+        Some(b)
     }
 }
 
@@ -279,9 +291,9 @@ mod tests {
                 genesis: g, blocks, ..
             } = simulate(&params, 3, 2, 90);
             assert!(blocks.len() > 100, "{kes:?}: {} blocks", blocks.len());
-            let bytes = g.encode();
+            let bytes = g.encode().unwrap();
             let d = decode_genesis(&bytes).unwrap();
-            assert_eq!(d.encode(), bytes);
+            assert_eq!(d.encode().unwrap(), bytes);
             let mut l = d.ledger().unwrap();
             for b in &blocks {
                 l.apply_block(b).unwrap();
@@ -331,7 +343,7 @@ mod tests {
     fn decoder_refuses_bad_genesis() {
         let params = Params::small();
         let g = simulate(&params, 2, 0, 1).genesis;
-        let bytes = g.encode();
+        let bytes = g.encode().unwrap();
         // Every strict prefix is truncated; one extra byte is trailing.
         for cut in [0, 4, 5, 40, bytes.len() - 1] {
             assert!(decode_genesis(&bytes[..cut]).is_err(), "cut {cut}");
@@ -363,7 +375,7 @@ mod tests {
                 ..g.clone()
             };
             assert_eq!(
-                decode_genesis(&g2.encode()).err(),
+                decode_genesis(&g2.encode().unwrap()).err(),
                 Some(WireError::OutOfRange("genesis parameters"))
             );
         }
@@ -371,7 +383,7 @@ mod tests {
         let mut g3 = g.clone();
         g3.pools.push(g3.pools[0].clone());
         assert_eq!(
-            decode_genesis(&g3.encode()).err(),
+            decode_genesis(&g3.encode().unwrap()).err(),
             Some(WireError::NotCanonical("genesis pools"))
         );
         // Wrong magic and version.

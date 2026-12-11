@@ -1044,9 +1044,7 @@ impl Ledger {
             let v = inp.check(&self.params)?;
             Some((inp.key(&self.params), v))
         };
-        let threads = threads.max(1);
-        let chunk = group.len().div_ceil(threads).max(1);
-        let mut parts = group.chunks(chunk);
+        let mut parts = partition(group, threads).into_iter();
         // The calling thread checks the first part itself.
         let first = parts.next().unwrap_or(&[]);
         std::thread::scope(|scope| {
@@ -1115,6 +1113,28 @@ impl Ledger {
     }
 }
 
+/// Split `items` into exactly `min(max(threads, 1), items.len())` non-empty,
+/// contiguous parts differing in size by at most one (no parts for an
+/// empty input). Plain `chunks(ceil(len / threads))` quietly uses fewer
+/// threads than asked for — 5 headers on 4 threads made 3 parts — so a
+/// bench could publish a thread count that never ran (issue #257).
+fn partition<T>(items: &[T], threads: usize) -> Vec<&[T]> {
+    let parts = threads.max(1).min(items.len());
+    if parts == 0 {
+        return Vec::new();
+    }
+    let (base, extra) = (items.len() / parts, items.len() % parts);
+    let mut out = Vec::with_capacity(parts);
+    let mut rest = items;
+    for i in 0..parts {
+        let n = base + usize::from(i < extra);
+        let (part, tail) = rest.split_at(n);
+        out.push(part);
+        rest = tail;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1140,5 +1160,27 @@ mod tests {
         let c = b.clone();
         b.promote_opcert(&q, 0, 1_000_000);
         assert!(Arc::ptr_eq(&b.pools[&q], &c.pools[&q]));
+    }
+
+    #[test]
+    fn partition_uses_exactly_the_threads_that_can_run() {
+        // Issue #257: the old chunks(ceil(len/threads)) made 3 parts for
+        // 5/4 and 5 for 10/6, while benches printed the requested count.
+        for len in 0..=64usize {
+            let items: Vec<usize> = (0..len).collect();
+            for threads in [0, 1, 2, 3, 4, 6, 8, 64, 65, 1_000_000] {
+                let parts = partition(&items, threads);
+                assert_eq!(parts.len(), threads.max(1).min(len), "{len}/{threads}");
+                assert!(parts.iter().all(|p| !p.is_empty()), "{len}/{threads}");
+                let joined: Vec<usize> = parts.concat();
+                assert_eq!(joined, items, "{len}/{threads}");
+                if let (Some(a), Some(b)) = (
+                    parts.iter().map(|p| p.len()).max(),
+                    parts.iter().map(|p| p.len()).min(),
+                ) {
+                    assert!(a - b <= 1, "{len}/{threads}");
+                }
+            }
+        }
     }
 }

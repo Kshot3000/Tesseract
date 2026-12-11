@@ -252,3 +252,32 @@ fn diffusion_representable_extremes_still_run() {
         );
     }
 }
+
+/// Issue #257: `blocks=129600` did all the setup work and panicked 101
+/// (period 0 holds slots 1..129600, one block per slot at most), and
+/// `blocks=1 threads=1000000` exited 0 claiming a million threads ran.
+/// Both now exit 2 before any work, with no report. The exact-parts
+/// half (5 blocks / 4 threads used to make 3 parts) is pinned by the
+/// `partition` unit test in src/ledger.rs; the heavy valid sync path is
+/// not re-run in CI, as in #249.
+#[test]
+fn sync_impossible_shapes_exit_2() {
+    refuses(
+        "sync",
+        &[
+            (
+                &["blocks=129600", "pools=1", "threads=1", "reps=1"],
+                "blocks=129600",
+            ),
+            (
+                &["blocks=18446744073709551615", "pools=1", "threads=1"],
+                "blocks=18446744073709551615",
+            ),
+            (
+                &["blocks=1", "pools=1", "threads=1000000", "reps=1"],
+                "threads=1000000 blocks=1",
+            ),
+            (&["blocks=5", "threads=1,6"], "threads=6 blocks=5"),
+        ],
+    );
+}

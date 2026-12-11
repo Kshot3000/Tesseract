@@ -209,23 +209,97 @@ fn centile(sorted: &[f64], p: f64) -> f64 {
     sorted[((sorted.len() - 1) as f64 * p).round() as usize]
 }
 
-fn arg(name: &str, default: f64, args: &[String]) -> f64 {
+/// Strict `key=value` parsing (issue #249, the #210 rules): unknown,
+/// duplicate, shapeless or empty arguments exit 2 before any work.
+/// Every value used to be read as f64 and cast, so `nodes=60.9` ran 60,
+/// unknown keys were ignored, duplicates were shadowed first-wins, and
+/// `slow=1.5 latmul=-1` printed a table for 150% slow uplinks at
+/// negative latency.
+fn parse_args() -> Vec<(String, String)> {
+    const KEYS: [&str; 6] = ["nodes", "peers", "runs", "slow", "slowmbps", "latmul"];
+    let mut out: Vec<(String, String)> = Vec::new();
+    for a in std::env::args().skip(1) {
+        let Some((k, v)) = a.split_once('=') else {
+            eprintln!(
+                "unknown argument {a} — expected key=value ({})",
+                KEYS.join(", ")
+            );
+            std::process::exit(2);
+        };
+        if !KEYS.contains(&k) {
+            eprintln!(
+                "unknown argument {a} — expected key=value ({})",
+                KEYS.join(", ")
+            );
+            std::process::exit(2);
+        }
+        if v.is_empty() {
+            eprintln!("{a} — value must be non-empty");
+            std::process::exit(2);
+        }
+        if out.iter().any(|(seen, _)| seen == k) {
+            eprintln!("duplicate {k}= — give it once");
+            std::process::exit(2);
+        }
+        out.push((k.to_string(), v.to_string()));
+    }
+    out
+}
+
+fn arg<'a>(name: &str, default: &'a str, args: &'a [(String, String)]) -> &'a str {
     args.iter()
-        .find_map(|a| a.strip_prefix(&format!("{name}=")))
-        .map_or(default, |v| v.parse().unwrap())
+        .find(|(k, _)| k == name)
+        .map_or(default, |(_, v)| v.as_str())
+}
+
+fn count(name: &str, v: &str) -> usize {
+    match v.parse::<usize>() {
+        Ok(n) if n >= 1 => n,
+        _ => {
+            eprintln!("{name}={v} — expected an integer of at least 1");
+            std::process::exit(2);
+        }
+    }
+}
+
+fn real(name: &str, v: &str) -> f64 {
+    match v.parse::<f64>() {
+        Ok(x) if x.is_finite() => x,
+        _ => {
+            eprintln!("{name}={v} — expected a finite number");
+            std::process::exit(2);
+        }
+    }
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let n = arg("nodes", 3000.0, &args) as usize;
-    let dial = arg("peers", 10.0, &args) as usize;
-    let runs = arg("runs", 20.0, &args) as usize;
-    let slow = arg("slow", 0.2, &args);
-    let slow_mbps = arg("slowmbps", 20.0, &args);
+    let args = parse_args();
+    let n = count("nodes", arg("nodes", "3000", &args));
+    let dial = count("peers", arg("peers", "10", &args));
+    let runs = count("runs", arg("runs", "20", &args));
+    let slow = real("slow", arg("slow", "0.2", &args));
+    let slow_mbps = real("slowmbps", arg("slowmbps", "20", &args));
     // Sensitivity (issue #109): `latmul` scales every inter-region one-way
     // latency; the 8 ms within-region value is unchanged. 1.0 (default)
     // reproduces the published figures.
-    let latmul = arg("latmul", 1.0, &args);
+    let latmul = real("latmul", arg("latmul", "1", &args));
+    // Degenerate shapes refuse instead of panicking, hanging in the graph
+    // builder (a node cannot dial more distinct peers than exist), or
+    // printing a table no run produced. A graph dense enough that inbound
+    // links leave a node fewer than `peers` new peers can still spin in
+    // `build`; the documented shapes are far from that.
+    if n < 2 || dial >= n {
+        eprintln!("nodes={n} peers={dial} — need at least 2 nodes and peers < nodes");
+        std::process::exit(2);
+    }
+    if !(0.0..=1.0).contains(&slow) {
+        eprintln!("slow={slow} — a share of relays, expected 0 to 1");
+        std::process::exit(2);
+    }
+    if slow_mbps <= 0.0 || latmul < 0.0 {
+        eprintln!("slowmbps={slow_mbps} latmul={latmul} — bandwidth must be positive, latency scale non-negative");
+        std::process::exit(2);
+    }
     let lat_ms: [[f64; 5]; 5] = if latmul == 1.0 {
         LAT_MS
     } else {

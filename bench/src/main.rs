@@ -7,6 +7,7 @@
 //!
 //! Usage: cargo run --release -- [--quick] [--json out.json]
 
+mod cli;
 mod hashvrf;
 
 use ed25519_dalek::{Signer, SigningKey, Verifier};
@@ -174,9 +175,16 @@ fn bench_hashvrf(quick: bool) -> Row {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let quick = args.iter().any(|a| a == "--quick");
-    let json_out = args.iter().position(|a| a == "--json").and_then(|i| args.get(i + 1)).cloned();
+    // Strict CLI (issue #249): see cli.rs — a typo'd flag must not
+    // silently run another bench or drop the JSON output.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (quick, json_out) = match cli::parse(&args) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    };
     oqs::init();
 
     let cands: Vec<(Algorithm, &str, u8)> = vec![

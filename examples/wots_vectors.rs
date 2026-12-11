@@ -161,6 +161,12 @@ fn vectors<H: DomainHash>(instance: &str, note: &str) -> String {
 }
 
 fn main() {
+    // Strict CLI (issue #249): any argument used to be ignored, so a
+    // typo'd or misremembered flag still produced this bench's numbers.
+    if let Some(a) = std::env::args().nth(1) {
+        eprintln!("unknown argument {a} — wots_vectors takes no arguments");
+        std::process::exit(2);
+    }
     let dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/midnight-preview/vectors");
     std::fs::create_dir_all(&dir).unwrap();

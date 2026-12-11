@@ -16,26 +16,77 @@ use tesseract::forge::Forger;
 use tesseract::ledger::Ledger;
 use tesseract::params::{KesScheme, Params};
 
-fn arg<'a>(name: &str, default: &'a str, args: &'a [String]) -> String {
+/// Strict `key=value` parsing (issue #249, the #210 rules): unknown,
+/// duplicate, shapeless or empty arguments exit 2 before any work,
+/// instead of being ignored or shadowed first-wins. `kes=hashh` used to
+/// run the anchored bench and print publishable numbers for it.
+fn parse_args() -> Vec<(String, String)> {
+    const KEYS: [&str; 5] = ["kes", "blocks", "pools", "threads", "reps"];
+    let mut out: Vec<(String, String)> = Vec::new();
+    for a in std::env::args().skip(1) {
+        let Some((k, v)) = a.split_once('=') else {
+            eprintln!(
+                "unknown argument {a} — expected key=value ({})",
+                KEYS.join(", ")
+            );
+            std::process::exit(2);
+        };
+        if !KEYS.contains(&k) {
+            eprintln!(
+                "unknown argument {a} — expected key=value ({})",
+                KEYS.join(", ")
+            );
+            std::process::exit(2);
+        }
+        if v.is_empty() {
+            eprintln!("{a} — value must be non-empty");
+            std::process::exit(2);
+        }
+        if out.iter().any(|(seen, _)| seen == k) {
+            eprintln!("duplicate {k}= — give it once");
+            std::process::exit(2);
+        }
+        out.push((k.to_string(), v.to_string()));
+    }
+    out
+}
+
+fn arg<'a>(name: &str, default: &'a str, args: &'a [(String, String)]) -> &'a str {
     args.iter()
-        .find_map(|a| a.strip_prefix(&format!("{name}=")))
-        .unwrap_or(default)
-        .to_string()
+        .find(|(k, _)| k == name)
+        .map_or(default, |(_, v)| v.as_str())
+}
+
+/// A count that must name real work: malformed, fractional, negative or
+/// zero values exit 2 (zero blocks divided by zero, zero reps reported
+/// `f64::MAX` timings, malformed values panicked).
+fn count(name: &str, v: &str) -> usize {
+    match v.parse::<usize>() {
+        Ok(n) if n >= 1 => n,
+        _ => {
+            eprintln!("{name}={v} — expected an integer of at least 1");
+            std::process::exit(2);
+        }
+    }
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let kes = match arg("kes", "anchored", &args).as_str() {
+    let args = parse_args();
+    let kes = match arg("kes", "anchored", &args) {
         "hash" => KesScheme::HashWots,
-        _ => KesScheme::HashAnchored,
+        "anchored" => KesScheme::HashAnchored,
+        other => {
+            eprintln!("unknown kes={other} (hash, anchored)");
+            std::process::exit(2);
+        }
     };
-    let n_blocks: usize = arg("blocks", "2000", &args).parse().unwrap();
-    let n_pools: usize = arg("pools", "2", &args).parse().unwrap();
+    let n_blocks = count("blocks", arg("blocks", "2000", &args));
+    let n_pools = count("pools", arg("pools", "2", &args));
     let threads: Vec<usize> = arg("threads", "1,2,4", &args)
         .split(',')
-        .map(|t| t.parse().unwrap())
+        .map(|t| count("threads", t))
         .collect();
-    let reps: usize = arg("reps", "3", &args).parse().unwrap();
+    let reps = count("reps", arg("reps", "3", &args));
 
     let params = Params::cardano_mainnet_like().with_kes(kes);
     let mut genesis = Ledger::new(params.clone(), [42; 32]);

@@ -40,7 +40,7 @@ fn chain(kes: KesScheme, pools_n: usize, epochs: u64) -> (Ledger, Vec<Block>) {
             }
         }
         if kes == KesScheme::HashAnchored && params.slot_in_kes_period(slot) == 0 {
-            let next = params.kes_period_of(slot) + 1;
+            let next = params.kes_period_of(slot).unwrap() + 1;
             pending.extend(pools[0].anchor(next));
         }
         let Some(i) =

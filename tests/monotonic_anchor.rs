@@ -65,7 +65,7 @@ fn leads(
     n: usize,
 ) -> Vec<u64> {
     let out: Vec<u64> = (from..from + 10_000)
-        .filter(|&s| p.kes_period_of(s) == period && pool.check_leader(ledger, s).is_some())
+        .filter(|&s| p.kes_period_of(s) == Some(period) && pool.check_leader(ledger, s).is_some())
         .take(n)
         .collect();
     assert_eq!(out.len(), n, "period {period} has {n} leads from {from}");
@@ -74,7 +74,7 @@ fn leads(
 
 fn at(p: &Params, slot: u64) -> HighWater {
     HighWater {
-        period: p.kes_period_of(slot),
+        period: p.kes_period_of(slot).unwrap(),
         offset: p.slot_in_kes_period(slot),
     }
 }

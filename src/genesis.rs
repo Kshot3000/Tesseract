@@ -165,8 +165,26 @@ pub struct Simulation {
     pub state: Ledger,
 }
 
+/// One distinct test seed per pool index (issue #261, the #257
+/// recipe). The first 256 keep their historical uniform
+/// `[seed_base + i; 32]` seeds, so existing simulated chains keep
+/// their pool identities; the old expression repeated pool 0's seed
+/// at i = 256. Later indices encode the index and the base, with two
+/// differing marker bytes so the seed can never equal a uniform one.
+pub fn pool_seed(seed_base: u8, i: usize) -> [u8; 32] {
+    if i < 256 {
+        return [seed_base.wrapping_add(i as u8); 32];
+    }
+    let mut seed = [0u8; 32];
+    seed[..8].copy_from_slice(&(i as u64).to_le_bytes());
+    seed[8] = seed_base;
+    seed[9] = 1;
+    seed[10] = 2;
+    seed
+}
+
 /// Simulate an honest chain from a fresh genesis: `pools` forgers with
-/// equal stake (seeds `[seed_base + i; 32]`, test material only), every
+/// equal stake (seeds from `pool_seed`, test material only), every
 /// slot of `epochs` epochs, iVRF commitments two epochs ahead and, under
 /// anchored hash KES, each period's anchor one period ahead.
 /// `genesis.ledger()` followed by `apply_block` on each block reproduces
@@ -177,7 +195,7 @@ pub fn simulate(params: &Params, pools: usize, epochs: u64, seed_base: u8) -> Si
     use crate::kes::KesScheme;
     let nonce = [42; 32];
     let mut forgers: Vec<Forger> = (0..pools)
-        .map(|i| Forger::new(&[seed_base.wrapping_add(i as u8); 32], params))
+        .map(|i| Forger::new(&pool_seed(seed_base, i), params))
         .collect();
     let mut genesis = Genesis {
         params: params.clone(),
@@ -221,9 +239,10 @@ pub fn simulate(params: &Params, pools: usize, epochs: u64, seed_base: u8) -> Si
             }
         }
         if anchored && params.slot_in_kes_period(slot) == 0 {
-            let next = params.kes_period_of(slot) + 1;
-            for f in forgers.iter_mut() {
-                pending.extend(f.anchor(next));
+            if let Some(next) = params.kes_period_of(slot).and_then(|p| p.checked_add(1)) {
+                for f in forgers.iter_mut() {
+                    pending.extend(f.anchor(next));
+                }
             }
         }
         let Some(i) = (0..pools).find(|&i| forgers[i].check_leader(&mut state, slot).is_some())
@@ -362,5 +381,19 @@ mod tests {
         let mut v = bytes;
         v[4] = 2;
         assert!(decode_genesis(&v).is_err());
+    }
+    #[test]
+    fn pool_seeds_keep_history_and_never_alias() {
+        // Issue #261: first 256 byte-identical to the historical
+        // uniform seeds (sim base 1, netsim base 101); pool 256 no
+        // longer repeats pool 0, and no two of 0..1024 collide.
+        for base in [1u8, 42, 101] {
+            for i in 0..256 {
+                assert_eq!(pool_seed(base, i), [base.wrapping_add(i as u8); 32]);
+            }
+            let seeds: std::collections::HashSet<_> =
+                (0..1024).map(|i| pool_seed(base, i)).collect();
+            assert_eq!(seeds.len(), 1024);
+        }
     }
 }

@@ -129,7 +129,7 @@ fn era_blocks(kes: KesScheme) -> Vec<(Ledger, Block)> {
                     },
                 ]
                 .into_iter()
-                .chain(pool.anchor(params.kes_period_of(s) + 1))
+                .chain(pool.anchor(params.kes_period_of(s).unwrap() + 1))
                 .collect(),
                 b"some transactions",
             )
@@ -137,7 +137,7 @@ fn era_blocks(kes: KesScheme) -> Vec<(Ledger, Block)> {
             (vec![], b"")
         };
         if kes == KesScheme::HashAnchored && era > 0 {
-            let period = ledger.params.kes_period_of(s);
+            let period = ledger.params.kes_period_of(s).unwrap();
             pool.register_anchor(&mut ledger, period).unwrap();
         }
         let before = ledger.clone();

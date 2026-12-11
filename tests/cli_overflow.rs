@@ -42,3 +42,18 @@ fn extreme_epochs_and_delay_refuse_instead_of_wrapping() {
         "latest delivery slot",
     );
 }
+
+/// Issue #261: vote-key periods past u32 exit 2, not wrap.
+/// epochs=572662306 round=5 needs exactly 2^32 periods (cast to 0,
+/// keygen panic exit 101); epochs=458129845 round=4 needs 2^32 + 1
+/// (cast to 1, keys expiring almost at once). Both voting gadgets.
+#[test]
+fn vote_periods_past_u32_refuse_instead_of_wrapping() {
+    for args in [
+        vec!["pools=2", "fin=1", "epochs=572662306", "round=5"],
+        vec!["pools=2", "fin=1", "epochs=458129845", "round=4"],
+        vec!["pools=2", "peras=1", "epochs=572662306", "round=5"],
+    ] {
+        refused(env!("CARGO_BIN_EXE_netsim"), &args, "past u32");
+    }
+}

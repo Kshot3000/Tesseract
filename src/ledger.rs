@@ -622,7 +622,7 @@ impl Ledger {
         let anchor = match &header.kes_sig {
             Some(KesSig::Slot(_)) => {
                 let rel = kes_period
-                    .checked_sub(oc.start_period)
+                    .and_then(|p| p.checked_sub(oc.start_period))
                     .filter(|&r| r < max_kes)
                     .ok_or(Error::KesPeriodOutOfRange)?;
                 Some(
@@ -634,7 +634,7 @@ impl Ledger {
             }
             Some(KesSig::Hash(_)) if def.kes == Some(KesScheme::HashAnchored) => {
                 let rel = kes_period
-                    .checked_sub(oc.start_period)
+                    .and_then(|p| p.checked_sub(oc.start_period))
                     .filter(|&r| r < max_kes)
                     .ok_or(Error::KesPeriodOutOfRange)?;
                 if pool.anchors.contains_key(&(oc.kes_pk, rel)) {
@@ -654,7 +654,7 @@ impl Ledger {
         // A parallel pre-check of exactly these inputs, if one passed.
         let cached = cache.and_then(|c| {
             let rel = kes_period
-                .checked_sub(oc.start_period)
+                .and_then(|p| p.checked_sub(oc.start_period))
                 .filter(|&r| r < max_kes)?;
             let inputs = CryptoInputs {
                 header,
@@ -696,6 +696,8 @@ impl Ledger {
             }
         }
         if let Some(sig) = &header.kes_sig {
+            // Issue #261: a period past u32 is out of range, not period 0.
+            let kes_period = kes_period.ok_or(Error::KesPeriodOutOfRange)?;
             let start = oc.start_period;
             if kes_period < start || kes_period - start >= max_kes {
                 return Err(Error::KesPeriodOutOfRange);
@@ -1085,7 +1087,7 @@ impl Ledger {
             _ => pool.opcerts.get(&b.scheme_id)?,
         };
         let rel = p
-            .kes_period_of(b.slot)
+            .kes_period_of(b.slot)?
             .checked_sub(oc.start_period)
             .filter(|&r| r < p.max_kes_periods)?;
         let anchor = match &header.kes_sig {

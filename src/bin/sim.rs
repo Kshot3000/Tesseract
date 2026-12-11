@@ -5,6 +5,7 @@
 use std::time::Instant;
 
 use tesseract::forge::Forger;
+use tesseract::genesis::pool_seed;
 use tesseract::ledger::Ledger;
 use tesseract::params::Params;
 
@@ -50,7 +51,7 @@ fn main() {
     };
     let mut ledger = Ledger::new(params.clone(), [7; 32]);
     let mut pools: Vec<Forger> = (0..n_pools)
-        .map(|i| Forger::new(&[(i + 1) as u8; 32], &params))
+        .map(|i| Forger::new(&pool_seed(1, i), &params))
         .collect();
     // Uneven stake: pool i holds (i + 1) units.
     for (i, p) in pools.iter_mut().enumerate() {

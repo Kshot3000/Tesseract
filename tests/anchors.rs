@@ -323,7 +323,7 @@ fn anchored_eras_migrate() {
     }
     for (era, id) in [(0u64, 0x01u8), (1, 0x06), (2, 0x07)] {
         let s = leader_slot(&ledger, &pool, era * S, (era + 1) * S);
-        let period = params.kes_period_of(s);
+        let period = params.kes_period_of(s).unwrap();
         if id != 0x01 {
             pool.register_anchor(&mut ledger, period).unwrap();
         }

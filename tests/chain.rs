@@ -213,11 +213,11 @@ fn genesis_density_prefers_the_denser_early_chain() {
     // a syncing node adopts A despite being shorter.
     assert_eq!(
         store.density_after(&a3.hash(), &genesis_hash(), a3.body.slot),
-        3
+        Some(3)
     );
     assert_eq!(
         store.density_after(&b4.hash(), &genesis_hash(), a3.body.slot),
-        0
+        Some(0)
     );
     assert!(store.adopt_genesis(&a3.hash(), a3.body.slot));
     assert_eq!(store.tip_hash(), a3.hash());
@@ -249,8 +249,14 @@ fn genesis_density_tie_falls_back_to_length() {
     store.add(&b2).unwrap();
     assert_eq!(store.add(&b3), Ok(Added::TooDeep));
     assert_eq!(store.tip_hash(), a2.hash());
-    assert_eq!(store.density_after(&a2.hash(), &genesis_hash(), small), 2);
-    assert_eq!(store.density_after(&b3.hash(), &genesis_hash(), small), 2);
+    assert_eq!(
+        store.density_after(&a2.hash(), &genesis_hash(), small),
+        Some(2)
+    );
+    assert_eq!(
+        store.density_after(&b3.hash(), &genesis_hash(), small),
+        Some(2)
+    );
     assert!(store.genesis_prefers(&b3.hash(), small));
 
     // From B's tip the reverse is not preferred: A ties on density but

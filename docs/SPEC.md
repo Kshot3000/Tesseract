@@ -885,6 +885,20 @@ returns `Option<u128>` and `praos_stability_window` returns
 peer can set an honest node's k or boost; in-repo values (k = 20 or
 2,160, boost = 15) are unchanged, so no number below moves.
 
+Unknown hashes fail closed too (issue #301): `density_after` returns
+`Option<u64>` — `None` for an unknown tip or fork or a fork that is
+not an ancestor of the tip, where it used to panic on the
+stored-block map or silently count a stored non-ancestor fork from
+the chain start — and `is_ancestor` is false when either hash is
+unknown (genesis no longer counts as an unknown hash's ancestor).
+The class sweep found no other unguarded stored-block lookup reaching
+a bad hash. Unknown hashes do reach selection code in practice:
+netsim vote blocks can be missing from the receiving node's store and
+are filtered through `is_ancestor` (there the target is a stored
+non-genesis block, so the old code already returned false for a
+missing vote block; the genesis-ancestor case was the public API).
+Stored-chain counts are unchanged.
+
 Measured on the default configuration below (seed 0, 30% adversary where
 present): all-honest Peras records 1,460 certificates across honest nodes
 and the tip chain ends at weight 2,513 against length 323, with the

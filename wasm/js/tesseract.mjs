@@ -30,20 +30,26 @@ export function codeName(code) {
   return CODE_NAMES[code] ?? `code ${code}`;
 }
 
-export function hex(bytes) {
+// The hex codec is strict in both directions (issue #245). parseInt alone
+// is not a hex check: it stops at the first invalid character and accepts
+// signs and whitespace, so "-1" decoded as ff and "1g", " 1" and "+1" all
+// decoded as 01 -- malformed or corrupted hex silently became bytes the
+// caller never wrote in canonical form. Likewise hex() of a plain array
+// emitted "100" for [256] and "-1" for [-1]. Bytes here are Uint8Arrays,
+// as everywhere else in this wrapper.
+export function hex(v) {
+  if (!(v instanceof Uint8Array)) throw new TypeError("hex: bytes must be a Uint8Array");
   let s = "";
-  for (const b of bytes) s += b.toString(16).padStart(2, "0");
+  for (const b of v) s += b.toString(16).padStart(2, "0");
   return s;
 }
 
 export function unhex(s) {
+  if (typeof s !== "string") throw new TypeError("unhex: hex must be a string");
   if (s.length % 2) throw new Error("odd-length hex");
+  if (!/^[0-9a-fA-F]*$/.test(s)) throw new Error("bad hex");
   const out = new Uint8Array(s.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    const v = parseInt(s.substr(2 * i, 2), 16);
-    if (Number.isNaN(v)) throw new Error("bad hex");
-    out[i] = v;
-  }
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(s.substr(2 * i, 2), 16);
   return out;
 }
 
@@ -242,6 +248,9 @@ export class Chain {
 
 // Split a blocks.bin stream (u32 LE length, then the block) into blocks.
 export function splitBlocks(bytes) {
+  if (!(bytes instanceof Uint8Array)) {
+    throw new TypeError("splitBlocks: bytes must be a Uint8Array");
+  }
   const out = [];
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let i = 0;

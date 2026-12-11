@@ -126,14 +126,21 @@ checks, for each chain:
 
 With `MAINNET=1` it also checks one of each primitive at Cardano-mainnet
 sizes (64 KES periods of 129,600 slots, 432,000-slot epochs), including
-wrong slot, wrong index and tampered inputs: 75 checks in all. Thirteen of
+wrong slot, wrong index and tampered inputs: 81 checks in all. Thirteen of
 them pin the JavaScript wrapper's side of the exports' C-style contract
 (issue #238): a period of 2**32, a fractional or negative parameter, an
 epoch of 2**64, and truncated or over-long 32-byte keys are all `ERR_PARAM`
 before the module is called, where WebAssembly conversion alone would wrap
 2**32 to period 0 and verify it, and a short key would be read past its
 allocation. Callers using the raw exports still owe the documented pointer
-and range contract themselves; the wrapper is the safe API.
+and range contract themselves; the wrapper is the safe API. Six further
+checks (issue #245, run with or without `MAINNET=1`) pin the wrapper's hex
+codec and block-stream splitter as strict: `unhex` takes only an
+even-length string of hex digits -- `parseInt` alone decoded `"-1"` as `ff`
+and `"1g"`, `" 1"` and `"+1"` all as `01`, so corrupted hex silently became
+bytes the caller never wrote -- and `hex`/`splitBlocks` take only a
+`Uint8Array`. Verification always ran on the decoded bytes, so this was a
+corrupted-input-detection defect, not a way past a cryptographic check.
 
 ## Measurements
 

@@ -6,6 +6,8 @@ Usage: python scripts/rand3_f1_144_tables.py [jsonl]
        (default: bench/results/combined-144-rand3-f1.jsonl)
 Prints honest/equivocate tables and structural checks to stdout. No figure
 is transcribed by hand — everything comes from the JSONL records.
+Exit 2 (issue #282) when the input is incomplete or a structural
+check differs -- the tables still print, but they do not pass.
 """
 import json, os, sys
 
@@ -22,11 +24,67 @@ path = (
     else os.path.join(ROOT, "bench", "results", "combined-144-rand3-f1.jsonl")
 )
 
+sys.path.insert(0, HERE)
+import combined_cuts_144 as _runner  # noqa: E402 -- the expected tag set, not a copy
+
+EXPECTED = list(_runner.TAGS)
+FAILURES = []
+
 recs = {}
-for line in open(path, encoding="utf-8"):
-    r = json.loads(line)
+try:
+    with open(path, encoding="utf-8") as _f:
+        _lines = _f.readlines()
+except OSError as _e:
+    print(f"rand3_f1_144_tables.py: cannot read {path}: {_e.strerror or _e}", file=sys.stderr)
+    sys.exit(2)
+for _n, _line in enumerate(_lines, 1):
+    if not _line.strip():
+        continue
+    try:
+        r = json.loads(_line)
+    except json.JSONDecodeError as _e:
+        print(f"rand3_f1_144_tables.py: {path}:{_n}: invalid JSON ({_e.msg})", file=sys.stderr)
+        sys.exit(2)
+    if not isinstance(r, dict) or not isinstance(r.get("tag"), str) \
+            or (r.get("rc") == 0 and not isinstance(r.get("metrics"), dict)):
+        print(f"rand3_f1_144_tables.py: {path}:{_n}: not a runner record (tag/rc/metrics)",
+              file=sys.stderr)
+        sys.exit(2)
+    # Issue #282: the latest record for a tag wins (the #134 runner appends
+    # on --force), so a failed re-run cannot hide behind a stale rc=0 one.
     if r.get("rc") == 0:
         recs[r["tag"]] = r["metrics"]
+    else:
+        recs.pop(r["tag"], None)
+# A record stripped of metrics is incomplete too: None == None would
+# otherwise read as IDENTICAL. Lengths are the runner extractor's group
+# counts; watch is absent only from the fanoutadv-only late invocation
+# (no watch=1), equiv/fanout only where the config carries them.
+_GROUPS = {"watch": 9, "resub": 1, "ownrec": 1, "chain": 1, "rollbacks": 2,
+           "prefix": 2, "prefix_slots": 1, "forged": 2, "equiv": 4,
+           "fanout": 3, "late_land": 15}
+for _t in EXPECTED:
+    if _t not in recs:
+        continue
+    _need = ["resub", "ownrec", "chain", "rollbacks", "prefix",
+             "prefix_slots", "forged"]
+    if not _t.startswith("a-late-"):
+        _need.append("watch")
+    if "equiv" in _t:
+        _need.append("equiv")
+    if _t.startswith(("x-", "a-")):
+        _need.append("fanout")
+    _bad = [k for k in _need + [k for k in ("late_land",) if k in recs[_t]]
+            if not isinstance(recs[_t].get(k), list)
+            or len(recs[_t][k]) != _GROUPS[k]]
+    if _bad:
+        print(f"rand3_f1_144_tables.py: {path}: record {_t} has missing/malformed "
+              f"metrics: {', '.join(_bad)}", file=sys.stderr)
+        sys.exit(2)
+_missing = [t for t in EXPECTED if t not in recs]
+if _missing:
+    FAILURES.append(f"missing or rc!=0 records ({len(_missing)} of "
+                    f"{len(EXPECTED)}): {', '.join(_missing)}")
 
 
 def M(tag):
@@ -152,8 +210,19 @@ def checks():
                         diff.update(diff_eq)
                 status = "chain fields IDENTICAL vs topo-only" if not diff else "chain fields DIFFER: " + json.dumps(diff)
                 print(f"- rand3 {scen} s{s} f={f}: {status}")
+                if diff:
+                    FAILURES.append(f"rand3 {scen} s{s} f={f} chain fields DIFFER from topo-only on {', '.join(diff)}")
 
 
 table("honest")
 table("equiv")
 checks()
+
+if FAILURES:
+    # Issue #282: the tables above still print, but an incomplete or
+    # contradicting input is a failed invocation (exit 2, as in #266),
+    # not a clean one a caller or CI could mistake for verified evidence.
+    print(f"rand3_f1_144_tables.py: {len(FAILURES)} problem(s) in {path}:", file=sys.stderr)
+    for _f in FAILURES:
+        print(f"  - {_f}", file=sys.stderr)
+    sys.exit(2)

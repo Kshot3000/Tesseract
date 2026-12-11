@@ -1497,6 +1497,20 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
 - The checkpoint value commits to the era schedule's hash, which covers every
   `(slot, scheme id)` pair. Nodes that disagree about any part of the schedule,
   the KES construction included, can't agree on the checkpoint.
+- Rule 9 is checked in the one header-validation path (`Ledger::apply_inner`),
+  so it binds the store, a ledger applied to directly, the parallel sync path
+  and the WASM light client alike — the checkpoint rides in the encoded
+  genesis, so a light client carries it whether or not it checked it. It used
+  to live only in `ChainStore`, and every other path accepted a chain through
+  the wrong block at the checkpoint height (Measured, failing-first:
+  `tests/eras.rs`, `cutover_checkpoint_binds_every_apply_path_not_only_the_store`
+  — direct `apply` returned `Ok` before the fix; every public apply path and
+  the store now refuse with `CheckpointMismatch` and leave the tip unmoved,
+  the named block still applies, and a later-height checkpoint binds only its
+  own height). Block numbers are sequential, so no chain reaches past the
+  height unchecked. Limits: one checkpoint, configured in the parameters —
+  nothing here distributes, updates or authenticates it, and a node started
+  from state already past the height is not re-checked.
 
 ### Prototype simplifications
 

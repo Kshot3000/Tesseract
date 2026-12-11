@@ -794,6 +794,24 @@ impl Ledger {
         }
         let hit = cached.is_some();
 
+        // Rule 9: the cutover checkpoint. Checked here, in the one
+        // header-validation path, so it binds every caller — the store,
+        // a ledger applied to directly, the parallel sync path and the
+        // WASM light client (the checkpoint rides in the encoded
+        // genesis) alike. It used to live only in `ChainStore`, so every
+        // other path accepted a chain through the wrong block at the
+        // checkpoint height. Last, after the cryptography, so a header
+        // that fails an earlier rule still reports that rule; block
+        // numbers are sequential, so no chain reaches past the height
+        // without this header being checked.
+        if let Some((cp_no, cp)) = self.params.checkpoint {
+            if b.block_no == cp_no
+                && checkpoint_value(&header_hash, &self.params.era_schedule) != cp
+            {
+                return Err(Error::CheckpointMismatch);
+            }
+        }
+
         // All checks passed: update state. A self-anchoring header
         // registers the anchor it proved, so the pool's later headers in
         // the period on this branch use the short form.
@@ -809,6 +827,12 @@ impl Ledger {
         self.tip = Some((header_hash, b.block_no, b.slot));
         Ok(hit)
     }
+}
+
+/// Value of the cutover checkpoint for a block: binds the block hash to the
+/// era schedule, so nodes that disagree about either can't agree on it.
+pub fn checkpoint_value(block_hash: &Hash, schedule: &scheme::EraSchedule) -> Hash {
+    h("tesseract/checkpoint", &[block_hash, &schedule.hash()])
 }
 
 /// The results of one header's leader-proof and signature checks, which

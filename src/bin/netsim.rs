@@ -407,7 +407,7 @@ use tesseract::genesis::pool_seed;
 use tesseract::hash::{h, Hash};
 use tesseract::justification::Justification;
 use tesseract::kes::KesSig;
-use tesseract::ledger::Ledger;
+use tesseract::ledger::{commitment_on_time, Ledger};
 use tesseract::mempool::{self, Mempool, MAX_PENDING};
 use tesseract::params::{KesScheme, Params};
 use tesseract::vote::{self, Committee, ShortVote, Support, Vote};
@@ -1221,9 +1221,7 @@ fn carrying_for(mp: &Mempool, slot: u64, params: &Params) -> Vec<Registration> {
     mp.pending()
         .iter()
         .filter(|r| match r {
-            Registration::Commitment { epoch, .. } => {
-                slot + params.stability_window <= epoch.saturating_sub(1) * params.slots_per_epoch
-            }
+            Registration::Commitment { epoch, .. } => commitment_on_time(params, slot, *epoch),
             Registration::OpCert { .. } | Registration::Anchor { .. } => true,
         })
         .cloned()

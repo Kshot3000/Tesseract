@@ -1256,6 +1256,11 @@ The certificate parameters themselves fail closed the same way (issue
 quorum are refused by prove, verify, search and the wire decoders — before
 this an empty certificate passed vacuously and `n_p = 0` panicked on the bin
 modulo. The choosers never emit these values, so no published number moves.
+The choosers' own loop bounds are total at extreme caller caps too
+(issue #306): an infeasible ALBA request at `r_cap = u32::MAX` returns
+`None` instead of saturating its retry doubling into an endless loop,
+and the Telescope chain-length bound saturates instead of overflowing
+`8 * n_p`. Ordinary chosen parameters are unchanged.
 
 - **Votes.** Every `round` slots (default 20), each pool signs a real
   hash-KES vote (`src/vote.rs`) for the block `vdepth` blocks behind its tip

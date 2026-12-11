@@ -97,7 +97,14 @@ struct Net {
     peers: Vec<Vec<usize>>,
 }
 
-fn build(n: usize, dial: usize, slow_share: f64, slow_mbps: f64, rng: &mut Rng) -> Net {
+/// `None` when the shape cannot be built as stated (issue #251): a node
+/// must add `dial` new distinct links, but inbound links from earlier
+/// nodes can leave it fewer than `dial` unlinked nodes — the rejection
+/// loop below then never finishes (`nodes=3 peers=2` spun forever).
+/// Refusing beats silently dialling fewer peers than the printed model
+/// claims. The check fires only where the old code never terminated, so
+/// every shape that used to finish builds the identical graph.
+fn build(n: usize, dial: usize, slow_share: f64, slow_mbps: f64, rng: &mut Rng) -> Option<Net> {
     let region = (0..n)
         .map(|_| {
             let mut x = rng.unit();
@@ -126,6 +133,9 @@ fn build(n: usize, dial: usize, slow_share: f64, slow_mbps: f64, rng: &mut Rng) 
         .collect();
     let mut peers = vec![Vec::new(); n];
     for u in 0..n {
+        if n - 1 - peers[u].len() < dial {
+            return None;
+        }
         let mut k = 0;
         while k < dial {
             let v = rng.below(n);
@@ -136,11 +146,11 @@ fn build(n: usize, dial: usize, slow_share: f64, slow_mbps: f64, rng: &mut Rng) 
             }
         }
     }
-    Net {
+    Some(Net {
         region,
         uplink_mbps,
         peers,
-    }
+    })
 }
 
 /// Adoption time (ms after forging) of every node for one block forged
@@ -283,11 +293,10 @@ fn main() {
     // latency; the 8 ms within-region value is unchanged. 1.0 (default)
     // reproduces the published figures.
     let latmul = real("latmul", arg("latmul", "1", &args));
-    // Degenerate shapes refuse instead of panicking, hanging in the graph
-    // builder (a node cannot dial more distinct peers than exist), or
-    // printing a table no run produced. A graph dense enough that inbound
-    // links leave a node fewer than `peers` new peers can still spin in
-    // `build`; the documented shapes are far from that.
+    // Degenerate shapes refuse instead of panicking or printing a table
+    // no run produced. A graph dense enough that inbound links leave a
+    // node fewer than `peers` new peers is refused by `build` below
+    // (issue #251); it used to spin there forever.
     if n < 2 || dial >= n {
         eprintln!("nodes={n} peers={dial} — need at least 2 nodes and peers < nodes");
         std::process::exit(2);
@@ -343,6 +352,17 @@ fn main() {
             header_verify_ms: 0.15,
         },
     ];
+    // Built once, before any output: both tables always used the same
+    // seed-7 graph and origins, and a shape `build` refuses (#251) must
+    // exit 2 with no report, not after printing the model header.
+    let mut rng = Rng(7);
+    let Some(net) = build(n, dial, slow, slow_mbps, &mut rng) else {
+        eprintln!(
+            "nodes={n} peers={dial} — too dense: inbound links leave a relay fewer than {dial} new peers to dial"
+        );
+        std::process::exit(2);
+    };
+    let origins: Vec<usize> = (0..runs).map(|_| rng.below(n)).collect();
     println!(
         "Header-first diffusion model: {n} relays, each dials {dial} peers (about {} links each), \
          {runs} blocks from random origins, same graph and origins for every row.",
@@ -371,9 +391,6 @@ fn main() {
             "{:<48} {:>8} {:>8} {:>8} {:>8}  {:>9}",
             "header", "p50", "p90", "p95", "p99", "Δp95"
         );
-        let mut rng = Rng(7);
-        let net = build(n, dial, slow, slow_mbps, &mut rng);
-        let origins: Vec<usize> = (0..runs).map(|_| rng.below(n)).collect();
         let mut base95 = None;
         for c in &configs {
             let mut sums = [0.0; 4];

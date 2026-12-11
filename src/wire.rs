@@ -40,6 +40,7 @@ use crate::hashkes::{self, HashKesSignature, Node, PeriodAnchor, SlotSig, N};
 use crate::ivrf::{self, IvrfProof};
 use crate::justification::Justification;
 use crate::kes::{self, KesSig, KesSignature};
+use crate::merkle::depth;
 use crate::params::Params;
 use crate::peras::{PerasCert, PerasTelescopeCert, Point};
 use crate::vote::{
@@ -173,11 +174,6 @@ impl<'a> Reader<'a> {
         }
         Ok(())
     }
-}
-
-/// Merkle depth of a tree with `n` leaves (rounded up to a power of two).
-fn depth(n: u64) -> usize {
-    n.next_power_of_two().trailing_zeros() as usize
 }
 
 // ------------------------------------------------------------ hash KES

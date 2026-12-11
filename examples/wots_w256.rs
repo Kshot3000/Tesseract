@@ -170,7 +170,7 @@ fn main() {
     }
     const ITERS: usize = 200;
     let secret: Hash = h("tesseract/wots-w256-bench/secret", &[b"bench"]);
-    let ps: Node = h("tesseract/hkes/pub-seed", &[&secret])[..N]
+    let ps: Node = h("tesseract/wots-w256-bench/pub-seed", &[&secret])[..N]
         .try_into()
         .unwrap();
     let addr: [u64; 3] = [1, 0, 0];

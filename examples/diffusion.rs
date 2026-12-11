@@ -153,6 +153,32 @@ fn build(n: usize, dial: usize, slow_share: f64, slow_mbps: f64, rng: &mut Rng) 
     })
 }
 
+/// Transmission time in ms. The division order matters (issue #255):
+/// `bytes * 8.0 / (mbps * 1000.0)` overflows the denominator for a
+/// huge finite `slowmbps` (1e308) and silently reports every
+/// transmission as 0 ms; this order keeps the tiny finite value.
+fn tx_ms(bytes: f64, mbps: f64) -> f64 {
+    bytes * 8.0 / 1000.0 / mbps
+}
+
+/// Whether every relay can reach every other. Checked explicitly so a
+/// disconnected seed-7 graph (`nodes=19 peers=1`) is not conflated
+/// with float overflow in one assert (issue #255).
+fn connected(net: &Net) -> bool {
+    let mut seen = vec![false; net.peers.len()];
+    let mut stack = vec![0];
+    seen[0] = true;
+    while let Some(u) = stack.pop() {
+        for &v in &net.peers[u] {
+            if !seen[v] {
+                seen[v] = true;
+                stack.push(v);
+            }
+        }
+    }
+    seen.iter().all(|&x| x)
+}
+
 /// Adoption time (ms after forging) of every node for one block forged
 /// at `origin`. `lat_ms` holds the (possibly scaled) one-way region
 /// latencies; `LAT_MS` is the unscaled assumption.
@@ -166,7 +192,7 @@ fn diffuse(
 ) -> Vec<f64> {
     let n = net.peers.len();
     let lat = |a: usize, b: usize| lat_ms[net.region[a]][net.region[b]];
-    let tx = |node: usize, bytes: f64| bytes * 8.0 / (net.uplink_mbps[node] * 1000.0);
+    let tx = |node: usize, bytes: f64| tx_ms(bytes, net.uplink_mbps[node]);
     let mut adopted = vec![f64::INFINITY; n];
     let mut seen = vec![false; n];
     let mut uplink_free = vec![0.0f64; n];
@@ -322,6 +348,15 @@ fn main() {
         }
         m
     };
+    // Finite arguments are not enough (issue #255, the float sibling of
+    // #253's u64 wraps): `latmul=1e308` is finite, but the scaled
+    // latencies are not, and the old code panicked on the resulting
+    // infinite adoption times after printing the model header.
+    // Representability only — no cap on any finite latency.
+    if lat_ms.iter().flatten().any(|x| !x.is_finite()) {
+        eprintln!("latmul={latmul:?} — scaled inter-region latencies are not finite in f64");
+        std::process::exit(2);
+    }
     // Header validation times: Tesseract's are measured on one core
     // (bench/results/parallel-sync.md, in-order apply_block); Praos's is
     // an assumption of the same order (Ed25519 + ECVRF + KES).
@@ -363,6 +398,73 @@ fn main() {
         std::process::exit(2);
     };
     let origins: Vec<usize> = (0..runs).map(|_| rng.below(n)).collect();
+    if !connected(&net) {
+        eprintln!("nodes={n} peers={dial} — the seed-7 graph is disconnected, so no block reaches every relay");
+        std::process::exit(2);
+    }
+    let tables = [
+        ("full 90 KB blocks", 90_000.0, 50.0),
+        ("empty blocks (header-bound)", 1_000.0, 5.0),
+    ];
+    // Transmission boundary (issue #255): the largest header or body
+    // over every uplink actually in the graph must take finite time.
+    // Only `slowmbps` can fail this (the other uplinks are fixed), and
+    // an unused `slowmbps` (`slow=0`) is not refused.
+    let max_bytes = configs
+        .iter()
+        .map(|c| c.header_bytes)
+        .chain(tables.iter().map(|&(_, b, _)| b))
+        .fold(0.0f64, f64::max);
+    if net
+        .uplink_mbps
+        .iter()
+        .any(|&mbps| !tx_ms(max_bytes, mbps).is_finite())
+    {
+        eprintln!("slowmbps={slow_mbps:?} — transmission times are not finite in f64");
+        std::process::exit(2);
+    }
+    // Both tables are computed before anything prints (issue #255):
+    // finite latencies and transmission times can still overflow when
+    // queued and accumulated over hops (`latmul=1e306`), and that must
+    // exit 2 with no report, not panic after the model header or print
+    // inf/NaN rows. No arbitrary cap: refusal is by finiteness of
+    // the model's adoption and derived times, not argument size.
+    let non_finite = || -> ! {
+        eprintln!(
+            "nodes={n} peers={dial} runs={runs} slow={slow:?} slowmbps={slow_mbps:?} \
+             latmul={latmul:?} — diffusion times are not finite in f64; \
+             refusing instead of printing inf/NaN"
+        );
+        std::process::exit(2);
+    };
+    let mut report = Vec::new();
+    for (label, body_bytes, body_ms) in tables {
+        let mut rows = Vec::new();
+        let mut base95 = None;
+        for c in &configs {
+            let mut means = [0.0; 4];
+            for &o in &origins {
+                let mut t = diffuse(&net, o, c, body_bytes, body_ms, &lat_ms);
+                if t.iter().any(|x| !x.is_finite()) {
+                    non_finite();
+                }
+                t.sort_by(f64::total_cmp);
+                // Divide before summing: finite adoptions whose sum
+                // over runs overflowed used to print inf means and a
+                // NaN delta at exit 0 (`runs=20 latmul=1e305`).
+                for (m, p) in means.iter_mut().zip([0.5, 0.9, 0.95, 0.99]) {
+                    *m += centile(&t, p) / runs as f64;
+                }
+            }
+            let b = *base95.get_or_insert(means[2]);
+            let delta = (means[2] - b) / b * 100.0;
+            if means.iter().any(|x| !x.is_finite()) || !delta.is_finite() {
+                non_finite();
+            }
+            rows.push((c.name, means, delta));
+        }
+        report.push((label, rows));
+    }
     println!(
         "Header-first diffusion model: {n} relays, each dials {dial} peers (about {} links each), \
          {runs} blocks from random origins, same graph and origins for every row.",
@@ -380,10 +482,7 @@ fn main() {
         REGIONS.map(|(r, _)| r),
         slow * 100.0
     );
-    for (label, body_bytes, body_ms) in [
-        ("full 90 KB blocks", 90_000.0, 50.0),
-        ("empty blocks (header-bound)", 1_000.0, 5.0),
-    ] {
+    for (label, rows) in report {
         println!(
             "{label}: time until a share of relays has adopted the block, ms (mean over blocks)"
         );
@@ -391,27 +490,10 @@ fn main() {
             "{:<48} {:>8} {:>8} {:>8} {:>8}  {:>9}",
             "header", "p50", "p90", "p95", "p99", "Δp95"
         );
-        let mut base95 = None;
-        for c in &configs {
-            let mut sums = [0.0; 4];
-            for &o in &origins {
-                let mut t = diffuse(&net, o, c, body_bytes, body_ms, &lat_ms);
-                t.sort_by(f64::total_cmp);
-                assert!(t.iter().all(|x| x.is_finite()), "graph must be connected");
-                for (s, p) in sums.iter_mut().zip([0.5, 0.9, 0.95, 0.99]) {
-                    *s += centile(&t, p);
-                }
-            }
-            let m: Vec<f64> = sums.iter().map(|s| s / runs as f64).collect();
-            let b = *base95.get_or_insert(m[2]);
+        for (name, m, delta) in rows {
             println!(
                 "{:<48} {:>8.1} {:>8.1} {:>8.1} {:>8.1}  {:>+8.1}%",
-                c.name,
-                m[0],
-                m[1],
-                m[2],
-                m[3],
-                (m[2] - b) / b * 100.0
+                name, m[0], m[1], m[2], m[3], delta
             );
         }
         println!();

@@ -202,3 +202,53 @@ fn diffusion_too_dense_shapes_exit_2_instead_of_spinning() {
         assert!(msg.contains(args[0]) && msg.contains(args[1]), "{msg:?}");
     }
 }
+
+/// Issue #255: finite diffusion floats whose derived arithmetic leaves
+/// f64. `latmul=1e308` and `slowmbps=5e-324` panicked at the
+/// connectedness assert after printing the model header; finite
+/// latencies/transmission times could still overflow cumulatively;
+/// and the same assert conflated a genuinely disconnected graph.
+/// All now exit 2 naming the arguments, with no report.
+#[test]
+fn diffusion_non_finite_derived_times_exit_2() {
+    refuses(
+        "diffusion",
+        &[
+            (&["latmul=1e308"], "latmul=1e308"),
+            (
+                &["nodes=60", "peers=5", "runs=1", "slow=1", "slowmbps=5e-324"],
+                "slowmbps=5e-324",
+            ),
+            (
+                &["nodes=60", "peers=5", "runs=1", "latmul=1e306"],
+                "latmul=1e306",
+            ),
+            (
+                &["nodes=60", "peers=5", "runs=1", "slow=1", "slowmbps=1e-305"],
+                "slowmbps=1e-305",
+            ),
+            (&["nodes=19", "peers=1", "runs=1"], "disconnected"),
+        ],
+    );
+}
+
+/// Issue #255 controls: representability, not caps. Finite adoptions
+/// whose sum over runs used to overflow (`runs=20 latmul=1e305`
+/// printed inf/NaN rows at exit 0) now report their finite mean; an
+/// unused `slowmbps` and a huge finite one still run.
+#[test]
+fn diffusion_representable_extremes_still_run() {
+    for args in [
+        &["nodes=60", "peers=5", "runs=20", "latmul=1e305"][..],
+        &["nodes=60", "peers=5", "runs=1", "slow=0", "slowmbps=5e-324"],
+        &["nodes=60", "peers=5", "runs=1", "slow=1", "slowmbps=1e308"],
+    ] {
+        let out = run("diffusion", args);
+        assert!(out.status.success(), "diffusion {args:?}: {:?}", out.status);
+        let s = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            !s.contains("inf") && !s.contains("NaN"),
+            "diffusion {args:?} printed a non-finite row"
+        );
+    }
+}

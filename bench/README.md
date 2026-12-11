@@ -2,6 +2,8 @@
 
 Benchmarks the post-quantum signature candidates (ML-DSA, FN-DSA/Falcon, SLH-DSA), an Ed25519 baseline and a hash-based Merkle VRF, then models header and vote-certificate sizes at Cardano scale. The write-up and recommendation are in [`docs/signature-choice.md`](../docs/signature-choice.md).
 
+Native prerequisites: CMake, a C compiler, and libclang/clang — `oqs-sys` builds vendored liboqs from source and bindgen needs libclang (Debian/Ubuntu: `apt-get install libclang-dev clang cmake build-essential`). CI's `sigbench` job installs these and runs fmt/clippy/tests on every PR (issue #259); it runs no benchmark, so no number here comes from a CI runner.
+
 ```sh
 cargo run --release -- --json results/my-machine.json > results/my-machine.md   # ~1 min
 cargo run --release -- --quick                                                   # ~10 s

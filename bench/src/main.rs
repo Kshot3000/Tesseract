@@ -81,7 +81,10 @@ fn bench_oqs(alg: Algorithm, name: &str, level: u8, quick: bool) -> Row {
     let n = if quick { 400 } else { 2000 };
     let nkeys = if slow { 4 } else { 64 };
     let keys: Vec<_> = (0..nkeys).map(|_| sig.keypair().unwrap()).collect();
-    let sigs: Vec<_> = keys.iter().map(|(_, sk)| sig.sign(&msg, sk).unwrap()).collect();
+    let sigs: Vec<_> = keys
+        .iter()
+        .map(|(_, sk)| sig.sign(&msg, sk).unwrap())
+        .collect();
     let items: Vec<usize> = (0..n).collect();
     let par = par_throughput(&items, |i| {
         let k = i % nkeys;
@@ -121,9 +124,7 @@ fn bench_ed25519(quick: bool) -> Row {
     let sigs: Vec<_> = keys.iter().map(|k| k.sign(&msg)).collect();
     let vks: Vec<_> = keys.iter().map(|k| k.verifying_key()).collect();
     let items: Vec<usize> = (0..if quick { 4000 } else { 20000 }).collect();
-    let par = par_throughput(&items, |i| {
-        vks[i % 64].verify(&msg, &sigs[i % 64]).is_ok()
-    });
+    let par = par_throughput(&items, |i| vks[i % 64].verify(&msg, &sigs[i % 64]).is_ok());
     Row {
         scheme: "Ed25519 (classical baseline)".into(),
         nist_level: 0,
@@ -153,9 +154,14 @@ fn bench_hashvrf(quick: bool) -> Row {
     let (out, proof) = key.prove(12345, &nonce);
     let root = key.root();
     let verify_us = median_us(iters, || {
-        assert_eq!(hashvrf::verify(&root, depth, 12345, &nonce, &proof), Some(out));
+        assert_eq!(
+            hashvrf::verify(&root, depth, 12345, &nonce, &proof),
+            Some(out)
+        );
     });
-    let proofs: Vec<_> = (0..64u64).map(|s| (s * 6007, key.prove(s * 6007, &nonce))).collect();
+    let proofs: Vec<_> = (0..64u64)
+        .map(|s| (s * 6007, key.prove(s * 6007, &nonce)))
+        .collect();
     let items: Vec<usize> = (0..if quick { 4000 } else { 20000 }).collect();
     let par = par_throughput(&items, |i| {
         let (s, (o, p)) = &proofs[i % 64];
@@ -214,7 +220,14 @@ fn main() {
     for r in &rows {
         println!(
             "| {} | {} | {} | {} | {:.1} | {:.1} | {:.1} | {:.0} |",
-            r.scheme, r.nist_level, r.pk_bytes, r.sig_bytes, r.keygen_us, r.sign_us, r.verify_us, r.par_verify_per_s
+            r.scheme,
+            r.nist_level,
+            r.pk_bytes,
+            r.sig_bytes,
+            r.keygen_us,
+            r.sign_us,
+            r.verify_us,
+            r.par_verify_per_s
         );
     }
     if let Some(p) = json_out {

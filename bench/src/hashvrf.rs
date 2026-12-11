@@ -57,10 +57,17 @@ impl HashVrfKey {
         let mut levels = vec![leaves];
         while levels.last().unwrap().len() > 1 {
             let prev = levels.last().unwrap();
-            let next = prev.chunks(2).map(|c| h(&[b"node", &c[0], &c[1]])).collect();
+            let next = prev
+                .chunks(2)
+                .map(|c| h(&[b"node", &c[0], &c[1]]))
+                .collect();
             levels.push(next);
         }
-        HashVrfKey { seed, depth, levels }
+        HashVrfKey {
+            seed,
+            depth,
+            levels,
+        }
     }
 
     pub fn root(&self) -> H {
@@ -87,7 +94,11 @@ pub fn verify(root: &H, depth: usize, slot: u64, nonce: &H, p: &Proof) -> Option
     let mut cur = h(&[b"leaf", &p.secret]);
     let mut idx = slot;
     for sib in &p.path {
-        cur = if idx & 1 == 0 { h(&[b"node", &cur, sib]) } else { h(&[b"node", sib, &cur]) };
+        cur = if idx & 1 == 0 {
+            h(&[b"node", &cur, sib])
+        } else {
+            h(&[b"node", sib, &cur])
+        };
         idx >>= 1;
     }
     (cur == *root).then(|| h(&[b"out", &p.secret, nonce]))
@@ -103,7 +114,10 @@ mod tests {
         let (y, p) = k.prove(77, &n);
         assert_eq!(verify(&k.root(), 8, 77, &n, &p), Some(y));
         assert_eq!(verify(&k.root(), 8, 78, &n, &p), None);
-        let mut bad = Proof { secret: p.secret, path: p.path.clone() };
+        let mut bad = Proof {
+            secret: p.secret,
+            path: p.path.clone(),
+        };
         bad.secret[0] ^= 1;
         assert_eq!(verify(&k.root(), 8, 77, &n, &bad), None);
     }

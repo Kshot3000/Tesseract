@@ -1,0 +1,44 @@
+//! Issue #253: well-formed extreme CLI values must exit 2, not wrap.
+//! 2^59 epochs wrapped `epochs * 2400` to 0 (netsim printed "common
+//! prefix: held" over zero slots, exit 0); delay=u64::MAX wrapped the
+//! delivery slot to the current slot and delivered near-instantly.
+
+use std::process::Command;
+
+fn refused(bin: &str, args: &[&str], needle: &str) {
+    let out = Command::new(bin).args(args).output().expect("run bin");
+    assert_eq!(out.status.code(), Some(2), "{bin} {args:?}");
+    assert!(
+        out.stdout.is_empty(),
+        "no report: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(needle), "{err}");
+}
+
+#[test]
+fn extreme_epochs_and_delay_refuse_instead_of_wrapping() {
+    let wrap = "576460752303423488"; // 2^59; * 2400 = 75 * 2^64
+    refused(env!("CARGO_BIN_EXE_sim"), &["1", wrap], "does not fit u64");
+    refused(
+        env!("CARGO_BIN_EXE_sim"),
+        &["1", "18446744073709551615"],
+        "does not fit u64",
+    );
+    refused(
+        env!("CARGO_BIN_EXE_netsim"),
+        &["pools=2", &format!("epochs={wrap}")],
+        "does not fit u64",
+    );
+    refused(
+        env!("CARGO_BIN_EXE_netsim"),
+        &["pools=2", "epochs=1", "delay=18446744073709551615"],
+        "latest delivery slot",
+    );
+    refused(
+        env!("CARGO_BIN_EXE_netsim"),
+        &["pools=2", "epochs=1", "cross=18446744073709551615"],
+        "latest delivery slot",
+    );
+}

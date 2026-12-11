@@ -1312,6 +1312,15 @@ fn main() {
         bad_arg("epochs=0 — a run needs at least 1 epoch".into());
     }
     let delay: u64 = arg_int(&args, "delay", 2);
+    // Issue #253: well-formed extremes must not wrap. 2^59 epochs made
+    // `epochs * 2400` wrap to 0 and the run printed "common prefix:
+    // held" over zero slots. Representability only — no cap on slow runs.
+    let Some(slots_total) = epochs.checked_mul(params.slots_per_epoch) else {
+        bad_arg(format!(
+            "epochs={epochs} — epochs * {} slots does not fit u64",
+            params.slots_per_epoch
+        ));
+    };
     // `adv=` is the adversary's stake share: a finite fraction of the
     // total. `adv=NaN`/`adv=-0.3` used to run honest (`alpha > 0.0` is
     // false for both) and `adv=1.5` cast the honest share to 0. The
@@ -1356,6 +1365,18 @@ fn main() {
     let give_up: u64 = arg_int(&args, "give_up", 3);
     let cross: u64 = arg_int(&args, "cross", 200);
     let seed: u64 = arg_int(&args, "seed", 0);
+    // Issue #253, same class: the latest delivery this run can schedule
+    // is `slot + 3 + 2*delay` (equivocator's second copy) or
+    // `slot + 1 + delay + cross` (cross-release / late votes). At
+    // delay=u64::MAX those wrapped to the current slot, so the largest
+    // delay delivered near-instantly (141 honest blocks vs 80 at 100000).
+    let horizon = (slots_total as u128 + 2 + 2 * delay as u128)
+        .max(slots_total as u128 + delay as u128 + cross as u128);
+    if horizon > u64::MAX as u128 {
+        bad_arg(format!(
+            "delay={delay} cross={cross} at epochs={epochs} — latest delivery slot does not fit u64"
+        ));
+    }
     // Every switch parses eagerly (issue #210); the gating below then
     // decides what is live. Set-but-inert stays allowed — bench scripts
     // compose flags conditionally, and `fincert=1` without `fin=1` is a
@@ -1710,7 +1731,6 @@ fn main() {
     // Finality gadget state (fin=1). Vote keys are separate hash-KES keys,
     // one KES slot per round; the adversary's twin is a clone of pool 0's.
     let stake_total: u64 = stakes.iter().sum();
-    let slots_total = epochs * params.slots_per_epoch;
     let rounds_per_period = 64u64;
     let vote_periods = (slots_total / round_len / rounds_per_period + 1) as u32;
     let vote_seed = |i: usize| h("netsim/vote-key", &[&(i as u64).to_le_bytes()]);
@@ -1858,7 +1878,7 @@ fn main() {
     let mut cert_settled_at: HashMap<Hash, u64> = HashMap::new();
     let mut fin_settled_at: HashMap<Hash, u64> = HashMap::new();
 
-    for slot in 0..epochs * params.slots_per_epoch {
+    for slot in 0..slots_total {
         // Commitments for two epochs ahead enter the mempool.
         if params.slot_in_epoch(slot) == 0 {
             let e = params.epoch_of(slot) + 2;
@@ -2485,7 +2505,7 @@ fn main() {
                                 weight_switches += 1;
                             }
                         } else {
-                            cool_until[i] = r + cooldown_rounds;
+                            cool_until[i] = r.saturating_add(cooldown_rounds);
                             if honest.contains(&i) {
                                 cooldowns += 1;
                             }
@@ -3087,7 +3107,10 @@ fn main() {
                     }
                 }
                 fork = priv_tip;
-            } else if private.is_empty() || honest_best >= priv_h + give_up || past_fork > k {
+            } else if private.is_empty()
+                || honest_best >= priv_h.saturating_add(give_up)
+                || past_fork > k
+            {
                 if !private.is_empty() {
                     abandoned += 1;
                     private.clear();
@@ -3121,7 +3144,9 @@ fn main() {
                     lam_releases += 1;
                     fork = priv_tip;
                     true
-                } else if slot > seg_start && (honest_best >= priv_h + give_up || past_fork > k) {
+                } else if slot > seg_start
+                    && (honest_best >= priv_h.saturating_add(give_up) || past_fork > k)
+                {
                     if !private.is_empty() {
                         lam_abandoned += 1;
                         private.clear();
@@ -3247,7 +3272,7 @@ fn main() {
             .filter(|h| block_pool(&nodes[honest[0]], h) == Some(id))
             .count()
     });
-    let slots = epochs * params.slots_per_epoch;
+    let slots = slots_total;
     let f = params.active_slot_coeff;
 
     println!("Tesseract network simulation");

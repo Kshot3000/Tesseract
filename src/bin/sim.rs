@@ -39,6 +39,15 @@ fn main() {
     }
 
     let params = Params::small();
+    // Issue #253: 2^59 epochs wrapped `epochs * 2400` to 0 and printed
+    // a zero-slot report with NaN rates, exit 0. Representability only.
+    let Some(slots) = epochs.checked_mul(params.slots_per_epoch) else {
+        eprintln!(
+            "epochs={epochs} — epochs * {} slots does not fit u64",
+            params.slots_per_epoch
+        );
+        std::process::exit(2);
+    };
     let mut ledger = Ledger::new(params.clone(), [7; 32]);
     let mut pools: Vec<Forger> = (0..n_pools)
         .map(|i| Forger::new(&[(i + 1) as u8; 32], &params))
@@ -53,7 +62,7 @@ fn main() {
     let mut produced = vec![0u64; n_pools];
     let (mut battles, mut max_size, mut verify_time) = (0u64, 0usize, 0f64);
     let start = Instant::now();
-    for slot in 0..epochs * params.slots_per_epoch {
+    for slot in 0..slots {
         // At the start of each epoch, every pool commits for two epochs ahead.
         if params.slot_in_epoch(slot) == 0 {
             let e = params.epoch_of(slot);
@@ -83,7 +92,6 @@ fn main() {
     }
 
     let total: u64 = produced.iter().sum();
-    let slots = epochs * params.slots_per_epoch;
     let total_stake: u64 = (1..=n_pools as u64).sum();
     println!(
         "Tesseract simulation: {n_pools} pools, {epochs} epochs, {slots} slots, f = {}/{}",

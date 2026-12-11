@@ -788,7 +788,6 @@ impl Ledger {
                 .filter(|&r| r < max_kes)?;
             let inputs = CryptoInputs {
                 header,
-                header_hash,
                 commitment,
                 depth,
                 index,
@@ -922,11 +921,11 @@ impl VerifyCache {
 }
 
 /// Everything the leader-proof and signature checks of one header read.
-/// The header itself is covered by its hash, which commits to the leader
-/// proof, both signatures and the signed body.
+/// The header itself is covered by [`exact_header`], not its hash: the
+/// wire encoding the hash commits to is not injective for in-memory
+/// public-field headers (issue #308).
 struct CryptoInputs<'a> {
     header: &'a Header,
-    header_hash: Hash,
     commitment: Hash,
     depth: usize,
     index: u64,
@@ -936,6 +935,73 @@ struct CryptoInputs<'a> {
     rel: u32,
     offset: u64,
     anchor: Option<&'a PeriodAnchor>,
+}
+
+/// Lossless, length-framed form of every header field, for the preverify
+/// cache key only — never wire bytes (issue #308). `Header::encode` is
+/// the compact wire form the strict decoder canonicalises, but it is not
+/// injective over in-memory public-field headers: a hash-KES offset is
+/// written `as u32`, ML-DSA `vk`/`sig` carry no lengths, and path counts
+/// are one byte. Keying the cache by the header hash therefore let an
+/// encoding alias — a different header `apply` refuses — reuse a passed
+/// check. Here every count and variable-length field is `u64`-framed and
+/// the offset keeps all 64 bits, so distinct headers frame distinctly
+/// in every signature variant.
+fn exact_header(header: &Header) -> Vec<u8> {
+    fn framed(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        out.extend_from_slice(bytes);
+    }
+    fn nodes<T: AsRef<[u8]>>(out: &mut Vec<u8>, items: &[T]) {
+        out.extend_from_slice(&(items.len() as u64).to_le_bytes());
+        for item in items {
+            framed(out, item.as_ref());
+        }
+    }
+    let b = &header.body;
+    let mut out = Vec::new();
+    out.push(b.scheme_id);
+    out.extend_from_slice(&b.block_no.to_le_bytes());
+    out.extend_from_slice(&b.slot.to_le_bytes());
+    out.extend_from_slice(&b.prev);
+    out.extend_from_slice(&b.body_hash);
+    out.extend_from_slice(&b.pool_id);
+    out.extend_from_slice(&b.leader_proof.value);
+    nodes(&mut out, &b.leader_proof.path);
+    out.extend_from_slice(&b.opcert_counter.to_le_bytes());
+    match &header.kes_sig {
+        None => out.push(0),
+        Some(KesSig::MlDsa(s)) => {
+            out.push(1);
+            out.extend_from_slice(&s.period.to_le_bytes());
+            framed(&mut out, &s.vk);
+            framed(&mut out, &s.sig);
+            nodes(&mut out, &s.path);
+        }
+        Some(KesSig::Hash(s)) => {
+            out.push(2);
+            out.extend_from_slice(&s.period.to_le_bytes());
+            out.extend_from_slice(&s.offset.to_le_bytes());
+            out.extend_from_slice(&s.pub_seed);
+            nodes(&mut out, &s.wots);
+            nodes(&mut out, &s.bottom_path);
+            nodes(&mut out, &s.top_wots);
+            nodes(&mut out, &s.top_path);
+        }
+        Some(KesSig::Slot(s)) => {
+            out.push(3);
+            nodes(&mut out, &s.wots);
+            nodes(&mut out, &s.bottom_path);
+        }
+    }
+    match &header.classical_sig {
+        None => out.push(0),
+        Some(s) => {
+            out.push(1);
+            out.extend_from_slice(s);
+        }
+    }
+    out
 }
 
 impl CryptoInputs<'_> {
@@ -962,7 +1028,7 @@ impl CryptoInputs<'_> {
         h(
             "tesseract/preverify",
             &[
-                &self.header_hash,
+                &exact_header(self.header),
                 &self.commitment,
                 &(self.depth as u64).to_le_bytes(),
                 &self.index.to_le_bytes(),
@@ -1255,7 +1321,6 @@ impl Ledger {
         };
         Some(CryptoInputs {
             header,
-            header_hash: header.hash(),
             commitment,
             depth: ivrf::depth_for(p.slots_per_epoch),
             index: p.slot_in_epoch(b.slot),

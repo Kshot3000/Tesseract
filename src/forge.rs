@@ -743,7 +743,7 @@ impl Forger {
         let nonce = ledger.nonce_for(epoch);
         let key = self.ivrf_keys.get(&epoch)?;
         let (_, proof) = key.eval(p.slot_in_epoch(slot), &nonce);
-        let period = p.kes_period_of(slot).checked_sub(self.start_period)?;
+        let period = p.kes_period_of(slot)?.checked_sub(self.start_period)?;
         if !self.kes.evolve_to(period) {
             return None;
         }

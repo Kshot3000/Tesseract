@@ -403,6 +403,7 @@ use std::collections::{HashMap, HashSet};
 use tesseract::block::{Block, Registration};
 use tesseract::chain::{Added, ChainStore, FinalizeError};
 use tesseract::forge::Forger;
+use tesseract::genesis::pool_seed;
 use tesseract::hash::{h, Hash};
 use tesseract::justification::Justification;
 use tesseract::kes::KesSig;
@@ -1399,6 +1400,21 @@ fn main() {
     if round_len == 0 {
         bad_arg("round=0 — a voting round is at least 1 slot".into());
     }
+    // Issue #261: the vote keys' period count must fit the u32 a key
+    // carries. The old cast wrapped — epochs=572662306 round=5 needs
+    // exactly 2^32 periods, became 0, and panicked in keygen; other
+    // extremes wrapped to small counts, keys expiring long before the
+    // run they were sized for. Only a voting run sizes vote keys, so
+    // a non-voting run is not refused for a count nothing uses.
+    let rounds_per_period = 64u64;
+    let vote_periods_want = slots_total / round_len / rounds_per_period + 1;
+    let vote_periods = match u32::try_from(vote_periods_want) {
+        Ok(v) => v,
+        Err(_) if voting => bad_arg(format!(
+            "epochs={epochs} round={round_len} — vote keys need {vote_periods_want} periods, past u32"
+        )),
+        Err(_) => 0,
+    };
     let vdepth: usize = arg_int(&args, "vdepth", 2);
     // `seats=` parses here, with the rest of the command line, though
     // the committee is dealt later: a malformed count should not wait
@@ -1563,7 +1579,7 @@ fn main() {
     let blocktopo_active: Option<&Topo> = blocktopo.as_ref().filter(|t| !t.is_mesh);
     let mut genesis = Ledger::new(params.clone(), nonce);
     let mut pools: Vec<Forger> = (0..n)
-        .map(|i| Forger::new(&[(i + 101) as u8; 32], &params))
+        .map(|i| Forger::new(&pool_seed(101, i), &params))
         .collect();
     // The equivocating adversary's second copy of pool 0's keys: same seed
     // as pool 0 (101), so the same pool id, certificates and iVRF keys, but
@@ -1731,8 +1747,6 @@ fn main() {
     // Finality gadget state (fin=1). Vote keys are separate hash-KES keys,
     // one KES slot per round; the adversary's twin is a clone of pool 0's.
     let stake_total: u64 = stakes.iter().sum();
-    let rounds_per_period = 64u64;
-    let vote_periods = (slots_total / round_len / rounds_per_period + 1) as u32;
     let vote_seed = |i: usize| h("netsim/vote-key", &[&(i as u64).to_le_bytes()]);
     // Committee seats. Default: one seat per pool, seat i = pool i. With
     // `seats=<S>`, S seats are dealt to pools in proportion to stake
@@ -2043,11 +2057,14 @@ fn main() {
         // blocks can carry them; `anchors=global` (default) keeps the
         // original model — one global known-anchor list offered to
         // every forger.
-        if kes == KesScheme::HashAnchored && params.slot_in_kes_period(slot) == 0 {
-            let now = params.kes_period_of(slot);
+        let anchor_now = (kes == KesScheme::HashAnchored && params.slot_in_kes_period(slot) == 0)
+            .then(|| params.kes_period_of(slot))
+            .flatten();
+        if let Some(now) = anchor_now {
+            let next = now.checked_add(1);
             if anchor_relay {
                 for i in 0..n {
-                    let Some(reg) = pools[i].anchor(now + 1) else {
+                    let Some(reg) = next.and_then(|x| pools[i].anchor(x)) else {
                         continue;
                     };
                     if mask_has(aeclipse, i) {
@@ -2069,7 +2086,11 @@ fn main() {
                 known_anchors.retain(
                     |r| matches!(r, Registration::Anchor { anchor, .. } if anchor.period >= now),
                 );
-                known_anchors.extend(pools.iter_mut().filter_map(|p| p.anchor(now + 1)));
+                known_anchors.extend(
+                    pools
+                        .iter_mut()
+                        .filter_map(|p| next.and_then(|x| p.anchor(x))),
+                );
             }
         }
 

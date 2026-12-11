@@ -55,7 +55,7 @@ fn restart_does_not_resign_a_released_slot() {
     assert_eq!(
         store.load().unwrap(),
         Some(HashKesState {
-            period: params.kes_period_of(slot),
+            period: params.kes_period_of(slot).unwrap(),
             last_signed: Some(params.slot_in_kes_period(slot)),
         })
     );
@@ -77,7 +77,7 @@ fn restart_does_not_resign_a_released_slot() {
     assert_eq!(
         store.load().unwrap(),
         Some(HashKesState {
-            period: params.kes_period_of(later),
+            period: params.kes_period_of(later).unwrap(),
             last_signed: Some(params.slot_in_kes_period(later)),
         })
     );
@@ -247,7 +247,7 @@ fn image_restore_of_an_older_valid_checkpoint_reopens_released_slots() {
         assert_ne!(reforged.kes_sig, original.kes_sig);
         match &reforged.kes_sig {
             Some(KesSig::Hash(s)) => {
-                assert_eq!(s.period, params.kes_period_of(slot));
+                assert_eq!(s.period, params.kes_period_of(slot).unwrap());
                 assert_eq!(s.offset, params.slot_in_kes_period(slot));
             }
             other => panic!("expected a hash-KES signature, got {other:?}"),

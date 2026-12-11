@@ -46,4 +46,9 @@ jobs:
       - run: cargo clippy --manifest-path wasm/Cargo.toml --all-targets -- -D warnings
       - run: cargo clippy --manifest-path wasm/Cargo.toml --lib --target wasm32-unknown-unknown -- -D warnings
       - run: cargo test --release --manifest-path wasm/Cargo.toml
-      - run: MAINNET=1 wasm/run-tests.sh
+      # Pinned, and installed into wasm/ so run-tests.sh's probe and
+      # tests/browser.mjs both resolve it. Without this the Chromium leg
+      # was skipped on every CI run and the job still went green (issue #247).
+      - run: npm install --prefix wasm --no-save --no-package-lock playwright@1.66.0
+      - run: wasm/node_modules/.bin/playwright install --with-deps chromium
+      - run: MAINNET=1 REQUIRE_BROWSER=1 wasm/run-tests.sh

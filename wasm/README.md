@@ -104,6 +104,7 @@ epoch), a valid era schedule, distinct pools.
 ```sh
 wasm/run-tests.sh                    # Node, and Chromium if Playwright is installed
 MAINNET=1 wasm/run-tests.sh          # also mainnet-size primitives (about 20 s more)
+REQUIRE_BROWSER=1 wasm/run-tests.sh  # fail instead of skipping Chromium (what CI runs)
 cargo test --release --manifest-path wasm/Cargo.toml   # the exports, called natively
 ```
 
@@ -111,7 +112,11 @@ cargo test --release --manifest-path wasm/Cargo.toml   # the exports, called nat
 ([`src/bin/vectors.rs`](src/bin/vectors.rs)) to simulate two chains (4
 pools, 3 epochs at the small test parameters, one per KES construction),
 and runs [`tests/suite.mjs`](tests/suite.mjs) in Node and then in headless
-Chromium. The vectors are generated at test time, not committed. The suite
+Chromium. Without Playwright the Chromium leg is skipped with a printed
+message, so a green local run is not by itself browser evidence; CI installs
+pinned Playwright and its Chromium and sets `REQUIRE_BROWSER=1`, which makes
+a missing browser a failure rather than a skip (issue #247). The vectors are
+generated at test time, not committed. The suite
 checks, for each chain:
 
 - every block applies, and the tip and next epoch's nonce match the native

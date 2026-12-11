@@ -8,6 +8,15 @@
 //! [`CheckpointStore::save`] is write-ahead: the new checkpoint goes to a
 //! temporary file next to the live one, is flushed, and is then renamed over
 //! the live file, so a crash mid-write leaves the previous checkpoint intact.
+//! The temporary name is unique to each writer (process plus a counter):
+//! a shared name let concurrent saves to one store truncate, rename, or
+//! splice each other's temp file, and a probe of 400 concurrent saves
+//! observed both failed saves and a corrupt live checkpoint. Uniqueness
+//! makes each save intact; it does not order concurrent writers, so two
+//! live signers sharing one store remain outside the guarantee (the
+//! external anchor is what refuses a second signer a position). On Unix
+//! the parent directory is synced after the rename, so the rename itself,
+//! not just the file contents, is durable.
 //! A forger that persists before releasing each signature (see
 //! [`crate::forge::Forger`]) therefore always has a durable record of every
 //! released signature, and a restart restores to at least that state — a
@@ -42,6 +51,7 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::hash::Hash;
 use crate::hashkes::HashKesState;
@@ -131,12 +141,35 @@ impl CheckpointStore {
                 fs::create_dir_all(parent)?;
             }
         }
-        let tmp = self.tmp_path();
-        let mut f = File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
+        // A temp name no other writer shares, created exclusively so a
+        // leftover from a reused pid is skipped rather than truncated.
+        static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+        let (tmp, mut f) = loop {
+            let n = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+            let tmp = self.tmp_path(n);
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+            {
+                Ok(f) => break (tmp, f),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        };
+        let write = f.write_all(bytes).and_then(|()| f.sync_all());
         drop(f);
-        fs::rename(&tmp, &self.path)?;
+        if let Err(e) = write.and_then(|()| fs::rename(&tmp, &self.path)) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        // The file was synced before the rename; sync the directory so
+        // the rename survives a crash too. Directory handles are a Unix
+        // notion here, so other platforms keep the file sync only.
+        #[cfg(unix)]
+        if let Some(parent) = self.path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            File::open(parent)?.sync_all()?;
+        }
         Ok(())
     }
 
@@ -225,9 +258,9 @@ impl CheckpointStore {
         })
     }
 
-    fn tmp_path(&self) -> PathBuf {
+    fn tmp_path(&self, n: u64) -> PathBuf {
         let mut s = self.path.as_os_str().to_os_string();
-        s.push(".tmp");
+        s.push(format!(".tmp-{}-{n}", std::process::id()));
         PathBuf::from(s)
     }
 }
@@ -277,7 +310,13 @@ mod tests {
         };
         store.save(&next).unwrap();
         assert_eq!(store.load().unwrap(), Some(next));
-        assert!(!tmp_of(&store).exists(), "the temp file is renamed away");
+        assert!(
+            fs::read_dir(store.path().parent().unwrap())
+                .unwrap()
+                .count()
+                == 1,
+            "the temp file is renamed away, leaving only the live file"
+        );
     }
 
     #[test]
@@ -389,5 +428,52 @@ mod tests {
         );
         fs::write(store.path(), out_of_range).unwrap();
         assert!(store.load_record().is_err());
+    }
+
+    #[test]
+    fn concurrent_saves_to_one_store_stay_intact() {
+        // Regression: every writer used the same "<path>.tmp", so
+        // concurrent saves truncated/renamed each other's temp file —
+        // the failing-first probe saw failed saves and corrupt live
+        // checkpoints. Each save must now land whole or not at all, and
+        // the live file must always be one writer's exact record. Which
+        // concurrent writer lands last is deliberately not asserted:
+        // ordering two live signers is the anchor's job, not the store's.
+        use std::sync::{Arc, Barrier};
+        let store = tmp_store("concurrent", 4, 1000);
+        for round in 0..25u64 {
+            let records: Vec<CheckpointRecord> = (0..8u8)
+                .map(|i| CheckpointRecord {
+                    state: HashKesState {
+                        period: 1,
+                        last_signed: Some(round),
+                    },
+                    // Different history lengths make a spliced file visible.
+                    held_keys: (0..=i).map(|k| [k + 1; 32]).collect(),
+                    counter: i as u64,
+                    start_period: 0,
+                })
+                .collect();
+            let barrier = Arc::new(Barrier::new(records.len()));
+            let handles: Vec<_> = records
+                .iter()
+                .cloned()
+                .map(|r| {
+                    let (s, b) = (store.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        b.wait();
+                        s.save_record(&r)
+                    })
+                })
+                .collect();
+            for h in handles {
+                h.join().unwrap().unwrap();
+            }
+            let live = store.load_record().unwrap().unwrap();
+            assert!(
+                records.contains(&live),
+                "live record is one writer's whole record"
+            );
+        }
     }
 }

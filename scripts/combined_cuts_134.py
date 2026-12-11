@@ -117,21 +117,48 @@ def extract(out):
 def run_one(tag):
     cfg = CONFIGS[tag]
     t0 = time.time()
-    p = subprocess.run([BIN] + cfg["args"], capture_output=True, text=True,
-                       timeout=600, cwd=CWD)
+    try:
+        p = subprocess.run([BIN] + cfg["args"], capture_output=True, text=True,
+                           timeout=600, cwd=CWD)
+        rc, out, err = p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired:
+        # Issue #266: a timeout is a failed record (as in the #144
+        # runner), not a traceback that loses the rest of the matrix.
+        rc, out, err = -1, "", "timeout after 600s"
     dt = time.time() - t0
     rec = {"tag": tag, "scen": cfg["scen"], "args": cfg["args"],
-           "rc": p.returncode, "secs": round(dt, 1), "metrics": extract(p.stdout)}
-    if p.returncode != 0:
-        rec["stderr_tail"] = p.stderr[-500:]
+           "rc": rc, "secs": round(dt, 1), "metrics": extract(out)}
+    if rc != 0:
+        rec["stderr_tail"] = err[-500:]
     with open(OUT, "a", encoding="utf-8") as f:
         f.write(json.dumps(rec) + "\n")
-    print(f"{tag}: rc={p.returncode} {dt:.1f}s watch={rec['metrics'].get('watch')}")
+    print(f"{tag}: rc={rc} {dt:.1f}s watch={rec['metrics'].get('watch')}")
     return rec
 
+def parse_args(argv):
+    """Strict CLI (issue #266): [--force] [TAG ...], nothing else.
+
+    Filtering unknown -- flags out turned a typo'd --forc into an empty
+    tag list, and empty means every config. Unknown, duplicate or
+    malformed arguments exit 2 naming the argument, before any run or
+    output file is touched.
+    """
+    force = False
+    tags = []
+    for a in argv:
+        if a == "--force" and not force:
+            force = True
+        elif a.startswith("-") or a in tags or a not in CONFIGS:
+            print(f"combined_cuts_134.py: unexpected argument {a!r} "
+                  "(usage: python scripts/combined_cuts_134.py [--force] [TAG ...])",
+                  file=sys.stderr)
+            sys.exit(2)
+        else:
+            tags.append(a)
+    return force, tags or list(CONFIGS)
+
 def main():
-    force = "--force" in sys.argv
-    tags = [a for a in sys.argv[1:] if not a.startswith("--")] or list(CONFIGS)
+    force, tags = parse_args(sys.argv[1:])
     done = set()
     if os.path.exists(OUT):
         with open(OUT, encoding="utf-8") as f:
@@ -139,11 +166,18 @@ def main():
                 r = json.loads(line)
                 if r["rc"] == 0:
                     done.add(r["tag"])
+    bad = []
     for tag in tags:
         if tag in done and not force:
             print(f"{tag}: skip (already done)")
             continue
-        run_one(tag)
+        if run_one(tag)["rc"] != 0:
+            bad.append(tag)
+    if bad:
+        # Issue #266: failed runs are a failed invocation, as in the
+        # #144 runner -- not exit 0 over a file of rc!=0 records.
+        print(f"failed runs: {bad}", file=sys.stderr)
+        sys.exit(2)
 
 if __name__ == "__main__":
     main()

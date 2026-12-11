@@ -34,7 +34,7 @@ def fail(msg):
 
 def num(cell):
     """First number in a table cell: '1,312' -> 1312.0, '666 typ. (752 max)' -> 666."""
-    m = re.search(r"-?[\d,]+(?:\.\d+)?", cell)
+    m = re.search(r"-?\d[\d,]*(?:\.\d+)?", cell)
     return float(m.group(0).replace(",", "")) if m else None
 
 

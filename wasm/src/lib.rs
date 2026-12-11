@@ -81,16 +81,26 @@ pub extern "C" fn tw_abi_version() -> u32 {
 }
 
 /// Allocate `len` zeroed bytes of module memory (1-byte aligned). Returns
-/// null for `len == 0`. A boxed slice, not a `Vec` capacity: `tw_free`
-/// must rebuild exactly the allocation this made, and a `Vec` may reserve
-/// more than `len` while leaving it uninitialised (the JavaScript wrapper
-/// documents its output allocations as zeroed).
+/// null for `len == 0` or if the allocation cannot be made — a
+/// caller-chosen length must never trap the instance (issue #278:
+/// `vec![0u8; len]` panics with capacity overflow above `isize::MAX`,
+/// and an `extern "C"` panic cannot unwind). A raw `alloc_zeroed` paired
+/// with `dealloc` of the same layout in `tw_free`, not a `Vec`: a `Vec`
+/// may reserve more than `len` while leaving it uninitialised (the
+/// JavaScript wrapper documents its output allocations as zeroed), and
+/// the fallible `try_reserve_exact` + boxed-slice shape was observed to
+/// trap in the wasm32 allocator on free for lengths of 16 and up, so the
+/// layout `tw_free` rebuilds must be exactly the one allocated here.
 #[no_mangle]
 pub extern "C" fn tw_alloc(len: usize) -> *mut u8 {
-    if len == 0 {
+    let Ok(layout) = std::alloc::Layout::array::<u8>(len) else {
+        return std::ptr::null_mut();
+    };
+    if layout.size() == 0 {
         return std::ptr::null_mut();
     }
-    Box::into_raw(vec![0u8; len].into_boxed_slice()) as *mut u8
+    // Safety: layout has nonzero size; alloc_zeroed returns null on failure.
+    unsafe { std::alloc::alloc_zeroed(layout) }
 }
 
 /// Free memory from `tw_alloc`, with the same `len`.
@@ -100,7 +110,9 @@ pub extern "C" fn tw_alloc(len: usize) -> *mut u8 {
 #[no_mangle]
 pub unsafe extern "C" fn tw_free(p: *mut u8, len: usize) {
     if !p.is_null() && len != 0 {
-        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, len)));
+        if let Ok(layout) = std::alloc::Layout::array::<u8>(len) {
+            std::alloc::dealloc(p, layout);
+        }
     }
 }
 

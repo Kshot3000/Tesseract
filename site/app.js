@@ -186,10 +186,11 @@
     const cells = grid.children;
     let prev = null;
     let bytes = new TextEncoder().encode(input.value);
+    let modified = false;
     const flip = document.getElementById('flip');
     const byteReadout = document.getElementById('hash-bytes');
     const bits = hex => { let s = ''; for (const c of hex) s += parseInt(c, 16).toString(2).padStart(4, '0'); return s; };
-    function update(note, modified = false) {
+    function update(note) {
       const hex = blake2b256(bytes);
       const b = bits(hex), pb = prev ? bits(prev) : null;
       let changed = 0;
@@ -219,6 +220,7 @@
     }
     function fromText(note) {
       bytes = new TextEncoder().encode(input.value);
+      modified = false;
       update(note);
     }
     input.addEventListener('input', () => fromText('Text encoded as UTF-8.'));
@@ -227,7 +229,8 @@
       // Flip a bit in the actual hash input, not a UTF-16 code unit. A
       // mutated byte sequence need not be representable by a text field.
       bytes[bytes.length - 1] ^= 1;
-      update('One bit of the final input byte toggled.', true);
+      modified = !modified; // a second toggle restores the UTF-8 bytes
+      update('One bit of the final input byte toggled.');
     });
     document.querySelectorAll('.presets .chip').forEach(c => c.addEventListener('click', () => {
       input.value = c.dataset.v; fromText('New input.');

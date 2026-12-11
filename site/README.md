@@ -21,7 +21,7 @@ Hosting: GitHub Pages serves the `gh-pages` branch (legacy branch deploy).
 The Actions deploy workflow was removed on 2026-12-08 after deploy-pages
 repeatedly failed to fetch its own uploaded artifact; branch deploy is the
 route Kyle's other sites use. To publish changes: copy the updated `site/`
-contents (except this README) to the root of the `gh-pages` branch and push.
+contents (except this README and `tests/`) to the root of the `gh-pages` branch and push.
 
 ## The white paper site (`paper/`)
 

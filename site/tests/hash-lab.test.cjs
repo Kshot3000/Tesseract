@@ -28,7 +28,7 @@ const reference = bytes => execFileSync('python3', ['-c', 'import hashlib,sys;pr
 
 test('UTF-8 and block-boundary hash vectors match independent hashlib', () => {
   const {window} = setup();
-  for (const s of ['', 'abc', 'Θεά 🦉', 'a'.repeat(127), 'a'.repeat(128), 'a'.repeat(129), 'a'.repeat(256)]) {
+  for (const s of ['', 'abc', 'Θεά 🦉', 'a'.repeat(127), 'a'.repeat(128), 'a'.repeat(129), 'a'.repeat(256), 'a'.repeat(257), 'a'.repeat(385), 'a'.repeat(1000)]) {
     assert.equal(window.tesseractBlake2b256(s), reference(Buffer.from(s)));
   }
 });
@@ -45,6 +45,7 @@ test('flip toggles exactly one actual byte bit and is reversible for Unicode and
     assert.match(ids['hash-bytes'].textContent, /^Modified bytes/);
     ids.flip.fire('click');
     assert.equal(ids.digest.textContent, original);
+    assert.match(ids['hash-bytes'].textContent, /^UTF-8 bytes/); // second toggle restored them
     ids['hash-input'].fire('input');
     assert.match(ids.readout.textContent, /0 of 256 bits/);
   }
@@ -56,4 +57,11 @@ test('empty input hashes correctly without inventing a byte', () => {
   assert.equal(ids.flip.disabled,true);
   ids.flip.fire('click');
   assert.equal(ids.digest.textContent,reference(Buffer.alloc(0)));
+});
+
+test('page load does not mutate the sample input', () => {
+  const {ids} = setup();
+  assert.equal(ids['hash-input'].value, 'sample');
+  assert.equal(ids.digest.textContent, reference(Buffer.from('sample')));
+  assert.match(ids['hash-bytes'].textContent, /^UTF-8 bytes \(6\): 73 61 6d 70 6c 65$/);
 });

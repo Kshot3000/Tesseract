@@ -529,7 +529,12 @@ registers the OC on chain instead:
 - `register_opcert(P, OC)` is accepted iff `σ_cold` verifies under `cvk_P` and
   `OC.counter` is strictly greater than the counter of `P`'s current OC **and**
   of any OC already pending for `P` (counters never go backwards on a branch).
-  Registering a newer OC replaces a pending one that never took effect.
+  Registering a newer OC replaces a pending one that never took effect;
+  a pending one whose activation slot the registration has reached is
+  current first, and the newer one queues behind it (issue #286: promotion
+  is otherwise lazy, run by a header from the pool, so a pool that forged
+  nothing in between used to lose the due certificate outright and keep
+  the old one current for another full delay).
 - The new OC becomes current only after a fixed **activation delay**:
   `opcert_activation_delay` slots after the slot its registration landed in
   (genesis registrations are current at once). Until then the previous OC
@@ -1580,11 +1585,17 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
 - **OC activation delay (implemented).** A registered OC becomes current
   `opcert_activation_delay` slots after the slot it landed in (§7a); until
   then the previous OC stays current. Genesis OCs are current at once.
-  Counters must increase past both the current and any pending OC, and a
-  newer registration replaces a pending one. Tests pin all three edges:
+  Counters must increase past both the current and any pending OC. A newer
+  registration replaces a pending one that never took effect, and queues
+  behind one already due (issue #286). Tests pin the edges:
   pre-activation new-key headers are stale and old-key headers validate,
-  post-activation the reverse, and the same delay applies on the branch
-  that carried the registration only.
+  post-activation the reverse, the same delay applies on the branch
+  that carried the registration only, a due certificate a newer
+  registration lands on top of (at its activation slot exactly, no header
+  from the pool in between) still validates its headers — with preverify
+  guessing the same certificate, and under the anchored scheme against
+  the anchor registered while it was pending — and one replaced a slot
+  before activation never takes effect.
 - **Forks.** Chain selection exists (§8a), and registrations are
   branch-local now (see the first item above): a branch that never included
   a commitment's carrying block cannot use that commitment. Re-submission

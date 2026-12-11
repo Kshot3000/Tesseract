@@ -1158,6 +1158,17 @@ A GRANDPA-style gadget on top of chain selection, used to test the voting
 rule that §9 needs for Midnight and that Peras-style settlement needs for
 Cardano.
 
+The portable weighted-certificate verifiers (Peras plain, short and
+Telescope; GRANDPA full and short) fail closed on a malformed committee
+before counting votes (issue #290): exactly one weight per seat, a nonzero
+total, and a sum that fits `u64`, else `BadCommittee`. Before this, a zero
+total certified an empty Peras certificate and an empty GRANDPA
+justification, a truncated weights vector dropped seats from the quorum
+denominator, and a wrapping sum shrank it. Weights remain the verifier's
+own input, so this is boundary hardening, not evidence an attacker can
+rewrite an honest ledger's committee; every in-repo weighted committee uses
+weight 1 per seat, so no published number moves.
+
 - **Votes.** Every `round` slots (default 20), each pool signs a real
   hash-KES vote (`src/vote.rs`) for the block `vdepth` blocks behind its tip
   (default 2). Votes gossip with the block delay, and every recipient

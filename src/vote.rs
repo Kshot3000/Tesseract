@@ -52,6 +52,20 @@ impl Committee {
     }
 }
 
+/// Total weight of a well-formed weighted committee: exactly one weight
+/// per seat, a nonzero total, and a sum that fits `u64`. `None` for
+/// anything else — a truncated vector would drop seats from the quorum
+/// denominator, a wrapping sum would shrink it, and a zero total makes
+/// every quorum inequality true for an empty certificate (issue #290).
+/// Individual zero weights are fine: a seat can hold no stake.
+pub(crate) fn checked_total_weight(weights: &[u64], seats: usize) -> Option<u64> {
+    if weights.len() != seats {
+        return None;
+    }
+    let total = weights.iter().try_fold(0u64, |a, w| a.checked_add(*w))?;
+    (total > 0).then_some(total)
+}
+
 /// What a vote signs: domain, scheme id, round, block point.
 pub fn vote_message(scheme_id: u8, round: u64, block: &Hash) -> Vec<u8> {
     let mut m = Vec::with_capacity(VOTE_DOMAIN.len() + 1 + 8 + 32);

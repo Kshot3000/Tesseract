@@ -33,6 +33,17 @@ fn mul(a: &BigInt, b: &BigInt, s: &BigInt) -> BigInt {
     a * b / s
 }
 
+/// Is `f = num / den` in `(0, 1/2]`? The one coefficient predicate
+/// (issue #298): `neg_ln_one_minus`, decoded-genesis sanity, and the
+/// FFI leader check all call it. Checked doubling — the old unchecked
+/// `2 * num` in `neg_ln_one_minus` overflowed in debug and, in
+/// release, wrapped `2^63` to 0 (admitting `f` past 1/2) and
+/// `u64::MAX` to `MAX - 1` (admitting `f = 1`, whose series never
+/// decays, so the call never returned).
+pub fn valid_active_slot_coeff(num: u64, den: u64) -> bool {
+    num > 0 && num.checked_mul(2).is_some_and(|d| d <= den)
+}
+
 /// `-ln(1 - f)` in fixed point, for `f = num / den` with `0 < f ≤ 1/2`.
 ///
 /// Uses `-ln(1 - f) = Σ_{k≥1} f^k / k`. Each term is truncated toward zero,
@@ -42,7 +53,7 @@ fn mul(a: &BigInt, b: &BigInt, s: &BigInt) -> BigInt {
 /// so all nodes agree on it.
 pub fn neg_ln_one_minus(num: u64, den: u64) -> BigInt {
     assert!(
-        num > 0 && 2 * num <= den,
+        valid_active_slot_coeff(num, den),
         "active slot coefficient must be in (0, 1/2]"
     );
     let s = scale();
@@ -92,10 +103,14 @@ fn lt_exp(q: &BigInt, x: &BigInt, s: &BigInt) -> Option<bool> {
 /// * `c`: `neg_ln_one_minus(f)`, computed once per epoch.
 /// * `stake / total`: the pool's relative stake.
 pub fn is_leader_exact(output: &[u8; 32], c: &BigInt, stake: u64, total: u64) -> bool {
-    if stake == 0 || total == 0 || stake > total {
+    let s = scale();
+    // `c` is `neg_ln_one_minus(f)`, so `0 < c < 10^34`; past that
+    // `lt_exp`'s `x < 1` precondition is a debug_assert only, and a
+    // huge `c` made outputs leaders in release (issue #298). Fail
+    // closed, like `stake > total` (#292).
+    if stake == 0 || total == 0 || stake > total || c.is_zero() || c.is_negative() || *c >= s {
         return false;
     }
-    let s = scale();
     let two256 = BigInt::one() << 256;
     let y = BigInt::from_bytes_be(num_bigint::Sign::Plus, output);
     // q = 1 / (1 - y/2^256) = 2^256 / (2^256 - y), in fixed point.

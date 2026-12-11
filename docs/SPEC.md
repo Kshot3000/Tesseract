@@ -717,8 +717,11 @@ run in order (`Ledger::apply_blocks`, `preverify_blocks`, `apply_block_with`).
   epochs past the last folded epoch ends the guessing (`apply` refuses
   it), so a far-future slot cannot make the nonce fold run long.
 - **Why a wrong guess is harmless.** Each passed check is stored under a
-  digest of every input it read: the header hash (which commits to the
-  leader proof, both signatures and the signed body), the commitment, the
+  digest of every input it read: a lossless, length-framed form of every
+  header field (not the header hash — the compact wire encoding is not
+  injective over in-memory public-field headers, so an encoding alias
+  such as a hash-KES offset shifted by 2^32 or a moved ML-DSA `vk`/`sig`
+  boundary must not reuse a passed check; issue #308), the commitment, the
   Merkle depth and slot index, the nonce, the KES construction, the
   certificate's Ed25519 key and KES key, the relative KES period and slot
   offset, the KES parameters, and, for a short-form header, the three anchor
@@ -746,6 +749,11 @@ run in order (`Ledger::apply_blocks`, `preverify_blocks`, `apply_block_with`).
   state at 1, 2 and 4 threads, reusing every check. A tampered signature
   fails at the same block with the same error. A cache built against
   another state is never used. An empty cache is plain `apply`.
+  `tests/preverify_cache_alias.rs` pins the two encoding aliases above:
+  each encodes and hashes identically to a valid header, `apply` refuses
+  it, and `apply_with` now refuses it with the same error while the exact
+  header still hits. The strict wire decoder only builds canonical forms,
+  so this was the in-memory cache contract, not a peer-wire acceptance.
 
 ## 8. Epoch randomness
 

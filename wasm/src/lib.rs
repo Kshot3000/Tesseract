@@ -81,16 +81,24 @@ pub extern "C" fn tw_abi_version() -> u32 {
 }
 
 /// Allocate `len` zeroed bytes of module memory (1-byte aligned). Returns
-/// null for `len == 0`. A boxed slice, not a `Vec` capacity: `tw_free`
-/// must rebuild exactly the allocation this made, and a `Vec` may reserve
-/// more than `len` while leaving it uninitialised (the JavaScript wrapper
-/// documents its output allocations as zeroed).
+/// null for `len == 0` or if the allocation cannot be made — a
+/// caller-chosen length must never trap the instance (issue #278:
+/// `vec![0u8; len]` panics with capacity overflow above `isize::MAX`,
+/// and an `extern "C"` panic cannot unwind). A boxed slice, not a `Vec`
+/// capacity: `tw_free` must rebuild exactly the allocation this made, and
+/// a `Vec` may reserve more than `len` while leaving it uninitialised
+/// (the JavaScript wrapper documents its output allocations as zeroed).
 #[no_mangle]
 pub extern "C" fn tw_alloc(len: usize) -> *mut u8 {
     if len == 0 {
         return std::ptr::null_mut();
     }
-    Box::into_raw(vec![0u8; len].into_boxed_slice()) as *mut u8
+    let mut v = Vec::new();
+    if v.try_reserve_exact(len).is_err() {
+        return std::ptr::null_mut();
+    }
+    v.resize(len, 0);
+    Box::into_raw(v.into_boxed_slice()) as *mut u8
 }
 
 /// Free memory from `tw_alloc`, with the same `len`.

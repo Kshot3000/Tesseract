@@ -62,6 +62,7 @@ use tesseract::hash::Hash;
 use tesseract::hashkes::{self, HashKesSecret, HashKesState};
 use tesseract::ivrf::{self, IvrfKey};
 use tesseract::leader;
+use tesseract::merkle::depth;
 use tesseract::wire::{self, WireError};
 use tesseract::wots::{LEN, N};
 
@@ -137,10 +138,6 @@ unsafe fn hash_in(p: *const u8) -> Option<Hash> {
 
 unsafe fn write(p: *mut u8, data: &[u8]) {
     std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
-}
-
-fn depth(n: u64) -> usize {
-    n.next_power_of_two().trailing_zeros() as usize
 }
 
 fn decode_err(_: WireError) -> i32 {

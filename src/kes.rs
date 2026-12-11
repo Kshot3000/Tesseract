@@ -345,7 +345,7 @@ pub fn verify_any(
     let (max_periods, slots_per_period) = (params.max_kes_periods, params.slots_per_kes_period);
     match (params.kes_scheme(), sig) {
         (KesScheme::MlDsa44, KesSig::MlDsa(s)) => {
-            let d = (max_periods as u64).next_power_of_two().trailing_zeros() as usize;
+            let d = merkle::depth(max_periods as u64);
             verify(pk, d, period, msg, s)
         }
         (KesScheme::HashWots, KesSig::Hash(s)) => {

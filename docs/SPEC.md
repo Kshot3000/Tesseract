@@ -219,7 +219,18 @@ there: GRANDPA justifications, which still have an encoded length but no
 wire decoder. Automated, increasingly AI-assisted, bug-hunting goes after this code
 first, so the decoders follow three rules:
 
-1. **Total.** Every decoder returns `Result`; no input panics.
+1. **Total.** Every decoder returns `Result`; no input panics. That now
+   includes extreme parameters (issue #300): Merkle depth was computed in
+   five copies as `n.next_power_of_two().trailing_zeros()`, which panics in
+   debug builds above 2^63 leaves — reachable, because the genesis sanity
+   check does not bound `slots_per_epoch` above, so a header under accepted
+   parameters could panic its decoder — and in release reached the exact
+   64 only because the wrapped power of two is zero. One shared
+   `merkle::depth` is exact for every `u64` (64 at the top), so such a
+   header is refused for its wrong path count instead. No parameter is
+   newly rejected, no in-range depth or encoding changes, and building a
+   tree anywhere near that size remains impossible in memory; this is
+   decoder totality, not a claim such parameters are usable.
 2. **Bounded.** Headers over `MAX_HEADER_BYTES` (5,000, Cardano's
    `maxBlockHeaderSize` guardrail) and blocks over `MAX_BLOCK_BYTES` (1 MiB)
    are refused unread. Every count byte must equal the length the parameters

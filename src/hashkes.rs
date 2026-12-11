@@ -32,6 +32,7 @@
 //! production version should use a vetted XMSS/LMS implementation.
 
 use crate::hash::{h, Hash};
+use crate::merkle::depth;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 // WOTS+ itself lives in `wots.rs`; hash KES uses its BLAKE2b instance.
@@ -135,10 +136,6 @@ fn root_from_path(
         i >>= 1;
     }
     acc
-}
-
-fn depth(n: u64) -> usize {
-    n.next_power_of_two().trailing_zeros() as usize
 }
 
 fn period_secret(chain: &Hash, layer: &str) -> Hash {

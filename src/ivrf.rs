@@ -129,7 +129,7 @@ pub fn verify(
 
 /// Merkle depth for an epoch of `slots` slots.
 pub fn depth_for(slots: u64) -> usize {
-    slots.next_power_of_two().trailing_zeros() as usize
+    merkle::depth(slots)
 }
 
 #[cfg(test)]

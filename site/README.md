@@ -21,7 +21,7 @@ Hosting: GitHub Pages serves the `gh-pages` branch (legacy branch deploy).
 The Actions deploy workflow was removed on 2026-12-08 after deploy-pages
 repeatedly failed to fetch its own uploaded artifact; branch deploy is the
 route Kyle's other sites use. To publish changes: copy the updated `site/`
-contents (except this README) to the root of the `gh-pages` branch and push.
+contents (except this README and `tests/`) to the root of the `gh-pages` branch and push.
 
 ## The white paper site (`paper/`)
 
@@ -47,3 +47,12 @@ show one still frame. Bump `ASSET_VERSION` in the build script when
 `whitepaper.html` is now a redirect to `paper/`, so old links keep working.
 The draft 0.2 PDF stays on the `gh-pages` branch for old links but is no
 longer in this folder.
+
+## Hash lab regression tests
+
+Run `node --test site/tests/hash-lab.test.cjs` (Node 22+ and Python 3).
+The tests compare the browser implementation with Python's independent hashlib
+BLAKE2b-256, including Unicode and block boundaries. The bit-flip control
+mutates the encoded byte sequence, displays it in hexadecimal, and disables
+itself for empty input. Editing the text resets the bytes. These are demo
+tests, not a consensus security audit.

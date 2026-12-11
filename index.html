@@ -381,12 +381,12 @@
     <!-- 6. Hash -->
     <section class="band tint" id="hash">
       <div class="sec-head">
-        <h2>Everything rests on one hash. Change one bit and half the output changes</h2>
+        <h2>Everything rests on one hash. Change one bit and about half the output changes</h2>
         <p>This is real Blake2b-256, the hash Tesseract's iVRF and KES use, running in your browser. The protocol adds domain separation and length prefixes, which this demo leaves out.</p>
       </div>
       <div class="lab">
         <div class="lab-controls">
-          <label for="hash-input">Input</label>
+          <label for="hash-input">Text input (UTF-8)</label>
           <div class="lab-row">
             <input id="hash-input" type="text" spellcheck="false" autocomplete="off" value="slot 142857, epoch 412, pool 7f3b" />
             <button type="button" class="btn" id="flip">Flip one bit</button>
@@ -396,11 +396,13 @@
             <button type="button" class="chip" data-v="kes period 18, wots+ chain 4 of 67">KES chain</button>
             <button type="button" class="chip" data-v="opcert: kes_pk, counter 3, scheme 0x03">Op cert</button>
           </div>
+          <p class="readout">Flip toggles the final byte without editing the text. Editing the text resets the byte sequence.</p>
+          <code id="hash-bytes" class="digest" aria-live="polite"></code>
           <div class="digest-box">
             <div class="digest-head"><span>Blake2b-256 digest</span><button type="button" class="link-btn" id="copy">Copy</button></div>
             <code id="digest" class="digest"></code>
           </div>
-          <p class="readout" id="readout">Edit the input or flip a bit to compare with the previous digest.</p>
+          <p class="readout" id="readout" aria-live="polite">Edit the input or flip a bit to compare with the previous digest.</p>
         </div>
         <figure class="lab-fig">
           <div class="bitgrid" id="bitgrid" aria-label="The 256 output bits as a 16 by 16 grid"></div>
@@ -500,6 +502,6 @@
     <p>Code and paper at <a href="https://github.com/Kshot3000/Tesseract" rel="noopener">github.com/Kshot3000/Tesseract</a>. Built by Kyle Cox and team. Licensed under <a href="https://github.com/Kshot3000/Tesseract/blob/main/LICENSE" rel="noopener">Apache 2.0</a>.</p>
   </footer>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

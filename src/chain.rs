@@ -166,19 +166,38 @@ impl ChainStore {
     /// of all its blocks, in this node's view. `None` for an unknown
     /// hash. With no boosts recorded anywhere this equals
     /// `height_of`.
-    pub fn chain_weight(&self, h: &Hash) -> Option<u64> {
+    ///
+    /// Exact in `u128` (issue #294): a boost is an operator parameter
+    /// up to `u64::MAX`, and the old `u64` sum panicked in debug and
+    /// wrapped a certified chain back below its unboosted length in
+    /// release. A stored chain has at most `usize::MAX` blocks worth
+    /// at most `1 + u64::MAX` each, which fits `u128` on every target,
+    /// so no boost has to be refused or saturated and selection keeps
+    /// the true ordering.
+    pub fn chain_weight(&self, h: &Hash) -> Option<u128> {
         if h == &GENESIS {
             return Some(0);
         }
         self.blocks.get(h)?;
-        let mut w = 0u64;
+        let mut w = 0u128;
         let mut cur = *h;
         while cur != GENESIS {
             let e = &self.blocks[&cur];
-            w += 1 + self.boost_of(&cur);
+            w += 1 + u128::from(self.boost_of(&cur));
             cur = e.parent;
         }
         Some(w)
+    }
+
+    /// Record a switch's rollback in the public counters. Saturating
+    /// (issue #294): the counters are public fields, so a caller-set
+    /// `u64::MAX` must not panic in debug or wrap to a small count in
+    /// release on the next switch.
+    fn note_rollback(&mut self, rolled_back: u64) {
+        if rolled_back > 0 {
+            self.rollbacks = self.rollbacks.saturating_add(1);
+            self.max_rollback = self.max_rollback.max(rolled_back);
+        }
     }
 
     /// Re-run selection under current weights: if the heaviest stored
@@ -214,10 +233,7 @@ impl ChainStore {
         if rolled_back > self.k {
             return false;
         }
-        if rolled_back > 0 {
-            self.rollbacks += 1;
-            self.max_rollback = self.max_rollback.max(rolled_back);
-        }
+        self.note_rollback(rolled_back);
         self.tip = best;
         true
     }
@@ -292,10 +308,7 @@ impl ChainStore {
         }
         self.finalized = *h;
         let rolled_back = self.rollback_depth(&best);
-        if rolled_back > 0 {
-            self.rollbacks += 1;
-            self.max_rollback = self.max_rollback.max(rolled_back);
-        }
+        self.note_rollback(rolled_back);
         self.tip = best;
         Ok(rolled_back)
     }
@@ -359,7 +372,13 @@ impl ChainStore {
         let settled: std::collections::HashSet<Hash> = self
             .chain()
             .into_iter()
-            .filter(|h| self.height_of(h).is_some_and(|hh| hh + self.k < height))
+            // Subtraction, not `hh + k < height` (issue #294): at
+            // k = u64::MAX the addition panicked in debug and wrapped
+            // in release to prune every state, the tip's included.
+            .filter(|h| {
+                self.height_of(h)
+                    .is_some_and(|hh| height.saturating_sub(hh) > self.k)
+            })
             .collect();
         let mut dropped = 0;
         for (hash, e) in self.blocks.iter_mut() {
@@ -368,7 +387,7 @@ impl ChainStore {
                 dropped += 1;
             }
         }
-        self.pruned_states += dropped as u64;
+        self.pruned_states = self.pruned_states.saturating_add(dropped as u64);
         dropped
     }
 
@@ -478,10 +497,7 @@ impl ChainStore {
         if rolled_back > self.k {
             return Ok(Added::TooDeep);
         }
-        if rolled_back > 0 {
-            self.rollbacks += 1;
-            self.max_rollback = self.max_rollback.max(rolled_back);
-        }
+        self.note_rollback(rolled_back);
         self.tip = hash;
         Ok(Added::NewTip { rolled_back })
     }
@@ -513,7 +529,10 @@ impl ChainStore {
     /// `fork` and land within `window` slots after the fork block's slot
     /// — the chain's density in the Genesis comparison window.
     pub fn density_after(&self, tip: &Hash, fork: &Hash, window: u64) -> u64 {
-        let limit = self.slot_of(fork) + window;
+        // Saturating is exact here (issue #294): a window that reaches
+        // past the last u64 slot covers every descendant, where the
+        // old addition panicked or wrapped the limit below the fork.
+        let limit = self.slot_of(fork).saturating_add(window);
         let chain = self.ancestry(tip);
         let start = chain.iter().position(|h| h == fork).map_or(0, |i| i + 1);
         chain[start..]
@@ -558,10 +577,7 @@ impl ChainStore {
         if rolled_back > self.k {
             return false;
         }
-        if rolled_back > 0 {
-            self.rollbacks += 1;
-            self.max_rollback = self.max_rollback.max(rolled_back);
-        }
+        self.note_rollback(rolled_back);
         self.tip = *candidate;
         true
     }

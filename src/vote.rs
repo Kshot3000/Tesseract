@@ -281,7 +281,15 @@ pub fn choose_params(
                     return Some(cand);
                 }
             }
-            r = r.saturating_mul(2);
+            // Saturation must end the search, not pin it (issue #306):
+            // at r_cap = u32::MAX the saturated value still satisfies
+            // `r <= r_cap`, so an infeasible request looped forever.
+            // The cap itself is still tried once, as before.
+            let next = r.saturating_mul(2);
+            if next == r {
+                break;
+            }
+            r = next;
         }
     }
     None
@@ -460,7 +468,10 @@ pub fn choose_telescope(
     }
     let rel = f64::from(rel_bits) * std::f64::consts::LN_2;
     let ratio = (n_f as f64 / n_p as f64).log2();
-    for u in 1..=(8 * n_p) {
+    // Saturating, not `8 * n_p` (issue #306): a large public `n_p`
+    // panicked in debug and wrapped the bound in release, even when
+    // a short chain was feasible.
+    for u in 1..=n_p.saturating_mul(8) {
         if (u as f64) * ratio > -f64::from(sec_bits) + 64.0 {
             continue; // even q * starts = 2^64 could not help; keep going
         }

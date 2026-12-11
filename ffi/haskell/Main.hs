@@ -2,10 +2,11 @@
 -- Run by ffi/run-tests.sh. Seeds are fixed test values, not secrets.
 module Main (main) where
 
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import Control.Monad (forM, forM_, unless)
 import qualified Data.ByteString as BS
 import Data.Bits (xor)
-import Data.Either (isRight)
+import Data.Either (isRight, rights)
 import Data.IORef
 import Data.Word (Word32, Word64)
 import System.Exit (exitFailure)
@@ -171,6 +172,54 @@ main = do
   oc2 <- ok "issue hybrid" <$> opCertIssue cold 2 (Just hot) kes 10 5
   check "hybrid opcert" (opCertVerify vk oc2 == Right ()
                          && opCertFields oc2 == Right (OpCertFields 2 kes 10 5 (Just hot)))
+
+  -- threaded, at -N1 (issue #264): an accessor that waits on the key's
+  -- lock must not block the RTS capability the anchor callback needs.
+  -- The callback waits for a release only the main thread can send, so
+  -- an unsafe accessor import deadlocks this instead of passing it.
+  kd <- ok "gen deadlock" <$> hkesGenerate (BS.replicate 32 0x13) mp spp
+  let duringAnchor offset accessor = do
+        started <- newEmptyMVar
+        release <- newEmptyMVar
+        signDone <- newEmptyMVar
+        accDone <- newEmptyMVar
+        let waiting _ _ _ = putMVar started () >> takeMVar release >> pure True
+        _ <- forkIO (hkesSignAnchored kd waiting mp spp offset msg >>= putMVar signDone)
+        takeMVar started
+        _ <- forkIO (accessor >>= putMVar accDone)
+        threadDelay 200000
+        putMVar release ()
+        signed <- takeMVar signDone
+        seen <- takeMVar accDone
+        pure (isRight signed && seen)
+  d1 <- duringAnchor 0 ((== 0) <$> hkesPeriod kd)
+  check "period during anchor callback" d1
+  d2 <- duringAnchor 1 ((== 32) . BS.length <$> hkesPublicKey kd)
+  check "public key during anchor callback" d2
+  d3 <- duringAnchor 2 ((== 13) . BS.length <$> hkesCheckpoint kd)
+  check "checkpoint during anchor callback" d3
+
+  -- eight Haskell threads, one slot: one signature between them
+  kc <- ok "gen concurrent" <$> hkesGenerate (BS.replicate 32 0x14) mp spp
+  boxes <- forM [1 .. 8 :: Int] $ \_ -> do
+    box <- newEmptyMVar
+    _ <- forkIO (hkesSign kc mp spp 3 msg >>= putMVar box)
+    pure box
+  outcomes <- forM boxes takeMVar
+  check "8 Haskell threads, one slot, one signature"
+    (length (rights outcomes) == 1
+       && length [() | Left ErrReuse <- outcomes] == 7)
+
+  -- an empty message is a message; parameters smaller than the key's
+  -- size the buffer too small, which must not spend the slot
+  ke <- ok "gen empty" <$> hkesGenerate (BS.replicate 32 0x15) mp spp
+  pke <- hkesPublicKey ke
+  (sigE, _) <- ok "empty sign" <$> hkesSign ke mp spp 0 BS.empty
+  check "empty message verifies" (hkesVerify pke mp spp 0 0 BS.empty sigE == Right ())
+  tooSmall <- hkesSign ke 2 4 1 msg
+  afterSmall <- hkesSign ke mp spp 1 msg
+  check "undersized parameters spend no slot"
+    (fmap fst tooSmall == Left ErrBuffer && isRight afterSmall)
 
   -- finalizers: many keys allocated and dropped, then collected
   forM_ [1 .. 200 :: Int] $ \i -> do

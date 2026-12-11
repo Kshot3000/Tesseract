@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import { DURATION, SECTIONS } from './timeline.mjs';
 import { blake2b256 } from './blake2b.mjs';
 
-const RUST_TESTS = 0; // set below, after the count is known
+const RUST_TESTS = 255; // root crate, `cargo test --release`, 2026-12-11: 255 passed, 0 failed
 
 // Playwright is pre-installed globally (not a dependency of the demo), which
 // require() resolves and an ESM import does not.

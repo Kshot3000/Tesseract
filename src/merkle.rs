@@ -13,6 +13,22 @@ fn node(l: &Hash, r: &Hash) -> Hash {
     h("tesseract/merkle/node", &[l, r])
 }
 
+/// Merkle depth of a tree with `n` leaves (rounded up to a power of two):
+/// 0 for zero or one leaf, otherwise `ceil(log2 n)`. Exact for every
+/// `u64` (issue #300): the copies this replaces computed
+/// `n.next_power_of_two().trailing_zeros()`, which panics in debug builds
+/// above 2^63 — reachable because `genesis::params_sane` does not bound
+/// `slots_per_epoch` above, so a peer header could panic a decoder SPEC
+/// §6a requires to be total — and in release only landed on the exact 64
+/// because the wrapped power of two is zero.
+pub fn depth(n: u64) -> usize {
+    if n <= 1 {
+        0
+    } else {
+        64 - (n - 1).leading_zeros() as usize
+    }
+}
+
 fn empty_leaf() -> Hash {
     h("tesseract/merkle/empty", &[])
 }

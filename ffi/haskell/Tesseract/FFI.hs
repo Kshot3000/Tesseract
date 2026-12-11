@@ -25,7 +25,12 @@
 -- hash-KES slot get one signature between them, not two. A call waits
 -- for any call already running on the same key, including a period's
 -- slow bottom-tree build, and a 'Reserve' callback must not use the key
--- it is reserving for.
+-- it is reserving for. Every call that takes a handle's lock is imported
+-- @safe@, even the quick accessors: an @unsafe@ call blocks its RTS
+-- capability until it returns, and one waiting on a lock that an anchored
+-- signature holds while its 'Reserve' callback runs in Haskell can
+-- deadlock the runtime at @-N1@ (issue #264). Only lock-free calls with
+-- bounded work (lengths, decodes, verifications) are @unsafe@.
 --
 -- Research prototype. Not audited. Not for production.
 module Tesseract.FFI
@@ -160,10 +165,10 @@ foreign import ccall unsafe "tess_hkes_sig_len" c_hkes_sig_len :: Word32 -> Word
 foreign import ccall safe "tess_hkes_generate" c_hkes_generate :: Bytes -> Word32 -> Word64 -> Ptr (Ptr CHkes) -> IO Int32
 foreign import ccall safe "tess_hkes_restore" c_hkes_restore :: Bytes -> Word32 -> Word64 -> Bytes -> CSize -> Ptr (Ptr CHkes) -> IO Int32
 foreign import ccall unsafe "&tess_hkes_free" p_hkes_free :: FunPtr (Ptr CHkes -> IO ())
-foreign import ccall unsafe "tess_hkes_public_key" c_hkes_public_key :: Ptr CHkes -> Bytes -> IO Int32
-foreign import ccall unsafe "tess_hkes_period" c_hkes_period :: Ptr CHkes -> IO Word32
+foreign import ccall safe "tess_hkes_public_key" c_hkes_public_key :: Ptr CHkes -> Bytes -> IO Int32
+foreign import ccall safe "tess_hkes_period" c_hkes_period :: Ptr CHkes -> IO Word32
 foreign import ccall safe "tess_hkes_evolve_to" c_hkes_evolve_to :: Ptr CHkes -> Word32 -> IO Int32
-foreign import ccall unsafe "tess_hkes_checkpoint" c_hkes_checkpoint :: Ptr CHkes -> Bytes -> IO Int32
+foreign import ccall safe "tess_hkes_checkpoint" c_hkes_checkpoint :: Ptr CHkes -> Bytes -> IO Int32
 foreign import ccall safe "tess_hkes_sign" c_hkes_sign :: Ptr CHkes -> Word64 -> Bytes -> CSize -> Bytes -> CSize -> Ptr CSize -> Bytes -> IO Int32
 foreign import ccall safe "tess_hkes_verify" c_hkes_verify :: Bytes -> Word32 -> Word64 -> Word32 -> Word64 -> Bytes -> CSize -> Bytes -> CSize -> IO Int32
 
@@ -343,8 +348,8 @@ newtype IvrfKey = IvrfKey (ForeignPtr CIvrf)
 foreign import ccall unsafe "tess_ivrf_proof_len" c_ivrf_proof_len :: Word64 -> IO CSize
 foreign import ccall safe "tess_ivrf_generate" c_ivrf_generate :: Bytes -> Word64 -> Word64 -> Ptr (Ptr CIvrf) -> IO Int32
 foreign import ccall unsafe "&tess_ivrf_free" p_ivrf_free :: FunPtr (Ptr CIvrf -> IO ())
-foreign import ccall unsafe "tess_ivrf_commitment" c_ivrf_commitment :: Ptr CIvrf -> Bytes -> IO Int32
-foreign import ccall unsafe "tess_ivrf_eval" c_ivrf_eval :: Ptr CIvrf -> Word64 -> Bytes -> Bytes -> Bytes -> Bytes -> CSize -> Ptr CSize -> IO Int32
+foreign import ccall safe "tess_ivrf_commitment" c_ivrf_commitment :: Ptr CIvrf -> Bytes -> IO Int32
+foreign import ccall safe "tess_ivrf_eval" c_ivrf_eval :: Ptr CIvrf -> Word64 -> Bytes -> Bytes -> Bytes -> Bytes -> CSize -> Ptr CSize -> IO Int32
 foreign import ccall unsafe "tess_ivrf_verify" c_ivrf_verify :: Bytes -> Word64 -> Word64 -> Bytes -> Bytes -> CSize -> Bytes -> Bytes -> IO Int32
 
 ivrfProofLen :: Word64 -> Int
@@ -425,7 +430,7 @@ data OpCertFields = OpCertFields
 foreign import ccall unsafe "tess_opcert_len" c_opcert_len :: Word8 -> IO CSize
 foreign import ccall safe "tess_cold_generate" c_cold_generate :: Bytes -> Ptr (Ptr CCold) -> IO Int32
 foreign import ccall unsafe "&tess_cold_free" p_cold_free :: FunPtr (Ptr CCold -> IO ())
-foreign import ccall unsafe "tess_cold_vk" c_cold_vk :: Ptr CCold -> Bytes -> IO Int32
+foreign import ccall safe "tess_cold_vk" c_cold_vk :: Ptr CCold -> Bytes -> IO Int32
 foreign import ccall unsafe "tess_pool_id" c_pool_id :: Bytes -> Bytes -> IO Int32
 foreign import ccall safe "tess_opcert_issue" c_opcert_issue :: Ptr CCold -> Word8 -> Bytes -> Bytes -> Word64 -> Word32 -> Bytes -> CSize -> Ptr CSize -> IO Int32
 foreign import ccall safe "tess_opcert_verify" c_opcert_verify :: Bytes -> Bytes -> CSize -> IO Int32

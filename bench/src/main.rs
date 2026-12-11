@@ -49,7 +49,7 @@ fn par_throughput<T: Sync, F: Fn(&T) -> bool + Sync>(items: &[T], f: F) -> f64 {
     // warm up
     items.par_iter().take(8).for_each(|x| assert!(f(x)));
     let s = Instant::now();
-    let ok = items.par_iter().map(|x| f(x)).filter(|b| *b).count();
+    let ok = items.par_iter().map(&f).filter(|b| *b).count();
     let el = s.elapsed().as_secs_f64();
     assert_eq!(ok, items.len(), "a verification failed");
     items.len() as f64 / el

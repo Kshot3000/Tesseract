@@ -78,8 +78,8 @@ impl HashVrfKey {
         let x = h(&[b"leaf-secret", &self.seed, &slot.to_le_bytes()]);
         let mut idx = slot as usize;
         let mut path = Vec::with_capacity(self.depth);
-        for lvl in 0..self.depth {
-            path.push(self.levels[lvl][idx ^ 1]);
+        for level in self.levels.iter().take(self.depth) {
+            path.push(level[idx ^ 1]);
             idx >>= 1;
         }
         (h(&[b"out", &x, nonce]), Proof { secret: x, path })

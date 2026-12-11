@@ -183,3 +183,70 @@ fn cutover_checkpoint_pins_history() {
     let mut store = ChainStore::new(l, 10);
     assert_eq!(store.add(&first), Err(Error::CheckpointMismatch));
 }
+
+#[test]
+fn cutover_checkpoint_binds_every_apply_path_not_only_the_store() {
+    // Rule 9 is a header-validity rule (SPEC §7), but only
+    // ChainStore checked it: a ledger applied to directly — the sync
+    // path and the WASM light client included, since the checkpoint
+    // rides in the encoded genesis — accepted a chain through the
+    // wrong block at the checkpoint height.
+    let (ledger, mut pool) = setup();
+    let mut view = ledger.clone();
+    let s = (0..S)
+        .find(|&s| pool.check_leader(&mut view, s).is_some())
+        .unwrap();
+    let block = pool.forge_block(&mut view, s, vec![]).unwrap();
+    let first = block.header.clone();
+    assert_eq!(first.body.block_no, 0);
+
+    let with = |cp: Option<(u64, [u8; 32])>| {
+        let mut l = ledger.clone();
+        l.params.checkpoint = cp;
+        l
+    };
+    let wrong = || with(Some((0, [9; 32])));
+
+    // Every public apply path refuses it, and leaves the ledger unmoved.
+    let mut l = wrong();
+    assert_eq!(l.apply(&first), Err(Error::CheckpointMismatch));
+    assert_eq!(l.tip(), None);
+    let mut l = wrong();
+    let cache = l.preverify(&[&first], 2);
+    assert_eq!(l.apply_with(&first, &cache), Err(Error::CheckpointMismatch));
+    assert_eq!(l.tip(), None);
+    let mut l = wrong();
+    assert_eq!(l.apply_block(&block), Err(Error::CheckpointMismatch));
+    assert_eq!(l.tip(), None);
+    let mut l = wrong();
+    let cache = l.preverify_blocks(std::slice::from_ref(&block), 2);
+    assert_eq!(
+        l.apply_block_with(&block, &cache),
+        Err(Error::CheckpointMismatch)
+    );
+    let mut l = wrong();
+    assert_eq!(
+        l.apply_blocks(std::slice::from_ref(&block), 2),
+        Err((0, Error::CheckpointMismatch))
+    );
+    assert_eq!(l.tip(), None);
+    // The store still refuses it too, header and block alike.
+    let mut store = ChainStore::new(wrong(), 10);
+    assert_eq!(store.add_block(&block), Err(Error::CheckpointMismatch));
+
+    // The named block itself applies on the same paths, and a checkpoint
+    // at a later height does not bind this one.
+    let good = checkpoint_value(&first.hash(), &schedule());
+    let mut l = with(Some((0, good)));
+    l.apply(&first).unwrap();
+    let mut l = with(Some((0, good)));
+    l.apply_blocks(std::slice::from_ref(&block), 2).unwrap();
+    let mut l = with(Some((1, [9; 32])));
+    l.apply(&first).unwrap();
+    // ...but the next block is the checkpoint height, and it is refused.
+    let mut view = l.clone();
+    let second = forge_in(&mut view, &mut pool, s + 1, S);
+    assert_eq!(second.body.block_no, 1);
+    assert_eq!(l.apply(&second), Err(Error::CheckpointMismatch));
+    assert_eq!(l.tip().unwrap().1, 0);
+}

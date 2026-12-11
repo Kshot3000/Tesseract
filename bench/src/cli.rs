@@ -6,8 +6,9 @@
 //! a command other than the one stated.
 //!
 //! Kept dependency-free in its own module so its tests can run even
-//! where the vendored liboqs build cannot (it needs libclang); CI does
-//! not build this crate.
+//! where the vendored liboqs build cannot (it needs libclang). CI's
+//! sigbench job installs libclang and builds/tests the whole crate
+//! (issue #259).
 
 pub const USAGE: &str = "usage: tesseract-sigbench [--quick] [--json out.json]";
 

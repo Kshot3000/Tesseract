@@ -54,13 +54,17 @@ pub struct PerasCommittee {
 }
 
 impl PerasCommittee {
+    /// Saturating sum, for reporting; verifiers use the checked total
+    /// and refuse a malformed committee outright (issue #290).
     pub fn total_weight(&self) -> u64 {
-        self.weights.iter().sum()
+        self.weights.iter().fold(0u64, |a, w| a.saturating_add(*w))
     }
 
-    /// Peras's quorum: at least 3/4 of committee weight.
+    /// Peras's quorum: at least 3/4 of committee weight. A malformed
+    /// committee (see `vote::checked_total_weight`) has no quorum.
     pub fn has_quorum(&self, weight: u64) -> bool {
-        u128::from(weight) * 4 >= u128::from(self.total_weight()) * 3
+        vote::checked_total_weight(&self.weights, self.committee.seats())
+            .is_some_and(|t| u128::from(weight) * 4 >= u128::from(t) * 3)
     }
 }
 
@@ -92,6 +96,8 @@ pub fn cast_vote(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PerasError {
+    /// Weights are not one per seat, total zero, or overflow `u64`.
+    BadCommittee,
     UnknownSeat(u32),
     /// Votes must be in strictly increasing seat order (no duplicates).
     Unordered,
@@ -124,6 +130,8 @@ impl<V: Ballot> PerasCert<V> {
         pc: &PerasCommittee,
         check: impl Fn(&Hash, &V) -> bool,
     ) -> Result<(), PerasError> {
+        let total = vote::checked_total_weight(&pc.weights, pc.committee.seats())
+            .ok_or(PerasError::BadCommittee)?;
         if !self.votes.windows(2).all(|w| w[0].seat() < w[1].seat()) {
             return Err(PerasError::Unordered);
         }
@@ -139,10 +147,7 @@ impl<V: Ballot> PerasCert<V> {
             weight += w;
         }
         if !pc.has_quorum(weight) {
-            return Err(PerasError::BelowQuorum {
-                weight,
-                total: pc.total_weight(),
-            });
+            return Err(PerasError::BelowQuorum { weight, total });
         }
         Ok(())
     }
@@ -220,6 +225,9 @@ impl PerasTelescopeCert<Vote> {
     /// Verify; the committee's seats must carry equal weight, since the
     /// Telescope counts seats.
     pub fn verify(&self, pc: &PerasCommittee, p: &TelescopeParams) -> Result<(), PerasError> {
+        if vote::checked_total_weight(&pc.weights, pc.committee.seats()).is_none() {
+            return Err(PerasError::BadCommittee);
+        }
         if pc.weights.windows(2).any(|w| w[0] != w[1]) || p.n_p > pc.committee.seats() {
             return Err(PerasError::BadTelescope);
         }
@@ -255,6 +263,9 @@ impl PerasTelescopeCert<ShortVote> {
         book: &AnchorBook,
         p: &TelescopeParams,
     ) -> Result<(), PerasError> {
+        if vote::checked_total_weight(&pc.weights, pc.committee.seats()).is_none() {
+            return Err(PerasError::BadCommittee);
+        }
         if pc.weights.windows(2).any(|w| w[0] != w[1]) || p.n_p > pc.committee.seats() {
             return Err(PerasError::BadTelescope);
         }
@@ -398,5 +409,41 @@ mod tests {
             ..tc.clone()
         };
         assert_eq!(moved.verify(&pc, &p), Err(PerasError::BadTelescope));
+        // Equal weights are not enough: seats with no stake certify nothing.
+        let zero = PerasCommittee {
+            weights: vec![0; pc.committee.seats()],
+            ..pc.clone()
+        };
+        assert_eq!(tc.verify(&zero, &p), Err(PerasError::BadCommittee));
+    }
+
+    #[test]
+    fn malformed_weights_never_certify() {
+        let (pc, mut keys) = committee(8);
+        let v0 = cast_vote(&mut keys[0], &pc, 0, 2, &B).unwrap();
+        let v1 = cast_vote(&mut keys[1], &pc, 1, 2, &B).unwrap();
+        // No stake anywhere: not even an empty certificate.
+        let zero = PerasCommittee {
+            weights: vec![0; 8],
+            ..pc.clone()
+        };
+        let zero = PerasCert::new(2, B, vec![]).verify(&zero) == Err(PerasError::BadCommittee);
+        // Seven seats missing from the denominator.
+        let short = PerasCommittee {
+            weights: vec![1],
+            ..pc.clone()
+        };
+        let short = PerasCert::new(2, B, vec![v0]).verify(&short) == Err(PerasError::BadCommittee);
+        // A wrapping sum must not shrink the denominator to 1.
+        let mut weights = vec![0; 8];
+        weights[0] = u64::MAX;
+        weights[1] = 2;
+        let over = PerasCommittee { weights, ..pc };
+        let over = PerasCert::new(2, B, vec![v1]).verify(&over) == Err(PerasError::BadCommittee);
+        assert_eq!(
+            (zero, short, over),
+            (true, true, true),
+            "zero/truncated/overflow"
+        );
     }
 }

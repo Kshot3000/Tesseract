@@ -201,8 +201,10 @@ pub struct VoterSet {
 }
 
 impl VoterSet {
+    /// Saturating sum, for reporting; the verifier uses the checked
+    /// total and refuses a malformed set outright (issue #290).
     pub fn total_weight(&self) -> u64 {
-        self.weights.iter().sum()
+        self.weights.iter().fold(0u64, |a, w| a.saturating_add(*w))
     }
 
     /// finality-grandpa's supermajority threshold.
@@ -242,6 +244,8 @@ pub fn sign_precommit(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JustificationError {
+    /// Weights are not one per seat, total zero, or overflow `u64`.
+    BadCommittee,
     WrongSet,
     WrongTarget,
     UnknownVoter(u32),
@@ -333,6 +337,9 @@ impl<H: AncestryHeader, V: Ballot> GrandpaJustification<H, V> {
         check: impl Fn(&Hash, &V) -> bool,
     ) -> Result<(), JustificationError> {
         use JustificationError as E;
+        if vote::checked_total_weight(&voters.weights, voters.committee.seats()).is_none() {
+            return Err(E::BadCommittee);
+        }
         if set_id != voters.set_id {
             return Err(E::WrongSet);
         }
@@ -686,6 +693,38 @@ mod tests {
         assert_eq!(
             s.verify_short(&vs, &AnchorBook::default(), 4, (hs[2].hash(), 2)),
             Err(JustificationError::BadSignature(0))
+        );
+    }
+    #[test]
+    fn malformed_weights_never_finalize() {
+        let (vs, _, hs, j) = setup();
+        let t = (hs[2].hash(), 2);
+        let mut empty = j.clone();
+        empty.commit.precommits.clear();
+        empty.votes_ancestries.clear();
+        let zero = VoterSet {
+            weights: vec![0; 7],
+            ..vs.clone()
+        };
+        let zero = empty.verify(&zero, 4, t) == Err(JustificationError::BadCommittee);
+        // One real precommit for the target itself.
+        let mut one = j;
+        one.commit.precommits.truncate(1);
+        one.votes_ancestries.clear();
+        let short = VoterSet {
+            weights: vec![1],
+            ..vs.clone()
+        };
+        let short = one.verify(&short, 4, t) == Err(JustificationError::BadCommittee);
+        let mut weights = vec![0; 7];
+        weights[0] = 2;
+        weights[1] = u64::MAX;
+        let over = VoterSet { weights, ..vs };
+        let over = one.verify(&over, 4, t) == Err(JustificationError::BadCommittee);
+        assert_eq!(
+            (zero, short, over),
+            (true, true, true),
+            "zero/truncated/overflow"
         );
     }
 }

@@ -393,7 +393,7 @@ impl ChainStore {
     /// Validate `header` against its parent and store it. The parent must be
     /// stored already.
     pub fn add(&mut self, header: &Header) -> Result<Added, Error> {
-        self.add_validated(header, |state| state.apply(header))
+        self.add_validated(header, |state| state.apply_in_place(header))
     }
 
     /// Validate a full block (header plus the registrations its body
@@ -401,7 +401,7 @@ impl ChainStore {
     /// only in the stored state after this block, so they exist only on
     /// this block's branch.
     pub fn add_block(&mut self, block: &Block) -> Result<Added, Error> {
-        self.add_validated(&block.header, |state| state.apply_block(block))
+        self.add_validated(&block.header, |state| state.apply_block_in_place(block))
     }
 
     fn add_validated(
@@ -427,6 +427,9 @@ impl ChainStore {
         // Computed on a throwaway clone: resolving it may finalise epoch
         // nonces, and the stored parent state must not move.
         let leader = parent_state.clone().leader_output(&header.body);
+        // A scratch clone, dropped on error: that is what makes the
+        // in-place apply paths safe here, and why the store pays one
+        // clone per block, not the public paths' clone on top of it.
         let mut state = parent_state.clone();
         apply(&mut state)?;
         let block_no = header.body.block_no;

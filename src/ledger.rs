@@ -466,19 +466,58 @@ impl Ledger {
         (self.epoch + 1, next)
     }
 
+    /// Run `f` on a clone and keep the clone only if it succeeds, so a
+    /// failure leaves this ledger exactly as it was. The in-place apply
+    /// paths below move state before every check has passed — a header
+    /// resolves its epoch nonce (finalising epochs, clearing the
+    /// accumulator) and promotes a due operational certificate before
+    /// its leader proof is checked, and a block's header lands before
+    /// its registrations are validated — so the public paths go through
+    /// here rather than unwinding each mutation by hand. The clone
+    /// shares every pool (`Arc`, copy-on-write) but copies the pool map,
+    /// the nonces and the stake log, so each public apply pays that once
+    /// per header or block.
+    fn atomically<T>(
+        &mut self,
+        f: impl FnOnce(&mut Ledger) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let mut next = self.clone();
+        let out = f(&mut next)?;
+        *self = next;
+        Ok(out)
+    }
+
     /// Validate a full block and apply it: the header first, then the
     /// registrations its body carries, in order, timed from the block's
     /// slot. A registration that fails validation (a late commitment, a
     /// bad operational certificate) invalidates the whole block, so a
-    /// registration is never half-applied. Registrations take effect only
+    /// registration is never half-applied: on any error this ledger is
+    /// unchanged, header included. Registrations take effect only
     /// from the next block on this branch: the carrying block itself is
     /// validated against the state without them.
     pub fn apply_block(&mut self, block: &Block) -> Result<(), Error> {
+        self.atomically(|s| s.apply_block_in_place(block))
+    }
+
+    /// `apply_block` without the atomicity: on error the ledger may be
+    /// half-moved (header applied, registrations partly in). Scratch
+    /// states only — `chain::ChainStore` applies to a clone of the
+    /// parent state and drops it on error, so it needs no second clone.
+    pub(crate) fn apply_block_in_place(&mut self, block: &Block) -> Result<(), Error> {
+        self.apply_block_inner(block, None).map(|_| ())
+    }
+
+    fn apply_block_inner(
+        &mut self,
+        block: &Block,
+        cache: Option<&VerifyCache>,
+    ) -> Result<bool, Error> {
         if block.header.body.body_hash != block.body_hash() {
             return Err(Error::WrongBodyHash);
         }
-        self.apply(&block.header)?;
-        self.apply_registrations(block)
+        let hit = self.apply_inner(&block.header, cache)?;
+        self.apply_registrations(block)?;
+        Ok(hit)
     }
 
     fn apply_registrations(&mut self, block: &Block) -> Result<(), Error> {
@@ -501,27 +540,33 @@ impl Ledger {
         Ok(())
     }
 
-    /// Validate `header` against the current tip and apply it.
+    /// Validate `header` against the current tip and apply it. On any
+    /// error this ledger is unchanged: a rejected header finalises no
+    /// epoch nonce and promotes no operational certificate.
     pub fn apply(&mut self, header: &Header) -> Result<(), Error> {
+        self.atomically(|s| s.apply_in_place(header))
+    }
+
+    /// `apply` without the atomicity: on error the ledger may be
+    /// half-moved (epoch nonces finalised, a certificate promoted).
+    /// Scratch states only, as `apply_block_in_place`.
+    pub(crate) fn apply_in_place(&mut self, header: &Header) -> Result<(), Error> {
         self.apply_inner(header, None).map(|_| ())
     }
 
     /// `apply`, reusing the leader-proof and signature checks that
     /// `preverify` already ran on exactly the inputs this state gives the
     /// header. Accepts and rejects exactly the headers `apply` does, with
-    /// the same errors. Returns whether the cache was used.
+    /// the same errors, and leaves the ledger unchanged on error.
+    /// Returns whether the cache was used.
     pub fn apply_with(&mut self, header: &Header, cache: &VerifyCache) -> Result<bool, Error> {
-        self.apply_inner(header, Some(cache))
+        self.atomically(|s| s.apply_inner(header, Some(cache)))
     }
 
     /// `apply_block`, with the header checked as by `apply_with`.
+    /// Unchanged on error, as `apply_block`.
     pub fn apply_block_with(&mut self, block: &Block, cache: &VerifyCache) -> Result<bool, Error> {
-        if block.header.body.body_hash != block.body_hash() {
-            return Err(Error::WrongBodyHash);
-        }
-        let hit = self.apply_with(&block.header, cache)?;
-        self.apply_registrations(block)?;
-        Ok(hit)
+        self.atomically(|s| s.apply_block_inner(block, Some(cache)))
     }
 
     /// Apply a run of blocks that extend this state in order, as a
@@ -529,7 +574,8 @@ impl Ledger {
     /// on `threads` threads (`preverify`), then each block is applied in
     /// order. On success returns how many headers reused a parallel
     /// check; on failure, the index of the first failing block and its
-    /// error, with the blocks before it applied.
+    /// error, with exactly the blocks before it applied — nothing of
+    /// the failing block survives.
     pub fn apply_blocks(
         &mut self,
         blocks: &[Block],

@@ -253,9 +253,14 @@ impl ChainStore {
         self.height_of(&self.finalized).unwrap_or(0)
     }
 
-    /// True if `a` is `b` or one of its ancestors. Both must be stored
-    /// (genesis counts as stored and is everyone's ancestor).
+    /// True if `a` is `b` or one of its ancestors. False if either
+    /// hash is unknown (issue #301: genesis used to count as the
+    /// ancestor of an unknown hash too); genesis counts as stored
+    /// and is every stored block's ancestor.
     pub fn is_ancestor(&self, a: &Hash, b: &Hash) -> bool {
+        if !self.contains(b) {
+            return false;
+        }
         if a == &GENESIS {
             return true;
         }
@@ -527,18 +532,34 @@ impl ChainStore {
 
     /// Number of blocks on the chain ending at `tip` that descend from
     /// `fork` and land within `window` slots after the fork block's slot
-    /// — the chain's density in the Genesis comparison window.
-    pub fn density_after(&self, tip: &Hash, fork: &Hash, window: u64) -> u64 {
+    /// — the chain's density in the Genesis comparison window. `None`
+    /// for an unknown tip or fork, or a fork that is not an ancestor
+    /// of the tip (issue #301: unknown hashes used to panic on the
+    /// stored-block map, and a stored non-ancestor fork silently
+    /// counted from the chain start — the fallback that was only
+    /// correct for genesis, which `ancestry` excludes). `Some(0)` is
+    /// a real density (fork at the tip, or an empty window), so
+    /// refusal is `None`, like `chain_weight`.
+    pub fn density_after(&self, tip: &Hash, fork: &Hash, window: u64) -> Option<u64> {
+        if !self.contains(tip) || !self.contains(fork) {
+            return None;
+        }
         // Saturating is exact here (issue #294): a window that reaches
         // past the last u64 slot covers every descendant, where the
         // old addition panicked or wrapped the limit below the fork.
         let limit = self.slot_of(fork).saturating_add(window);
         let chain = self.ancestry(tip);
-        let start = chain.iter().position(|h| h == fork).map_or(0, |i| i + 1);
-        chain[start..]
-            .iter()
-            .filter(|h| self.slot_of(h) <= limit)
-            .count() as u64
+        let start = if fork == &GENESIS {
+            0
+        } else {
+            chain.iter().position(|h| h == fork)? + 1
+        };
+        Some(
+            chain[start..]
+                .iter()
+                .filter(|h| self.slot_of(h) <= limit)
+                .count() as u64,
+        )
     }
 
     /// Would the Genesis density rule prefer the chain ending at
@@ -551,8 +572,14 @@ impl ChainStore {
             return false;
         }
         let fork = self.fork_point(&self.tip, candidate);
-        let ours = self.density_after(&self.tip, &fork, s);
-        let theirs = self.density_after(candidate, &fork, s);
+        // The fork point is an ancestor of both stored chains, so
+        // both are Some; fail closed rather than unwrap.
+        let (Some(ours), Some(theirs)) = (
+            self.density_after(&self.tip, &fork, s),
+            self.density_after(candidate, &fork, s),
+        ) else {
+            return false;
+        };
         if theirs != ours {
             return theirs > ours;
         }

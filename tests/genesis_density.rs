@@ -147,8 +147,10 @@ fn denser_vs_sparse(seed: [u8; 32], k: u64, scenario: &'static str, verdict: &'s
     );
     assert_eq!(online_h, 4);
 
-    let dens_tip = store.density_after(&store.tip_hash(), &genesis_hash(), s);
-    let dens_cand = store.density_after(&a3.hash(), &genesis_hash(), s);
+    let dens_tip = store
+        .density_after(&store.tip_hash(), &genesis_hash(), s)
+        .unwrap();
+    let dens_cand = store.density_after(&a3.hash(), &genesis_hash(), s).unwrap();
     let prefers = store.genesis_prefers(&a3.hash(), s);
     let rollback = rollback_of(&store, &[a1.hash(), a2.hash(), a3.hash()]);
     let adopted = store.adopt_genesis(&a3.hash(), s);
@@ -224,8 +226,12 @@ fn density_tie(seed: [u8; 32]) -> Vec<Obs> {
         let online_tip = tip_label(&store, &[("A2", &a2), ("B3", &b3)]);
         let online_h = store.height();
 
-        let dens_tip = store.density_after(&store.tip_hash(), &genesis_hash(), small);
-        let dens_cand = store.density_after(&cand.hash(), &genesis_hash(), small);
+        let dens_tip = store
+            .density_after(&store.tip_hash(), &genesis_hash(), small)
+            .unwrap();
+        let dens_cand = store
+            .density_after(&cand.hash(), &genesis_hash(), small)
+            .unwrap();
         let prefers = store.genesis_prefers(&cand.hash(), small);
         let rollback = rollback_of(&store, &cand_anc);
         let adopted = store.adopt_genesis(&cand.hash(), small);
@@ -312,8 +318,12 @@ fn full_tie(seed: [u8; 32]) -> Vec<Obs> {
         } else {
             (&a2, vec![a1.hash(), a2.hash()])
         };
-        let dens_tip = store.density_after(&store.tip_hash(), &genesis_hash(), s);
-        let dens_cand = store.density_after(&cand.hash(), &genesis_hash(), s);
+        let dens_tip = store
+            .density_after(&store.tip_hash(), &genesis_hash(), s)
+            .unwrap();
+        let dens_cand = store
+            .density_after(&cand.hash(), &genesis_hash(), s)
+            .unwrap();
         let prefers = store.genesis_prefers(&cand.hash(), s);
         let rollback = rollback_of(&store, &cand_anc);
         let adopted = store.adopt_genesis(&cand.hash(), s);
@@ -366,8 +376,10 @@ fn rollback_boundary(seed: [u8; 32], k: u64) -> Obs {
     let online_h = store.height();
     let online_tip = tip_label(&store, &[("A1", &a1), ("B2", &b2)]);
     assert_eq!(online_tip, "B2", "online rule ends on the longer B chain");
-    let dens_tip = store.density_after(&store.tip_hash(), &genesis_hash(), s);
-    let dens_cand = store.density_after(&a1.hash(), &genesis_hash(), s);
+    let dens_tip = store
+        .density_after(&store.tip_hash(), &genesis_hash(), s)
+        .unwrap();
+    let dens_cand = store.density_after(&a1.hash(), &genesis_hash(), s).unwrap();
     let prefers = store.genesis_prefers(&a1.hash(), s);
     let rollback = rollback_of(&store, &[a1.hash()]);
     let adopted = store.adopt_genesis(&a1.hash(), s);
@@ -437,8 +449,10 @@ fn honest_agreement(seed: [u8; 32]) -> Obs {
     assert_eq!(online_tip, "A3", "honest dense chain is also the longest");
     assert_eq!(online_h, 3);
 
-    let dens_tip = store.density_after(&store.tip_hash(), &genesis_hash(), s);
-    let dens_cand = store.density_after(&b2.hash(), &genesis_hash(), s);
+    let dens_tip = store
+        .density_after(&store.tip_hash(), &genesis_hash(), s)
+        .unwrap();
+    let dens_cand = store.density_after(&b2.hash(), &genesis_hash(), s).unwrap();
     let prefers = store.genesis_prefers(&b2.hash(), s);
     let rollback = rollback_of(&store, &[b1.hash(), b2.hash()]);
     assert!(

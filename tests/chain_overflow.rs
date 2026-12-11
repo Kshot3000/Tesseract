@@ -98,7 +98,7 @@ fn extreme_density_window_covers_every_descendant() {
     assert!(want > 0);
     assert_eq!(
         store.density_after(&hs[2].hash(), &fork.hash(), u64::MAX),
-        want
+        Some(want)
     );
 }
 

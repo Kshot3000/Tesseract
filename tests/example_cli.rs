@@ -158,3 +158,47 @@ fn diffusion_valid_arguments_still_run() {
     assert!(s.contains("latency scaled x0.5"), "{s}");
     assert!(s.contains("uplinks 50% at 10 Mbit/s"), "{s}");
 }
+
+/// Issue #251: a shape dense enough that inbound links leave a relay
+/// fewer than `peers` new peers used to spin in the graph builder
+/// forever (verified `timeout 3` exit 124 on each case below). It now
+/// exits 2 naming the shape, with no report. Bounded wait so a
+/// regression fails this test instead of hanging CI.
+#[test]
+fn diffusion_too_dense_shapes_exit_2_instead_of_spinning() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    for args in [
+        &["nodes=3", "peers=2", "runs=1"][..],
+        &["nodes=4", "peers=3", "runs=1"],
+        &["nodes=10", "peers=9", "runs=1"],
+        &["nodes=10", "peers=8", "runs=1"],
+    ] {
+        let mut child = Command::new(example("diffusion"))
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        let status = loop {
+            if let Some(s) = child.try_wait().unwrap() {
+                break s;
+            }
+            if start.elapsed() > Duration::from_secs(10) {
+                child.kill().unwrap();
+                panic!("diffusion {args:?} still running after 10 s — dense-graph spin is back");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(status.code(), Some(2), "diffusion {args:?}");
+        assert!(
+            out.stdout.is_empty(),
+            "diffusion {args:?} must print no report"
+        );
+        let msg = String::from_utf8(out.stderr).unwrap();
+        assert!(msg.contains("too dense"), "diffusion {args:?}: {msg:?}");
+        assert!(msg.contains(args[0]) && msg.contains(args[1]), "{msg:?}");
+    }
+}

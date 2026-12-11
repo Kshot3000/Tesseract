@@ -77,10 +77,22 @@ impl Params {
         }
     }
 
-    /// Praos's stability window `3k/f` in slots.
-    pub fn praos_stability_window(&self) -> u64 {
+    /// Praos's stability window `3k/f` in slots, or `None` when it
+    /// does not fit `u64` (or `f` has a zero term). Checked in `u128`
+    /// (issue #294): the old `u64` product panicked in debug at an
+    /// extreme `security_param` and wrapped to a plausible-looking
+    /// window in release. A numerator past `u128` needs no wider type:
+    /// divided by any `u64` it is still past `u64::MAX`, so `None` is
+    /// the exact answer there too.
+    pub fn praos_stability_window(&self) -> Option<u64> {
         let (num, den) = self.active_slot_coeff;
-        (3 * self.security_param * den).div_ceil(num)
+        if num == 0 || den == 0 {
+            return None;
+        }
+        let numerator = 3u128
+            .checked_mul(u128::from(self.security_param))?
+            .checked_mul(u128::from(den))?;
+        u64::try_from(numerator.div_ceil(u128::from(num))).ok()
     }
 
     pub fn epoch_of(&self, slot: u64) -> u64 {
@@ -138,7 +150,7 @@ mod tests {
     #[test]
     fn presets_settle_deeper_than_any_rollback() {
         for p in [Params::cardano_mainnet_like(), Params::small()] {
-            assert_eq!(p.stability_window, p.praos_stability_window());
+            assert_eq!(Some(p.stability_window), p.praos_stability_window());
             assert!(p.opcert_activation_delay >= p.stability_window);
             // Registrations for epoch e + 2 made at the start of epoch e
             // must still be able to settle before epoch e + 1 starts.

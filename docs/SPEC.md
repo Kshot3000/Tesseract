@@ -855,6 +855,20 @@ the next round boundary, and certificates are not carried in blocks — a
 node's boost view is exactly the certificates its own delivered votes
 formed.
 
+Extreme operator parameters do not wrap these rules (issue #294):
+`chain_weight` is exact in `u128` (a `u64::MAX` boost used to panic in
+debug and wrap a certified chain below its unboosted length in
+release), pruning compares depth by subtraction (k = `u64::MAX` prunes
+nothing, where the old addition wrapped and pruned the tip's state
+too), a density window past the last slot covers every descendant,
+the public rollback/pruning counters saturate, and
+`praos_stability_window` returns `None` when `3k/f` does not fit `u64`
+instead of a wrapped window. Breaking API changes: `chain_weight`
+returns `Option<u128>` and `praos_stability_window` returns
+`Option<u64>`. This is operator-parameter hardening, not evidence a
+peer can set an honest node's k or boost; in-repo values (k = 20 or
+2,160, boost = 15) are unchanged, so no number below moves.
+
 Measured on the default configuration below (seed 0, 30% adversary where
 present): all-honest Peras records 1,460 certificates across honest nodes
 and the tip chain ends at weight 2,513 against length 323, with the

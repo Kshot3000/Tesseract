@@ -1360,6 +1360,10 @@ fn main() {
         },
     };
     let settle: u64 = arg_int(&args, "settle", k);
+    // Depth comparisons against chain lengths (issue #294): a settle
+    // depth past usize is deeper than any stored chain, where the old
+    // cast wrapped it to a shallow depth on a 32-bit target.
+    let settle_depth = usize::try_from(settle).unwrap_or(usize::MAX);
     let target: u64 = arg_int(&args, "target", settle.saturating_add(1).min(k));
     let give_up: u64 = arg_int(&args, "give_up", 3);
     let cross: u64 = arg_int(&args, "cross", 200);
@@ -3195,7 +3199,7 @@ fn main() {
 
         // Common prefix at depth `settle`, checked every slot.
         let chains: Vec<Vec<Hash>> = honest.iter().map(|&i| nodes[i].chain()).collect();
-        let pruned = |c: &[Hash]| c.len().saturating_sub(settle as usize);
+        let pruned = |c: &[Hash]| c.len().saturating_sub(settle_depth);
         if chains
             .iter()
             .any(|x| chains.iter().any(|y| !y.starts_with(&x[..pruned(x)])))
@@ -3212,7 +3216,7 @@ fn main() {
             for &i in &honest {
                 let c = nodes[i].chain();
                 for (idx, h) in c.iter().enumerate() {
-                    if c.len() - 1 - idx >= settle as usize {
+                    if c.len() - 1 - idx >= settle_depth {
                         *depth_ok.entry(*h).or_default() += 1;
                         *cert_ok.entry(*h).or_default() += 1;
                     } else if peras && nodes[i].boost_of(h) > 0 {

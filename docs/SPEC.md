@@ -496,7 +496,27 @@ A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is
    block that feeds `η_e` exists (genesis distribution for `e ∈ {0, 1}`). A
    stake change after that point, including a new pool's registration,
    counts from a later epoch, so pools can't be created or emptied to grind
-   against partial randomness.
+   against partial randomness. `register_pool` and `set_stake` refuse,
+   without changing the ledger, a total that does not fit in `u64`, a
+   duplicate pool, and an entry out of log order (dated before the last
+   logged one, or a genesis entry after a slotted one) (issue #292,
+   `tests/stake_overflow.rs`): the totals were unchecked, so a malformed
+   genesis — reachable from decoded genesis bytes — panicked in debug and
+   wrapped the leader check's denominator in release. Two behaviour
+   changes go beyond overflow, deliberately: a duplicate pool and a
+   backdated entry are now refused even when their totals would have fit
+   (the first double-counted the total while overwriting the pool; the
+   second could make a snapshot overflow though every current total fit,
+   and the log was already documented as in order), and the public
+   `is_leader_exact` returns false for a direct caller passing
+   `stake > total`. The log is per-ledger, so a branch or rollback clone
+   is judged by its own log, never another branch's; in-repo blocks append
+   no stake entries (genesis and direct callers only). Refusal is per
+   ledger entry, not per genesis: building a genesis may have applied
+   earlier pools before the error, and no ledger is returned. Nothing
+   on-chain changes stake, so this is malformed-configuration refusal,
+   not a header-attacker defense; a total supply above `u64::MAX` is
+   refused rather than represented.
 1. **Commitment timing (rule 7.1).** `C_{P,e}` was registered at a slot `s` with
    `s + stability_window ≤ first slot of epoch e - 1`, or at genesis for
    `e ∈ {0, 1}`. So it is settled (deeper than any rollback the protocol allows)

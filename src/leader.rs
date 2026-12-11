@@ -92,7 +92,7 @@ fn lt_exp(q: &BigInt, x: &BigInt, s: &BigInt) -> Option<bool> {
 /// * `c`: `neg_ln_one_minus(f)`, computed once per epoch.
 /// * `stake / total`: the pool's relative stake.
 pub fn is_leader_exact(output: &[u8; 32], c: &BigInt, stake: u64, total: u64) -> bool {
-    if stake == 0 || total == 0 {
+    if stake == 0 || total == 0 || stake > total {
         return false;
     }
     let s = scale();

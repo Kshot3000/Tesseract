@@ -24,6 +24,16 @@ pub const COMMITMENT_HORIZON_EPOCHS: u64 = 4;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     UnknownPool,
+    /// A stake distribution whose total does not fit in `u64` (issue #292):
+    /// refused rather than panicking in debug or wrapping the leader
+    /// check's denominator in release.
+    StakeOverflow,
+    /// A pool id that is already registered (issue #292).
+    DuplicatePool,
+    /// A stake change dated before the last logged one, or a genesis
+    /// (`None`) entry after a slotted one (issue #292): the stake log is
+    /// in order, so every snapshot is a prefix whose total was checked.
+    StakeChangeOutOfOrder,
     NotAfterTip,
     WrongPrev,
     WrongBlockNo,
@@ -189,14 +199,38 @@ impl Ledger {
         }
     }
 
+    /// Refuse a stake-log entry that would break log order (issue #292):
+    /// genesis (`None`) entries first, then non-decreasing slots.
+    fn check_stake_order(&self, now: Option<u64>) -> Result<(), Error> {
+        match (self.stake_log.last().map(|(t, _, _)| *t), now) {
+            (Some(Some(_)), None) => Err(Error::StakeChangeOutOfOrder),
+            (Some(Some(last)), Some(now)) if now < last => Err(Error::StakeChangeOutOfOrder),
+            _ => Ok(()),
+        }
+    }
+
     /// Register a pool with `stake`. `now` is the registration slot, or
     /// `None` at genesis. Like any stake change (rule 7.0), a pool registered
     /// at slot `now` counts only in snapshots taken after it, so from epoch
     /// `epoch_of(now) + 2` on, never in an epoch whose randomness may
     /// already be forming.
-    pub fn register_pool(&mut self, cold_vk: Vec<u8>, stake: u64, now: Option<u64>) -> Hash {
+    pub fn register_pool(
+        &mut self,
+        cold_vk: Vec<u8>,
+        stake: u64,
+        now: Option<u64>,
+    ) -> Result<Hash, Error> {
         let id = pool_id(&cold_vk);
-        self.total_stake += stake;
+        // All checks before any mutation (issue #292).
+        if self.pools.contains_key(&id) {
+            return Err(Error::DuplicatePool);
+        }
+        self.check_stake_order(now)?;
+        let total = self
+            .total_stake
+            .checked_add(stake)
+            .ok_or(Error::StakeOverflow)?;
+        self.total_stake = total;
         self.stake_log.push((now, id, stake));
         self.pools.insert(
             id,
@@ -209,20 +243,21 @@ impl Ledger {
                 anchors: BTreeMap::new(),
             }),
         );
-        id
+        Ok(id)
     }
 
     /// Change a registered pool's live stake at slot `now` (for example after
     /// delegation changes). It affects leader election only from the epoch
     /// whose snapshot is taken after `now` (rule 7.0).
     pub fn set_stake(&mut self, pool: &Hash, stake: u64, now: u64) -> Result<(), Error> {
-        let p = self
-            .pools
-            .get_mut(pool)
-            .map(Arc::make_mut)
-            .ok_or(Error::UnknownPool)?;
-        self.total_stake = self.total_stake - p.stake + stake;
-        p.stake = stake;
+        let old = self.pools.get(pool).ok_or(Error::UnknownPool)?.stake;
+        self.check_stake_order(Some(now))?;
+        // `old <= total_stake` by the checked-total invariant (#292).
+        let total = (self.total_stake - old)
+            .checked_add(stake)
+            .ok_or(Error::StakeOverflow)?;
+        self.total_stake = total;
+        Arc::make_mut(self.pools.get_mut(pool).unwrap()).stake = stake;
         self.stake_log.push((Some(now), *pool, stake));
         Ok(())
     }
@@ -235,13 +270,17 @@ impl Ledger {
     /// randomness changes nothing until a later epoch, so stake can't be used
     /// to grind. Epochs 0 and 1 use the genesis distribution.
     pub fn stake_for(&self, pool: &Hash, epoch: u64) -> (u64, u64) {
-        let cutoff = epoch.saturating_sub(1) * self.params.slots_per_epoch;
+        let cutoff = epoch
+            .saturating_sub(1)
+            .saturating_mul(self.params.slots_per_epoch);
         let mut dist: BTreeMap<Hash, u64> = BTreeMap::new();
         for (slot, p, s) in &self.stake_log {
             if slot.is_none_or(|t| t < cutoff) {
                 dist.insert(*p, *s);
             }
         }
+        // The log is in order and every entry's total was checked (#292),
+        // so any cutoff selects a prefix whose sum fits in u64.
         (dist.get(pool).copied().unwrap_or(0), dist.values().sum())
     }
 
@@ -1243,8 +1282,8 @@ mod tests {
         // Copy-on-write: a clone shares every pool, a change copies only
         // the pool it touches, and it never shows on the other ledger.
         let mut a = Ledger::new(crate::params::Params::small(), [0; 32]);
-        let p = a.register_pool(vec![1; 32], 10, None);
-        let q = a.register_pool(vec![2; 32], 10, None);
+        let p = a.register_pool(vec![1; 32], 10, None).unwrap();
+        let q = a.register_pool(vec![2; 32], 10, None).unwrap();
         let mut b = a.clone();
         assert!(Arc::ptr_eq(&a.pools[&p], &b.pools[&p]));
         b.register_commitment(&p, 1, [7; 32], None).unwrap();

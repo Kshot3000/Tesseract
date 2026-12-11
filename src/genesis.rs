@@ -35,7 +35,7 @@ impl GenesisPool {
     /// Register this pool and its registrations in `ledger`. Every
     /// registration must name this pool.
     pub fn apply(&self, ledger: &mut Ledger) -> Result<Hash, Error> {
-        let id = ledger.register_pool(self.cold_vk.clone(), self.stake, None);
+        let id = ledger.register_pool(self.cold_vk.clone(), self.stake, None)?;
         for r in &self.registrations {
             match r {
                 Registration::Commitment {

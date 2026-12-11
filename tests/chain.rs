@@ -401,7 +401,7 @@ fn weight_is_length_until_a_boost_is_recorded() {
         store.add(h).unwrap();
     }
     for (i, h) in hs.iter().enumerate() {
-        assert_eq!(store.chain_weight(&h.hash()), Some((i + 1) as u64));
+        assert_eq!(store.chain_weight(&h.hash()), Some((i + 1) as u128));
         assert_eq!(store.boost_of(&h.hash()), 0);
     }
     assert_eq!(store.chain_weight(&genesis_hash()), Some(0));

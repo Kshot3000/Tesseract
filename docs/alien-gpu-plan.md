@@ -6,6 +6,10 @@ speed, for security, for quantum resistance, and against AI-driven attacks.
 Each stage produces evidence in `bench/results/` through its own pull
 request.
 
+**Status: WAITING — Alien is off (Kyle, 2026-12-10 19:06 CST). Do not start
+until Kyle says Alien is back on; no gateway checks or nudges meanwhile.**
+Times below are durations once it is on, not a schedule.
+
 ## What GPUs can and cannot do here
 
 The white paper's section 9 sets the frame, and this plan stays inside it.
@@ -32,13 +36,16 @@ The white paper's section 9 sets the frame, and this plan stays inside it.
    resident-model layout in every report.
 2. **Hermes' model stays fully GPU-resident.** Never unload it, never
    re-add a CPU expert-offload override, never run on both GPUs at once,
-   and never stress a GPU while a claim is open on it. Use free VRAM only,
+   and never disrupt another open claim, on any resource (GPU, CPU or the
+   resident model). Use free VRAM only,
    start with small batches, and stop and record a blocker if there is not
    enough room.
 3. **No secrets on any GPU.** No keys, seeds, wallet material or
    production data. The GPUs are shared with a model server, so even
-   test-key secrets stay on the CPU. Inputs are synthetic and public, and
-   the work is testnet only, with no mainnet and no real funds.
+   test-key secrets stay on the CPU. The one exception is values that are
+   synthetic and public by construction (Stage 3c's `v`, generated from a
+   published seed): secret-shaped, but no real key. Inputs are synthetic
+   and offline, with no mainnet and no real funds.
 4. **Correctness before speed.** Every GPU output is checked byte for byte
    against Tesseract's Rust code (or Python hashlib) before any time is
    printed. A mismatch or a refusal is the result: report it verbatim and
@@ -59,7 +66,11 @@ The white paper's section 9 sets the frame, and this plan stays inside it.
 
 - Record the output above.
 - Confirm which CPU cores the model server uses, and leave them alone in
-  every CPU run (`taskset` or a thread count below 16).
+  every CPU run. The probes have no thread-count argument
+  (`available_parallelism()` only), so pin with `taskset`, e.g.
+  `taskset -c 0-11 python3 bench/gpu-wots/run.py ...` with the actual free
+  core list recorded; `rust-N-threads` then reports the workers really
+  used, which is not "all cores" if cores are reserved — say which.
 
 ## Stage 1: parity, both probes, both GPUs (30 minutes)
 
@@ -67,7 +78,12 @@ Correctness gates. Nothing in later stages runs until both pass on both
 GPUs.
 
 1. **Merkle parents, issue #270** (`bench/gpu-merkle/README.md`). Follow the
-   issue's commands as written.
+   issue's commands as written. Their default sizes also produce the
+   medians, reported under #270's rules: timing includes
+   allocation/transfers/sync/destruction and possibly CUDA context init per
+   fresh process — not kernel-only throughput, full-tree speed, or a
+   deployment decision; the CPU baseline is single-threaded standalone C++,
+   not the Rust baseline.
 2. **WOTS+ verification** (`bench/gpu-wots/README.md`):
 
        cargo build --release --example gpu_wots
@@ -86,15 +102,19 @@ it verbatim.
 
 1. Run `bench/gpu-wots/run.py --gpu` with the default sizes (up to 131,072
    signatures, about 160 MB on the device), on GPU 0 and then GPU 1.
-2. Run the Rust baseline with the thread count from Stage 0, so the
-   comparison is Alien's real CPU, not the cloud VM's.
+2. The Rust baseline runs inside `run.py`; pin the whole run with the
+   Stage 0 `taskset` core list, so the comparison is Alien's real CPU, not
+   the cloud VM's.
 3. Report:
    - the full table;
    - the batch size where `gpu-end-to-end` first beats `rust-N-threads`
      (the crossover), or "never" if it never does;
    - the kernel hash rate in BLAKE2b compressions per second;
-   - for the Merkle probe, Rust's `MerkleTree::new` time next to it (88 ms
-     single-threaded for 524,288 leaves on the cloud VM).
+   - for the Merkle probe, Rust's `MerkleTree::new` time measured on Alien
+     next to it, carrying #270's caveat in the same table: the probe time
+     includes allocation/transfers/sync/destruction and possibly context
+     init, is one parent level rather than a full tree, and its CPU baseline
+     is standalone C++ — the juxtaposition is context, not a speedup.
 
 What decides the question: end-to-end time against all CPU cores at the
 same batch size. A kernel-only number is not a speedup a node would see.
@@ -109,13 +129,23 @@ What happens next depends on the result:
 ## Stage 3: the attacker's GPU (security and quantum resistance)
 
 A GPU is an attacker's tool before it is a defender's. Measuring what it
-does turns "128-bit security" into a number of years on real hardware, and
+does turns an abstract bit count into a number of years on real hardware, and
 tests the design choices that keep it there.
 
 ### 3a. Hash-rate calibration (no new code; 30 minutes)
 
-Inputs are Stage 2's measured kernel hash rate R per GPU (Measured).
-Produce an **Estimate** table of generic-attack time for two GPUs:
+Inputs are Stage 2's measured kernel hash rate R per GPU (Measured). R is
+the WOTS+ kernel's compression rate (mostly 116-byte single-block chain
+steps, thread-divergent), not a pure attacker hash rate, and per-attempt
+framing costs differ — the iVRF leader hash frames to 161 bytes, 2
+compressions — so each row must state its compressions per attempt and
+divide R by it. The collision row is order-of-magnitude only: it ignores
+the birthday constant, memory/distinguished-points cost, and whether an
+any-collision is even the protocol-relevant attack rather than a second
+preimage. Every row is **classical only**; in particular the 128-bit WOTS+
+chain row says nothing quantum (Grover would be about 2^64, cited analysis,
+not measured). Produce an **Estimate** table of generic-attack time for two
+GPUs:
 
 | Target | Generic work | Time on 2 x RTX 3090 |
 |---|---|---|
@@ -194,7 +224,11 @@ GPU use here. This stage needs no extra GPU memory.
 2. Add a corpus entry point to `tests/adversarial.rs`, for example a
    `TESSERACT_FUZZ_CORPUS=<dir>` variable, that runs each file through the
    same predicates as the fuzzer: decode, canonical re-encode, then the
-   verifier. It must not panic and must not accept. Land it in its own PR
+   verifier where one exists. It must not panic and must not accept —
+   except standalone registrations, which carry no verifier predicate at
+   all (a commitment is unauthenticated, SPEC §12 Gap) and are fuzzed for
+   panics and canonical re-encoding only; that known Gap is not a new
+   finding. Land it in its own PR
    with a test.
 3. Run the model's corpus. Any panic, non-canonical decode or acceptance is
    a finding: commit the input as a regression test with the fix, in its
@@ -238,12 +272,13 @@ Threat model A2 says to run learned agents against the simulator.
 ## Not now: questions for a design PR, not a run
 
 - **Bottom-tree generation on a GPU.** It is the largest compute in the
-  protocol (2^17 WOTS+ key pairs, about 15 s per period), but it handles
+  protocol (129,600 real WOTS+ key pairs in a 2^17-leaf padded tree, about 15 s per
+  period), but it handles
   secrets. It needs a review of device-memory erasure, isolation and fault
   handling, and it should never run on a GPU shared with other work.
 - **Lattice cryptanalysis of the hybrid ML-DSA option with GPU sieving.**
-  That belongs to UMBRA's lattice threat-model work; coordinate with Sol
-  there rather than duplicating it.
+  Not now, and no lane is assigned to it; it needs its own design PR rather
+  than riding this plan.
 
 ## Order and time
 
@@ -260,4 +295,4 @@ Threat model A2 says to run learned agents against the simulator.
 | 9 | 4c AI audit | no | half a day |
 | 10 | 4d search adversary | design PR | later |
 
-Stages 0 to 3a need no new code and fit in one evening.
+Stages 0 to 3a need no new code and fit in one session, once Alien is on.

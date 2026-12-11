@@ -89,9 +89,11 @@ fn gen(count: usize, dir: &Path, seed: u64) {
                             &[&seed.to_le_bytes(), &i.to_le_bytes()],
                         );
                         let ps = node("bench/gpu-wots/ps", seed, i);
-                        // Edge cases every 97 records: a digest of all zeros
-                        // (every chain runs 15 steps), of all ones (no steps),
-                        // and the largest address words.
+                        // Edge cases every 97 records (5, 6, 7 mod 97): an
+                        // all-zero digest (message chains run 15 steps;
+                        // checksum digits [1, 14, 0]), an all-ones digest
+                        // (no message steps, 15 per checksum chain), and
+                        // the largest address words.
                         let addr = if i % 97 == 7 {
                             [u64::MAX; 3]
                         } else {
@@ -156,17 +158,39 @@ fn gen(count: usize, dir: &Path, seed: u64) {
 
 fn median(mut v: Vec<f64>) -> f64 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    v[v.len() / 2]
+    let m = v.len() / 2;
+    if v.len() % 2 == 1 {
+        v[m]
+    } else {
+        (v[m - 1] + v[m]) / 2.0 // as statistics.median
+    }
+}
+
+/// Refuse an oversized file from its metadata, before allocating for it.
+fn read_capped(path: &Path, max: u64, what: &str) -> Vec<u8> {
+    let len = fs::metadata(path)
+        .unwrap_or_else(|e| die(&format!("{what}: {e}")))
+        .len();
+    if len > max {
+        die(&format!("{what} is larger than the 262144-record cap"));
+    }
+    fs::read(path).unwrap_or_else(|e| die(&format!("{what}: {e}")))
 }
 
 fn bench(dir: &Path, reps: usize) {
     if !(1..=20).contains(&reps) {
         die("reps must be 1..20");
     }
-    let recs =
-        parse(&fs::read(dir.join("in.bin")).unwrap_or_else(|e| die(&format!("in.bin: {e}"))));
-    let want = fs::read(dir.join("want.bin")).unwrap_or_else(|e| die(&format!("want.bin: {e}")));
+    let recs = parse(&read_capped(
+        &dir.join("in.bin"),
+        (MAX * REC) as u64,
+        "in.bin",
+    ));
+    let want = read_capped(&dir.join("want.bin"), (MAX * N) as u64, "want.bin");
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // Actual workers spawned, which is below the core count for small batches.
+    let per = recs.len().div_ceil(threads);
+    let workers = recs.chunks(per).len();
     let mut one = vec![];
     let mut all = vec![];
     for _ in 0..reps {
@@ -177,7 +201,6 @@ fn bench(dir: &Path, reps: usize) {
             die("single-thread output differs from want.bin");
         }
         let t = Instant::now();
-        let per = recs.len().div_ceil(threads);
         let out: Vec<Node> = std::thread::scope(|s| {
             let hs: Vec<_> = recs
                 .chunks(per)
@@ -190,8 +213,8 @@ fn bench(dir: &Path, reps: usize) {
             die("multi-thread output differs from want.bin");
         }
     }
-    // One line, parsed by run.py: threads, 1-thread median s, all-core median s.
-    println!("{threads} {:.9} {:.9}", median(one), median(all));
+    // One line, parsed by run.py: workers, 1-thread median s, all-core median s.
+    println!("{workers} {:.9} {:.9}", median(one), median(all));
 }
 
 fn main() {

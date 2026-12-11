@@ -144,7 +144,11 @@ __global__ void keys(const u8 *in, const u8 *ends, u8 *out, size_t n) {
     size_t r = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
     if (r < n) wots_pk(in + REC * r, ends + LEN * N * r, out + N * r);
 }
-static double median(std::vector<double> v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; }
+static double median(std::vector<double> v) {
+    std::sort(v.begin(), v.end());
+    const size_t m = v.size() / 2;
+    return v.size() % 2 ? v[m] : (v[m - 1] + v[m]) / 2;  // as statistics.median
+}
 struct DeviceBuffer {
     u8 *p = nullptr;
     explicit DeviceBuffer(size_t n) { check(cudaMalloc(reinterpret_cast<void **>(&p), n)); }
@@ -194,7 +198,10 @@ int main(int argc, char **argv) try {
         std::vector<u8> first;
         cudaEvent_t k0, k1;
         check(cudaEventCreate(&k0)); check(cudaEventCreate(&k1));
-        for (int rep = 0; rep < reps; rep++) {
+        // Rep 0 is an unreported warm-up: it pays the kernel module load
+        // cudaFree(nullptr) does not, and its output is still checked
+        // against every timed repetition. `reps` timed reps follow.
+        for (int rep = 0; rep <= reps; rep++) {
             // End to end per batch: allocate, copy in, both kernels, copy out, free.
             auto s = std::chrono::steady_clock::now();
             {
@@ -210,14 +217,15 @@ int main(int argc, char **argv) try {
                 check(cudaEventSynchronize(k1));
                 float ms = 0;
                 check(cudaEventElapsedTime(&ms, k0, k1));
-                kern.push_back(ms / 1e3);
+                if (rep > 0) kern.push_back(ms / 1e3);
             }
-            e2e.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - s).count());
+            if (rep > 0)
+                e2e.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - s).count());
             if (rep == 0) first = out;
             else if (out != first) throw std::runtime_error("GPU output changed between repetitions");
         }
         cudaEventDestroy(k0); cudaEventDestroy(k1);
-        // The first repetition pays the module load; the medians are over all.
+        // Medians are over the timed repetitions only, never the warm-up.
         report = secs(init) + " " + secs(median(e2e)) + " " + secs(median(kern));
 #else
         throw std::runtime_error("CUDA not compiled; no GPU result");

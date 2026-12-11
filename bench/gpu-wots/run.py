@@ -50,7 +50,10 @@ def checked(out, want, keys, what):
     if out != want:
         raise RuntimeError(f"{what}: output differs from the Rust oracle; refusing timing")
     n = len(want) // N
-    return sum(want[i * N:(i + 1) * N] != keys[i * N:(i + 1) * N] for i in range(n))
+    rejected = [i for i in range(n) if want[i * N:(i + 1) * N] != keys[i * N:(i + 1) * N]]
+    if rejected != [i for i in range(n) if i % 7 == 3]:
+        raise RuntimeError(f"{what}: rejected records are not exactly the tampered ones")
+    return len(rejected)
 
 
 def main():
@@ -76,7 +79,10 @@ def main():
             cpu = []
             for _ in range(a.reps):
                 out.unlink(missing_ok=True)
-                cpu += positive(call([probe, "cpu", d / "in.bin", out], "probe cpu"), "probe cpu")
+                times = positive(call([probe, "cpu", d / "in.bin", out], "probe cpu"), "probe cpu")
+                if len(times) != 1:
+                    raise RuntimeError(f"probe cpu: expected 1 time, got {times}")
+                cpu += times
                 rejected = checked(out.read_bytes(), want, keys, "probe cpu")
             gpu = None
             if a.gpu:

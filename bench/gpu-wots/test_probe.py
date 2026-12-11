@@ -91,6 +91,16 @@ class ProbeCpuPath(unittest.TestCase):
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("differs from the Rust oracle", bad.stderr)
         self.assertNotIn("median_ms", bad.stdout)
+        # Correct output but two times for one checked execution: refused,
+        # or a probe could shift the CPU median with unrun samples.
+        extra = self.dir / "extra.sh"
+        extra.write_text(f'#!/bin/sh\n"{self.probe}" "$@" >/dev/null || exit 2\necho "0.001 0.001"\n')
+        extra.chmod(extra.stat().st_mode | stat.S_IEXEC)
+        bad = subprocess.run([sys.executable, str(HERE / "run.py"), str(extra), "--sizes", "4", "--reps", "2"],
+                             capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("expected 1 time", bad.stderr)
+        self.assertNotIn("median_ms", bad.stdout)
 
     def test_bad_flags_refused(self):
         r = subprocess.run([sys.executable, str(HERE / "run.py"), str(self.probe), "--sizes", "0"],

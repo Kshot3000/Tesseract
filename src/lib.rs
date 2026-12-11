@@ -9,6 +9,7 @@ pub mod block;
 pub mod chain;
 pub mod checkpoint;
 pub mod forge;
+pub mod genesis;
 pub mod grandpa;
 pub mod hash;
 pub mod hashkes;

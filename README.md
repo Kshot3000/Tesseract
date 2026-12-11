@@ -26,6 +26,8 @@ cargo run --release --bin netsim -- adv=0.3 seed=1   # per-node chains, network 
 cargo run --release --bin netsim -- fin=1 adv=0.3 mode=coordinate   # finality gadget with post-quantum votes; equivocating voter
 cargo run --release --bin netsim -- kes=anchored adv=0.3   # anchored hash KES: 1.6 KB headers, period anchors carried in blocks
 cargo run --release --example bench  # costs and header size at Cardano mainnet parameters
+ffi/run-tests.sh                     # the C ABI, tested from C and (with ghc installed) Haskell
+wasm/run-tests.sh                    # the WebAssembly light client, validating a chain in Node and Chromium
 ```
 
 Results on a 2.3 GHz Xeon server core (`bench`):
@@ -76,6 +78,9 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
 | `src/bin/sim.rs` | Multi-pool simulator (single chain) |
 | `src/bin/netsim.rs` | Network simulator: each pool runs its own node, with delays and forks |
 | `examples/bench.rs` | Costs at Cardano mainnet parameters |
+| [`ffi/`](ffi/README.md) | C ABI for hash KES, the iVRF, the leader check and SLH-DSA opcerts, with Haskell bindings, for a node written in another language |
+| `src/genesis.rs` | A chain's genesis as public data, so any client can rebuild the genesis ledger |
+| [`wasm/`](wasm/README.md) | Verify-only light client for WebAssembly: validates every block in a browser or Node |
 
 ## Migration plan
 
@@ -104,7 +109,7 @@ SPEC §11 with the reasoning:
    post-quantum signatures, checkpointed cutover; SPEC §11).
 7. **Midnight**: a post-quantum GRANDPA-style finality vote and the certificate-size problem it creates (see SPEC section 9). In progress: `netsim fin=1` runs a finality gadget with real hash-KES votes. Safety held against an equivocating voter below the stake threshold and broke above it (SPEC §8b). Prevote/precommit rounds and catch-up are still to do.
 8. **Post-quantum vote aggregation** for Peras/Leios-style certificates (the main open research item; see `docs/signature-choice.md`). In progress: `src/vote.rs` has hash-KES votes and ALBA lottery and Telescope certificates. Telescope over short votes (one period anchor per seat per KES period) measured at ~134 KB against 634 KB for all votes (500 seats), below the best cited lattice scheme (~190 KB) (`docs/vote-aggregation.md`).
-9. **Light-client verification** on phones and in WASM.
+9. **Light-client verification** on phones and in WASM. In progress: `wasm/` validates a whole chain from its public genesis in Node and Chromium at about 100-140 µs a block (`wasm/README.md`). Fork choice in the client, starting from a certificate instead of genesis, and a phone measurement are still to do.
 10. Track the ML-DSA KES draft CIP (CIPs PR #1341, no CIP number yet) and align formats once it settles.
 11. ~~Carry registrations in blocks~~ (done: iVRF commitments and operational
     certificates are block-body transactions, timed from the landing slot and

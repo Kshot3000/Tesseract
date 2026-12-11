@@ -16,31 +16,117 @@ use tesseract::forge::Forger;
 use tesseract::ledger::Ledger;
 use tesseract::params::{KesScheme, Params};
 
-fn arg<'a>(name: &str, default: &'a str, args: &'a [String]) -> String {
+/// Strict `key=value` parsing (issue #249, the #210 rules): unknown,
+/// duplicate, shapeless or empty arguments exit 2 before any work,
+/// instead of being ignored or shadowed first-wins. `kes=hashh` used to
+/// run the anchored bench and print publishable numbers for it.
+fn parse_args() -> Vec<(String, String)> {
+    const KEYS: [&str; 5] = ["kes", "blocks", "pools", "threads", "reps"];
+    let mut out: Vec<(String, String)> = Vec::new();
+    for a in std::env::args().skip(1) {
+        let Some((k, v)) = a.split_once('=') else {
+            eprintln!(
+                "unknown argument {a} — expected key=value ({})",
+                KEYS.join(", ")
+            );
+            std::process::exit(2);
+        };
+        if !KEYS.contains(&k) {
+            eprintln!(
+                "unknown argument {a} — expected key=value ({})",
+                KEYS.join(", ")
+            );
+            std::process::exit(2);
+        }
+        if v.is_empty() {
+            eprintln!("{a} — value must be non-empty");
+            std::process::exit(2);
+        }
+        if out.iter().any(|(seen, _)| seen == k) {
+            eprintln!("duplicate {k}= — give it once");
+            std::process::exit(2);
+        }
+        out.push((k.to_string(), v.to_string()));
+    }
+    out
+}
+
+fn arg<'a>(name: &str, default: &'a str, args: &'a [(String, String)]) -> &'a str {
     args.iter()
-        .find_map(|a| a.strip_prefix(&format!("{name}=")))
-        .unwrap_or(default)
-        .to_string()
+        .find(|(k, _)| k == name)
+        .map_or(default, |(_, v)| v.as_str())
+}
+
+/// A count that must name real work: malformed, fractional, negative or
+/// zero values exit 2 (zero blocks divided by zero, zero reps reported
+/// `f64::MAX` timings, malformed values panicked).
+fn count(name: &str, v: &str) -> usize {
+    match v.parse::<usize>() {
+        Ok(n) if n >= 1 => n,
+        _ => {
+            eprintln!("{name}={v} — expected an integer of at least 1");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// One distinct seed per pool index (issue #257). The first 256 keep
+/// their historical `[i + 90; 32]` seeds, so documented runs keep their
+/// pool identities; the old expression overflow-panicked in debug at
+/// i = 166 and repeated i = 0's seed at i = 256 in release. Later
+/// indices encode the index itself, with two differing marker bytes so
+/// the seed can never equal a historical uniform one.
+fn pool_seed(i: usize) -> [u8; 32] {
+    if i < 256 {
+        return [(i as u8).wrapping_add(90); 32];
+    }
+    let mut seed = [0u8; 32];
+    seed[..8].copy_from_slice(&(i as u64).to_le_bytes());
+    seed[8] = 1;
+    seed[9] = 2;
+    seed
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let kes = match arg("kes", "anchored", &args).as_str() {
+    let args = parse_args();
+    let kes = match arg("kes", "anchored", &args) {
         "hash" => KesScheme::HashWots,
-        _ => KesScheme::HashAnchored,
+        "anchored" => KesScheme::HashAnchored,
+        other => {
+            eprintln!("unknown kes={other} (hash, anchored)");
+            std::process::exit(2);
+        }
     };
-    let n_blocks: usize = arg("blocks", "2000", &args).parse().unwrap();
-    let n_pools: usize = arg("pools", "2", &args).parse().unwrap();
+    let n_blocks = count("blocks", arg("blocks", "2000", &args));
+    let n_pools = count("pools", arg("pools", "2", &args));
     let threads: Vec<usize> = arg("threads", "1,2,4", &args)
         .split(',')
-        .map(|t| t.parse().unwrap())
+        .map(|t| count("threads", t))
         .collect();
-    let reps: usize = arg("reps", "3", &args).parse().unwrap();
+    let reps = count("reps", arg("reps", "3", &args));
 
     let params = Params::cardano_mainnet_like().with_kes(kes);
+    // Representability, not caps (issue #257): this bench forges inside
+    // KES period 0 at slots 1..slots_per_kes_period, at most one block
+    // per slot, so a larger request used to do all the setup work and
+    // panic; and preverify cannot use more threads than there are
+    // blocks, so a larger count would print a thread count that never
+    // ran (`blocks=1 threads=1000000` claimed a million threads).
+    if n_blocks as u128 >= params.slots_per_kes_period as u128 {
+        eprintln!(
+            "blocks={n_blocks} — KES period 0 holds at most {} blocks (slots 1..{})",
+            params.slots_per_kes_period - 1,
+            params.slots_per_kes_period
+        );
+        std::process::exit(2);
+    }
+    if let Some(&n) = threads.iter().find(|&&n| n > n_blocks) {
+        eprintln!("threads={n} blocks={n_blocks} — no more threads than blocks can run");
+        std::process::exit(2);
+    }
     let mut genesis = Ledger::new(params.clone(), [42; 32]);
     let mut pools: Vec<Forger> = (0..n_pools)
-        .map(|i| Forger::new(&[i as u8 + 90; 32], &params))
+        .map(|i| Forger::new(&pool_seed(i), &params))
         .collect();
     for p in pools.iter_mut() {
         p.register(&mut genesis, 100).unwrap();
@@ -53,7 +139,16 @@ fn main() {
     let mut slot = 0;
     while blocks.len() < n_blocks {
         slot += 1;
-        assert!(slot < params.slots_per_kes_period, "stay in KES period 0");
+        if slot >= params.slots_per_kes_period {
+            // Reachable below the slot bound too: the leader lottery may
+            // simply not elect that many blocks in period 0. A named
+            // refusal with no report, not a panic (issue #257).
+            eprintln!(
+                "blocks={n_blocks} pools={n_pools} — the leader lottery elected only {} blocks in KES period 0",
+                blocks.len()
+            );
+            std::process::exit(2);
+        }
         let mut view = state.clone();
         let Some(i) = (0..n_pools).find(|&i| pools[i].check_leader(&mut view, slot).is_some())
         else {

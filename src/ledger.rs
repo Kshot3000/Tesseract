@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::sync::Arc;
 
 use crate::block::{pool_id, Block, Header, HeaderBody, OpCert, Registration};
 use crate::hash::{h, Hash};
@@ -73,6 +74,11 @@ pub enum Error {
     /// The external monotonic anchor refused or could not be honoured
     /// (SPEC §12, issue #219): signing state is in doubt, fail closed.
     MonotonicAnchor(String),
+    /// A KES rotation seed regenerated a key this forger has already
+    /// held in this process (SPEC §12, issue #224): adopting it under
+    /// a fresh checkpoint or anchor could re-open released one-time
+    /// leaves, so the rotation is refused untouched.
+    KesKeyReused,
     /// The parent block is stored, but its ledger state has been pruned
     /// as settled (SPEC §8a), so a child cannot be validated against it.
     PrunedParent,
@@ -129,7 +135,11 @@ pub struct Ledger {
     pub params: Params,
     /// `-ln(1 - f)` in fixed point, fixed at genesis.
     neg_ln_1mf: num_bigint::BigInt,
-    pools: BTreeMap<Hash, Pool>,
+    /// Copy-on-write: a clone shares every pool and copies only the ones
+    /// it then changes (`pool_mut`). A pool holds an ~8 KB SLH-DSA
+    /// operational certificate, so copying all of them for every block
+    /// would dominate validation at mainnet pool counts.
+    pools: BTreeMap<Hash, Arc<Pool>>,
     total_stake: u64,
     /// Finalised nonce per epoch.
     nonces: BTreeMap<u64, Hash>,
@@ -173,14 +183,14 @@ impl Ledger {
         self.stake_log.push((now, id, stake));
         self.pools.insert(
             id,
-            Pool {
+            Arc::new(Pool {
                 cold_vk,
                 stake,
                 commitments: BTreeMap::new(),
                 opcerts: BTreeMap::new(),
                 pending_opcerts: BTreeMap::new(),
                 anchors: BTreeMap::new(),
-            },
+            }),
         );
         id
     }
@@ -189,7 +199,11 @@ impl Ledger {
     /// delegation changes). It affects leader election only from the epoch
     /// whose snapshot is taken after `now` (rule 7.0).
     pub fn set_stake(&mut self, pool: &Hash, stake: u64, now: u64) -> Result<(), Error> {
-        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        let p = self
+            .pools
+            .get_mut(pool)
+            .map(Arc::make_mut)
+            .ok_or(Error::UnknownPool)?;
         self.total_stake = self.total_stake - p.stake + stake;
         p.stake = stake;
         self.stake_log.push((Some(now), *pool, stake));
@@ -282,7 +296,7 @@ impl Ledger {
                 return Err(Error::EarlyCommitment { target, slot: s });
             }
         }
-        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        let p = self.pool_mut(pool).ok_or(Error::UnknownPool)?;
         // First commitment wins: a pool cannot swap it once made.
         p.commitments.entry(target).or_insert(commitment);
         Ok(())
@@ -311,7 +325,7 @@ impl Ledger {
         now: Option<u64>,
     ) -> Result<(), Error> {
         let delay = self.params.opcert_activation_delay;
-        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        let p = self.pool_mut(pool).ok_or(Error::UnknownPool)?;
         let def = scheme::lookup(oc.scheme_id).ok_or(Error::UnknownScheme(oc.scheme_id))?;
         if def.classical != oc.classical_vk.is_some() {
             return Err(Error::CredentialMismatch);
@@ -356,7 +370,7 @@ impl Ledger {
     /// Like every registration it is branch-local.
     pub fn register_anchor(&mut self, pool: &Hash, anchor: PeriodAnchor) -> Result<(), Error> {
         let max = self.params.max_kes_periods;
-        let p = self.pools.get_mut(pool).ok_or(Error::UnknownPool)?;
+        let p = self.pool_mut(pool).ok_or(Error::UnknownPool)?;
         let key = p
             .opcerts
             .values()
@@ -398,17 +412,24 @@ impl Ledger {
     /// registration never activates it, and a rollback past the carrying
     /// block abandons it.
     fn promote_opcert(&mut self, pool: &Hash, scheme_id: u8, slot: u64) {
-        let Some(p) = self.pools.get_mut(pool) else {
-            return;
-        };
-        let due = matches!(
-            p.pending_opcerts.get(&scheme_id),
-            Some((_, activation)) if slot >= *activation
-        );
+        // Look first: most headers promote nothing, and taking the pool
+        // mutably would copy a shared one.
+        let due = self.pools.get(pool).is_some_and(|p| {
+            matches!(
+                p.pending_opcerts.get(&scheme_id),
+                Some((_, activation)) if slot >= *activation
+            )
+        });
         if due {
+            let p = self.pool_mut(pool).unwrap();
             let (oc, _) = p.pending_opcerts.remove(&scheme_id).unwrap();
             p.opcerts.insert(scheme_id, oc);
         }
+    }
+
+    /// A pool to change, copied first if another ledger shares it.
+    fn pool_mut(&mut self, pool: &Hash) -> Option<&mut Pool> {
+        self.pools.get_mut(pool).map(Arc::make_mut)
     }
 
     pub fn tip(&self) -> Option<(Hash, u64, u64)> {
@@ -703,7 +724,7 @@ impl Ledger {
         // the period on this branch use the short form.
         if let Some(a) = self_anchor {
             let kes_pk = oc.kes_pk;
-            if let Some(p) = self.pools.get_mut(&b.pool_id) {
+            if let Some(p) = self.pool_mut(&b.pool_id) {
                 p.anchors.insert((kes_pk, a.period), a);
             }
         }
@@ -1023,9 +1044,7 @@ impl Ledger {
             let v = inp.check(&self.params)?;
             Some((inp.key(&self.params), v))
         };
-        let threads = threads.max(1);
-        let chunk = group.len().div_ceil(threads).max(1);
-        let mut parts = group.chunks(chunk);
+        let mut parts = partition(group, threads).into_iter();
         // The calling thread checks the first part itself.
         let first = parts.next().unwrap_or(&[]);
         std::thread::scope(|scope| {
@@ -1091,5 +1110,77 @@ impl Ledger {
             offset: p.slot_in_kes_period(b.slot),
             anchor,
         })
+    }
+}
+
+/// Split `items` into exactly `min(max(threads, 1), items.len())` non-empty,
+/// contiguous parts differing in size by at most one (no parts for an
+/// empty input). Plain `chunks(ceil(len / threads))` quietly uses fewer
+/// threads than asked for — 5 headers on 4 threads made 3 parts — so a
+/// bench could publish a thread count that never ran (issue #257).
+fn partition<T>(items: &[T], threads: usize) -> Vec<&[T]> {
+    let parts = threads.max(1).min(items.len());
+    if parts == 0 {
+        return Vec::new();
+    }
+    let (base, extra) = (items.len() / parts, items.len() % parts);
+    let mut out = Vec::with_capacity(parts);
+    let mut rest = items;
+    for i in 0..parts {
+        let n = base + usize::from(i < extra);
+        let (part, tail) = rest.split_at(n);
+        out.push(part);
+        rest = tail;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clones_share_pools_until_one_changes() {
+        // Copy-on-write: a clone shares every pool, a change copies only
+        // the pool it touches, and it never shows on the other ledger.
+        let mut a = Ledger::new(crate::params::Params::small(), [0; 32]);
+        let p = a.register_pool(vec![1; 32], 10, None);
+        let q = a.register_pool(vec![2; 32], 10, None);
+        let mut b = a.clone();
+        assert!(Arc::ptr_eq(&a.pools[&p], &b.pools[&p]));
+        b.register_commitment(&p, 1, [7; 32], None).unwrap();
+        assert!(!Arc::ptr_eq(&a.pools[&p], &b.pools[&p]));
+        assert!(Arc::ptr_eq(&a.pools[&q], &b.pools[&q]));
+        assert_eq!(b.pools[&p].commitments.get(&1), Some(&[7; 32]));
+        assert_eq!(a.pools[&p].commitments.get(&1), None);
+        // The other way round, and with no copy when nothing changes.
+        a.register_commitment(&p, 1, [8; 32], None).unwrap();
+        assert_eq!(a.pools[&p].commitments.get(&1), Some(&[8; 32]));
+        assert_eq!(b.pools[&p].commitments.get(&1), Some(&[7; 32]));
+        let c = b.clone();
+        b.promote_opcert(&q, 0, 1_000_000);
+        assert!(Arc::ptr_eq(&b.pools[&q], &c.pools[&q]));
+    }
+
+    #[test]
+    fn partition_uses_exactly_the_threads_that_can_run() {
+        // Issue #257: the old chunks(ceil(len/threads)) made 3 parts for
+        // 5/4 and 5 for 10/6, while benches printed the requested count.
+        for len in 0..=64usize {
+            let items: Vec<usize> = (0..len).collect();
+            for threads in [0, 1, 2, 3, 4, 6, 8, 64, 65, 1_000_000] {
+                let parts = partition(&items, threads);
+                assert_eq!(parts.len(), threads.max(1).min(len), "{len}/{threads}");
+                assert!(parts.iter().all(|p| !p.is_empty()), "{len}/{threads}");
+                let joined: Vec<usize> = parts.concat();
+                assert_eq!(joined, items, "{len}/{threads}");
+                if let (Some(a), Some(b)) = (
+                    parts.iter().map(|p| p.len()).max(),
+                    parts.iter().map(|p| p.len()).min(),
+                ) {
+                    assert!(a - b <= 1, "{len}/{threads}");
+                }
+            }
+        }
     }
 }

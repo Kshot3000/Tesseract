@@ -11,8 +11,8 @@ use crate::block::{
     body_hash, encode_body, Block, ColdKey, Header, HeaderBody, OpCert, Registration,
 };
 use crate::checkpoint::CheckpointStore;
+use crate::genesis::GenesisPool;
 use crate::hash::{h, Hash};
-use crate::hashkes::HashKesState;
 use crate::ivrf::{IvrfKey, IvrfOutput};
 use crate::kes::{KesKey, KesScheme};
 use crate::ledger::{Error, Ledger};
@@ -52,6 +52,15 @@ pub struct Forger {
     /// position on the anchor before creating the signature, and
     /// releases nothing when the anchor refuses or is unavailable.
     anchor: Option<Arc<dyn MonotonicAnchor>>,
+    /// Every KES public key this forger has held in this process: the
+    /// initial key and each key a rotation adopted. A rotation seed
+    /// that regenerates one of them is refused (issue #224) — a fresh
+    /// checkpoint, and a fresh empty anchor enrolled for the same key,
+    /// would otherwise re-open one-time leaves already released.
+    /// In-memory only: the checkpoint carries no key identity and
+    /// rotations are not persisted, so keys held before a restart are
+    /// not known here (Gap, SPEC §12).
+    held_kes_keys: Vec<Hash>,
 }
 
 impl Drop for Forger {
@@ -80,6 +89,7 @@ impl Forger {
         );
         let classical = SigningKey::from_bytes(&h("tesseract/forger/ed25519", &[seed]));
         let opcerts = issue_all(&cold, params, &classical, &kes, 0, 0);
+        let held_kes_keys = vec![kes.public_key()];
         Forger {
             cold,
             ivrf_master: h("tesseract/forger/ivrf", &[seed]),
@@ -94,6 +104,7 @@ impl Forger {
             scheme,
             store: None,
             anchor: None,
+            held_kes_keys,
         }
     }
 
@@ -191,49 +202,27 @@ impl Forger {
         let high = anchor
             .high_water(&f.kes.public_key())
             .map_err(|e| invalid(format!("monotonic anchor refused at startup: {e}")))?;
-        match high {
-            None => {
-                if local.period != 0 || local.last_signed.is_some() {
-                    return Err(invalid(
-                        "local checkpoint has signing history the anchor never reserved".into(),
-                    ));
-                }
-            }
-            Some(h) => {
-                if h.period >= params.max_kes_periods || h.offset >= params.slots_per_kes_period {
-                    return Err(invalid(format!(
-                        "anchor high-water {h:?} is outside this key"
-                    )));
-                }
-                let local_signed = local.last_signed.map(|offset| HighWater {
-                    period: local.period,
-                    offset,
-                });
-                if local.period > h.period || local_signed.is_some_and(|l| l > h) {
-                    return Err(invalid(format!(
-                        "local checkpoint {local:?} is ahead of anchor high-water {h:?}"
-                    )));
-                }
-                if local_signed != Some(h) {
-                    // The anchor is ahead: an image rollback, or a crash
-                    // between reservation and the local checkpoint.
-                    // Fast-forward to the mark and persist it; positions
-                    // at or below it stay burned either way.
-                    let state = HashKesState {
-                        period: h.period,
-                        last_signed: Some(h.offset),
-                    };
-                    f.kes = KesKey::restore_hash(
-                        &Self::kes_seed(seed),
-                        params.max_kes_periods,
-                        params.slots_per_kes_period,
-                        &state,
-                    )
-                    .ok_or_else(|| invalid("anchor state does not describe this key".into()))?;
-                    if let Some(store) = &f.store {
-                        store.save(&state)?;
-                    }
-                }
+        let resume = crate::anchor::resume_state(
+            local,
+            high,
+            params.max_kes_periods,
+            params.slots_per_kes_period,
+        )
+        .map_err(|e| invalid(e.to_string()))?;
+        if resume != local {
+            // The anchor is ahead: an image rollback, or a crash between
+            // reservation and the local checkpoint. Fast-forward to the
+            // mark and persist it; positions at or below it stay burned
+            // either way.
+            f.kes = KesKey::restore_hash(
+                &Self::kes_seed(seed),
+                params.max_kes_periods,
+                params.slots_per_kes_period,
+                &resume,
+            )
+            .ok_or_else(|| invalid("anchor state does not describe this key".into()))?;
+            if let Some(store) = &f.store {
+                store.save(&resume)?;
             }
         }
         f.anchor = Some(anchor);
@@ -244,17 +233,44 @@ impl Forger {
     /// operational certificates (and, under an anchored KES scheme, its
     /// first period anchor).
     pub fn register(&mut self, ledger: &mut Ledger, stake: u64) -> Result<Hash, Error> {
-        let id = ledger.register_pool(self.cold.vk.clone(), stake, None);
-        for oc in self.opcerts.values() {
-            // Genesis registration: current at once, no activation delay.
-            ledger.register_opcert(&id, oc.clone(), None)?;
+        let mut entry = self.genesis_pool(stake);
+        let anchored = ledger.params.kes_scheme() == KesScheme::HashAnchored;
+        if !anchored {
+            entry
+                .registrations
+                .retain(|r| !matches!(r, Registration::Anchor { .. }));
+        } else if !entry
+            .registrations
+            .iter()
+            .any(|r| matches!(r, Registration::Anchor { .. }))
+        {
+            return Err(Error::BadAnchor);
         }
-        // Under an anchored scheme the first period's anchor is part of the
-        // genesis registration too; later ones ride in blocks.
-        if ledger.params.kes_scheme() == KesScheme::HashAnchored {
-            self.register_anchor(ledger, self.start_period)?;
+        entry.apply(ledger)
+    }
+
+    /// This pool's genesis entry, as public data: its cold key, `stake`,
+    /// its operational certificates and, under an anchored KES scheme, the
+    /// anchor for its first period (later ones ride in blocks). Genesis
+    /// commitments are added by whoever assembles the genesis, from
+    /// [`Forger::prepare_commitment`]; [`Forger::commit`] registers them
+    /// directly.
+    pub fn genesis_pool(&mut self, stake: u64) -> GenesisPool {
+        let pool = self.pool_id();
+        let mut registrations: Vec<Registration> = self
+            .opcerts
+            .values()
+            .map(|oc| Registration::OpCert {
+                pool,
+                opcert: oc.clone(),
+            })
+            .collect();
+        registrations.extend(self.anchor(self.start_period));
+        GenesisPool {
+            cold_vk: self.cold.vk.clone(),
+            stake,
+            registrations,
         }
-        Ok(id)
     }
 
     /// The period anchor this pool registers for absolute KES `period`
@@ -314,7 +330,9 @@ impl Forger {
     /// cannot be reconciled with the local checkpoint (SPEC §12, issue
     /// #219). The anchor must be enrolled for the *new* key and have
     /// reserved nothing for it; anything else fails closed before the
-    /// old key is touched.
+    /// old key is touched. The key must also be genuinely new to this
+    /// forger: a seed that regenerates a key it has already held in
+    /// this process is refused (issue #224).
     pub fn rotate_kes_with_anchor(
         &mut self,
         ledger: &mut Ledger,
@@ -340,6 +358,15 @@ impl Forger {
             self.max_kes_periods,
             self.slots_per_kes_period,
         );
+        if self.held_kes_keys.contains(&kes.public_key()) {
+            // Seed reuse (issue #224): this forger already held that
+            // key, so its one-time leaves may be released. A fresh
+            // checkpoint — and, on the recovery path, a fresh empty
+            // anchor enrolled for the same public key — would pass
+            // every other check and re-open them. Refuse before the
+            // ledger, anchor, or checkpoint is touched.
+            return Err(Error::KesKeyReused);
+        }
         if let Some(a) = &anchor {
             match a.high_water(&kes.public_key()) {
                 Ok(None) => {}
@@ -363,6 +390,7 @@ impl Forger {
         for oc in opcerts.values() {
             ledger.register_opcert(&self.pool_id(), oc.clone(), now)?;
         }
+        self.held_kes_keys.push(kes.public_key());
         self.kes = kes;
         self.anchor = anchor;
         self.opcerts = opcerts;

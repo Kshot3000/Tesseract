@@ -13,6 +13,12 @@ use tesseract::hashkes::HashKesSecret;
 use tesseract::vote::*;
 
 fn main() {
+    // Strict CLI (issue #249): any argument used to be ignored, so a
+    // typo'd or misremembered flag still produced this bench's numbers.
+    if let Some(a) = std::env::args().nth(1) {
+        eprintln!("unknown argument {a} — certs takes no arguments");
+        std::process::exit(2);
+    }
     // Rounds per KES period 2^10, 2^6 periods: a vote key lasts 65,536 rounds.
     let (rounds, periods) = (1024u64, 64u32);
     let (vote, short, anchor) = {

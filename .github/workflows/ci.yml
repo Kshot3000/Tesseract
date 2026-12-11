@@ -13,7 +13,44 @@ jobs:
           components: clippy, rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+      # tests/example_cli.rs runs the real example binaries (issue #249).
+      - run: cargo build --release --examples
       - run: cargo test --release
       - run: cargo run --release --bin sim
       - run: cargo run --release --bin netsim -- delay=2 adv=0.3
       - run: python3 scripts/check_evidence.py
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+  ffi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ghc
+      - run: cargo fmt --check --manifest-path ffi/Cargo.toml
+      - run: cargo clippy --manifest-path ffi/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --release --manifest-path ffi/Cargo.toml
+      - run: REQUIRE_GHC=1 ffi/run-tests.sh
+
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo fmt --check --manifest-path wasm/Cargo.toml
+      - run: cargo clippy --manifest-path wasm/Cargo.toml --all-targets -- -D warnings
+      - run: cargo clippy --manifest-path wasm/Cargo.toml --lib --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo test --release --manifest-path wasm/Cargo.toml
+      # Pinned, and installed into wasm/ so run-tests.sh's probe and
+      # tests/browser.mjs both resolve it. Without this the Chromium leg
+      # was skipped on every CI run and the job still went green (issue #247).
+      - run: npm install --prefix wasm --no-save --no-package-lock playwright@1.66.0
+      - run: wasm/node_modules/.bin/playwright install --with-deps chromium
+      - run: MAINNET=1 REQUIRE_BROWSER=1 wasm/run-tests.sh

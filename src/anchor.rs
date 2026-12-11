@@ -32,6 +32,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use crate::hash::Hash;
+use crate::hashkes::HashKesState;
 
 /// One hash-KES signing position: a key-relative period and the slot
 /// offset inside it. Ordered lexicographically, which is signing
@@ -92,6 +93,88 @@ pub trait MonotonicAnchor: Send + Sync {
     /// successful reservation burns the position rather than re-opening
     /// it.
     fn reserve(&self, key: &Hash, requested: HighWater) -> Result<(), AnchorError>;
+}
+
+/// Why a restarted hash-KES signer cannot resume under its anchor. Every
+/// case fails closed: recovery is key rotation onto a newly enrolled
+/// anchor, not a guess about which state to trust.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResumeError {
+    /// The local checkpoint has signing history, but the anchor has never
+    /// reserved a position: signatures may have been released unanchored.
+    UnanchoredHistory { local: HashKesState },
+    /// The anchor's high-water mark is a position this key cannot have.
+    OutsideKey(HighWater),
+    /// The local checkpoint is ahead of the anchor: signatures may have
+    /// been released unanchored, so neither state bounds the other.
+    LocalAhead {
+        local: HashKesState,
+        high_water: HighWater,
+    },
+}
+
+impl fmt::Display for ResumeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ResumeError::UnanchoredHistory { .. } => {
+                write!(
+                    f,
+                    "local checkpoint has signing history the anchor never reserved"
+                )
+            }
+            ResumeError::OutsideKey(h) => write!(f, "anchor high-water {h:?} is outside this key"),
+            ResumeError::LocalAhead { local, high_water } => write!(
+                f,
+                "local checkpoint {local:?} is ahead of anchor high-water {high_water:?}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ResumeError {}
+
+/// The state a restarted hash-KES signer resumes from, given its local
+/// checkpoint and the anchor's high-water mark (`None` if the anchor has
+/// reserved nothing). These are the startup rules of
+/// `Forger::restored_with_anchor`, shared with the C ABI in `ffi/`:
+///
+/// - no high-water mark: only a fresh key (period 0, nothing signed) may
+///   start;
+/// - a mark outside the key, or a local checkpoint ahead of the mark:
+///   refused;
+/// - the mark ahead of the local checkpoint (an image rollback, or a crash
+///   between reservation and checkpoint): resume *at the mark*, so no
+///   position at or below it can be signed again. The caller persists the
+///   returned state.
+pub fn resume_state(
+    local: HashKesState,
+    high: Option<HighWater>,
+    max_periods: u32,
+    slots_per_period: u64,
+) -> Result<HashKesState, ResumeError> {
+    let Some(h) = high else {
+        if local.period != 0 || local.last_signed.is_some() {
+            return Err(ResumeError::UnanchoredHistory { local });
+        }
+        return Ok(local);
+    };
+    if h.period >= max_periods || h.offset >= slots_per_period {
+        return Err(ResumeError::OutsideKey(h));
+    }
+    let local_signed = local.last_signed.map(|offset| HighWater {
+        period: local.period,
+        offset,
+    });
+    if local.period > h.period || local_signed.is_some_and(|l| l > h) {
+        return Err(ResumeError::LocalAhead {
+            local,
+            high_water: h,
+        });
+    }
+    Ok(HashKesState {
+        period: h.period,
+        last_signed: Some(h.offset),
+    })
 }
 
 /// Reference adapter: one enrolled key, a mutex making `reserve`
@@ -220,5 +303,52 @@ mod tests {
                 .sum()
         });
         assert_eq!(wins, 1);
+    }
+
+    #[test]
+    fn resume_state_follows_the_startup_rules() {
+        let st = |period, last_signed| HashKesState {
+            period,
+            last_signed,
+        };
+        let (mp, spp) = (8, 100);
+        // no mark: only a fresh key starts
+        assert_eq!(resume_state(st(0, None), None, mp, spp), Ok(st(0, None)));
+        assert!(matches!(
+            resume_state(st(0, Some(0)), None, mp, spp),
+            Err(ResumeError::UnanchoredHistory { .. })
+        ));
+        assert!(matches!(
+            resume_state(st(1, None), None, mp, spp),
+            Err(ResumeError::UnanchoredHistory { .. })
+        ));
+        // a mark the key cannot have
+        assert_eq!(
+            resume_state(st(0, None), Some(at(8, 0)), mp, spp),
+            Err(ResumeError::OutsideKey(at(8, 0)))
+        );
+        assert_eq!(
+            resume_state(st(0, None), Some(at(0, 100)), mp, spp),
+            Err(ResumeError::OutsideKey(at(0, 100)))
+        );
+        // local ahead of the mark: refused
+        for local in [st(3, Some(5)), st(4, None), st(3, Some(6))] {
+            assert!(matches!(
+                resume_state(local, Some(at(3, 4)), mp, spp),
+                Err(ResumeError::LocalAhead { .. })
+            ));
+        }
+        // equal: unchanged
+        assert_eq!(
+            resume_state(st(3, Some(4)), Some(at(3, 4)), mp, spp),
+            Ok(st(3, Some(4)))
+        );
+        // mark ahead (image rollback): resume at the mark
+        for local in [st(0, None), st(3, None), st(3, Some(2)), st(2, Some(99))] {
+            assert_eq!(
+                resume_state(local, Some(at(3, 4)), mp, spp),
+                Ok(st(3, Some(4)))
+            );
+        }
     }
 }

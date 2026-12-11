@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Regression tests for check_evidence row accounting (issues #240, #243).
+
+The gate's measured-table check used to count rows instead of naming
+them: a duplicated scheme masked a deleted one, and a row for a scheme
+the raw results do not contain was skipped unexamined. Each mutation
+below is applied to a copy of the real published table and checked
+against the real raw JSON.
+
+Run from the repository root:
+  python3 -m unittest discover -s scripts -p 'test_*.py'
+"""
+import importlib.util
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("check_evidence", ROOT / "scripts/check_evidence.py")
+ce = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ce)
+
+ROWS = json.loads((ROOT / "bench/results/xeon-4core.json").read_text())
+# The columns main() checks for bench/results/xeon-4core.md.
+COLUMNS = [(1, "nist_level"), (4, "keygen_us"), (2, "pk_bytes"), (3, "sig_bytes"),
+           (5, "sign_us"), (6, "verify_us"), (7, "par_verify_per_s")]
+TABLE = (ROOT / "bench/results/xeon-4core.md").read_text().splitlines()
+
+
+def check(lines, rows=ROWS):
+    ce.FAILS.clear()
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "table.md"
+        p.write_text("\n".join(lines) + "\n")
+        ce.check_table(p, rows, COLUMNS)
+    return list(ce.FAILS)
+
+
+class RowAccounting(unittest.TestCase):
+    def test_unmutated_table_passes(self):
+        self.assertEqual(check(TABLE), [])
+
+    def test_duplicate_cannot_mask_a_missing_scheme(self):
+        lines = [l for l in TABLE if not l.startswith("| ML-DSA-87")]
+        lines.append(next(l for l in TABLE if l.startswith("| ML-DSA-44")))
+        fails = check(lines)
+        self.assertTrue(any("duplicate" in f for f in fails), fails)
+        self.assertTrue(any("ML-DSA-87" in f and "missing" in f for f in fails), fails)
+
+    def test_unknown_scheme_row_is_refused(self):
+        lines = TABLE + ["| Invented-PQ-9000 | 5 | 32 | 64 | 1.0 | 1.0 | 1.0 | 999999999 |"]
+        fails = check(lines)
+        self.assertTrue(any("Invented-PQ-9000" in f for f in fails), fails)
+
+    def test_missing_scheme_alone_is_named(self):
+        fails = check([l for l in TABLE if not l.startswith("| ML-DSA-87")])
+        self.assertTrue(any("ML-DSA-87" in f and "missing" in f for f in fails), fails)
+
+    def test_truncated_row_fails_instead_of_crashing(self):
+        lines = ["| ML-DSA-44 | 2 | 1312 |" if l.startswith("| ML-DSA-44") else l
+                 for l in TABLE]
+        fails = check(lines)
+        self.assertTrue(any("ML-DSA-44" in f and "too few" in f for f in fails), fails)
+
+    def test_hand_edited_number_still_fails(self):
+        lines = [l.replace("| 2420 |", "| 2421 |") if l.startswith("| ML-DSA-44") else l
+                 for l in TABLE]
+        fails = check(lines)
+        self.assertTrue(any("sig_bytes" in f for f in fails), fails)
+
+    def test_duplicate_raw_scheme_is_refused(self):
+        fails = check(TABLE, rows=ROWS + [ROWS[1]])
+        self.assertTrue(any("duplicate scheme" in f for f in fails), fails)
+
+
+HEADER_FILES = ["bench/results/header-sizes.md", "docs/SPEC.md",
+                "docs/whitepaper.md", "site/index.html"]
+SPEC_HASH = "| Hash KES | 2,280 B (0x03) | 2,344 B (0x02) |"
+WP_HASH = "| PQ-only, hash KES | 2,280 | bench |"
+SITE_HASH = ('<div class="bar-row"><span class="bar-name">PQ-only, hash KES</span>'
+             '<span class="bar-track"><span class="bar" style="width:35.1%"></span></span>'
+             '<span class="bar-val">2,280</span></div>')
+
+
+def check_headers(mutate=None):
+    """check_header_sizes over a temp copy of the real inputs (issue #243)."""
+    ce.FAILS.clear()
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        for f in HEADER_FILES:
+            (root / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / f, root / f)
+        if mutate:
+            mutate(root)
+        ce.check_header_sizes(root)
+    return list(ce.FAILS)
+
+
+def edited(path, old, new):
+    def mutate(root):
+        p = root / path
+        text = p.read_text()
+        assert old in text, (path, old)
+        p.write_text(text.replace(old, new, 1))
+    return mutate
+
+
+class HeaderRowAccounting(unittest.TestCase):
+    def assertFails(self, mutate, *needles):
+        fails = check_headers(mutate)
+        for needle in needles:
+            self.assertTrue(any(needle in f for f in fails), (needle, fails))
+
+    def test_unmutated_inputs_pass(self):
+        self.assertEqual(check_headers(), [])
+
+    def test_spec_unknown_row_is_refused(self):
+        self.assertFails(edited("docs/SPEC.md", SPEC_HASH,
+                                SPEC_HASH + "\n| Invented KES | 1 B | 2 B |"),
+                         "Invented KES", "not in the raw results")
+
+    def test_spec_duplicate_row_is_named(self):
+        self.assertFails(edited("docs/SPEC.md", SPEC_HASH, SPEC_HASH + "\n" + SPEC_HASH),
+                         "duplicate")
+
+    def test_spec_short_row_fails_instead_of_crashing(self):
+        self.assertFails(edited("docs/SPEC.md", SPEC_HASH, "| Hash KES | 2,280 B |"),
+                         "too few")
+
+    def test_spec_missing_row_is_named_by_kind(self):
+        self.assertFails(edited("docs/SPEC.md", SPEC_HASH + "\n", ""),
+                         "('hash', 'PqOnly')", "missing")
+
+    def test_whitepaper_unknown_row_is_refused(self):
+        self.assertFails(edited("docs/whitepaper.md", WP_HASH,
+                                WP_HASH + "\n| PQ-only, invented KES | 1 | bench |"),
+                         "invented KES", "not in the raw results")
+
+    def test_whitepaper_duplicate_and_reference_duplicate_are_named(self):
+        self.assertFails(edited("docs/whitepaper.md", WP_HASH, WP_HASH + "\n" + WP_HASH),
+                         "duplicate")
+        ref = "| Praos today (not PQ) | ~0.9 KB | `docs/ouroboros-pq.md` |"
+        self.assertFails(edited("docs/whitepaper.md", ref, ref + "\n" + ref),
+                         "duplicate reference")
+
+    def test_whitepaper_short_row_fails_instead_of_crashing(self):
+        self.assertFails(edited("docs/whitepaper.md", WP_HASH, "| PQ-only, hash KES |"),
+                         "too few")
+
+    def test_site_unknown_bars_are_refused(self):
+        for label in ("PQ-only, invented KES", "Invented configuration"):
+            bar = (f'<div class="bar-row"><span class="bar-name">{label}</span>'
+                   '<span class="bar-track"></span><span class="bar-val">1</span></div>')
+            self.assertFails(edited("site/index.html", SITE_HASH, SITE_HASH + "\n" + bar),
+                             label, "not in the raw results")
+
+    def test_site_duplicate_bar_is_named(self):
+        self.assertFails(edited("site/index.html", SITE_HASH, SITE_HASH + "\n" + SITE_HASH),
+                         "duplicate")
+
+    def test_site_malformed_value_is_named(self):
+        self.assertFails(edited("site/index.html", '<span class="bar-val">2,280</span>',
+                                '<span class="bar-val">abc</span>'),
+                         "malformed header size")
+
+    def test_hand_edited_header_number_still_fails(self):
+        self.assertFails(edited("docs/SPEC.md", SPEC_HASH, SPEC_HASH.replace("2,280", "2,281")),
+                         "raw 2280")
+
+    def test_raw_unknown_scheme_and_era_fail_instead_of_crashing(self):
+        self.assertFails(edited("bench/results/header-sizes.md", "MlDsa44, PqOnly",
+                                "Invented, PqOnly"), "unknown forged header Invented")
+        self.assertFails(lambda r: (r / "bench/results/header-sizes.md").write_text(
+            (r / "bench/results/header-sizes.md").read_text()
+            + "  HashWots, Weird scheme 0x09 1 B\n"), "unknown forged header HashWots, Weird")
+
+    def test_raw_duplicate_lines_are_named(self):
+        def duplicate(root, first):
+            p = root / "bench/results/header-sizes.md"
+            text = p.read_text()
+            line = next(l for l in text.splitlines() if "HashWots, PqOnly" in l)
+            p.write_text(text.replace(line, first(line) + "\n" + line, 1))
+        self.assertFails(lambda r: duplicate(r, lambda l: l), "duplicate forged header")
+        self.assertFails(lambda r: duplicate(r, lambda l: l.replace("2280", "1")),
+                         "duplicate forged header")
+
+
+if __name__ == "__main__":
+    unittest.main()

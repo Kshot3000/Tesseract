@@ -162,6 +162,12 @@ pub fn wots_pk_from_sig(
 }
 
 fn main() {
+    // Strict CLI (issue #249): any argument used to be ignored, so a
+    // typo'd or misremembered flag still produced this bench's numbers.
+    if let Some(a) = std::env::args().nth(1) {
+        eprintln!("unknown argument {a} — wots_w256 takes no arguments");
+        std::process::exit(2);
+    }
     const ITERS: usize = 200;
     let secret: Hash = h("tesseract/wots-w256-bench/secret", &[b"bench"]);
     let ps: Node = h("tesseract/hkes/pub-seed", &[&secret])[..N]

@@ -160,7 +160,8 @@ pub fn verify_full(
     quorum: usize,
     cert: &FullCert,
 ) -> bool {
-    cert.votes.len() >= quorum
+    quorum > 0
+        && cert.votes.len() >= quorum
         && cert.votes.windows(2).all(|w| w[0].seat < w[1].seat)
         && cert.votes.iter().all(|v| verify_vote(c, round, block, v))
 }
@@ -184,6 +185,14 @@ pub struct AlbaParams {
 }
 
 impl AlbaParams {
+    /// A certificate must reveal at least one vote (issue #304): at
+    /// `u = 0` every check on an empty certificate is vacuously true.
+    /// The chooser never emits it; the fields are public, so prove,
+    /// verify and the wire decoder all refuse it here.
+    pub(crate) fn well_formed(&self) -> bool {
+        self.u > 0
+    }
+
     /// Selection probability implied by the threshold.
     pub fn p(&self) -> f64 {
         self.threshold as f64 / 18_446_744_073_709_551_616.0
@@ -317,6 +326,9 @@ impl AlbaCert {
 /// which for an honest set of `n_p` votes happens with probability at most
 /// `2^-failure_bits`.
 pub fn prove(p: &AlbaParams, round: u64, block: &Hash, votes: &[Vote]) -> Option<AlbaCert> {
+    if !p.well_formed() {
+        return None;
+    }
     for attempt in 0..p.r_max {
         let mut win: Vec<&Vote> = votes
             .iter()
@@ -344,7 +356,8 @@ pub fn verify_alba(
     block: &Hash,
     cert: &AlbaCert,
 ) -> bool {
-    cert.attempt < p.r_max
+    p.well_formed()
+        && cert.attempt < p.r_max
         && cert.votes.len() == p.u
         && cert.votes.windows(2).all(|w| w[0].seat < w[1].seat)
         && cert
@@ -391,6 +404,15 @@ pub struct TelescopeParams {
 }
 
 impl TelescopeParams {
+    /// A chain of at least one seat over at least one bin (issue
+    /// #304): at `u = 0` an empty certificate can pass the final
+    /// filter, and at `n_p = 0` the bin modulo panics. The chooser
+    /// never emits either; the fields are public, so search, verify
+    /// and the wire decoder all refuse them here.
+    pub(crate) fn well_formed(&self) -> bool {
+        self.u > 0 && self.n_p > 0
+    }
+
     pub fn q(&self) -> f64 {
         self.threshold as f64 / 18_446_744_073_709_551_616.0
     }
@@ -513,6 +535,9 @@ pub fn telescope_search(
     block: &Hash,
     seats: &[u32],
 ) -> (Option<(u32, Vec<u32>)>, u64) {
+    if !p.well_formed() {
+        return (None, 0);
+    }
     let mut bins: Vec<Vec<u32>> = vec![Vec::new(); p.n_p];
     for &s in seats {
         bins[tele_bin(p.n_p, round, block, s)].push(s);
@@ -628,7 +653,8 @@ pub fn verify_telescope_with<V: Ballot>(
     cert: &TelescopeCert<V>,
     check: impl Fn(&V) -> bool,
 ) -> bool {
-    if cert.start >= p.starts
+    if !p.well_formed()
+        || cert.start >= p.starts
         || cert.chain.len() != p.u
         || !cert.votes.windows(2).all(|w| w[0].seat() < w[1].seat())
         || cert.votes.iter().any(|v| v.seat() > u32::from(u16::MAX))

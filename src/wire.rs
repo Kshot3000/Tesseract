@@ -783,6 +783,9 @@ fn telescope<V>(
     ballot: impl Fn(&mut Reader, &Committee) -> R<V>,
     seat_of: impl Fn(&V) -> u32,
 ) -> R<TelescopeCert<V>> {
+    if !p.well_formed() {
+        return Err(WireError::OutOfRange("telescope parameters"));
+    }
     let mut r = Reader::new(bytes);
     let start = r.u32()?;
     if start >= p.starts {
@@ -961,6 +964,9 @@ pub fn encode_alba_cert(cert: &AlbaCert) -> Vec<u8> {
 /// lottery for the attempt, and that their signatures verify, stays
 /// `verify_alba`'s check.
 pub fn decode_alba_cert(bytes: &[u8], p: &AlbaParams, c: &Committee) -> R<AlbaCert> {
+    if !p.well_formed() {
+        return Err(WireError::OutOfRange("alba parameters"));
+    }
     let mut r = Reader::new(bytes);
     let attempt = r.u32()?;
     if attempt >= p.r_max {

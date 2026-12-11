@@ -34,7 +34,7 @@ def fail(msg):
 
 def num(cell):
     """First number in a table cell: '1,312' -> 1312.0, '666 typ. (752 max)' -> 666."""
-    m = re.search(r"-?[\d,]+(?:\.\d+)?", cell)
+    m = re.search(r"-?\d[\d,]*(?:\.\d+)?", cell)
     return float(m.group(0).replace(",", "")) if m else None
 
 
@@ -259,4 +259,10 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:]:
+        # Issue #266: this gate takes no arguments; a typo'd flag must not
+        # print PASS as if the intended invocation ran.
+        print(f"check_evidence.py: unexpected argument {sys.argv[1]!r} "
+              "(usage: python3 scripts/check_evidence.py)", file=sys.stderr)
+        sys.exit(2)
     main()

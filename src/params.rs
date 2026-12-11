@@ -91,8 +91,13 @@ impl Params {
         slot % self.slots_per_epoch
     }
 
-    pub fn kes_period_of(&self, slot: u64) -> u32 {
-        (slot / self.slots_per_kes_period) as u32
+    /// The KES period `slot` falls in, or `None` when it does not fit
+    /// the `u32` period a key carries (issue #261). The old cast
+    /// wrapped: at 300 slots a period, slot `300 * 2^32` named period
+    /// 0 again, so a wire header could alias an early in-range period
+    /// instead of being refused out of range.
+    pub fn kes_period_of(&self, slot: u64) -> Option<u32> {
+        u32::try_from(slot / self.slots_per_kes_period).ok()
     }
 
     pub fn slot_in_kes_period(&self, slot: u64) -> u64 {
@@ -140,5 +145,16 @@ mod tests {
             assert!(p.stability_window < p.slots_per_epoch);
             assert!(p.nonce_cutoff < p.slots_per_epoch);
         }
+    }
+    #[test]
+    fn kes_period_past_u32_is_none_not_wrapped() {
+        // Issue #261: 300 slots a period; the old cast named period 0
+        // again at 300 * 2^32 and period 5 five periods later.
+        let p = Params::small();
+        assert_eq!(p.kes_period_of(0), Some(0));
+        assert_eq!(p.kes_period_of(300 * u64::from(u32::MAX)), Some(u32::MAX));
+        assert_eq!(p.kes_period_of(300 * (1u64 << 32)), None);
+        assert_eq!(p.kes_period_of(300 * ((1u64 << 32) + 5)), None);
+        assert_eq!(p.kes_period_of(u64::MAX), None);
     }
 }

@@ -75,7 +75,7 @@ chain.close();
 | `tw_hkes_verify`, `tw_hkes_verify_anchor`, `tw_hkes_verify_slot` | Hash-KES checks, as in the [C ABI](../ffi/README.md) |
 | `tw_ivrf_verify` | iVRF proof check, returning the leader and nonce outputs |
 | `tw_opcert_verify` | Operational certificate under an SLH-DSA cold key |
-| `tw_alloc(len)`, `tw_free(p, len)` | Module memory for inputs and outputs |
+| `tw_alloc(len)`, `tw_free(p, len)` | Module memory for inputs and outputs (`tw_alloc` returns null for `len == 0` or an allocation that cannot be made) |
 
 Return codes match the C ABI: `0` ok, `1` checked and refused, `-1` null
 pointer, `-2` parameter out of range, `-5` does not decode.

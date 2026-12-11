@@ -79,5 +79,14 @@ fn alloc_and_free_round_trip() {
         tw_free(p, 100);
     }
     assert!(tw_alloc(0).is_null());
+    // A caller-chosen length the allocator cannot satisfy is null, not a
+    // panic/abort (issue #278): `vec![0u8; len]` panicked with capacity
+    // overflow above isize::MAX, and an extern "C" panic cannot unwind.
+    assert!(tw_alloc(usize::MAX).is_null());
+    assert!(tw_alloc(isize::MAX as usize + 1).is_null());
+    // The instance/process is still usable after the refusal.
+    let p = tw_alloc(16);
+    assert!(!p.is_null());
+    unsafe { tw_free(p, 16) };
     assert_eq!(tw_abi_version(), 1);
 }

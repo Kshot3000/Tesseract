@@ -78,4 +78,10 @@ def main(path):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 2 or (len(sys.argv) == 2 and sys.argv[1].startswith("-")):
+        # Issue #266: refuse extra/flag arguments instead of ignoring them.
+        bad = sys.argv[2] if len(sys.argv) > 2 else sys.argv[1]
+        print(f"cert_size.py: unexpected argument {bad!r} "
+              "(usage: python3 model/cert_size.py [results.json])", file=sys.stderr)
+        sys.exit(2)
     main(sys.argv[1] if len(sys.argv) > 1 else "results/xeon-4core.json")

@@ -232,6 +232,14 @@ export async function run(lc, files, now) {
     );
   }
 
+  // Direct host ABI (issue #278): an unsatisfiable caller-chosen length
+  // is null, not a trap, and the instance stays usable afterwards.
+  check(lc.x.tw_alloc(0xffffffff) === 0, "tw_alloc(2^32-1) is null, not a trap");
+  check(lc.x.tw_alloc(0x80000000) === 0, "tw_alloc(2^31) is null, not a trap");
+  const probe = lc.x.tw_alloc(16);
+  check(probe !== 0, "instance usable after refused tw_alloc");
+  if (probe) lc.x.tw_free(probe, 16);
+
   log(`${checks} checks, ${failures} failures`);
   return { failures, report };
 }

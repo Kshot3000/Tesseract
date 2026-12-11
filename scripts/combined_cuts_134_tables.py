@@ -9,6 +9,11 @@ import json, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+if len(sys.argv) > 2 or (len(sys.argv) == 2 and sys.argv[1].startswith("-")):
+    # Issue #266: refuse extra/flag arguments instead of ignoring them.
+    _bad = sys.argv[2] if len(sys.argv) > 2 else sys.argv[1]
+    print(f"combined_cuts_134_tables.py: unexpected argument {_bad!r} (usage: python scripts/combined_cuts_134_tables.py [jsonl])", file=sys.stderr)
+    sys.exit(2)
 path = (
     sys.argv[1]
     if len(sys.argv) > 1

@@ -281,3 +281,20 @@ fn sync_impossible_shapes_exit_2() {
         ],
     );
 }
+
+#[test]
+fn gpu_wots_malformed_arguments_exit_2() {
+    refuses(
+        "gpu_wots",
+        &[
+            (&[], "usage"),
+            (&["gen"], "usage"),
+            (&["gen", "ten", "/nonexistent"], "not a number"),
+            (&["gen", "0", "/nonexistent"], "count must be"),
+            (&["gen", "262145", "/nonexistent"], "count must be"),
+            (&["gen", "1", "/nonexistent", "7", "extra"], "usage"),
+            (&["bench", "/nonexistent", "0"], "reps must be"),
+            (&["verify", "/nonexistent"], "usage"),
+        ],
+    );
+}

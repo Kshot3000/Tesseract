@@ -187,5 +187,14 @@ class HeaderRowAccounting(unittest.TestCase):
                          "duplicate forged header")
 
 
+class Num(unittest.TestCase):
+    def test_bare_commas_are_none_not_a_traceback(self):
+        # Issue #278 minor: [\d,]+ matched bare commas, float('') crashed.
+        self.assertIsNone(ce.num(","))
+        self.assertIsNone(ce.num(" ,,, "))
+        self.assertEqual(ce.num("1,312"), 1312.0)
+        self.assertEqual(ce.num("666 typ. (752 max)"), 666.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -77,11 +77,36 @@ def run_one(tag):
     return tag, rec
 
 
+def parse_args(argv):
+    """Strict CLI (issue #266): [--jobs N] [--force], nothing else.
+
+    --jobs=1 used to be silently ignored (6 workers ran), extra
+    arguments were dropped, and a missing/zero jobs value crashed with
+    a traceback. Anything else exits 2 naming the argument, before any
+    run or output file is touched.
+    """
+    force = False
+    jobs = None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--force" and not force:
+            force = True
+            i += 1
+        elif a == "--jobs" and jobs is None and i + 1 < len(argv) \
+                and argv[i + 1].isascii() and argv[i + 1].isdigit() and int(argv[i + 1]) > 0:
+            jobs = int(argv[i + 1])
+            i += 2
+        else:
+            print(f"combined_cuts_144.py: unexpected argument {a!r} "
+                  "(usage: python scripts/combined_cuts_144.py [--jobs N] [--force])",
+                  file=sys.stderr)
+            sys.exit(2)
+    return force, 6 if jobs is None else jobs
+
+
 def main():
-    force = "--force" in sys.argv
-    jobs = 6
-    if "--jobs" in sys.argv:
-        jobs = int(sys.argv[sys.argv.index("--jobs") + 1])
+    force, jobs = parse_args(sys.argv[1:])
     done = set()
     if os.path.exists(OUT) and not force:
         with open(OUT, encoding="utf-8") as f:

@@ -46,8 +46,12 @@ class PythonCli(unittest.TestCase):
     def test_single_path_scripts_refuse_extra_and_flags(self):
         cases = [
             ["bench/model/cert_size.py", "bench/results/xeon-4core.json"],
-            ["scripts/combined_cuts_134_tables.py", str(self.empty)],
-            ["scripts/rand3_f1_144_tables.py", str(self.empty)],
+            # Committed records, not an empty file: incomplete JSONL is
+            # exit 2 since issue #282 (test_table_exit_codes.py).
+            ["scripts/combined_cuts_134_tables.py",
+             "bench/results/combined-134-post137.jsonl"],
+            ["scripts/rand3_f1_144_tables.py",
+             "bench/results/combined-144-rand3-f1.jsonl"],
         ]
         for args in cases:
             self.refused(run(args + ["extra"]), "extra")

@@ -6,7 +6,7 @@
 // Returns { failures, report }: report lines go to the console in Node and
 // back to the runner from the browser.
 
-import { OK, INVALID, ERR_DECODE, ERR_PARAM, unhex, splitBlocks, codeName } from "../js/tesseract.mjs";
+import { OK, INVALID, ERR_DECODE, ERR_PARAM, hex, unhex, splitBlocks, codeName } from "../js/tesseract.mjs";
 
 export async function run(lc, files, now) {
   const report = [];
@@ -112,6 +112,41 @@ export async function run(lc, files, now) {
     msg = String(e.message);
   }
   check(msg.includes("does not decode"), `bad genesis: "${msg}"`);
+
+  // The hex codec and the block-stream splitter are strict (issue #245):
+  // parseInt alone decoded "-1" as ff and "1g"/" 1"/"+1" as 01, a number
+  // as empty bytes, and hex() of a plain array emitted "100" or "-1".
+  const throws = (f) => {
+    try {
+      f();
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  check(hex(unhex("00ffA5")) === "00ffa5" && unhex("").length === 0, "hex round trip");
+  check(
+    ["1g", "g1", "-1", "-f", "+f", " 1", "1 ", "0x41", "ffzz", "f", "ｆｆ"].every((s) =>
+      throws(() => unhex(s)),
+    ),
+    "malformed hex is refused, not reinterpreted",
+  );
+  check([255, null, ["ff"], new Uint8Array([255])].every((v) => throws(() => unhex(v))), "unhex needs a string");
+  check(
+    [[256], [-1], [1.5], "ff", new Int8Array([-1])].every((v) => throws(() => hex(v))),
+    "hex needs a Uint8Array",
+  );
+  check(
+    [new Int8Array([1, 0, 0, 0, -1]), new Uint8ClampedArray([1, 0, 0, 0, 255]), [0, 0, 0, 0]].every(
+      (v) => throws(() => splitBlocks(v)),
+    ),
+    "splitBlocks needs a Uint8Array",
+  );
+  check(
+    splitBlocks(new Uint8Array()).length === 0 &&
+      throws(() => splitBlocks(new Uint8Array([1, 0, 0]))),
+    "empty and truncated block streams",
+  );
 
   if (files.mainnet) {
     const m = files.mainnet;

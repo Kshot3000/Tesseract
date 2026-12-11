@@ -6,24 +6,27 @@
 //! Every refusal case is rejected before any bench work, so this stays
 //! fast; the one valid-path smoke is the cheap diffusion model.
 //!
-//! Examples have no `CARGO_BIN_EXE_*`; `cargo test` builds them next to
-//! the test binaries, in `<profile>/examples/`.
+//! Examples have no `CARGO_BIN_EXE_*`; they land in
+//! `<profile>/examples/` (CI builds them before testing). The test
+//! binary's own depth under `<profile>/` varies by cargo version
+//! (`deps/` vs `build/<pkg>/<hash>/out/`), so walk up to the profile
+//! directory that holds `examples/`.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
 fn example(name: &str) -> PathBuf {
-    let mut p = std::env::current_exe().expect("test binary path");
-    p.pop(); // deps/
-    p.pop(); // <profile>/
-    p.push("examples");
-    p.push(name);
-    assert!(
-        p.exists(),
-        "{} not built — run the full `cargo test` (which builds examples) or `cargo build --examples` first",
-        p.display()
+    let exe = std::env::current_exe().expect("test binary path");
+    for dir in exe.ancestors() {
+        let p = dir.join("examples").join(name);
+        if p.is_file() {
+            return p;
+        }
+    }
+    panic!(
+        "example {name} not built under any ancestor of {} — run `cargo build --examples` first",
+        exe.display()
     );
-    p
 }
 
 fn run(name: &str, args: &[&str]) -> Output {

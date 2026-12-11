@@ -13,6 +13,8 @@ jobs:
           components: clippy, rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+      # tests/example_cli.rs runs the real example binaries (issue #249).
+      - run: cargo build --release --examples
       - run: cargo test --release
       - run: cargo run --release --bin sim
       - run: cargo run --release --bin netsim -- delay=2 adv=0.3

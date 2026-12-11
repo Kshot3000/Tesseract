@@ -336,7 +336,8 @@ fn wots_verify() {
 /// run w=256 (production `W` is 16 and unchanged), so this goes through the
 /// bench-only prototype in `examples/wots_w256.rs`, which mirrors the
 /// `src/hashkes.rs` chain functions with `w` parameterised — same domain
-/// tags, same tweakable hash, same key derivation. Same shape as the rows
+/// tags and tweakable hash (the bench key itself is a bare WOTS+ key with
+/// a bench-scoped pub_seed, not a hash-KES key). Same shape as the rows
 /// above: one fixed key, one fixed 1,500-byte message, addr [1, 0, 0],
 /// period 0, offset 0; every verify asserted true.
 fn wots_verify_w256() {
@@ -353,7 +354,7 @@ fn wots_verify_w256() {
 
     let secret: tesseract::hash::Hash =
         tesseract::hash::h("tesseract/wots-w256-bench/secret", &[b"bench"]);
-    let ps: w256::Node = tesseract::hash::h("tesseract/hkes/pub-seed", &[&secret])
+    let ps: w256::Node = tesseract::hash::h("tesseract/wots-w256-bench/pub-seed", &[&secret])
         [..tesseract::hashkes::N]
         .try_into()
         .unwrap();

@@ -65,7 +65,24 @@ A profile of XMSS^MT (NIST SP 800-208) with two layers, following
 `docs/ouroboros-pq.md`. n = 16 bytes, Winternitz w = 16, so 35 chains per WOTS+
 signature, the same security setting as SLH-DSA-128.
 
-- `pub_seed` and the chain seeds `s_t` are derived from the key seed as in §4.
+- `pub_seed` and the chain seed `s_0` are derived from the key seed **and both
+  tree parameters** (derivation v2, issue #277):
+  `pub_seed = H("hkes/v2/pub-seed", seed, max_periods, slots_per_period)`,
+  `s_0 = H("hkes/v2/chain0", seed, max_periods, slots_per_period)`, then
+  `s_{t+1} = H("hkes/next", s_t)` as in §4. One seed under different
+  parameters is therefore an independent key. Under v1 (seed alone), changing
+  `slots_per_period` kept the top tree and public key while changing every
+  bottom root, so a checkpointed restore under drifted parameters released a
+  second top WOTS+ signature from the same one-time key and public-key
+  identity checks could not see it (Measured by the issue's probe: 32 of 35
+  top chains differed, public key identical). Migration: v2 keys differ from
+  v1 keys derived from the same seed, and a v1 checkpoint, anchor record, or
+  registered public key will not match a v2 key — identity checks fail closed
+  rather than silently continuing. This is prototype research code with no
+  mainnet or deployed key, so no migration path is built; recorded bench and
+  simulator results before v2 were measured on v1 keys (sizes and encodings
+  are unchanged, pinned by test; timings were not re-measured for v2), and the
+  bare-WOTS+ demo vectors do not use KES key derivation and are unaffected.
 - **Top layer:** one WOTS+ key per period `t`, secret from `H(s_t, "top")`. The
   top tree is the Merkle tree over these keys. KES public key =
   `H("hkes/pk", pub_seed, top_root)`.

@@ -296,10 +296,21 @@ impl ZeroizeOnDrop for HashKesSecret {}
 impl HashKesSecret {
     pub fn generate(seed: &Hash, max_periods: u32, slots_per_period: u64) -> Self {
         assert!(max_periods > 0 && slots_per_period > 0);
-        let pub_seed: Node = h("tesseract/hkes/pub-seed", &[seed])[..N]
+        // Derivation v2 (issue #277): both tree parameters are bound into
+        // the public seed and the secret chain, so one seed under
+        // different parameters is an independent key. Under v1 (seed
+        // alone) changing `slots_per_period` kept the top tree and public
+        // key while changing every bottom root, so a checkpointed restore
+        // under drifted parameters had the same top WOTS+ one-time key
+        // sign a second root, and public-key identity checks could not
+        // see it. v2 keys differ from v1 keys derived from the same seed:
+        // prototype research code, no deployed key to migrate (SPEC §4b).
+        let mp = max_periods.to_le_bytes();
+        let spp = slots_per_period.to_le_bytes();
+        let pub_seed: Node = h("tesseract/hkes/v2/pub-seed", &[seed, &mp, &spp])[..N]
             .try_into()
             .unwrap();
-        let start = h("tesseract/hkes/chain0", &[seed]);
+        let start = h("tesseract/hkes/v2/chain0", &[seed, &mp, &spp]);
         let mut chain = Zeroizing::new(start);
         let mut leaves = Vec::with_capacity(max_periods as usize);
         for t in 0..max_periods {
@@ -686,15 +697,17 @@ pub fn verify_slot(
 mod tests {
     use super::*;
 
-    /// Exact bytes pinned before WOTS+ moved to `wots.rs`: the refactor
-    /// changed no key, signature or encoding.
+    /// Exact bytes pinned for derivation v2 (issue #277, which bound the
+    /// tree parameters into the key and so changed every key derived from
+    /// a seed; the encoding and its length did not change). Originally
+    /// pinned before WOTS+ moved to `wots.rs`.
     #[test]
     fn keys_and_signatures_are_pinned() {
         use crate::hash::hex;
         let mut k = HashKesSecret::generate(&[5; 32], 4, 10);
         assert_eq!(
             hex(&k.public_key()),
-            "343c9a8b686c29a47acb8ec69d1e9d53d0fc2f1168369a83f3dbc7c38f163418"
+            "d68ecf7f681fbd29ac5e63ae03ca60f280569ad5a7f2688307a0d7f5fd77f2bc"
         );
         let digest = |s: HashKesSignature| {
             let mut v = Vec::new();
@@ -704,12 +717,12 @@ mod tests {
         };
         assert_eq!(
             digest(k.sign(3, b"pin").unwrap()),
-            "b28d372d7e37c1a033582464a599fd947d1871cbde320cf6a4d34e2dc1d88ee1"
+            "71dbc0665919a52ad614ad5e097312cc7c607d5ee86e68e4b83b8ddc5ca27b91"
         );
         k.evolve_to(2);
         assert_eq!(
             digest(k.sign(9, b"pin2").unwrap()),
-            "02bb8bda935ea3be895b4946f2801d19ef23ac641680580db044e2ba8a26048f"
+            "6d8090847639aa097c0c5b746185f3ef82070941728591ebd9863663f97dba5d"
         );
     }
 
@@ -747,6 +760,37 @@ mod tests {
         forged.period = 1;
         assert!(!verify(&pk, 4, 8, 1, 1, b"h", &forged));
         assert!(!k.evolve_to(1));
+    }
+
+    /// Issue #277: key identity must bind both tree parameters. Before
+    /// derivation v2, restoring this checkpoint with 16 slots per period
+    /// kept the public key and pub_seed, and the same top WOTS+ one-time
+    /// key signed a second, different bottom root (32 of 35 chains
+    /// differed in the issue's probe).
+    #[test]
+    fn different_parameters_are_independent_keys() {
+        let seed = [7; 32];
+        let mut k = HashKesSecret::generate(&seed, 4, 8);
+        let pk = k.public_key();
+        let s8 = k.sign(1, b"a").unwrap();
+        let state = k.checkpoint();
+        // Same parameters: the same key, as restore requires.
+        let same = HashKesSecret::restore(&seed, 4, 8, &state).unwrap();
+        assert_eq!(same.public_key(), pk);
+        // Different slots_per_period: an independent key, so every
+        // public-key identity check (checkpoint, anchor, FFI) fails
+        // closed instead of validating a reused top one-time key.
+        let mut r = HashKesSecret::restore(&seed, 4, 16, &state).unwrap();
+        assert_ne!(r.public_key(), pk);
+        assert_ne!(r.pub_seed, k.pub_seed);
+        let s16 = r.sign(2, b"b").unwrap();
+        assert!(verify(&r.public_key(), 4, 16, 0, 2, b"b", &s16));
+        assert!(!verify(&pk, 4, 16, 0, 2, b"b", &s16));
+        assert!(verify(&pk, 4, 8, 0, 1, b"a", &s8));
+        // Different max_periods is likewise a different key (the pub_seed
+        // assertion pins the binding itself, not just the tree shape).
+        assert_ne!(HashKesSecret::generate(&seed, 8, 8).public_key(), pk);
+        assert_ne!(HashKesSecret::generate(&seed, 8, 8).pub_seed, k.pub_seed);
     }
 
     #[test]

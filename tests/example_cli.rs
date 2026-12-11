@@ -1,0 +1,157 @@
+//! Issue #249: the example binaries that produce published
+//! bench/results numbers must refuse a command line they cannot run
+//! exactly, in the #210 style — exit 2 naming the argument, no report —
+//! never silently run the default bench, another scheme, a truncated
+//! count or a shadowed duplicate whose numbers could then be published.
+//! Every refusal case is rejected before any bench work, so this stays
+//! fast; the one valid-path smoke is the cheap diffusion model.
+//!
+//! Examples have no `CARGO_BIN_EXE_*`; `cargo test` builds them next to
+//! the test binaries, in `<profile>/examples/`.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn example(name: &str) -> PathBuf {
+    let mut p = std::env::current_exe().expect("test binary path");
+    p.pop(); // deps/
+    p.pop(); // <profile>/
+    p.push("examples");
+    p.push(name);
+    assert!(
+        p.exists(),
+        "{} not built — run the full `cargo test` (which builds examples) or `cargo build --examples` first",
+        p.display()
+    );
+    p
+}
+
+fn run(name: &str, args: &[&str]) -> Output {
+    Command::new(example(name))
+        .args(args)
+        .output()
+        .unwrap_or_else(|e| panic!("run {name}: {e}"))
+}
+
+fn refuses(name: &str, cases: &[(&[&str], &str)]) {
+    for (args, needle) in cases {
+        let out = run(name, args);
+        assert_eq!(out.status.code(), Some(2), "{name} {args:?} must exit 2");
+        let msg = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            msg.contains(needle),
+            "{name} {args:?}: expected {needle:?} in {msg:?}"
+        );
+        assert!(
+            out.stdout.is_empty(),
+            "{name} {args:?} must print no report"
+        );
+    }
+}
+
+/// `bench` dispatched with `args().any(...)`: a typo ran the default
+/// bench, two modes together silently picked the first checked, and
+/// extras were ignored.
+#[test]
+fn bench_unknown_or_extra_modes_exit_2() {
+    refuses(
+        "bench",
+        &[
+            (&["wots-verfy"], "wots-verfy"),
+            (&["wots-verify", "wots-verify-w256"], "wots-verify-w256"),
+            (&["extra", "wots-verify"], "extra"),
+            (&["--quick"], "--quick"),
+            (&["wots-verify", "wots-verify"], "wots-verify"),
+        ],
+    );
+}
+
+/// The no-argument examples ignored any argument entirely (and
+/// `wots_vectors` rewrote its vector files under one).
+#[test]
+fn no_argument_examples_refuse_arguments() {
+    for name in ["aura", "certs", "chains", "wots_vectors", "wots_w256"] {
+        refuses(name, &[(&["typo=1"], "typo=1"), (&["--quick"], "--quick")]);
+    }
+}
+
+/// `sync kes=hashh` ran the anchored bench; unknown keys were ignored,
+/// duplicates shadowed first-wins, malformed values panicked, and zero
+/// counts divided by zero or reported `f64::MAX` timings.
+#[test]
+fn sync_malformed_arguments_exit_2() {
+    refuses(
+        "sync",
+        &[
+            (&["kes=hashh"], "unknown kes=hashh"),
+            (&["kes=mldsa"], "unknown kes=mldsa"),
+            (&["typo=9"], "unknown argument typo=9"),
+            (&["blocks=1", "blocks=9999"], "duplicate blocks="),
+            (&["blocks"], "expected key=value"),
+            (&["blocks="], "non-empty"),
+            (&["blocks=abc"], "blocks=abc"),
+            (&["blocks=1.5"], "blocks=1.5"),
+            (&["blocks=-1"], "blocks=-1"),
+            (&["blocks=0"], "blocks=0"),
+            (&["pools=0"], "pools=0"),
+            (&["reps=0"], "reps=0"),
+            (&["threads=1,,2"], "threads="),
+            (&["threads=0"], "threads=0"),
+            (&["threads=1,x"], "threads=x"),
+        ],
+    );
+}
+
+/// `diffusion` read every value as f64 and cast: `nodes=60.9` ran 60,
+/// `slow=1.5 latmul=-1` printed a table, `runs=0` averaged zero blocks,
+/// `nodes=0` panicked.
+#[test]
+fn diffusion_malformed_arguments_exit_2() {
+    refuses(
+        "diffusion",
+        &[
+            (&["typo=9"], "unknown argument typo=9"),
+            (&["nodes=60", "nodes=3000"], "duplicate nodes="),
+            (&["nodes"], "expected key=value"),
+            (&["nodes="], "non-empty"),
+            (&["nodes=abc"], "nodes=abc"),
+            (&["nodes=60.9"], "nodes=60.9"),
+            (&["nodes=0"], "nodes=0"),
+            (&["nodes=1"], "peers < nodes"),
+            (&["nodes=10", "peers=10"], "peers < nodes"),
+            (&["peers=0"], "peers=0"),
+            (&["runs=0"], "runs=0"),
+            (&["slow=1.5"], "slow=1.5"),
+            (&["slow=-0.1"], "slow=-0.1"),
+            (&["slow=NaN"], "slow=NaN"),
+            (&["slowmbps=0"], "slowmbps=0"),
+            (&["slowmbps=inf"], "slowmbps=inf"),
+            (&["latmul=-1"], "latmul=-1"),
+        ],
+    );
+}
+
+/// Control: a documented-shape diffusion command still runs and states
+/// the configuration it was given (the heavy benches' valid paths are
+/// not re-run in CI; their dispatch is the same match the refusal cases
+/// exercise, and the documented invocations were inventoried in #249).
+#[test]
+fn diffusion_valid_arguments_still_run() {
+    let out = run(
+        "diffusion",
+        &[
+            "nodes=60",
+            "peers=5",
+            "runs=2",
+            "slow=0.5",
+            "slowmbps=10",
+            "latmul=0.5",
+        ],
+    );
+    assert!(out.status.success(), "{:?}", out.status);
+    let s = String::from_utf8(out.stdout).unwrap();
+    assert!(s.contains("60 relays, each dials 5 peers"), "{s}");
+    assert!(s.contains("2 blocks"), "{s}");
+    assert!(s.contains("latency scaled x0.5"), "{s}");
+    assert!(s.contains("uplinks 50% at 10 Mbit/s"), "{s}");
+}

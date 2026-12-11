@@ -30,13 +30,33 @@ fn time<T>(label: &str, iters: u32, mut f: impl FnMut() -> T) -> T {
 }
 
 fn main() {
-    if std::env::args().any(|a| a == "wots-verify") {
-        wots_verify();
-        return;
-    }
-    if std::env::args().any(|a| a == "wots-verify-w256") {
-        wots_verify_w256();
-        return;
+    // Strict dispatch (issue #249): the old `args().any(...)` checks ran
+    // the default bench for a typo'd mode (`wots-verfy`), silently picked
+    // one of two modes named together, and ignored extras — the wrong
+    // bench with plausible, publishable output.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] => {}
+        ["wots-verify"] => {
+            wots_verify();
+            return;
+        }
+        ["wots-verify-w256"] => {
+            wots_verify_w256();
+            return;
+        }
+        _ => {
+            eprintln!(
+                "unknown argument(s) {} — usage: bench [wots-verify | wots-verify-w256]",
+                args.join(" ")
+            );
+            std::process::exit(2);
+        }
     }
     let p = Params::cardano_mainnet_like();
     let nonce = [3u8; 32];

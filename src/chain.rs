@@ -56,14 +56,19 @@
 
 use std::collections::HashMap;
 
-use crate::block::{Block, Header};
-use crate::hash::Hash;
+use crate::block::{Block, Header, Registration};
+use crate::hash::{h, Hash};
 use crate::ledger::{Error, Ledger};
 
 const GENESIS: Hash = [0; 32];
 
 struct Entry {
     header: Header,
+    /// Digest of the exact body this entry was stored from
+    /// ([`exact_body`]), `None` when only the header was ever added.
+    /// A digest, not the body: pruning keeps a header/parent skeleton,
+    /// and exact-duplicate identity must not retain every payload.
+    body: Option<Hash>,
     /// Ledger state after this block; `None` once pruned as settled.
     state: Option<Ledger>,
     parent: Hash,
@@ -71,6 +76,71 @@ struct Entry {
     /// Leader output of this block under its parent's state, recorded at
     /// insertion so equal-length ties can be broken without re-verifying.
     leader: Option<Hash>,
+}
+
+/// Digest of every body field, losslessly framed, for exact-duplicate
+/// identity only — never wire bytes (issue #385, mirroring #308's
+/// `exact_header`). The body bytes the header commits to are not
+/// injective over in-memory public-field blocks: registrations are
+/// concatenated unframed, so a commitment's encoding folded into a
+/// certificate's cold signature gives identical bytes for a different
+/// registration list, and anchor path counts are one byte. Here every
+/// count and variable-length field is `u64`-framed, so distinct bodies
+/// frame distinctly.
+fn exact_body(block: &Block) -> Hash {
+    fn framed(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        out.extend_from_slice(bytes);
+    }
+    fn nodes<T: AsRef<[u8]>>(out: &mut Vec<u8>, items: &[T]) {
+        out.extend_from_slice(&(items.len() as u64).to_le_bytes());
+        for item in items {
+            framed(out, item.as_ref());
+        }
+    }
+    let mut out = Vec::new();
+    framed(&mut out, &block.payload);
+    out.extend_from_slice(&(block.registrations.len() as u64).to_le_bytes());
+    for r in &block.registrations {
+        match r {
+            Registration::Commitment {
+                pool,
+                epoch,
+                commitment,
+            } => {
+                out.push(0);
+                out.extend_from_slice(pool);
+                out.extend_from_slice(&epoch.to_le_bytes());
+                out.extend_from_slice(commitment);
+            }
+            Registration::OpCert { pool, opcert } => {
+                out.push(1);
+                out.extend_from_slice(pool);
+                out.push(opcert.scheme_id);
+                match &opcert.classical_vk {
+                    None => out.push(0),
+                    Some(vk) => {
+                        out.push(1);
+                        out.extend_from_slice(vk);
+                    }
+                }
+                out.extend_from_slice(&opcert.kes_pk);
+                out.extend_from_slice(&opcert.counter.to_le_bytes());
+                out.extend_from_slice(&opcert.start_period.to_le_bytes());
+                framed(&mut out, &opcert.cold_sig);
+            }
+            Registration::Anchor { pool, anchor } => {
+                out.push(2);
+                out.extend_from_slice(pool);
+                out.extend_from_slice(&anchor.period.to_le_bytes());
+                out.extend_from_slice(&anchor.pub_seed);
+                out.extend_from_slice(&anchor.bottom_root);
+                nodes(&mut out, &anchor.top_wots);
+                nodes(&mut out, &anchor.top_path);
+            }
+        }
+    }
+    h("tesseract/chain-exact-body", &[&out])
 }
 
 pub struct ChainStore {
@@ -102,7 +172,9 @@ pub enum Added {
     SideBranch,
     /// Valid and longer, but switching would roll back more than `k`.
     TooDeep,
-    /// Already stored.
+    /// Already stored: the exact submission, or a different one
+    /// sharing the stored hash that validated on its own merits
+    /// (issue #385; the stored entry is never rewritten).
     Duplicate,
     /// Valid and longer, but not a descendant of the finalized block:
     /// kept on a side branch and never followed.
@@ -418,7 +490,7 @@ impl ChainStore {
     /// Validate `header` against its parent and store it. The parent must be
     /// stored already.
     pub fn add(&mut self, header: &Header) -> Result<Added, Error> {
-        self.add_validated(header, |state| state.apply_in_place(header))
+        self.add_validated(header, None, |state| state.apply_in_place(header))
     }
 
     /// Validate a full block (header plus the registrations its body
@@ -433,18 +505,44 @@ impl ChainStore {
         if block.header.body.body_hash != block.body_hash() {
             return Err(Error::WrongBodyHash);
         }
-        self.add_validated(&block.header, |state| state.apply_block_in_place(block))
+        self.add_validated(&block.header, Some(exact_body(block)), |state| {
+            state.apply_block_in_place(block)
+        })
     }
 
     fn add_validated(
         &mut self,
         header: &Header,
+        body: Option<Hash>,
         apply: impl FnOnce(&mut Ledger) -> Result<(), Error>,
     ) -> Result<Added, Error> {
         let hash = header.hash();
-        if self.blocks.contains_key(&hash) {
-            return Ok(Added::Duplicate);
-        }
+        // Exact identity, not the hash alone (issue #385): the header
+        // encoding the hash commits to is not injective over in-memory
+        // public-field headers (#308), and identical body bytes can
+        // carry a different registration list, so keying the shortcut
+        // on the hash let a stored entry turn a submission a fresh
+        // store refuses into `Duplicate`. Only the exact header — and,
+        // for a block, the exact body it was stored from — shortcuts,
+        // which needs no parent state and so survives pruning. A
+        // different submission sharing the hash is validated below on
+        // its own merits: its own error if it fails (`PrunedParent`
+        // when the parent state is gone), and `Duplicate` without
+        // rewriting the stored entry if it passes, since descendants
+        // may already have been validated against that entry.
+        let stored = match self.blocks.get(&hash) {
+            Some(entry) => {
+                let exact_body = match body {
+                    None => true,
+                    Some(b) => entry.body == Some(b),
+                };
+                if entry.header == *header && exact_body {
+                    return Ok(Added::Duplicate);
+                }
+                true
+            }
+            None => false,
+        };
         let parent = header.body.prev;
         if !self.contains(&parent) {
             return Err(Error::WrongPrev);
@@ -464,11 +562,15 @@ impl ChainStore {
         // clone per block, not the public paths' clone on top of it.
         let mut state = parent_state.clone();
         apply(&mut state)?;
+        if stored {
+            return Ok(Added::Duplicate);
+        }
         let block_no = header.body.block_no;
         self.blocks.insert(
             hash,
             Entry {
                 header: header.clone(),
+                body,
                 state: Some(state),
                 parent,
                 block_no,
@@ -660,6 +762,7 @@ pub(crate) fn skeleton_store(headers: Vec<Header>) -> ChainStore {
                 parent: header.body.prev,
                 block_no: header.body.block_no,
                 header,
+                body: None,
                 state: None,
                 leader: None,
             },

@@ -589,6 +589,9 @@ A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is
    computed in `u128` in the one helper the ledger and the simulator's
    carrying filter share, instead of panicking in debug or wrapping in
    release; a far-future epoch is then refused by the horizon, as above.
+   The forger's iVRF key retention is derived from the same horizon plus
+   one previous epoch (issue #339): a narrower magic window let a
+   max-horizon commitment delete the current epoch's own key.
 2. `s` is greater than the tip's slot, `prev` is the tip hash, and `block_no` is the tip's plus one.
 3. `P` is registered. `π` verifies against `C_{P,e}` at index `i` under `η_e`, with path length `⌈log2 N⌉`.
 4. `y_leader < φ_f(σ_P)`.

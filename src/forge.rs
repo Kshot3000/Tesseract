@@ -16,7 +16,7 @@ use crate::hash::{h, Hash};
 use crate::hashkes::HashKesState;
 use crate::ivrf::{IvrfKey, IvrfOutput};
 use crate::kes::{KesKey, KesScheme};
-use crate::ledger::{Error, Ledger};
+use crate::ledger::{Error, Ledger, COMMITMENT_HORIZON_EPOCHS};
 use crate::params::Params;
 use crate::scheme;
 
@@ -648,7 +648,7 @@ impl Forger {
         let key = IvrfKey::generate(&self.ivrf_master, epoch, slots_per_epoch);
         let c = key.commitment();
         self.ivrf_keys.insert(epoch, key);
-        self.ivrf_keys.retain(|&e, _| e + 3 >= epoch);
+        self.prune_ivrf_keys(epoch);
         c
     }
 
@@ -662,9 +662,21 @@ impl Forger {
         let key = IvrfKey::generate(&self.ivrf_master, epoch, ledger.params.slots_per_epoch);
         ledger.register_commitment(&self.pool_id(), epoch, key.commitment(), now)?;
         self.ivrf_keys.insert(epoch, key);
-        // Old epochs' keys are no longer needed.
-        self.ivrf_keys.retain(|&e, _| e + 3 >= epoch);
+        self.prune_ivrf_keys(epoch);
         Ok(())
+    }
+
+    /// Drop iVRF keys no registerable commitment can still need (issue
+    /// #339). A commitment may target `COMMITMENT_HORIZON_EPOCHS` past the
+    /// current epoch, so the window is that horizon plus the one previous
+    /// epoch a rollback may return to — the old magic `+ 3` was narrower
+    /// than the horizon and a max-horizon commitment deleted the current
+    /// epoch's own key. `prepare_commitment` has no current-epoch input,
+    /// so a target beyond the registerable horizon can still prune earlier
+    /// keys; every target the ledger would accept is safe.
+    fn prune_ivrf_keys(&mut self, epoch: u64) {
+        self.ivrf_keys
+            .retain(|&e, _| e.saturating_add(COMMITMENT_HORIZON_EPOCHS + 1) >= epoch);
     }
 
     /// Private leader check: only this pool can run it before it reveals.

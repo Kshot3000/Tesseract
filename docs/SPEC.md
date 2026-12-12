@@ -1355,7 +1355,14 @@ The choosers' own loop bounds are total at extreme caller caps too
 (issue #306): an infeasible ALBA request at `r_cap = u32::MAX` returns
 `None` instead of saturating its retry doubling into an endless loop,
 and the Telescope chain-length bound saturates instead of overflowing
-`8 * n_p`. Ordinary chosen parameters are unchanged.
+`8 * n_p`. Ordinary chosen parameters are unchanged. The Telescope
+search itself allocates nothing sized by those dimensions either
+(issue #357): bins are sparse, keyed only by the bins seats occupy,
+and the path grows as the chain does, so a hand-built huge `n_p` or
+`u` no longer panics on a dense preallocation before any work —
+with the ordinary search order, chain and work count unchanged. That
+is not a work bound: a chain that actually survives many steps still
+costs that work.
 Zero divisors and empty sessions fail closed the same way (issue #312): a
 committee with `rounds_per_period = 0` is refused by cast, both vote
 verifiers and `anchor_for` through one checked position helper, spending no

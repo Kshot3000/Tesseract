@@ -211,7 +211,8 @@ impl<V: Ballot> PerasTelescopeCert<V> {
 
 impl PerasTelescopeCert<Vote> {
     /// Prove from valid votes. None if the Telescope search fails (with
-    /// probability at most 2^failure_bits for `n_p` votes).
+    /// probability at most 2^failure_bits for `n_p` votes a chain can
+    /// reference, seats at most `u16::MAX`, issue #372).
     pub fn prove(
         pc: &PerasCommittee,
         p: &TelescopeParams,

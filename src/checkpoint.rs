@@ -98,11 +98,30 @@ impl CheckpointStore {
         &self.path
     }
 
+    /// Refuse a state this store's own loader would reject (issue #337):
+    /// a period the key does not have, or an offset outside the period.
+    /// Checked through the decoder itself, so the write boundary can
+    /// never drift from the read one. Without it, an out-of-range save
+    /// reported success and atomically replaced a valid live checkpoint
+    /// with one every restart rejected as corrupt.
+    fn check_state(&self, state: &HashKesState) -> io::Result<()> {
+        HashKesState::decode(&state.encode(), self.max_periods, self.slots_per_period)
+            .map(|_| ())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "checkpoint state is outside the key's periods or slots",
+                )
+            })
+    }
+
     /// Persist `state` atomically: write and flush a temporary file next to
     /// the live checkpoint, then rename it into place. A crash at any point
     /// leaves either the old checkpoint or the new one as the live file,
-    /// never a half-written one.
+    /// never a half-written one. An out-of-range state is refused before
+    /// the file is touched, leaving the previous checkpoint intact.
     pub fn save(&self, state: &HashKesState) -> io::Result<()> {
+        self.check_state(state)?;
         self.write_atomically(&state.encode())
     }
 
@@ -111,6 +130,7 @@ impl CheckpointStore {
     /// a crash can never leave a fresh state beside a history that does
     /// not know the key it belongs to (issue #233).
     pub fn save_record(&self, record: &CheckpointRecord) -> io::Result<()> {
+        self.check_state(&record.state)?;
         if record.held_keys.is_empty()
             || record
                 .held_keys

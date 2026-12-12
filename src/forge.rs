@@ -806,17 +806,28 @@ impl Forger {
                     && offset < self.slots_per_kes_period))
     }
 
-    /// Forge a header for `slot` on top of the ledger's tip.
+    /// Forge a header for `slot` on top of the ledger's tip. `None`
+    /// for a slot at or before that tip (issue #371), before any
+    /// nonce, key, anchor, or checkpoint work: SPEC rule 2 refuses
+    /// such a header first (`NotAfterTip`), and since `prev` is the
+    /// tip itself it is never a competing block — that is forged
+    /// against a view whose tip is the parent. An empty ledger has
+    /// no tip to be after.
     pub fn forge(&mut self, ledger: &mut Ledger, slot: u64, body: &[u8]) -> Option<Header> {
+        let (prev, block_no) = match ledger.tip() {
+            Some((hash, no, tip_slot)) => {
+                if slot <= tip_slot {
+                    return None;
+                }
+                (hash, no + 1)
+            }
+            None => ([0; 32], 0),
+        };
         let p = ledger.params.clone();
         let epoch = p.epoch_of(slot);
         let nonce = ledger.nonce_for(epoch);
         let key = self.ivrf_keys.get(&epoch)?;
         let (_, proof) = key.eval(p.slot_in_epoch(slot), &nonce);
-        let (prev, block_no) = match ledger.tip() {
-            Some((hash, no, _)) => (hash, no + 1),
-            None => ([0; 32], 0),
-        };
         let scheme_id = p.scheme_id_at(slot);
         let def = scheme::lookup(scheme_id)?;
         let body = HeaderBody {

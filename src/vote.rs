@@ -52,14 +52,21 @@ impl Committee {
     }
 
     /// The (period, offset) of `round`'s one-time key, or `None`
-    /// when the period does not fit `u32` or `rounds_per_period` is
-    /// zero (issue #312). The one copy: cast, both verifiers and
-    /// `anchor_for` each divided by the public field unchecked, so
-    /// a hand-built zero-round committee panicked every vote path
-    /// instead of using the refusal channel each already carries.
+    /// when the period does not fit `u32`, `rounds_per_period` is
+    /// zero (issue #312), or the period is at or past this
+    /// committee's declared lifetime (issue #325). The one copy:
+    /// cast, both verifiers and `anchor_for` each divided by the
+    /// public field unchecked, so a hand-built zero-round committee
+    /// panicked every vote path instead of using the refusal
+    /// channel each already carries. Bounding the lifetime here
+    /// too matters for the short verifier: an `AnchorBook` does not
+    /// record the lifetime an anchor was registered under, and
+    /// `hashkes::verify_slot` takes none, so a book carried across
+    /// a committee change otherwise verified expired short votes
+    /// the full path refused (issue #317's missed site).
     fn position(&self, round: u64) -> Option<(u32, u64)> {
         let period = u32::try_from(round.checked_div(self.rounds_per_period)?).ok()?;
-        Some((period, round % self.rounds_per_period))
+        (period < self.max_periods).then(|| (period, round % self.rounds_per_period))
     }
 }
 
@@ -118,9 +125,6 @@ pub fn cast(
     block: &Hash,
 ) -> Option<Vote> {
     let (period, offset) = c.position(round)?;
-    if period >= c.max_periods {
-        return None;
-    }
     if !key.evolve_to(period) {
         return None;
     }
@@ -769,7 +773,7 @@ pub fn anchor_for(
     round: u64,
 ) -> Option<hashkes::PeriodAnchor> {
     let (period, _) = c.position(round)?;
-    if period >= c.max_periods || !key.evolve_to(period) {
+    if !key.evolve_to(period) {
         return None;
     }
     Some(key.anchor())

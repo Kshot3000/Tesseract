@@ -17,6 +17,7 @@ use crate::hashkes::HashKesState;
 use crate::ivrf::{IvrfKey, IvrfOutput};
 use crate::kes::{KesKey, KesScheme};
 use crate::ledger::{Error, Ledger, COMMITMENT_HORIZON_EPOCHS};
+use crate::merkle::depth;
 use crate::params::Params;
 use crate::scheme;
 
@@ -748,6 +749,39 @@ impl Forger {
         })
     }
 
+    /// Whether this pool's KES key can sign relative `period` at
+    /// `offset` under a ledger's parameters, checked without
+    /// touching the key (issue #355, the block-production copy of
+    /// the preflight issues #341/#349/#353 gave the voting
+    /// wrappers). The key was built under this forger's own scheme
+    /// and tree parameters, but `forge` signs under the ledger's:
+    /// evolving first meant a construction mismatch or an offset
+    /// past the key's own slots was refused only by `sign`, after
+    /// earlier periods were erased (and, anchored, after the
+    /// external anchor had reserved the position), and a
+    /// tree-shape or declared-lifetime mismatch returned a header
+    /// every KES verifier refuses, spending the key the same way.
+    ///
+    /// Scheme is exact: HashWots and HashAnchored share a key type
+    /// but not a chain — the certificates are for different scheme
+    /// ids, and a WOTS+ forger cannot even register on an anchored
+    /// ledger — so neither cross case is a flow to keep. Shape is
+    /// by depth, not exact equality, as in `matches_declared`
+    /// (issue #349): a same-depth truncated lifetime or period
+    /// length in range is what the verifier intentionally accepts
+    /// (issue #317). An ML-DSA key has no slots per period
+    /// (`KesKey::generate` ignores them; the ledger's period length
+    /// only maps the slot to a period), so only the hash key has a
+    /// bottom tree and an offset to check.
+    fn kes_matches(&self, scheme: KesScheme, p: &Params, period: u32, offset: u64) -> bool {
+        self.scheme == scheme
+            && period < p.max_kes_periods
+            && depth(u64::from(self.max_kes_periods)) == depth(u64::from(p.max_kes_periods))
+            && (!scheme.is_hash()
+                || (depth(self.slots_per_kes_period) == depth(p.slots_per_kes_period)
+                    && offset < self.slots_per_kes_period))
+    }
+
     /// Forge a header for `slot` on top of the ledger's tip.
     pub fn forge(&mut self, ledger: &mut Ledger, slot: u64, body: &[u8]) -> Option<Header> {
         let p = ledger.params.clone();
@@ -783,6 +817,14 @@ impl Forger {
                 // the first header that uses it (evolution was always
                 // signing-driven — an idle pool does not evolve).
                 let period = p.kes_period_of(slot)?.checked_sub(self.start_period)?;
+                let offset = p.slot_in_kes_period(slot);
+                // Issue #355: the ledger's KES parameters against the
+                // key's own, before the forward-only key (or the
+                // external anchor below) is touched. In this branch
+                // only: a classical header stays ungated (#323).
+                if !self.kes_matches(scheme, &p, period, offset) {
+                    return None;
+                }
                 if !self.kes.evolve_to(period) {
                     return None;
                 }
@@ -796,7 +838,6 @@ impl Forger {
                 } else {
                     p.kes_scheme()
                 };
-                let offset = p.slot_in_kes_period(slot);
                 if let Some(anchor) = &self.anchor {
                     // External monotonic anchor (SPEC §12, issue #219):
                     // reserve the position outside the restorable image

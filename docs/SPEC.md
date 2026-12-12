@@ -593,6 +593,14 @@ A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is
 8. If the scheme is hybrid or PQ-only, `start_period ≤ t < start_period + T` for that OC, and the KES signature verifies under its `kes_pk` over `SignedBytes`, for relative period `t - start_period` and, for hash KES, slot offset `s mod slots_per_kes_period`.
 9. If the node is configured with a cutover checkpoint `(n, c)` and `block_no = n`, then `H("checkpoint", hash(B), hash(era schedule)) = c`.
 
+Rule 8's "if" binds the producer and the pre-check too (issue #323): a
+classical-only header has no KES period, so forging one is not refused by an
+expired, unstarted or already-evolved KES key and does not spend the key's
+forward-only evolution — the key catches up at the first header that signs
+with it, evolution having always been signing-driven — and the parallel
+pre-check (§7c) caches it without demanding an in-range period. Honest-forger
+liveness only; no header the ledger refused is now accepted.
+
 ## 7a. Operational certificates on chain
 
 Praos puts the OC (with its cold signature) in every header. With an ML-DSA cold key that

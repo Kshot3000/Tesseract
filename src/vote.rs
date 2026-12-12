@@ -114,9 +114,13 @@ impl Vote {
     }
 }
 
-/// Cast `seat`'s vote for `block` in `round`. Returns None if the key already
-/// signed this round or a later one (a one-time key is never reused), or if
-/// the round is past the key's last period.
+/// Cast `seat`'s vote for `block` in `round`. Returns None if the committee
+/// has no such seat (issue #341: checked before the key is touched, so a
+/// stale committee or an off-by-one seat cannot spend the one-time key —
+/// or, for a round in a later period, evolve away every earlier period —
+/// on a vote every verifier refuses), if the key already signed this round
+/// or a later one (a one-time key is never reused), or if the round is past
+/// the key's last period.
 pub fn cast(
     key: &mut HashKesSecret,
     c: &Committee,
@@ -124,6 +128,7 @@ pub fn cast(
     round: u64,
     block: &Hash,
 ) -> Option<Vote> {
+    c.keys.get(seat as usize)?;
     let (period, offset) = c.position(round)?;
     if !key.evolve_to(period) {
         return None;

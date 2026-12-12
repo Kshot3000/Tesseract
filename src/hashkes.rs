@@ -384,7 +384,15 @@ impl HashKesSecret {
         true
     }
 
+    /// Evolve forward until `period`. A key can never go backwards, and
+    /// a refusal — an earlier period, or one the key does not have —
+    /// leaves the key as it was (issue #329: evolving first and
+    /// discovering exhaustion afterwards erased every period up to the
+    /// last before returning false).
     pub fn evolve_to(&mut self, period: u32) -> bool {
+        if period < self.period || period >= self.max_periods {
+            return false;
+        }
         while self.period < period {
             if !self.evolve() {
                 return false;

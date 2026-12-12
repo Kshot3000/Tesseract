@@ -120,8 +120,13 @@ impl KesSecret {
         true
     }
 
-    /// Evolve forward until `period`. A key can never go backwards.
+    /// Evolve forward until `period`. A key can never go backwards, and
+    /// a refusal — an earlier period, or one the key does not have —
+    /// leaves the key as it was (issue #329, as in the hash KES).
     pub fn evolve_to(&mut self, period: u32) -> bool {
+        if period < self.period || period >= self.max_periods {
+            return false;
+        }
         while self.period < period {
             if !self.evolve() {
                 return false;

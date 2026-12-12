@@ -608,7 +608,11 @@ expired, unstarted or already-evolved KES key and does not spend the key's
 forward-only evolution — the key catches up at the first header that signs
 with it, evolution having always been signing-driven — and the parallel
 pre-check (§7c) caches it without demanding an in-range period. Honest-forger
-liveness only; no header the ledger refused is now accepted.
+liveness only; no header the ledger refused is now accepted. A refused
+evolution is likewise non-destructive (issue #329): asking either KES key
+for an earlier period, or one it does not have, leaves it as it was, so a
+forge attempt for a slot past the key's lifetime cannot erase the pool's
+actual current period on its way to returning nothing.
 
 ## 7a. Operational certificates on chain
 

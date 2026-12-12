@@ -18,7 +18,7 @@
 use crate::block::{pool_id, Registration, COLD_VK_LEN};
 use crate::hash::Hash;
 use crate::leader::valid_active_slot_coeff;
-use crate::ledger::{Error, Ledger};
+use crate::ledger::{commitment_on_time, Error, Ledger};
 use crate::params::Params;
 
 /// One pool at genesis.
@@ -221,6 +221,12 @@ pub fn pool_seed(seed_base: u8, i: usize) -> [u8; 32] {
 /// `genesis.ledger()` followed by `apply_block` on each block reproduces
 /// the chain. Used by the tests and by the light-client vector generator
 /// (`wasm/`).
+///
+/// A sparse chain can miss rule 7.1's window entirely (issue #361):
+/// commitments whose deadline passed with no block to carry them are
+/// dropped, not carried late, and a pool whose commitment for an
+/// epoch never landed produces nothing that epoch — the epoch is
+/// lost, as in netsim, not the run.
 pub fn simulate(params: &Params, pools: usize, epochs: u64, seed_base: u8) -> Simulation {
     use crate::forge::Forger;
     use crate::kes::KesScheme;
@@ -276,10 +282,23 @@ pub fn simulate(params: &Params, pools: usize, epochs: u64, seed_base: u8) -> Si
                 }
             }
         }
-        let Some(i) = (0..pools).find(|&i| forgers[i].check_leader(&mut state, slot).is_some())
-        else {
+        // Issue #361: `check_leader` reads the local iVRF key, so a
+        // pool whose commitment for this epoch missed rule 7.1's
+        // window still "leads" — but no header of its can apply.
+        let epoch = params.epoch_of(slot);
+        let Some(i) = (0..pools).find(|&i| {
+            state.has_commitment(&forgers[i].pool_id(), epoch)
+                && forgers[i].check_leader(&mut state, slot).is_some()
+        }) else {
             continue;
         };
+        // The carrying filter netsim already applied: a commitment
+        // rides only while its settlement window is open. Anchors
+        // and certificates have no timing rule and stay.
+        pending.retain(|r| match r {
+            Registration::Commitment { epoch, .. } => commitment_on_time(params, slot, *epoch),
+            Registration::OpCert { .. } | Registration::Anchor { .. } => true,
+        });
         let mut view = state.clone();
         let block = forgers[i]
             .forge_block(&mut view, slot, std::mem::take(&mut pending))

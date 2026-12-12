@@ -107,7 +107,7 @@ fn main() {
     let mut slot = 0u64;
     let (mut nf, mut ns) = (0u32, 0u32);
     while ns < reps {
-        let a = cfg.author_of(slot);
+        let a = cfg.author_of(slot).unwrap();
         let anchored = st.anchored_for(&cfg, slot);
         let t = Instant::now();
         let h = aura::seal(&cfg, header(&tip, slot), &mut keys[a], anchored).unwrap();

@@ -33,5 +33,5 @@ fn evolved_keys_still_sign() {
     let mpk = m.public_key();
     assert!(m.evolve_to(3));
     let sig = m.sign(b"m");
-    assert!(tesseract::kes::verify(&mpk, m.depth(), 3, b"m", &sig));
+    assert!(tesseract::kes::verify(&mpk, 4, 3, b"m", &sig));
 }

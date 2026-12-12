@@ -22,7 +22,7 @@ fn chain_exports_follow_the_ledger() {
         mut state,
         ..
     } = simulate(&params, 3, 1, 50);
-    let g = genesis.encode();
+    let g = genesis.encode().unwrap();
     unsafe {
         let c = tw_chain_open(g.as_ptr(), g.len());
         assert!(!c.is_null());

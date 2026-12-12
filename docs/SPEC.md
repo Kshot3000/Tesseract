@@ -53,7 +53,7 @@ Each stake pool holds:
 - Period `t` key pair: `ML-DSA.KeyGen(H("kes/leaf-seed", s_t))`.
 - Public key: Merkle root over `H("kes/vk", vk_t)` for `t = 0 … T-1`.
 - Signature for period `t`: `(t, vk_t, ML-DSA.Sign(sk_t, m), path_t)`, 3,929 bytes.
-- Verify: path length equals `log2 T`, `vk_t` is leaf `t`, and ML-DSA verifies.
+- Verify: `t < T` (tree padding is not lifetime — 5 and 8 periods share a depth, issue #317), path length equals the depth for `T`, `vk_t` is leaf `t`, and ML-DSA verifies. The hash-KES full verifier and the anchored header check enforce the same period bound `verify_anchor` always did, so an expired in-memory vote or certificate is refused at the primitive, not only by the wire decoder.
 - **Forward security.** Evolving replaces `s_t` with `s_{t+1}` and erases `s_t`.
   Recovering an earlier key requires inverting H. The key-generation `seed`
   must be erased too once `s_0` is derived, since it regenerates every period. A production version must
@@ -330,7 +330,12 @@ short votes), and only a Peras envelope names its round and certified
 block. Caller framing chooses the decoder and pairs a justification with
 the certificate, round and target it belongs to. A Peras plain
 certificate's 2-byte count caps it at 65,535 votes, so its encoder
-refuses more rather than truncating, as a justification's does; a
+refuses more rather than truncating, as a justification's does; the
+same rule covers a Telescope chain seat past its 2-byte reference (the
+old cast wrote seat 65,536 as seat 0, which the decoder accepted as
+that other certificate), a genesis past its 1-byte era or 2-byte pool
+and registration counts or with a wrong-length cold key, and a
+checkpoint record past its 4-byte key count (issue #310). A
 certificate below the 3/4 quorum, the empty one included, decodes,
 since the quorum, the signatures, the weights and the Telescope proof
 are the verifiers'. The count-free full
@@ -455,7 +460,14 @@ complete registration) fails `BadTag`, but any sequence of complete
 registrations appended decodes — each fixture registration on its own,
 73 zero bytes (an all-zero commitment) and 146 zero bytes (two) are
 pinned — and each is refused only by `apply_block` with `WrongBodyHash`.
-No decoder defect was found; `src/wire.rs` is unchanged. A seeded fuzzer feeds random
+No decoder defect was found; `src/wire.rs` is unchanged. The same
+body commitment is checked before every acceptance shortcut (issue
+#314): `ChainStore::add_block` refuses a swapped body with
+`WrongBodyHash` even when its header is already stored (not
+`Duplicate`), and `Mempool::include_block` records and drains nothing
+for a body the header does not commit to and never overwrites an
+existing rollback record with different registrations; a genuine
+duplicate is unchanged. A seeded fuzzer feeds random
 bytes and structure-aware mutations
 (byte sets, length-field rewrites, inserts, deletes, splices within each
 target's corpus — headers and blocks mix schemes, the other corpora are one
@@ -1269,6 +1281,15 @@ The choosers' own loop bounds are total at extreme caller caps too
 `None` instead of saturating its retry doubling into an endless loop,
 and the Telescope chain-length bound saturates instead of overflowing
 `8 * n_p`. Ordinary chosen parameters are unchanged.
+Zero divisors and empty sessions fail closed the same way (issue #312): a
+committee with `rounds_per_period = 0` is refused by cast, both vote
+verifiers and `anchor_for` through one checked position helper, spending no
+one-time key; an AURA session with no authorities or `turns_per_period = 0`
+has no author or key position, so sealing and header checks refuse it; and
+`kes_period_of` returns `None` for a zero period length. The plain-`u64`
+epoch/slot accessors keep their `params_sane` nonzero-length precondition
+rather than inventing epoch 0. Hand-built public-field configs only — decoded
+genesis was already sanity-checked — so no published number moves.
 
 - **Votes.** Every `round` slots (default 20), each pool signs a real
   hash-KES vote (`src/vote.rs`) for the block `vdepth` blocks behind its tip

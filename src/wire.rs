@@ -764,16 +764,25 @@ pub fn decode_substrate_header(bytes: &[u8], max_bytes: usize) -> R<SubstrateHea
 /// Wire form of a Telescope certificate: start (4 bytes), the `u` chain
 /// seat references (2 bytes each), then one vote per distinct seat in the
 /// chain, in increasing seat order. Its length is `TelescopeCert::encoded_len`.
-pub fn encode_telescope<V: Ballot>(cert: &TelescopeCert<V>) -> Vec<u8> {
+/// None when a chain seat does not fit its 2-byte reference (issue #310),
+/// as [`encode_peras_cert`] refuses a count it cannot write: the old cast
+/// wrote seat 65,536 as seat 0, byte-identical to the seat-0 certificate,
+/// which the strict decoder then accepted as that other certificate.
+pub fn encode_telescope<V: Ballot>(cert: &TelescopeCert<V>) -> Option<Vec<u8>> {
+    let chain: Vec<u16> = cert
+        .chain
+        .iter()
+        .map(|&s| u16::try_from(s).ok())
+        .collect::<Option<_>>()?;
     let mut out = Vec::with_capacity(cert.encoded_len());
     out.extend_from_slice(&cert.start.to_le_bytes());
-    for &s in &cert.chain {
-        out.extend_from_slice(&(s as u16).to_le_bytes());
+    for s in chain {
+        out.extend_from_slice(&s.to_le_bytes());
     }
     for v in &cert.votes {
         v.encode_to(&mut out);
     }
-    out
+    Some(out)
 }
 
 fn telescope<V>(
@@ -1077,12 +1086,12 @@ pub fn decode_peras_cert_short(bytes: &[u8], c: &Committee) -> R<PerasCert<Short
 /// Wire form of a Peras Telescope certificate, the layout
 /// `PerasTelescopeCert::encoded_len` states: round, slot, hash, then
 /// the Telescope certificate in [`encode_telescope`]'s form, full or
-/// short votes.
-pub fn encode_peras_telescope_cert<V: Ballot>(cert: &PerasTelescopeCert<V>) -> Vec<u8> {
+/// short votes. None exactly when the inner certificate's is (#310).
+pub fn encode_peras_telescope_cert<V: Ballot>(cert: &PerasTelescopeCert<V>) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(cert.encoded_len());
     push_peras_head(&mut out, cert.round, &cert.point);
-    out.extend_from_slice(&encode_telescope(&cert.cert));
-    out
+    out.extend_from_slice(&encode_telescope(&cert.cert)?);
+    Some(out)
 }
 
 fn peras_telescope_cert<V: Ballot>(

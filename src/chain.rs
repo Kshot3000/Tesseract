@@ -425,6 +425,13 @@ impl ChainStore {
     /// only in the stored state after this block, so they exist only on
     /// this block's branch.
     pub fn add_block(&mut self, block: &Block) -> Result<Added, Error> {
+        // Before the duplicate shortcut in `add_validated` (issue #314):
+        // a stored header must not let a swapped body return `Duplicate`
+        // when a fresh store would refuse it. `apply_block_in_place`
+        // checks again, so the ledger path stands alone.
+        if block.header.body.body_hash != block.body_hash() {
+            return Err(Error::WrongBodyHash);
+        }
         self.add_validated(&block.header, |state| state.apply_block_in_place(block))
     }
 

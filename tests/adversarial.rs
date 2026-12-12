@@ -628,15 +628,15 @@ fn every_message_round_trips() {
     for a in &v.anchors {
         assert_eq!(wire::decode_anchor(&enc_anchor(a), &v.c).unwrap(), *a);
     }
-    let cb = wire::encode_telescope(&v.cert);
+    let cb = wire::encode_telescope(&v.cert).unwrap();
     assert_eq!(cb.len(), v.cert.encoded_len());
     let back = wire::decode_telescope(&cb, &v.p, &v.c).unwrap();
-    assert_eq!(wire::encode_telescope(&back), cb);
+    assert_eq!(wire::encode_telescope(&back).unwrap(), cb);
     assert!(verify_telescope(&v.c, &v.p, ROUND, &BLOCK, &back));
-    let sb = wire::encode_telescope(&v.short_cert);
+    let sb = wire::encode_telescope(&v.short_cert).unwrap();
     assert_eq!(sb.len(), v.short_cert.encoded_len());
     let back = wire::decode_telescope_short(&sb, &v.p, &v.c).unwrap();
-    assert_eq!(wire::encode_telescope(&back), sb);
+    assert_eq!(wire::encode_telescope(&back).unwrap(), sb);
     assert!(verify_telescope_short(
         &v.c, &v.book, &v.p, ROUND, &BLOCK, &back
     ));
@@ -736,7 +736,7 @@ fn no_mutated_vote_anchor_or_certificate_is_accepted() {
     assert_eq!(v.cert.chain.len(), 14);
     assert_eq!(v.cert.votes.len(), 13);
     assert!(v.cert.votes.iter().all(|x| x.encoded_len() == 1_216));
-    let full = wire::encode_telescope(&v.cert);
+    let full = wire::encode_telescope(&v.cert).unwrap();
     assert_eq!(full.len(), 15_840);
     assert_eq!(v.cert.encoded_len(), full.len());
     let (mut mutations, mut decoded) = (0usize, 0usize);
@@ -752,7 +752,7 @@ fn no_mutated_vote_anchor_or_certificate_is_accepted() {
     });
     assert_eq!((mutations, decoded), (47_520, 46_827));
     sweep(
-        &wire::encode_telescope(&v.short_cert),
+        &wire::encode_telescope(&v.short_cert).unwrap(),
         &MASKS,
         usize::MAX,
         |m| match wire::decode_telescope_short(m, &v.p, &v.c) {
@@ -783,7 +783,7 @@ fn truncated_or_padded_messages_do_not_decode() {
         wire::decode_short_vote(x, &v.c)
     });
     truncations_and_padding(&enc_anchor(&v.anchors[0]), |x| wire::decode_anchor(x, &v.c));
-    truncations_and_padding(&wire::encode_telescope(&v.short_cert), |x| {
+    truncations_and_padding(&wire::encode_telescope(&v.short_cert).unwrap(), |x| {
         wire::decode_telescope_short(x, &v.p, &v.c)
     });
 }
@@ -1230,22 +1230,22 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
                 .is_ok()
         },
     );
-    let cert_corpus = vec![wire::encode_telescope(&v.cert)];
+    let cert_corpus = vec![wire::encode_telescope(&v.cert).unwrap()];
     decoded += fuzz(
         "telescope",
         0x7e1e,
         &cert_corpus,
         |b| wire::decode_telescope(b, &v.p, &v.c),
-        wire::encode_telescope,
+        |x| wire::encode_telescope(x).unwrap(),
         |_, x| verify_telescope(&v.c, &v.p, ROUND, &BLOCK, x),
     );
-    let short_cert_corpus = vec![wire::encode_telescope(&v.short_cert)];
+    let short_cert_corpus = vec![wire::encode_telescope(&v.short_cert).unwrap()];
     decoded += fuzz(
         "short telescope",
         0x5c3e,
         &short_cert_corpus,
         |b| wire::decode_telescope_short(b, &v.p, &v.c),
-        wire::encode_telescope,
+        |x| wire::encode_telescope(x).unwrap(),
         |_, x| verify_telescope_short(&v.c, &v.book, &v.p, ROUND, &BLOCK, x),
     );
     let supports: Vec<Support> = v
@@ -1257,13 +1257,13 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
         })
         .collect();
     let support_cert = prove_telescope(&v.p, ROUND, &BLOCK, &supports).expect("certifies");
-    let support_corpus = vec![wire::encode_telescope(&support_cert)];
+    let support_corpus = vec![wire::encode_telescope(&support_cert).unwrap()];
     decoded += fuzz(
         "support telescope",
         0x5099,
         &support_corpus,
         |b| wire::decode_telescope_support(b, &v.p, &v.c),
-        wire::encode_telescope,
+        |x| wire::encode_telescope(x).unwrap(),
         |_, x| verify_telescope_support(&v.c, &v.p, ROUND, &BLOCK, x, |a, b| a == b),
     );
     let short_supports: Vec<Support<ShortVote>> = v
@@ -1276,13 +1276,13 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
         .collect();
     let short_support_cert =
         prove_telescope(&v.p, ROUND, &BLOCK, &short_supports).expect("certifies");
-    let short_support_corpus = vec![wire::encode_telescope(&short_support_cert)];
+    let short_support_corpus = vec![wire::encode_telescope(&short_support_cert).unwrap()];
     decoded += fuzz(
         "short support telescope",
         0x5599,
         &short_support_corpus,
         |b| wire::decode_telescope_support_short(b, &v.p, &v.c),
-        wire::encode_telescope,
+        |x| wire::encode_telescope(x).unwrap(),
         |_, x| verify_telescope_support_short(&v.c, &v.book, &v.p, ROUND, &BLOCK, x, |a, b| a == b),
     );
     // Full collection has no count prefix: a vote-boundary prefix is a
@@ -1336,22 +1336,23 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
         |_, x| x.verify_short(&peras_pc, &peras_book).is_ok(),
     );
     let peras = peras();
-    let peras_tele_corpus = vec![wire::encode_peras_telescope_cert(&peras.telescope)];
+    let peras_tele_corpus = vec![wire::encode_peras_telescope_cert(&peras.telescope).unwrap()];
     decoded += fuzz(
         "peras telescope",
         0x9e4c,
         &peras_tele_corpus,
         |b| wire::decode_peras_telescope_cert(b, &peras.p, &peras.pc.committee),
-        wire::encode_peras_telescope_cert,
+        |x| wire::encode_peras_telescope_cert(x).unwrap(),
         |_, x| x.verify(&peras.pc, &peras.p).is_ok(),
     );
-    let peras_tele_short_corpus = vec![wire::encode_peras_telescope_cert(&peras.telescope_short)];
+    let peras_tele_short_corpus =
+        vec![wire::encode_peras_telescope_cert(&peras.telescope_short).unwrap()];
     decoded += fuzz(
         "short peras telescope",
         0x9e4d,
         &peras_tele_short_corpus,
         |b| wire::decode_peras_telescope_cert_short(b, &peras.p, &peras.pc.committee),
-        wire::encode_peras_telescope_cert,
+        |x| wire::encode_peras_telescope_cert(x).unwrap(),
         |_, x| x.verify_short(&peras.pc, &peras.book, &peras.p).is_ok(),
     );
     // The first three blocks are one hash-KES chain: the last two headers
@@ -1386,7 +1387,7 @@ fn certificate_votes_must_follow_the_chain() {
     let mut swapped = v.cert.clone();
     swapped.votes.swap(0, 1);
     assert_eq!(
-        wire::decode_telescope(&wire::encode_telescope(&swapped), &v.p, &v.c).err(),
+        wire::decode_telescope(&wire::encode_telescope(&swapped).unwrap(), &v.p, &v.c).err(),
         Some(WireError::NotCanonical("telescope votes"))
     );
     // Replace a chain seat's vote with a valid vote from a seat outside it.
@@ -1397,9 +1398,11 @@ fn certificate_votes_must_follow_the_chain() {
         .unwrap();
     let mut foreign = v.cert.clone();
     foreign.votes[n - 1] = outsider.clone();
-    assert!(wire::decode_telescope(&wire::encode_telescope(&foreign), &v.p, &v.c).is_err());
+    assert!(
+        wire::decode_telescope(&wire::encode_telescope(&foreign).unwrap(), &v.p, &v.c).is_err()
+    );
     // A chain seat outside the committee.
-    let mut b = wire::encode_telescope(&v.cert);
+    let mut b = wire::encode_telescope(&v.cert).unwrap();
     b[4..6].copy_from_slice(&(v.c.seats() as u16).to_le_bytes());
     assert_eq!(
         wire::decode_telescope(&b, &v.p, &v.c).err(),
@@ -1673,7 +1676,7 @@ fn peras_certificates_decode_strictly() {
 fn peras_telescope_certificates_decode_strictly() {
     let f = peras();
     let c = &f.pc.committee;
-    let bytes = wire::encode_peras_telescope_cert(&f.telescope);
+    let bytes = wire::encode_peras_telescope_cert(&f.telescope).unwrap();
     assert_eq!(bytes.len(), f.telescope.encoded_len());
     assert_eq!(bytes.len(), 48 + f.telescope.cert.encoded_len());
     let back = wire::decode_peras_telescope_cert(&bytes, &f.p, c).unwrap();
@@ -1703,8 +1706,12 @@ fn peras_telescope_certificates_decode_strictly() {
     let mut swapped = f.telescope.clone();
     swapped.cert.votes.swap(0, 1);
     assert_eq!(
-        wire::decode_peras_telescope_cert(&wire::encode_peras_telescope_cert(&swapped), &f.p, c)
-            .err(),
+        wire::decode_peras_telescope_cert(
+            &wire::encode_peras_telescope_cert(&swapped).unwrap(),
+            &f.p,
+            c
+        )
+        .err(),
         Some(WireError::NotCanonical("telescope votes"))
     );
     // A moved point decodes; the proof is for the named block no longer.
@@ -1716,7 +1723,7 @@ fn peras_telescope_certificates_decode_strictly() {
         .is_err());
 
     // The short form, into the anchor book's verifier.
-    let bytes = wire::encode_peras_telescope_cert(&f.telescope_short);
+    let bytes = wire::encode_peras_telescope_cert(&f.telescope_short).unwrap();
     assert_eq!(bytes.len(), f.telescope_short.encoded_len());
     let back = wire::decode_peras_telescope_cert_short(&bytes, &f.p, c).unwrap();
     assert_eq!((back.round, back.point), (PERAS_ROUND, PERAS_POINT));
@@ -1731,7 +1738,7 @@ fn peras_telescope_certificates_decode_strictly() {
     swapped.cert.votes.swap(0, 1);
     assert_eq!(
         wire::decode_peras_telescope_cert_short(
-            &wire::encode_peras_telescope_cert(&swapped),
+            &wire::encode_peras_telescope_cert(&swapped).unwrap(),
             &f.p,
             c
         )
@@ -1815,7 +1822,7 @@ fn no_mutated_peras_certificate_envelope_is_accepted() {
     // fixture asserts both originals verify.
     let f = peras();
     let c2 = &f.pc.committee;
-    let tf = wire::encode_peras_telescope_cert(&f.telescope);
+    let tf = wire::encode_peras_telescope_cert(&f.telescope).unwrap();
     assert_eq!(f.telescope.cert.chain.len(), 17);
     assert_eq!(f.telescope.cert.votes.len(), 13);
     assert_eq!(tf.len(), 15_894);
@@ -1827,7 +1834,7 @@ fn no_mutated_peras_certificate_envelope_is_accepted() {
             Err(_) => false,
             Ok(x) => {
                 assert_eq!(
-                    wire::encode_peras_telescope_cert(&x),
+                    wire::encode_peras_telescope_cert(&x).unwrap(),
                     m,
                     "two encodings of one certificate"
                 );
@@ -1835,7 +1842,7 @@ fn no_mutated_peras_certificate_envelope_is_accepted() {
             }
         },
     );
-    let ts = wire::encode_peras_telescope_cert(&f.telescope_short);
+    let ts = wire::encode_peras_telescope_cert(&f.telescope_short).unwrap();
     assert_eq!(f.telescope_short.cert.chain.len(), 17);
     assert_eq!(f.telescope_short.cert.votes.len(), 13);
     assert_eq!(ts.len(), 8_068);
@@ -1847,7 +1854,7 @@ fn no_mutated_peras_certificate_envelope_is_accepted() {
             Err(_) => false,
             Ok(x) => {
                 assert_eq!(
-                    wire::encode_peras_telescope_cert(&x),
+                    wire::encode_peras_telescope_cert(&x).unwrap(),
                     m,
                     "two encodings of one certificate"
                 );
@@ -1893,7 +1900,7 @@ fn no_mutated_peras_telescope_envelope_at_64bit_params_is_accepted() {
         (30, 13, 57, 821, 1 << 59)
     );
     let c2 = &f.pc.committee;
-    let tf = wire::encode_peras_telescope_cert(&f.telescope);
+    let tf = wire::encode_peras_telescope_cert(&f.telescope).unwrap();
     assert_eq!(f.telescope.cert.chain.len(), 57);
     assert_eq!(f.telescope.cert.votes.len(), 26);
     assert_eq!(tf.len(), 31_782);
@@ -1905,7 +1912,7 @@ fn no_mutated_peras_telescope_envelope_at_64bit_params_is_accepted() {
             Err(_) => false,
             Ok(x) => {
                 assert_eq!(
-                    wire::encode_peras_telescope_cert(&x),
+                    wire::encode_peras_telescope_cert(&x).unwrap(),
                     m,
                     "two encodings of one certificate"
                 );
@@ -1913,7 +1920,7 @@ fn no_mutated_peras_telescope_envelope_at_64bit_params_is_accepted() {
             }
         },
     );
-    let ts = wire::encode_peras_telescope_cert(&f.telescope_short);
+    let ts = wire::encode_peras_telescope_cert(&f.telescope_short).unwrap();
     assert_eq!(f.telescope_short.cert.chain.len(), 57);
     assert_eq!(f.telescope_short.cert.votes.len(), 26);
     assert_eq!(ts.len(), 16_130);
@@ -1925,7 +1932,7 @@ fn no_mutated_peras_telescope_envelope_at_64bit_params_is_accepted() {
             Err(_) => false,
             Ok(x) => {
                 assert_eq!(
-                    wire::encode_peras_telescope_cert(&x),
+                    wire::encode_peras_telescope_cert(&x).unwrap(),
                     m,
                     "two encodings of one certificate"
                 );
@@ -1983,7 +1990,7 @@ fn aura_chain() -> Aura {
                 slot.to_le_bytes().to_vec(),
             )],
         };
-        let a = cfg.author_of(slot);
+        let a = cfg.author_of(slot).unwrap();
         let h = seal(&cfg, unsealed, &mut keys[a], state.anchored_for(&cfg, slot)).unwrap();
         headers.push((state.clone(), h.clone()));
         state.check_header(&cfg, &h, slot).unwrap();
@@ -2194,7 +2201,7 @@ fn aura_headers_decode_from_bytes_and_fuzzed_headers_never_verify() {
             state
                 .clone()
                 .check_header(&a.cfg, &decoded, slot + a.cfg.allowed_drift),
-            Ok((slot, a.cfg.author_of(slot)))
+            Ok((slot, a.cfg.author_of(slot).unwrap()))
         );
     }
     assert_eq!(seal_bytes(&a.headers[0].1)[0], 1, "full seal");
@@ -2248,10 +2255,10 @@ fn descendant_support_and_justification_round_trip_from_bytes() {
         })
         .collect();
     let cert = prove_telescope(&v.p, ROUND, &target, &supports).expect("certifies");
-    let cb = wire::encode_telescope(&cert);
+    let cb = wire::encode_telescope(&cert).unwrap();
     assert_eq!(cb.len(), cert.encoded_len());
     let back = wire::decode_telescope_support(&cb, &v.p, &v.c).unwrap();
-    assert_eq!(wire::encode_telescope(&back), cb);
+    assert_eq!(wire::encode_telescope(&back).unwrap(), cb);
     assert!(verify_telescope_support(
         &v.c, &v.p, ROUND, &target, &back, &descends
     ));
@@ -2265,10 +2272,10 @@ fn descendant_support_and_justification_round_trip_from_bytes() {
         })
         .collect();
     let short_cert = prove_telescope(&v.p, ROUND, &target, &shorts).expect("certifies");
-    let sb = wire::encode_telescope(&short_cert);
+    let sb = wire::encode_telescope(&short_cert).unwrap();
     assert_eq!(sb.len(), short_cert.encoded_len());
     let back = wire::decode_telescope_support_short(&sb, &v.p, &v.c).unwrap();
-    assert_eq!(wire::encode_telescope(&back), sb);
+    assert_eq!(wire::encode_telescope(&back).unwrap(), sb);
     assert!(verify_telescope_support_short(
         &v.c, &v.book, &v.p, ROUND, &target, &back, &descends
     ));
@@ -2397,11 +2404,12 @@ fn fuzzed_genesis_never_panics_and_decodes_canonically() {
             simulate(&Params::small().with_kes(k), 2, 0, 3)
                 .genesis
                 .encode()
+                .unwrap()
         })
         .collect();
     let decoded = fuzz_canonical("genesis", 0x6e5e, &corpus, wire::decode_genesis, |g| {
         let _ = g.ledger();
-        Genesis::encode(g)
+        Genesis::encode(g).unwrap()
     });
     assert!(decoded > 0, "fuzzer never produced a decodable genesis");
 }

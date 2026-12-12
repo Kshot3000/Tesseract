@@ -771,17 +771,24 @@ impl AnchorBook {
     }
 }
 
-/// The anchor `key` publishes for the period containing `round`.
+/// The anchor `key` publishes for the period containing `round`,
+/// without evolving the key (issue #345): a seat registers a later
+/// period's anchor ahead of time, and evolution is irreversible, so
+/// evolving here destroyed every earlier period's voting key.
+/// `None` for a period already past or beyond the key's lifetime.
 pub fn anchor_for(
     key: &mut HashKesSecret,
     c: &Committee,
     round: u64,
 ) -> Option<hashkes::PeriodAnchor> {
     let (period, _) = c.position(round)?;
-    if !key.evolve_to(period) {
-        return None;
+    if period == key.period() {
+        // The current period's anchor comes from the bottom tree the
+        // key signs with, built once (mirrors `KesKey::anchor_at`).
+        Some(key.anchor())
+    } else {
+        key.anchor_at(period)
     }
-    Some(key.anchor())
 }
 
 /// A vote without its per-period half: seat plus the slot signature.

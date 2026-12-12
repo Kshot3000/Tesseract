@@ -82,7 +82,7 @@ fn main() {
     time("KES: verify header", 100, || {
         assert!(kes::verify(
             &kes_key.public_key(),
-            kes_key.depth(),
+            p.max_kes_periods,
             0,
             &msg,
             &sig

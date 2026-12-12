@@ -143,8 +143,14 @@ impl KesSecret {
     }
 }
 
-pub fn verify(pk: &Hash, depth: usize, period: u32, msg: &[u8], s: &KesSignature) -> bool {
-    if s.period != period || s.path.len() != depth {
+/// Verify under a declared lifetime, not a bare tree depth
+/// (issue #317): 5 and 8 periods share depth 3, so depth alone let
+/// an 8-period key's period-7 signature satisfy a 5-period verifier.
+pub fn verify(pk: &Hash, max_periods: u32, period: u32, msg: &[u8], s: &KesSignature) -> bool {
+    if period >= max_periods
+        || s.period != period
+        || s.path.len() != merkle::depth(u64::from(max_periods))
+    {
         return false;
     }
     if !merkle::verify(pk, &vk_leaf(&s.vk), period as usize, &s.path) {
@@ -170,13 +176,12 @@ mod tests {
     fn sign_verify_across_periods() {
         let mut k = KesSecret::generate(&[9; 32], 8);
         let pk = k.public_key();
-        let d = k.depth();
         for p in 0..8 {
             let s = k.sign(b"header");
-            assert!(verify(&pk, d, p, b"header", &s));
-            assert!(!verify(&pk, d, p, b"other", &s));
+            assert!(verify(&pk, 8, p, b"header", &s));
+            assert!(!verify(&pk, 8, p, b"other", &s));
             if p > 0 {
-                assert!(!verify(&pk, d, p - 1, b"header", &s));
+                assert!(!verify(&pk, 8, p - 1, b"header", &s));
             }
             let more = k.evolve();
             assert_eq!(more, p < 7);
@@ -192,7 +197,7 @@ mod tests {
         // Relabelling the period does not help: the Merkle path pins it.
         let mut forged = s.clone();
         forged.period = 2;
-        assert!(!verify(&pk, k.depth(), 2, b"header", &forged));
+        assert!(!verify(&pk, 8, 2, b"header", &forged));
         assert!(!k.evolve_to(2));
     }
 }
@@ -344,10 +349,7 @@ pub fn verify_any(
 ) -> bool {
     let (max_periods, slots_per_period) = (params.max_kes_periods, params.slots_per_kes_period);
     match (params.kes_scheme(), sig) {
-        (KesScheme::MlDsa44, KesSig::MlDsa(s)) => {
-            let d = merkle::depth(max_periods as u64);
-            verify(pk, d, period, msg, s)
-        }
+        (KesScheme::MlDsa44, KesSig::MlDsa(s)) => verify(pk, max_periods, period, msg, s),
         (KesScheme::HashWots, KesSig::Hash(s)) => {
             hashkes::verify(pk, max_periods, slots_per_period, period, offset, msg, s)
         }
@@ -390,12 +392,16 @@ pub fn verify_anchored(
     msg: &[u8],
     sig: &SlotSig,
 ) -> bool {
-    hashkes::verify_slot(
-        anchor,
-        params.slots_per_kes_period,
-        period,
-        offset,
-        msg,
-        sig,
-    )
+    // The params know the lifetime, so enforce it here too rather
+    // than resting only on the anchor-registration precondition
+    // (issue #317).
+    period < params.max_kes_periods
+        && hashkes::verify_slot(
+            anchor,
+            params.slots_per_kes_period,
+            period,
+            offset,
+            msg,
+            sig,
+        )
 }

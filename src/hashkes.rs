@@ -473,7 +473,12 @@ pub fn verify_and_anchor(
     msg: &[u8],
     s: &HashKesSignature,
 ) -> Option<PeriodAnchor> {
-    if s.period != period
+    // Depth is not lifetime (issue #317): 5 and 8 periods share
+    // depth 3, so without this bound an 8-period key's period-7
+    // signature satisfied a 5-period verifier, while verify_anchor
+    // refused the anchor it proved.
+    if period >= max_periods
+        || s.period != period
         || s.offset != offset
         || offset >= slots_per_period
         || s.top_path.len() != depth(max_periods as u64)

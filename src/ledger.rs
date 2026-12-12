@@ -590,7 +590,7 @@ impl Ledger {
     /// shares every pool (`Arc`, copy-on-write) but copies the pool map,
     /// the nonces and the stake log, so each public apply pays that once
     /// per header or block.
-    fn atomically<T>(
+    pub(crate) fn atomically<T>(
         &mut self,
         f: impl FnOnce(&mut Ledger) -> Result<T, Error>,
     ) -> Result<T, Error> {

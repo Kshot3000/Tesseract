@@ -1717,6 +1717,11 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   (a late commitment, a bad operational certificate) invalidates the whole
   block rather than being half-applied. The network simulator now moves
   registrations this way too; the old apply-to-every-branch path is gone.
+  A genesis pool entry is all-or-nothing the same way (issue #333):
+  `GenesisPool::apply` clone-swaps like the ledger apply paths, so a
+  refused registration leaves neither the pool nor its stake behind and
+  a corrected retry is not met by `DuplicatePool` (Measured;
+  `tests/genesis_pool_atomic.rs`).
 - **Commitment registrations are unauthenticated (Gap, issue #175).**
   `Registration::Commitment { pool, epoch, commitment }` carries no
   signature or other credential binding it to the pool it names, and

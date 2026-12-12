@@ -280,6 +280,12 @@ impl SignerMonotonicAnchor for InMemorySignerAnchor {
 /// case fails closed: recovery is not a guess about which state to trust.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResumeError {
+    /// Zero periods or zero slots per period: parameters no hash-KES key
+    /// can have, so no state can resume under them (issue #343).
+    NoSuchKey {
+        max_periods: u32,
+        slots_per_period: u64,
+    },
     /// The local checkpoint has signing history, but the anchor has never
     /// reserved a position: signatures may have been released unanchored.
     UnanchoredHistory { local: HashKesState },
@@ -296,6 +302,15 @@ pub enum ResumeError {
 impl fmt::Display for ResumeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ResumeError::NoSuchKey {
+                max_periods,
+                slots_per_period,
+            } => {
+                write!(
+                    f,
+                    "no hash-KES key has {max_periods} periods of {slots_per_period} slots"
+                )
+            }
             ResumeError::UnanchoredHistory { .. } => {
                 write!(
                     f,
@@ -332,6 +347,12 @@ pub fn resume_state(
     max_periods: u32,
     slots_per_period: u64,
 ) -> Result<HashKesState, ResumeError> {
+    if max_periods == 0 || slots_per_period == 0 {
+        return Err(ResumeError::NoSuchKey {
+            max_periods,
+            slots_per_period,
+        });
+    }
     let Some(h) = high else {
         if local.period != 0 || local.last_signed.is_some() {
             return Err(ResumeError::UnanchoredHistory { local });

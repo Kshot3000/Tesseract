@@ -66,7 +66,7 @@ fn extend(
 ) -> Vec<SubstrateHeader> {
     let mut out = Vec::new();
     for s in slot..slot + count {
-        let a = cfg.author_of(s);
+        let a = cfg.author_of(s).unwrap();
         let h = aura::seal(
             cfg,
             unsealed(tip, s),

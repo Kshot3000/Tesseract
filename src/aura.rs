@@ -80,16 +80,23 @@ pub struct AuraConfig {
 }
 
 impl AuraConfig {
-    /// Index of the authority whose slot this is.
-    pub fn author_of(&self, slot: u64) -> usize {
-        (slot % self.authorities.len() as u64) as usize
+    /// Index of the authority whose slot this is, or `None` for a
+    /// session with no authorities (issue #312): the fields are
+    /// public, and the old modulo panicked on an empty session
+    /// instead of refusing it.
+    pub fn author_of(&self, slot: u64) -> Option<usize> {
+        let n = u64::try_from(self.authorities.len()).ok()?;
+        usize::try_from(slot.checked_rem(n)?).ok()
     }
 
     /// The (period, offset) of the author's one-time key for `slot`, if the
-    /// slot is inside this key's lifetime.
+    /// slot is inside this key's lifetime. `None` for an empty
+    /// session or `turns_per_period = 0` too (issue #312), so
+    /// sealing and header checks refuse a malformed session.
     pub fn key_position(&self, slot: u64) -> Option<(u32, u64)> {
-        let turn = slot.checked_sub(self.first_slot)? / self.authorities.len() as u64;
-        let period = turn / self.turns_per_period;
+        let n = u64::try_from(self.authorities.len()).ok()?;
+        let turn = slot.checked_sub(self.first_slot)?.checked_div(n)?;
+        let period = turn.checked_div(self.turns_per_period)?;
         (period < u64::from(self.max_periods))
             .then(|| (period as u32, turn % self.turns_per_period))
     }
@@ -217,7 +224,7 @@ impl AuraChainState {
     /// The anchor of `author`'s seals in this slot's period, if known.
     pub fn anchored_for(&self, cfg: &AuraConfig, slot: u64) -> bool {
         cfg.key_position(slot)
-            .is_some_and(|(p, _)| self.has_anchor(cfg.author_of(slot), p))
+            .is_some_and(|(p, _)| cfg.author_of(slot).is_some_and(|a| self.has_anchor(a, p)))
     }
 
     /// Check an imported header as `sc-consensus-aura` does, then record
@@ -243,7 +250,7 @@ impl AuraChainState {
                 return Err(AuraError::SlotNotIncreasing { slot, parent });
             }
         }
-        let author = cfg.author_of(slot);
+        let author = cfg.author_of(slot).ok_or(AuraError::OutOfKeyRange)?;
         let (period, offset) = cfg.key_position(slot).ok_or(AuraError::OutOfKeyRange)?;
         let seal = wire::decode_aura_seal(&seal_bytes, cfg.max_periods, cfg.turns_per_period)
             .map_err(AuraError::BadSeal)?;

@@ -95,6 +95,14 @@ impl Params {
         u64::try_from(numerator.div_ceil(u128::from(num))).ok()
     }
 
+    /// Epoch `slot` falls in. Precondition: `slots_per_epoch > 0`,
+    /// as `genesis::params_sane` requires of a decoded genesis
+    /// (issue #312) — a plain `u64` has no refusal to return, and
+    /// inventing epoch 0 would fail open, so a zero length panics
+    /// here like an invalid coefficient in `neg_ln_one_minus`.
+    /// `slot_in_epoch` and `slot_in_kes_period` carry the same
+    /// precondition on their lengths; `kes_period_of`, which
+    /// already returns `Option`, refuses zero instead.
     pub fn epoch_of(&self, slot: u64) -> u64 {
         slot / self.slots_per_epoch
     }
@@ -107,9 +115,10 @@ impl Params {
     /// the `u32` period a key carries (issue #261). The old cast
     /// wrapped: at 300 slots a period, slot `300 * 2^32` named period
     /// 0 again, so a wire header could alias an early in-range period
-    /// instead of being refused out of range.
+    /// instead of being refused out of range. `None` for a zero
+    /// period length too (issue #312).
     pub fn kes_period_of(&self, slot: u64) -> Option<u32> {
-        u32::try_from(slot / self.slots_per_kes_period).ok()
+        u32::try_from(slot.checked_div(self.slots_per_kes_period)?).ok()
     }
 
     pub fn slot_in_kes_period(&self, slot: u64) -> u64 {

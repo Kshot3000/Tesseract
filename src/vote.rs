@@ -50,6 +50,17 @@ impl Committee {
     pub fn seats(&self) -> usize {
         self.keys.len()
     }
+
+    /// The (period, offset) of `round`'s one-time key, or `None`
+    /// when the period does not fit `u32` or `rounds_per_period` is
+    /// zero (issue #312). The one copy: cast, both verifiers and
+    /// `anchor_for` each divided by the public field unchecked, so
+    /// a hand-built zero-round committee panicked every vote path
+    /// instead of using the refusal channel each already carries.
+    fn position(&self, round: u64) -> Option<(u32, u64)> {
+        let period = u32::try_from(round.checked_div(self.rounds_per_period)?).ok()?;
+        Some((period, round % self.rounds_per_period))
+    }
 }
 
 /// Total weight of a well-formed weighted committee: exactly one weight
@@ -106,14 +117,13 @@ pub fn cast(
     round: u64,
     block: &Hash,
 ) -> Option<Vote> {
-    let period = u32::try_from(round / c.rounds_per_period).ok()?;
+    let (period, offset) = c.position(round)?;
     if period >= c.max_periods {
         return None;
     }
     if !key.evolve_to(period) {
         return None;
     }
-    let offset = round % c.rounds_per_period;
     let sig = key.sign(offset, &vote_message(c.scheme_id, round, block))?;
     Some(Vote { seat, sig })
 }
@@ -123,7 +133,7 @@ pub fn verify_vote(c: &Committee, round: u64, block: &Hash, v: &Vote) -> bool {
     let Some(pk) = c.keys.get(v.seat as usize) else {
         return false;
     };
-    let Ok(period) = u32::try_from(round / c.rounds_per_period) else {
+    let Some((period, offset)) = c.position(round) else {
         return false;
     };
     hashkes::verify(
@@ -131,7 +141,7 @@ pub fn verify_vote(c: &Committee, round: u64, block: &Hash, v: &Vote) -> bool {
         c.max_periods,
         c.rounds_per_period,
         period,
-        round % c.rounds_per_period,
+        offset,
         &vote_message(c.scheme_id, round, block),
         &v.sig,
     )
@@ -753,7 +763,7 @@ pub fn anchor_for(
     c: &Committee,
     round: u64,
 ) -> Option<hashkes::PeriodAnchor> {
-    let period = u32::try_from(round / c.rounds_per_period).ok()?;
+    let (period, _) = c.position(round)?;
     if period >= c.max_periods || !key.evolve_to(period) {
         return None;
     }
@@ -808,7 +818,7 @@ pub fn verify_short_vote(
     block: &Hash,
     v: &ShortVote,
 ) -> bool {
-    let Ok(period) = u32::try_from(round / c.rounds_per_period) else {
+    let Some((period, offset)) = c.position(round) else {
         return false;
     };
     let Some(a) = book.get(v.seat, period) else {
@@ -819,7 +829,7 @@ pub fn verify_short_vote(
             a,
             c.rounds_per_period,
             period,
-            round % c.rounds_per_period,
+            offset,
             &vote_message(c.scheme_id, round, block),
             &v.sig,
         )

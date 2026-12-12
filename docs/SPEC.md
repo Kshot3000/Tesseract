@@ -1274,6 +1274,15 @@ The choosers' own loop bounds are total at extreme caller caps too
 `None` instead of saturating its retry doubling into an endless loop,
 and the Telescope chain-length bound saturates instead of overflowing
 `8 * n_p`. Ordinary chosen parameters are unchanged.
+Zero divisors and empty sessions fail closed the same way (issue #312): a
+committee with `rounds_per_period = 0` is refused by cast, both vote
+verifiers and `anchor_for` through one checked position helper, spending no
+one-time key; an AURA session with no authorities or `turns_per_period = 0`
+has no author or key position, so sealing and header checks refuse it; and
+`kes_period_of` returns `None` for a zero period length. The plain-`u64`
+epoch/slot accessors keep their `params_sane` nonzero-length precondition
+rather than inventing epoch 0. Hand-built public-field configs only — decoded
+genesis was already sanity-checked — so no published number moves.
 
 - **Votes.** Every `round` slots (default 20), each pool signs a real
   hash-KES vote (`src/vote.rs`) for the block `vdepth` blocks behind its tip

@@ -1990,7 +1990,7 @@ fn aura_chain() -> Aura {
                 slot.to_le_bytes().to_vec(),
             )],
         };
-        let a = cfg.author_of(slot);
+        let a = cfg.author_of(slot).unwrap();
         let h = seal(&cfg, unsealed, &mut keys[a], state.anchored_for(&cfg, slot)).unwrap();
         headers.push((state.clone(), h.clone()));
         state.check_header(&cfg, &h, slot).unwrap();
@@ -2201,7 +2201,7 @@ fn aura_headers_decode_from_bytes_and_fuzzed_headers_never_verify() {
             state
                 .clone()
                 .check_header(&a.cfg, &decoded, slot + a.cfg.allowed_drift),
-            Ok((slot, a.cfg.author_of(slot)))
+            Ok((slot, a.cfg.author_of(slot).unwrap()))
         );
     }
     assert_eq!(seal_bytes(&a.headers[0].1)[0], 1, "full seal");

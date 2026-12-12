@@ -259,12 +259,15 @@ impl HashKesState {
     }
 
     /// Decode a checkpoint, rejecting anything that cannot describe a key
-    /// with these parameters: wrong length, an unknown tag, a period the key
-    /// does not have, an offset outside the period, or a `some` payload that
-    /// disagrees with its tag. A corrupt checkpoint must fail loudly here
-    /// rather than silently restore a too-early state.
+    /// with these parameters: parameters no key can have (zero periods or
+    /// zero slots per period, issue #343 — with nothing signed there is no
+    /// offset for the range check below to catch), wrong length, an unknown
+    /// tag, a period the key does not have, an offset outside the period,
+    /// or a `some` payload that disagrees with its tag. A corrupt
+    /// checkpoint must fail loudly here rather than silently restore a
+    /// too-early state.
     pub fn decode(bytes: &[u8], max_periods: u32, slots_per_period: u64) -> Option<Self> {
-        if bytes.len() != Self::ENCODED_LEN {
+        if max_periods == 0 || slots_per_period == 0 || bytes.len() != Self::ENCODED_LEN {
             return None;
         }
         let period = u32::from_le_bytes(bytes[..4].try_into().unwrap());
@@ -351,16 +354,19 @@ impl HashKesSecret {
     /// Regenerate a key from `seed` and fast-forward it to a previously
     /// checkpointed state, so a restarted forger cannot re-sign a slot.
     /// Returns None if the state cannot belong to a key with these
-    /// parameters (period or offset out of range).
+    /// parameters (period or offset out of range, or parameters no key
+    /// can have). Checked through the checkpoint decoder itself, so this
+    /// boundary can never drift from the read one (issue #343: the
+    /// hand-written guard here let zero slots per period through when
+    /// nothing was signed, and `generate`'s precondition assert panicked
+    /// on a path that already carries a refusal channel).
     pub fn restore(
         seed: &Hash,
         max_periods: u32,
         slots_per_period: u64,
         state: &HashKesState,
     ) -> Option<Self> {
-        if state.period >= max_periods || state.last_signed.is_some_and(|o| o >= slots_per_period) {
-            return None;
-        }
+        HashKesState::decode(&state.encode(), max_periods, slots_per_period)?;
         let mut key = Self::generate(seed, max_periods, slots_per_period);
         if !key.evolve_to(state.period) {
             return None;

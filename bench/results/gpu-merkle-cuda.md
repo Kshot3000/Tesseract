@@ -23,8 +23,9 @@ no security claim.
   (`--ctx-size 65536 --n-gpu-layers 99`, no CPU offload) stayed fully GPU-resident
   across both cards for the whole session. Free VRAM at measurement time:
   GPU0 9081 MiB free, GPU1 9836 MiB free (of 24576 MiB each). Probe buffers
-  (at most 64 MiB in, 32 MiB out) ran sequentially in free VRAM; the model was
-  never unloaded. Post-run free VRAM: GPU0 9132 MiB, GPU1 9836 MiB.
+  (32 MiB in, 16 MiB out at the largest size run, 524288 pairs; 64 MiB in /
+  32 MiB out is the probe's cap, not this run) ran sequentially in free VRAM;
+  the model was never unloaded. Post-run free VRAM: GPU0 9132 MiB, GPU1 9836 MiB.
 
 ## Commands run (from the repository root, exactly as specified in #270)
 
@@ -102,11 +103,20 @@ pairs mode median_ms parents/s
 
 ## Reading of these numbers
 
-- The GPU end-to-end median sits at roughly 141-167 ms for every batch size,
-  including a single pair. That floor is per-fresh-process overhead: CUDA
-  context init, allocation, transfers, sync, and destruction, which `run.py`
-  spawns fresh per size. These are end-to-end numbers, not kernel-only
-  throughput, not full-tree speed, and not a deployment decision.
+- The GPU median sits at 141.433-166.908 ms for every batch size, including
+  a single pair. Timer scope, from `probe.cu`: the clock starts after the
+  input file is read and covers the CPU loop, or `cudaMalloc`, both
+  transfers, the kernel, synchronization and buffer destruction; CUDA
+  context initialization may be included (the first CUDA call is inside the
+  timed region), but the code does not prove how much of the floor it is.
+  Process startup, file I/O and the Python oracle are excluded, so
+  "end-to-end" here means that timer scope, not spawn-to-exit. `run.py`
+  spawns a fresh probe process per repetition, so every repetition pays
+  that per-process overhead again. These are not kernel-only throughput,
+  not full-tree speed, and not a deployment decision.
+- The 1-pair CPU `0.000` ms is three-decimal rounding, not zero: `run.py`
+  refuses a non-positive elapsed time, and the printed 2,500,000 parents/s
+  implies roughly 0.0004 ms.
 - At the largest size (524288 pairs: 32 MiB in, 16 MiB out) the GPU end-to-end
   median (164.788 ms on GPU0, 164.397 ms on GPU1) is slower than the
   single-threaded standalone C++ CPU baseline (103.088-111.700 ms across the

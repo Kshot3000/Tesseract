@@ -123,7 +123,12 @@ fn carried_state() -> (
 #[test]
 fn retired_session_key_short_seal_refused() {
     let (cfg2, mut old, _new, mut state, tip) = carried_state();
-    let h = aura::seal(&cfg2, unsealed(&tip, 1_008), &mut old[0], true).unwrap();
+    // Sealed under a session still naming the retired key (issue
+    // #349: `seal` itself now refuses it under the new session),
+    // then checked against the new session.
+    let mut stale = cfg2.clone();
+    stale.authorities[0] = old[0].public_key();
+    let h = aura::seal(&stale, unsealed(&tip, 1_008), &mut old[0], true).unwrap();
     assert!(
         state.check_header(&cfg2, &h, 1_008).is_err(),
         "retired session key must not seal under the new session"

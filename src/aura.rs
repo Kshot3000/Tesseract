@@ -156,8 +156,11 @@ pub fn slot_of(header: &SubstrateHeader) -> Result<u64, AuraError> {
 /// Seal `header`, which must already carry its AURA slot digest and no
 /// seal. `anchored` says whether the author's anchor for this period is on
 /// the branch the block extends (`AuraChainState::has_anchor`). Returns
-/// `None` if the slot is not inside the key's lifetime or the key already
-/// signed this turn or a later one.
+/// `None` if the key is not the slot author's key or its tree shape
+/// is not one this session can verify (issue #349, checked before
+/// the forward-only key is touched), if the slot is not inside the
+/// key's lifetime, or if the key already signed this turn or a
+/// later one.
 pub fn seal(
     cfg: &AuraConfig,
     mut header: SubstrateHeader,
@@ -166,6 +169,10 @@ pub fn seal(
 ) -> Option<SubstrateHeader> {
     let slot = slot_of(&header).ok()?;
     let (period, offset) = cfg.key_position(slot)?;
+    let pk = cfg.authorities.get(cfg.author_of(slot)?)?;
+    if !key.matches_declared(pk, cfg.max_periods, cfg.turns_per_period, offset) {
+        return None;
+    }
     if !key.evolve_to(period) {
         return None;
     }

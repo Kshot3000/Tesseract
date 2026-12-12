@@ -118,9 +118,12 @@ impl Vote {
 /// has no such seat (issue #341: checked before the key is touched, so a
 /// stale committee or an off-by-one seat cannot spend the one-time key —
 /// or, for a round in a later period, evolve away every earlier period —
-/// on a vote every verifier refuses), if the key already signed this round
-/// or a later one (a one-time key is never reused), or if the round is past
-/// the key's last period.
+/// on a vote every verifier refuses), if the key is not that seat's
+/// key or its tree shape is not one this committee can verify
+/// (issue #349: the in-range wrong seat and the wider declared
+/// period spent the key the same way), if the key already signed
+/// this round or a later one (a one-time key is never reused), or
+/// if the round is past the key's last period.
 pub fn cast(
     key: &mut HashKesSecret,
     c: &Committee,
@@ -128,8 +131,11 @@ pub fn cast(
     round: u64,
     block: &Hash,
 ) -> Option<Vote> {
-    c.keys.get(seat as usize)?;
+    let pk = c.keys.get(seat as usize)?;
     let (period, offset) = c.position(round)?;
+    if !key.matches_declared(pk, c.max_periods, c.rounds_per_period, offset) {
+        return None;
+    }
     if !key.evolve_to(period) {
         return None;
     }

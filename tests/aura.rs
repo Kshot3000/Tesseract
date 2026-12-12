@@ -119,7 +119,12 @@ fn a_seal_by_the_wrong_author_or_over_changed_bytes_fails() {
     let (cfg, mut keys) = setup("midnight");
     let g = genesis();
     // Slot 1,001 belongs to authority 1; authority 2 seals it.
-    let wrong = aura::seal(&cfg, unsealed(&g, 1_001), &mut keys[2], false).unwrap();
+    // Sealed under a session naming key 2 as that author (issue
+    // #349: `seal` itself now refuses the wrong key), then checked
+    // against the real session.
+    let mut swapped = cfg.clone();
+    swapped.authorities.swap(1, 2);
+    let wrong = aura::seal(&swapped, unsealed(&g, 1_001), &mut keys[2], false).unwrap();
     let mut st = AuraChainState::default();
     assert_eq!(
         st.check_header(&cfg, &wrong, 1_001),

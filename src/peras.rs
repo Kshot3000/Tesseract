@@ -383,7 +383,16 @@ mod tests {
         );
         assert_ne!(mk.public_key(), keys[0].public_key());
         let pt = crate::profile::bind(&mid, Protocol::MidnightPrecommit, &[&B.hash]);
-        let foreign = vote::cast(&mut mk, &pc.committee, 0, 2, &pt).unwrap();
+        // Cast under the foreign key's own committee (issue #349:
+        // `cast` now refuses a key that is not the seat's), then
+        // present it as Peras seat 0.
+        let own = Committee {
+            keys: vec![mk.public_key()],
+            max_periods: 2,
+            rounds_per_period: 8,
+            scheme_id: pc.committee.scheme_id,
+        };
+        let foreign = vote::cast(&mut mk, &own, 0, 2, &pt).unwrap();
         let mut votes: Vec<Vote> = (1..4)
             .map(|i| cast_vote(&mut keys[i], &pc, i as u32, 2, &B).unwrap())
             .collect();

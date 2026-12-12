@@ -597,6 +597,14 @@ A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is
    block came first, so a sparse chain whose first leader arrived past
    the deadline panicked on its own honest block; a commitment whose
    window closed is dropped and its pool produces nothing that epoch.
+   The genesis simulator carries the CLI simulators' epoch bound too
+   (issue #365, after #351): its keys start at period 0 and never
+   rotate, so a run reaching KES-signing slots past one key's
+   lifetime — or whose slot count does not fit `u64`, which used to
+   wrap into a short plausible chain — is refused up front with the
+   bound named, while a run that signs nothing with KES stays
+   ungated; simulator liveness only, the ledger already refused
+   expired keys.
 2. `s` is greater than the tip's slot, `prev` is the tip hash, and `block_no` is the tip's plus one.
 3. `P` is registered. `π` verifies against `C_{P,e}` at index `i` under `η_e`, with path length `⌈log2 N⌉`.
 4. `y_leader < φ_f(σ_P)`.

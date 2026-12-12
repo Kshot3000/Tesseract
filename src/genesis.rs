@@ -227,9 +227,51 @@ pub fn pool_seed(seed_base: u8, i: usize) -> [u8; 32] {
 /// dropped, not carried late, and a pool whose commitment for an
 /// epoch never landed produces nothing that epoch — the epoch is
 /// lost, as in netsim, not the run.
+///
+/// Precondition (issue #365, the #351 CLI bound on this path): the
+/// run's slots fit `u64`, and a run that reaches KES-signing slots
+/// stays inside one unrotated key's lifetime
+/// ([`Params::kes_key_lifetime_slots`]) — the keys start at period 0
+/// and nothing here rotates them, so past it no leader can forge.
+/// A plain `Simulation` has no refusal to return, and truncating the
+/// run would hand back a plausible shorter chain, so both panic up
+/// front with the bound named, like `epoch_of`'s zero length. A run
+/// that signs nothing with KES — classical-only, or ending before
+/// the schedule's first KES era — is ungated (issue #323), and a
+/// lifetime past `u64` bounds nothing representable.
 pub fn simulate(params: &Params, pools: usize, epochs: u64, seed_base: u8) -> Simulation {
     use crate::forge::Forger;
     use crate::kes::KesScheme;
+    // Issue #365: the unchecked product wrapped in release, turning
+    // an unrepresentable epoch count into a short plausible chain,
+    // and a representable run past the keys' lifetime panicked
+    // mid-run at the first post-expiry leader. Eras only move
+    // forward, so the schedule's first KES entry opens its KES
+    // suffix; the run forges slots `1..slots`, so it signs with KES
+    // past the key exactly when that suffix starts inside it and
+    // its last slot is at or past the lifetime.
+    let Some(slots) = epochs.checked_mul(params.slots_per_epoch) else {
+        panic!(
+            "simulate: epochs={epochs} — epochs * {} slots does not fit u64",
+            params.slots_per_epoch
+        );
+    };
+    let kes_from = params
+        .era_schedule
+        .entries()
+        .iter()
+        .find(|(_, id)| crate::scheme::lookup(*id).is_some_and(|d| d.kes.is_some()))
+        .map(|(slot, _)| *slot);
+    if let (Some(kes_from), Some(lifetime)) = (kes_from, params.kes_key_lifetime_slots()) {
+        if slots > 1 && kes_from < slots && slots > lifetime {
+            panic!(
+                "simulate: epochs={epochs} ({slots} slots) — the simulator does not \
+                 rotate block-KES keys, and one key covers {lifetime} slots \
+                 ({} periods x {} slots); the schedule signs with KES from slot {kes_from}",
+                params.max_kes_periods, params.slots_per_kes_period
+            );
+        }
+    }
     let nonce = [42; 32];
     let mut forgers: Vec<Forger> = (0..pools)
         .map(|i| Forger::new(&pool_seed(seed_base, i), params))
@@ -263,7 +305,7 @@ pub fn simulate(params: &Params, pools: usize, epochs: u64, seed_base: u8) -> Si
         })
         .collect();
     let mut blocks = Vec::new();
-    for slot in 1..epochs * params.slots_per_epoch {
+    for slot in 1..slots {
         if params.slot_in_epoch(slot) == 0 {
             let e = params.epoch_of(slot) + 2;
             for f in forgers.iter_mut() {

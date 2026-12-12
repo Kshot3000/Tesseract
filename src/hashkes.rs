@@ -339,6 +339,27 @@ impl HashKesSecret {
         self.period
     }
 
+    /// Whether this key can sign `offset` as the declared public key
+    /// under declared tree parameters, checked without evolving it
+    /// (issue #349). Depth, not exact equality: a same-depth
+    /// truncated lifetime is what [`verify`] intentionally accepts
+    /// in range (issue #317), while a different depth signs paths
+    /// the verifier refuses on length, and an offset past this
+    /// key's own slots would only be refused by `sign`, after the
+    /// caller had already evolved the key.
+    pub(crate) fn matches_declared(
+        &self,
+        pk: &Hash,
+        max_periods: u32,
+        slots_per_period: u64,
+        offset: u64,
+    ) -> bool {
+        &self.public_key() == pk
+            && depth(u64::from(self.max_periods)) == depth(u64::from(max_periods))
+            && depth(self.slots_per_period) == depth(slots_per_period)
+            && offset < self.slots_per_period
+    }
+
     /// Snapshot the signing progress for persistence; see [`HashKesState`].
     pub fn checkpoint(&self) -> HashKesState {
         HashKesState {

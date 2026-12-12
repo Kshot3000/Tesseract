@@ -225,40 +225,148 @@ impl AlbaParams {
 
     /// log2 of the soundness error bound `r_max * P[Bin(n_f, p) >= u]`.
     pub fn soundness_bits(&self) -> f64 {
+        if self.r_max == 0 {
+            return f64::NEG_INFINITY; // no rounds, no soundness error
+        }
         (f64::from(self.r_max).ln() + ln_tail(self.n_f, self.p(), self.u)) / std::f64::consts::LN_2
     }
 
     /// log2 of the probability that no round yields `u` winners for a prover
-    /// holding `n_p` valid votes.
+    /// holding `n_p` valid votes. Computed from the lower tail directly
+    /// (issue #379): `1 - exp(ln_tail)` is NaN whenever rounding puts the
+    /// exponential a hair above 1, which already happened at p = 1/2,
+    /// u = 1, n = 50, and the NaN made the chooser refuse feasible
+    /// parameters.
     pub fn failure_bits(&self) -> f64 {
-        let t = ln_tail(self.n_p, self.p(), self.u).exp();
-        f64::from(self.r_max) * (-t).ln_1p() / std::f64::consts::LN_2
+        if self.r_max == 0 {
+            return 0.0; // no rounds, failure is certain
+        }
+        f64::from(self.r_max) * ln_lower(self.n_p, self.p(), self.u) / std::f64::consts::LN_2
     }
 }
 
-fn ln_factorials(n: usize) -> Vec<f64> {
-    let mut f = vec![0.0; n + 1];
-    for i in 1..=n {
-        f[i] = f[i - 1] + (i as f64).ln();
+/// ln P[Bin(n, p) = k] for `0 < p < 1`, allocation-free (issue #379).
+/// A small side (`min(k, n-k) <= 32`) sums the binomial coefficient as a
+/// product of ratios, so a huge `n` with a small `k` keeps full `f64`
+/// accuracy where a log-gamma difference would cancel catastrophically.
+/// Otherwise the Stirling series in Kullback-Leibler form,
+/// `-n*D(k/n || p) - ln(2*pi*n*a*(1-a))/2` plus the `1/(12m)` corrections
+/// through `m^-7` for `m` in `n, k, n-k`: the divergence is taken with
+/// `ln_1p`, so a `k` near the mode does not cancel either, and at a side
+/// of 33 the first omitted series term is under `1e-13`.
+fn ln_pmf(n: usize, p: f64, k: usize) -> f64 {
+    if k == 0 {
+        return n as f64 * (-p).ln_1p();
     }
-    f
+    if k == n {
+        return n as f64 * p.ln();
+    }
+    let m = k.min(n - k);
+    if m <= 32 {
+        let ln_c: f64 = (1..=m).map(|i| ((n - m + i) as f64 / i as f64).ln()).sum();
+        return ln_c + k as f64 * p.ln() + (n - k) as f64 * (-p).ln_1p();
+    }
+    let corr = |m: f64| {
+        1.0 / (12.0 * m) - 1.0 / (360.0 * m.powi(3)) + 1.0 / (1260.0 * m.powi(5))
+            - 1.0 / (1680.0 * m.powi(7))
+    };
+    let (nf, kf) = (n as f64, k as f64);
+    let a = kf / nf;
+    let d = a * ((a - p) / p).ln_1p() + (1.0 - a) * ((p - a) / (1.0 - p)).ln_1p();
+    -nf * d - 0.5 * (2.0 * std::f64::consts::PI * nf * a * (1.0 - a)).ln() + corr(nf)
+        - corr(kf)
+        - corr(nf - kf)
 }
 
-/// ln P[Bin(n, p) >= u], summed in log space so 2^-128 is representable.
+/// ln P[Bin(n, p) >= u] summed outward from `u` by the term recurrence.
+/// The ratios shrink as `k` grows, so once the next ratio is below 1 the
+/// rest of the tail is at most a geometric series in it; the sum stops
+/// when that bound is under `1e-15` of what is already summed. Nothing
+/// is allocated and nothing is sized by `n`, but this is not a work
+/// bound: a `u` near the mode of a huge `n` still sums on the order of
+/// the standard deviation in terms.
+fn ln_upper(n: usize, p: f64, u: usize) -> f64 {
+    let seed = ln_pmf(n, p, u);
+    let ratio = |k: usize| (n - k) as f64 / (k + 1) as f64 * (p / (1.0 - p));
+    let (mut sum, mut term, mut k) = (1.0f64, 1.0f64, u);
+    while k < n {
+        term *= ratio(k);
+        sum += term;
+        k += 1;
+        if k < n {
+            let r = ratio(k);
+            if r < 1.0 && term * r / (1.0 - r) < sum * 1e-15 {
+                break;
+            }
+        }
+    }
+    seed + sum.ln()
+}
+
+/// ln P[Bin(n, p) < u] for `u >= 1`, the mirror of [`ln_upper`]: summed
+/// downward from `u - 1`, with the same geometric stopping bound and
+/// the same near-mode work limit.
+fn ln_below(n: usize, p: f64, u: usize) -> f64 {
+    let mut k = u - 1;
+    let seed = ln_pmf(n, p, k);
+    let ratio = |k: usize| k as f64 / (n - k + 1) as f64 * ((1.0 - p) / p);
+    let (mut sum, mut term) = (1.0f64, 1.0f64);
+    while k > 0 {
+        term *= ratio(k);
+        sum += term;
+        k -= 1;
+        if k > 0 {
+            let r = ratio(k);
+            if r < 1.0 && term * r / (1.0 - r) < sum * 1e-15 {
+                break;
+            }
+        }
+    }
+    seed + sum.ln()
+}
+
+/// ln P[Bin(n, p) >= u], in log space so 2^-128 is representable.
+/// Allocation-free (issue #379): the old form built a factorial table
+/// of `n + 1` floats, so a caller-sized huge `n` panicked on capacity
+/// overflow (and `n = usize::MAX` wrapped the length to 0), and p = 0
+/// or 1 made every term NaN. The smaller side of the mode is summed
+/// directly and the other taken as its complement, so neither side is
+/// ever `1 - exp(...)` of a value near 1.
 fn ln_tail(n: usize, p: f64, u: usize) -> f64 {
     if u == 0 {
         return 0.0;
     }
-    if u > n {
+    if u > n || p <= 0.0 {
         return f64::NEG_INFINITY;
     }
-    let lf = ln_factorials(n);
-    let (lp, lq) = (p.ln(), (-p).ln_1p());
-    let terms: Vec<f64> = (u..=n)
-        .map(|k| lf[n] - lf[k] - lf[n - k] + k as f64 * lp + (n - k) as f64 * lq)
-        .collect();
-    let m = terms.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-    m + terms.iter().map(|t| (t - m).exp()).sum::<f64>().ln()
+    if p >= 1.0 {
+        return 0.0;
+    }
+    if u as f64 > n as f64 * p {
+        ln_upper(n, p, u).min(0.0)
+    } else {
+        (-ln_below(n, p, u).exp()).ln_1p().min(0.0)
+    }
+}
+
+/// ln P[Bin(n, p) < u], the complement of [`ln_tail`] computed the same
+/// small-side way, so a failure probability of 2^-1000 is a number, not
+/// the NaN `1 - exp(ln_tail)` used to give (issue #379).
+fn ln_lower(n: usize, p: f64, u: usize) -> f64 {
+    if u == 0 {
+        return f64::NEG_INFINITY;
+    }
+    if u > n || p <= 0.0 {
+        return 0.0;
+    }
+    if p >= 1.0 {
+        return f64::NEG_INFINITY;
+    }
+    if u as f64 > n as f64 * p + 1.0 {
+        (-ln_upper(n, p, u).exp()).ln_1p().min(0.0)
+    } else {
+        ln_below(n, p, u).min(0.0)
+    }
 }
 
 /// Choose the smallest `u` (then the fewest lottery rounds) such that, for
@@ -291,7 +399,13 @@ pub fn choose_params(
                 }
             }
             if lo > 0.0 {
-                let threshold = (lo * 18_446_744_073_709_551_616.0).min(u64::MAX as f64) as u64;
+                let mut threshold = (lo * 18_446_744_073_709_551_616.0).min(u64::MAX as f64) as u64;
+                // `threshold as f64` can round up past the bisected p
+                // (the f64 grid near 2^64 is 2048 wide), which would
+                // hand the re-check a p the bisection never admitted.
+                while threshold > 0 && threshold as f64 / 18_446_744_073_709_551_616.0 > lo {
+                    threshold = threshold.saturating_sub(2048);
+                }
                 let cand = AlbaParams {
                     n_p,
                     n_f,

@@ -1422,6 +1422,23 @@ in-range votes can still make; the verifier already refused every
 such certificate, so this is builder/verifier consistency; no
 measured committee is anywhere near the bound, so no published
 number moves.
+The ALBA lottery tail allocates nothing sized by the caller either
+(issue #379): the binomial tail used to build a factorial table of
+`n + 1` floats, so a huge hand-built `n` panicked on capacity overflow
+and `n = usize::MAX` wrapped the length to zero, while the failure
+probability taken as `1 - exp(tail)` was NaN whenever rounding put the
+exponential above 1 — already at p = 1/2, `u = 1`, `n = 50` — so the
+chooser refused feasible parameters and a zero-bit request revealed
+297 votes instead of 1. The smaller side of the mode is now summed
+directly from an allocation-free term seed (a ratio product for a small
+side, the Stirling series in Kullback-Leibler form otherwise) with a
+geometric stopping bound, the failure comes from the lower tail itself,
+and the rounded integer threshold never exceeds the bisected
+probability. Checked against the old table over a grid and against exact
+integer tails, with every published lottery `u` and round count
+unchanged; that is not a work bound, since a `u` near the mode of a huge
+`n` still sums on the order of the standard deviation in terms and the
+chooser still scans `u` upward.
 Zero divisors and empty sessions fail closed the same way (issue #312): a
 committee with `rounds_per_period = 0` is refused by cast, both vote
 verifiers and `anchor_for` through one checked position helper, spending no

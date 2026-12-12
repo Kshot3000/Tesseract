@@ -473,13 +473,14 @@ impl TelescopeParams {
 /// The map is `f(y) = 1 - (1 - y/n)^n`; callers give `q` in `[0, 1]`
 /// (the threshold, or the chooser's `2^-40..=1`).
 ///
-/// A hand-built huge `u` must not hang the model (issue #367): the
-/// plain loop ran `u` times, so `u = usize::MAX` never returned in
-/// practice. At most 100,000 steps — far past every chosen or
-/// published chain — this is still that exact direct `f64` iteration,
-/// bit for bit. Past it, iterate directly only until `y` is small and
-/// jump the rest in a Fatou coordinate. With `a = (n-1)/(2n)`,
-/// `x = a*y` and `z = 1/x`, the map is
+/// A huge `u` must not hang the model (issue #367): the plain loop
+/// ran `u` times, so `u = usize::MAX` never returned in practice.
+/// At most 100,000 steps this is still that exact direct `f64`
+/// iteration, bit for bit (the chains chosen in this repo's controls
+/// are 14–228; the public fields, and an extreme chooser request,
+/// can ask for longer). Past it, iterate directly only until `y` is
+/// small and jump the rest in a Fatou coordinate. With
+/// `a = (n-1)/(2n)`, `x = a*y` and `z = 1/x`, the map is
 /// `x -> x - x^2 + B*x^3 - C*x^4 + D*x^5 - E*x^6 + ...` (the
 /// coefficients below are the binomial ones, rescaled), and
 /// `Phi(z) = z - (1-B)*ln z + c1/z + c2/z^2 + c3/z^3`, with the
@@ -487,13 +488,12 @@ impl TelescopeParams {
 /// `Phi(f(z)) - Phi(z)`, advances by `1 + O(z^-5)` a step. The
 /// omitted coefficient is at most about 1.89 (worst at `n = 2`;
 /// 0.15 at `n = 3`, about 0.01 for large `n`), so jumping only from
-/// `z >= 16,384` leaves a summable absolute error in `z` of order
-/// `1.89/(4*z^4)`, about `1e-17` — far below `f64` resolution in
-/// `y`, and smaller than the rounding the direct loop itself
-/// accumulates over millions of steps. The regression test checks
-/// the jump against direct iteration at feasible large `u`. No cap
-/// or truncation: a huge chain's small probability is computed, not
-/// clamped.
+/// `z >= 16,384` leaves a summable series-truncation error in `z`
+/// of order `1.89/(4*z^4)`, about `1e-17` — far below `f64`
+/// resolution in `y`, so ordinary `f64` rounding dominates the
+/// total. The regression test checks the jump against direct
+/// iteration at feasible large `u`. No cap or truncation of `u`: a
+/// huge chain's small probability is computed, not clamped.
 fn telescope_success(n: usize, u: usize, q: f64) -> f64 {
     let nf = n as f64;
     let step = |y: f64| -(nf * (-y / nf).ln_1p()).exp_m1();

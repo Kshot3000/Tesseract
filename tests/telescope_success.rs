@@ -4,9 +4,11 @@
 //! those dimensions. Observed pre-fix on e8cf5ce, release:
 //! `u = usize::MAX` did not return inside a 5-second timeout, at
 //! `n_p = 54` or `n_p = 1`, while ordinary controls returned at
-//! once. Hand-built caller parameters only: the chooser emits short
-//! chains, no wire path chooses these values, and this is a model
-//! helper's robustness, not a security claim or a search work bound.
+//! once. Caller-chosen dimensions: this repo's controls choose
+//! chains of 14–228 and no wire path chooses these values, but the
+//! public fields (and an extreme chooser request) can exceed 100,000.
+//! A model helper's robustness, not a security claim or a search
+//! work bound.
 
 use tesseract::vote::{choose_telescope, TelescopeParams};
 
@@ -124,7 +126,8 @@ fn edges_keep_their_semantics() {
     assert_eq!(params(0, 0, u64::MAX / 4).start_success(), 0.25);
     assert!(params(0, usize::MAX, u64::MAX / 4).start_success().is_nan());
     assert_eq!(params(54, usize::MAX, 0).start_success(), 0.0);
-    // One bin: the chain never dies, so a huge chain keeps q exactly.
+    // One bin: the chain never dies, so a huge chain keeps q
+    // mathematically exactly, not the direct loop's one-ulp f64 drift.
     assert_eq!(params(1, usize::MAX, u64::MAX / 4).start_success(), 0.25);
     assert_eq!(params(1, usize::MAX, u64::MAX).start_success(), 1.0);
 }

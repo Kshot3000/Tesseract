@@ -624,7 +624,14 @@ branch before evolution or any anchor reservation, so parameter drift
 between a pool and a ledger cannot spend forward-only periods on a
 header that cannot stand; same-depth parameters in range, which the
 verifier intentionally accepts, still forge, and classical headers
-stay ungated. Honest-forger liveness only; in-repo forgers are built
+stay ungated. Rotation carries the same preflight (issue #359): the
+successor is generated from the forger's own parameters and adoption
+is irreversible — the old key is dropped, and an anchored enrollment
+burns it externally — so a ledger whose KES scheme or tree shape
+drifted is refused before anything is generated, registered,
+enrolled, or persisted, by the same predicate at the successor's
+first position; a schedule with no KES era stays ungated.
+Honest-forger liveness only; in-repo forgers are built
 from the ledger's own parameters, so no published number moves.
 
 ## 7a. Operational certificates on chain

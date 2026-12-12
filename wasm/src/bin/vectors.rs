@@ -50,7 +50,7 @@ fn chain(dir: &Path, kes: KesScheme) {
         mut forgers,
         state,
     } = simulate(&params, 4, 3, 90);
-    std::fs::write(dir.join("genesis.bin"), genesis.encode()).unwrap();
+    std::fs::write(dir.join("genesis.bin"), genesis.encode().unwrap()).unwrap();
     let mut all = Vec::new();
     for b in &blocks {
         let e = wire::encode_block(b);

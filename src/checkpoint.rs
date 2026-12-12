@@ -128,7 +128,15 @@ impl CheckpointStore {
         bytes.extend_from_slice(&record.state.encode());
         bytes.extend_from_slice(&record.counter.to_be_bytes());
         bytes.extend_from_slice(&record.start_period.to_be_bytes());
-        bytes.extend_from_slice(&(record.held_keys.len() as u32).to_be_bytes());
+        // Checked, not cast (#310): a history past the 4-byte count is
+        // refused rather than written with a truncated count.
+        let held = u32::try_from(record.held_keys.len()).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "checkpoint record key history past its 4-byte count",
+            )
+        })?;
+        bytes.extend_from_slice(&held.to_be_bytes());
         for k in &record.held_keys {
             bytes.extend_from_slice(k);
         }

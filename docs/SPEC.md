@@ -1386,7 +1386,12 @@ costs that work. The search is iterative too (issue #363): an
 explicit stack replaces one call frame per chain step, so a
 hand-built chain that survives 100,000 steps returns instead of
 aborting on stack overflow, again with the search order, chain and
-work count unchanged — and still not a work bound.
+work count unchanged — and still not a work bound. The success
+model returns at those dimensions too (issue #367): at most 100,000
+chain steps it is the direct iteration exactly, and past that a
+Fatou-coordinate jump computes the huge chain's small probability
+instead of looping `u` times, checked against direct iteration at
+feasible large `u`; ordinary and chosen values are unchanged.
 Zero divisors and empty sessions fail closed the same way (issue #312): a
 committee with `rounds_per_period = 0` is refused by cast, both vote
 verifiers and `anchor_for` through one checked position helper, spending no

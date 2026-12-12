@@ -1,6 +1,11 @@
 //! Simulate several epochs of honest block production and validation.
 //!
 //!     cargo run --release --bin sim -- [pools] [epochs]
+//!
+//! The simulators do not rotate block-KES keys, so a run is bounded by
+//! one key's lifetime (issue #351): at `Params::small()` that is
+//! 64 periods x 300 slots = 19,200 slots, exactly 8 epochs, and a
+//! longer request is refused up front rather than simulated in part.
 
 use std::time::Instant;
 
@@ -49,6 +54,21 @@ fn main() {
         );
         std::process::exit(2);
     };
+    // Issue #351: keys start at period 0 and never rotate here, so
+    // past one lifetime no block can be forged — the old run panicked
+    // unwrapping the first post-expiry forge. Refuse before any setup;
+    // a lifetime past u64 (None) bounds nothing representable.
+    if let Some(lifetime) = params.kes_key_lifetime_slots() {
+        if slots > lifetime {
+            eprintln!(
+                "epochs={epochs} ({slots} slots) — the simulators do not rotate \
+                 block-KES keys, and one key covers {lifetime} slots \
+                 ({} periods x {} slots)",
+                params.max_kes_periods, params.slots_per_kes_period
+            );
+            std::process::exit(2);
+        }
+    }
     let mut ledger = Ledger::new(params.clone(), [7; 32]);
     let mut pools: Vec<Forger> = (0..n_pools)
         .map(|i| Forger::new(&pool_seed(1, i), &params))

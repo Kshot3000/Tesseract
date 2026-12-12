@@ -3,6 +3,11 @@
 //!
 //!     cargo run --release --bin netsim -- pools=10 epochs=3 delay=2 adv=0.3 mode=withhold
 //!
+//! The simulators do not rotate block-KES keys, so a run is bounded by
+//! one key's lifetime (issue #351): at `Params::small()` that is
+//! 64 periods x 300 slots = 19,200 slots, exactly 8 epochs, and a
+//! longer request is refused up front rather than simulated in part.
+//!
 //! `kes` picks the block-signing construction: `hash` (default),
 //! `anchored`
 //! (SPEC §7b: headers carry only the slot half of the hash-KES signature;
@@ -1417,6 +1422,23 @@ fn main() {
         )),
         Err(_) => 0,
     };
+    // Issue #351: block-KES keys start at period 0 and never rotate
+    // here (vote keys above are sized for the run; block keys are the
+    // protocol's), so past one lifetime no block can be forged — the
+    // old run exited 0, printing rates and a common-prefix verdict
+    // for slots in which production had silently stopped. After the
+    // vote-period check, so its extreme diagnostics keep their wording;
+    // a lifetime past u64 (None) bounds nothing representable.
+    if let Some(lifetime) = params.kes_key_lifetime_slots() {
+        if slots_total > lifetime {
+            bad_arg(format!(
+                "epochs={epochs} ({slots_total} slots) — the simulators do not rotate \
+                 block-KES keys, and one key covers {lifetime} slots \
+                 ({} periods x {} slots)",
+                params.max_kes_periods, params.slots_per_kes_period
+            ));
+        }
+    }
     let vdepth: usize = arg_int(&args, "vdepth", 2);
     // `seats=` parses here, with the rest of the command line, though
     // the committee is dealt later: a malformed count should not wait

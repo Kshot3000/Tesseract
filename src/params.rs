@@ -125,6 +125,17 @@ impl Params {
         slot % self.slots_per_kes_period
     }
 
+    /// Slots one unrotated block-KES key covers, from period 0:
+    /// `max_kes_periods * slots_per_kes_period`, or `None` when that
+    /// product does not fit `u64` — then every representable slot
+    /// range fits inside the lifetime, so a caller bounding a run by
+    /// it must not refuse on this ground (issue #351). A key adopted
+    /// at a later start period covers the same count from its own
+    /// start; this is the count, not an absolute slot.
+    pub fn kes_key_lifetime_slots(&self) -> Option<u64> {
+        u64::from(self.max_kes_periods).checked_mul(self.slots_per_kes_period)
+    }
+
     /// Block-signing (KES) construction, as fixed by the era schedule.
     pub fn kes_scheme(&self) -> KesScheme {
         self.era_schedule.kes()

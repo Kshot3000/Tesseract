@@ -565,10 +565,33 @@ impl TelescopeParams {
     }
 
     /// log2 of `starts * q * (n_f / n_p)^u`.
+    ///
+    /// Hand-built degenerate fields keep the formula's meaning
+    /// instead of NaN (issue #381, as `AlbaParams` does since #379;
+    /// search, verify and the wire decoder already refuse `u = 0`
+    /// and `n_p = 0`, so this is the model helper only). A zero
+    /// factor decides the product first: no starts or a filter that
+    /// never passes is no soundness error, however the ratio would
+    /// have come out. At `u = 0` the ratio term is `(n_f / n_p)^0 =
+    /// 1`, even where the ratio itself is 0, infinite or 0/0. With a
+    /// positive chain, no adversarial seats make no sequence
+    /// (-inf), and no bins against positive seats leave the union
+    /// bound vacuous (+inf) rather than a number.
     pub fn soundness_bits(&self) -> f64 {
-        f64::from(self.starts).log2()
-            + self.q().log2()
-            + self.u as f64 * (self.n_f as f64 / self.n_p as f64).log2()
+        if self.starts == 0 || self.threshold == 0 {
+            return f64::NEG_INFINITY; // no starts, or no chain passes
+        }
+        let base = f64::from(self.starts).log2() + self.q().log2();
+        if self.u == 0 {
+            return base;
+        }
+        if self.n_f == 0 {
+            return f64::NEG_INFINITY; // no adversarial seats, no sequence
+        }
+        if self.n_p == 0 {
+            return f64::INFINITY; // no bins: the bound says nothing
+        }
+        base + self.u as f64 * (self.n_f as f64 / self.n_p as f64).log2()
     }
 
     /// Model probability that one start yields a proof.
@@ -578,6 +601,9 @@ impl TelescopeParams {
 
     /// log2 of the probability that no start yields a proof.
     pub fn failure_bits(&self) -> f64 {
+        if self.starts == 0 {
+            return 0.0; // no starts, failure is certain (issue #381)
+        }
         f64::from(self.starts) * (-self.start_success()).ln_1p() / std::f64::consts::LN_2
     }
 }
@@ -615,9 +641,12 @@ fn telescope_success(n: usize, u: usize, q: f64) -> f64 {
         return q;
     }
     if n == 0 || q == 0.0 {
-        // One step is the whole story, exactly as the loop gave it:
-        // NaN at n = 0, 0 at q = 0.
-        return step(q);
+        // A positive-length chain over no bins (no honest seats)
+        // never succeeds, and neither does a filter that never
+        // passes (issue #381). The plain loop gave NaN at n = 0
+        // (0 * ln_1p(-inf)); 0 is what the model means. The empty
+        // chain above still keeps q, bins or not.
+        return 0.0;
     }
     if u <= 100_000 {
         let mut y = q;

@@ -124,7 +124,10 @@ fn ordinary_values_are_the_direct_loop_exactly() {
 fn edges_keep_their_semantics() {
     assert_eq!(params(54, 0, u64::MAX / 4).start_success(), 0.25);
     assert_eq!(params(0, 0, u64::MAX / 4).start_success(), 0.25);
-    assert!(params(0, usize::MAX, u64::MAX / 4).start_success().is_nan());
+    // No bins: a positive chain never succeeds. This pinned the
+    // loop's NaN until issue #381 gave the degenerate model
+    // helpers the formula's meaning.
+    assert_eq!(params(0, usize::MAX, u64::MAX / 4).start_success(), 0.0);
     assert_eq!(params(54, usize::MAX, 0).start_success(), 0.0);
     // One bin: the chain never dies, so a huge chain keeps q
     // mathematically exactly, not the direct loop's one-ulp f64 drift.

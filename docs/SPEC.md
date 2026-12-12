@@ -1438,7 +1438,13 @@ probability. Checked against the old table over a grid and against exact
 integer tails, with every published lottery `u` and round count
 unchanged; that is not a work bound, since a `u` near the mode of a huge
 `n` still sums on the order of the standard deviation in terms and the
-chooser still scans `u` upward.
+chooser still scans `u` upward. The Telescope model helpers keep the
+formula's meaning at hand-built degenerate fields too (issue #381): no
+starts or a filter that never passes is -inf soundness and certain
+failure, `u = 0` drops the ratio term, no adversarial seats is -inf, no
+bins against positive seats is the vacuous +inf bound with a chain that
+never succeeds — no NaN from any public combination, checked over a
+2,880-point grid, with ordinary and chosen values unchanged.
 Zero divisors and empty sessions fail closed the same way (issue #312): a
 committee with `rounds_per_period = 0` is refused by cast, both vote
 verifiers and `anchor_for` through one checked position helper, spending no

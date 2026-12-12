@@ -554,6 +554,30 @@ impl Forger {
         start_period: u32,
         now: Option<u64>,
     ) -> Result<(), Error> {
+        // Issue #359: the successor below is generated from this
+        // forger's own scheme and tree parameters, and adoption is
+        // irreversible — the old key is dropped, the counter
+        // advances, an anchored enrollment burns the old key — so a
+        // ledger whose KES parameters drifted must be refused
+        // before anything is generated, registered, enrolled, or
+        // persisted, or the pool trades a working key for one whose
+        // every KES forge there issue #355's preflight refuses. The
+        // same predicate, at the successor's first position:
+        // scheme exact, shape by depth, declared lifetime
+        // non-empty; per-slot period and offset bounds stay
+        // `forge`'s check. A schedule with no KES era signs nothing
+        // with the key and stays ungated (issue #323). The schedule
+        // is validated to carry at most one KES construction.
+        if let Some(scheme) = ledger
+            .params
+            .era_schedule
+            .ids()
+            .find_map(|id| scheme::lookup(id).and_then(|d| d.kes))
+        {
+            if !self.kes_matches(scheme, &ledger.params, 0, 0) {
+                return Err(Error::KesParamsMismatch);
+            }
+        }
         let kes = KesKey::generate(
             self.scheme,
             seed,

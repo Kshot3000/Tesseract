@@ -646,6 +646,15 @@ enrolled, or persisted, by the same predicate at the successor's
 first position; a schedule with no KES era stays ungated.
 Honest-forger liveness only; in-repo forgers are built
 from the ledger's own parameters, so no published number moves.
+Rule 2 binds the producer the same way (issue #371): `forge` takes
+`prev` and `block_no` from the ledger's tip, so a slot at or before
+that tip is refused before any nonce, key, anchor, or checkpoint
+work instead of spending the forward-only key on a header the
+ledger refuses first (`NotAfterTip`); a competing block is forged
+against a view whose tip is the parent, and an empty ledger has no
+tip to be after. Builder/verifier consistency only — in-repo
+callers forge in ascending slots on views whose tips are earlier,
+so no published number moves.
 
 ## 7a. Operational certificates on chain
 

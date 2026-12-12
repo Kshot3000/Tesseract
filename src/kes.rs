@@ -153,7 +153,7 @@ pub fn verify(pk: &Hash, max_periods: u32, period: u32, msg: &[u8], s: &KesSigna
     {
         return false;
     }
-    if !merkle::verify(pk, &vk_leaf(&s.vk), period as usize, &s.path) {
+    if !merkle::verify(pk, &vk_leaf(&s.vk), u64::from(period), &s.path) {
         return false;
     }
     let (Ok(vk_bytes), Ok(sig)) = (

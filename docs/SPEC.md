@@ -247,6 +247,15 @@ first, so the decoders follow three rules:
    newly rejected, no in-range depth or encoding changes, and building a
    tree anywhere near that size remains impossible in memory; this is
    decoder totality, not a claim such parameters are usable.
+   Indices are exact across targets too (issue #327): Merkle and
+   hash-KES path folds take `u64` indices, where the old `usize` cast
+   dropped bits >= 32 on wasm32 — the light client accepted an iVRF
+   proof folded for `index mod 2^32` at `index + k*2^32`, with the
+   full-index leader output, and refused the honest high proof, the
+   opposite of a 64-bit node on a genesis both accepted (observed in
+   a wasm32 probe, not inferred). Extreme-but-sane parameters only:
+   genesis is trusted and mainnet-like epochs are nowhere near, so
+   this is cross-platform agreement, not a mainnet-parameter claim.
 2. **Bounded.** Headers over `MAX_HEADER_BYTES` (5,000, Cardano's
    `maxBlockHeaderSize` guardrail) and blocks over `MAX_BLOCK_BYTES` (1 MiB)
    are refused unread. The cap and the genesis sanity check agree

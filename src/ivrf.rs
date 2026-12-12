@@ -103,7 +103,12 @@ impl IvrfKey {
         let out = outputs(&self.commitment(), &v, nonce, index);
         let proof = IvrfProof {
             value: v,
-            path: self.tree.prove(index as usize),
+            // try_from, not `as` (issue #327): an out-of-range index
+            // panics here as it does in `prove`, instead of aliasing
+            // onto a stored leaf on wasm32.
+            path: self
+                .tree
+                .prove(usize::try_from(index).expect("leaf index out of range")),
         };
         (out, proof)
     }
@@ -121,7 +126,7 @@ pub fn verify(
     if proof.path.len() != depth {
         return None;
     }
-    if !merkle::verify(commitment, &leaf(&proof.value), index as usize, &proof.path) {
+    if !merkle::verify(commitment, &leaf(&proof.value), index, &proof.path) {
         return None;
     }
     Some(outputs(commitment, &proof.value, nonce, index))

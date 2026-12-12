@@ -80,8 +80,14 @@ impl MerkleTree {
 
 /// Check that `leaf` sits at `index` under `root`. The path length fixes the
 /// tree depth, so callers must check it against the depth they expect.
-pub fn verify(root: &Hash, leaf: &Hash, index: usize, path: &[Hash]) -> bool {
-    if path.len() < usize::BITS as usize && index >> path.len() != 0 {
+/// The index is `u64`, not `usize` (issue #327): on wasm32 a `usize`
+/// index dropped bits >= 32 before the fold, so the light client
+/// accepted an iVRF proof folded for `index mod 2^32` at
+/// `index + k*2^32` — with the full-index output — and refused the
+/// honest high proof, the opposite of a 64-bit node on a genesis
+/// both accepted.
+pub fn verify(root: &Hash, leaf: &Hash, index: u64, path: &[Hash]) -> bool {
+    if path.len() < 64 && index >> path.len() != 0 {
         return false;
     }
     let mut acc = *leaf;
@@ -114,10 +120,10 @@ mod tests {
             let t = MerkleTree::new(ls.clone());
             for (i, l) in ls.iter().enumerate() {
                 let p = t.prove(i);
-                assert!(verify(&t.root(), l, i, &p));
-                assert!(!verify(&t.root(), &[0u8; 32], i, &p));
+                assert!(verify(&t.root(), l, i as u64, &p));
+                assert!(!verify(&t.root(), &[0u8; 32], i as u64, &p));
                 if n > 1 {
-                    assert!(!verify(&t.root(), l, (i + 1) % n, &p));
+                    assert!(!verify(&t.root(), l, ((i + 1) % n) as u64, &p));
                 }
             }
         }

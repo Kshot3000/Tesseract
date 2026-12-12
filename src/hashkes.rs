@@ -62,19 +62,11 @@ fn wots_pk_from_sig(sig: &[Node], ps: &Node, addr: &[u64; 3], msg: &Node) -> Opt
 
 // ---------------------------------------------------------------- Merkle (n-byte)
 
-fn node(
-    ps: &Node,
-    layer: u64,
-    period: u64,
-    level: usize,
-    index: usize,
-    l: &Node,
-    r: &Node,
-) -> Node {
+fn node(ps: &Node, layer: u64, period: u64, level: usize, index: u64, l: &Node, r: &Node) -> Node {
     th(
         "tesseract/hkes/node",
         ps,
-        &[layer, period, level as u64, index as u64],
+        &[layer, period, level as u64, index],
         &[l, r],
     )
 }
@@ -95,7 +87,17 @@ impl Tree {
             let lvl = levels.len() - 1;
             let prev = levels.last().unwrap();
             let next = (0..prev.len() / 2)
-                .map(|k| node(ps, layer, period, lvl, k, &prev[2 * k], &prev[2 * k + 1]))
+                .map(|k| {
+                    node(
+                        ps,
+                        layer,
+                        period,
+                        lvl,
+                        k as u64,
+                        &prev[2 * k],
+                        &prev[2 * k + 1],
+                    )
+                })
                 .collect();
             levels.push(next);
         }
@@ -122,7 +124,7 @@ fn root_from_path(
     layer: u64,
     period: u64,
     leaf: Node,
-    index: usize,
+    index: u64,
     path: &[Node],
 ) -> Node {
     let mut acc = leaf;
@@ -424,6 +426,12 @@ impl HashKesSecret {
         if offset >= self.slots_per_period {
             return None;
         }
+        // The bottom tree is in memory, so a signable offset fits
+        // `usize`; refuse rather than truncate where it would not
+        // (issue #327).
+        let Ok(offset_idx) = usize::try_from(offset) else {
+            return None;
+        };
         self.ensure_bottom();
         let t = self.period as u64;
         let sec = Zeroizing::new(period_secret(&self.chain, "bottom"));
@@ -440,7 +448,7 @@ impl HashKesSecret {
             offset,
             pub_seed: ps,
             wots: wots_sign(&sec, &ps, &[1, t, offset], &d),
-            bottom_path: b.tree.path(offset as usize),
+            bottom_path: b.tree.path(offset_idx),
             top_wots: b.top_sig.clone(),
             top_path: self.top.path(period as usize),
         })
@@ -490,10 +498,10 @@ pub fn verify_and_anchor(
     let t = period as u64;
     let d = header_digest(ps, period, offset, msg);
     let leaf = wots_pk_from_sig(&s.wots, ps, &[1, t, offset], &d)?;
-    let bottom_root = root_from_path(ps, 1, t, leaf, offset as usize, &s.bottom_path);
+    let bottom_root = root_from_path(ps, 1, t, leaf, offset, &s.bottom_path);
     let rd = root_digest(ps, period, &bottom_root);
     let top_leaf = wots_pk_from_sig(&s.top_wots, ps, &[0, t, 0], &rd)?;
-    let top_root = root_from_path(ps, 0, 0, top_leaf, period as usize, &s.top_path);
+    let top_root = root_from_path(ps, 0, 0, top_leaf, u64::from(period), &s.top_path);
     (&public_key(ps, &top_root) == pk).then(|| PeriodAnchor {
         period,
         pub_seed: s.pub_seed,
@@ -667,7 +675,7 @@ pub fn verify_anchor(pk: &Hash, max_periods: u32, a: &PeriodAnchor) -> bool {
     let Some(top_leaf) = wots_pk_from_sig(&a.top_wots, ps, &[0, a.period as u64, 0], &rd) else {
         return false;
     };
-    let top_root = root_from_path(ps, 0, 0, top_leaf, a.period as usize, &a.top_path);
+    let top_root = root_from_path(ps, 0, 0, top_leaf, u64::from(a.period), &a.top_path);
     &public_key(ps, &top_root) == pk
 }
 
@@ -692,7 +700,7 @@ pub fn verify_slot(
     let Some(leaf) = wots_pk_from_sig(&s.wots, ps, &[1, period as u64, offset], &d) else {
         return false;
     };
-    root_from_path(ps, 1, period as u64, leaf, offset as usize, &s.bottom_path) == a.bottom_root
+    root_from_path(ps, 1, period as u64, leaf, offset, &s.bottom_path) == a.bottom_root
 }
 
 #[cfg(test)]

@@ -1392,7 +1392,17 @@ chain steps it is the direct iteration exactly, and past that a
 Fatou-coordinate jump computes the huge chain's small probability
 instead of looping `u` times, checked against direct iteration at
 feasible large `u`; values up to 100,000 steps, including the
-pinned chosen controls, are unchanged.
+pinned chosen controls, are unchanged. The search admits only seats
+its chain can reference too (issue #372): a chain seat is a 2-byte
+wire reference, so seats past `u16::MAX` are filtered out rather
+than searched — a committee past 65,536 seats otherwise got `Some`
+certificates the verifier refused and the encoder could not write,
+in the plain and both Peras Telescope forms. Filtered, not refused
+whole, so one unreferenceable vote does not cost a certificate the
+in-range votes can still make; the verifier already refused every
+such certificate, so this is builder/verifier consistency; no
+measured committee is anywhere near the bound, so no published
+number moves.
 Zero divisors and empty sessions fail closed the same way (issue #312): a
 committee with `rounds_per_period = 0` is refused by cast, both vote
 verifiers and `anchor_for` through one checked position helper, spending no

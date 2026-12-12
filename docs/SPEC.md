@@ -249,8 +249,17 @@ first, so the decoders follow three rules:
    decoder totality, not a claim such parameters are usable.
 2. **Bounded.** Headers over `MAX_HEADER_BYTES` (5,000, Cardano's
    `maxBlockHeaderSize` guardrail) and blocks over `MAX_BLOCK_BYTES` (1 MiB)
-   are refused unread. Every count byte must equal the length the parameters
-   fix (iVRF path `depth_for(slots_per_epoch)`, WOTS+ `LEN` = 35, Merkle paths
+   are refused unread. The cap and the genesis sanity check agree
+   (issue #321): the 4,757-byte biggest header above is mainnet-like
+   only, and deep enough iVRF/KES trees put a canonical ML-DSA header
+   past 5,000 bytes, so `params_sane` now refuses a schedule any of
+   whose schemes' canonical headers (`wire::canonical_header_len`,
+   exact because the parameters fix every length) exceed the cap —
+   a genesis that decodes but whose headers never could. Per scheduled
+   scheme, not a blanket epoch bound: hash, anchored and classical
+   headers fit at every sanity extreme and stay accepted, presets and
+   published sizes unchanged. Every count byte must equal the length the
+   parameters fix (iVRF path `depth_for(slots_per_epoch)`, WOTS+ `LEN` = 35, Merkle paths
    `log2` of the tree width), and every length is compared with the bytes
    left *before* it drives an allocation, with one exception: a Telescope
    certificate's votes vector is sized from the distinct seats in the chain

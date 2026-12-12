@@ -150,9 +150,15 @@ impl Genesis {
 }
 
 /// Bounds a decoded genesis's parameters must meet, so that no ledger
-/// arithmetic divides by zero or indexes past a key. These are sanity
-/// bounds for decoding a configuration, not a statement of which
-/// parameters are secure: that is SPEC §5 and §8.
+/// arithmetic divides by zero or indexes past a key, and every scheme
+/// the era schedule names has a canonical header inside the wire cap
+/// (issue #321: deep enough iVRF/KES trees put an ML-DSA header past
+/// `wire::MAX_HEADER_BYTES`, so the genesis decoded but no header under
+/// it ever could; hash, anchored and classical headers fit at every
+/// bound here, so the check is per scheduled scheme, not a blanket
+/// epoch bound). These are sanity bounds for decoding a configuration,
+/// not a statement of which parameters are secure: that is SPEC §5
+/// and §8.
 pub fn params_sane(p: &Params) -> bool {
     let (num, den) = p.active_slot_coeff;
     p.slots_per_epoch > 0
@@ -163,6 +169,10 @@ pub fn params_sane(p: &Params) -> bool {
         && p.nonce_cutoff < p.slots_per_epoch
         && p.security_param > 0
         && p.stability_window < p.slots_per_epoch
+        && p.era_schedule.ids().all(|id| {
+            crate::wire::canonical_header_len(p, id)
+                .is_some_and(|len| len <= crate::wire::MAX_HEADER_BYTES)
+        })
 }
 
 /// An honest chain simulated from a fresh genesis, by [`simulate`].

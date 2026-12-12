@@ -134,11 +134,20 @@ pub enum ScheduleError {
     EraGoesBackwards,
     /// Entries name different KES constructions (one key per pool for now).
     MixedKes,
+    /// An entry repeats the scheme id already in force (issue #386).
+    RedundantEntry,
 }
 
 /// Era schedule: `(first slot, scheme id)`, validated on construction. The
 /// header scheme id every slot requires is a pure lookup here: nothing comes
-/// from node-local configuration, and `hash()` commits to every id.
+/// from node-local configuration, and `hash()` commits to every id. An entry
+/// that repeats the id already in force is refused (issue #386), whole and
+/// never silently dropped: it would change no slot's scheme while changing
+/// the hash, the checkpoint value bound to it and the genesis encoding, so
+/// one schedule would have several identities — and a long enough redundant
+/// schedule was accepted here and refused by the genesis encoder's 1-byte
+/// era count. SPEC §11 makes an invalid schedule an error, and `entries()`
+/// stays what the caller passed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EraSchedule(Vec<(u64, u8)>);
 
@@ -161,6 +170,9 @@ impl EraSchedule {
                 let (prev_slot, prev_id) = entries[i - 1];
                 if slot <= prev_slot {
                     return Err(ScheduleError::NotStrictlyIncreasing);
+                }
+                if id == prev_id {
+                    return Err(ScheduleError::RedundantEntry);
                 }
                 if def.era.rank() < lookup(prev_id).unwrap().era.rank() {
                     return Err(ScheduleError::EraGoesBackwards);
@@ -311,5 +323,9 @@ mod tests {
             Err(EraGoesBackwards)
         );
         assert_eq!(EraSchedule::new(vec![(0, 0x02), (9, 0x05)]), Err(MixedKes));
+        assert_eq!(
+            EraSchedule::new(vec![(0, 0x01), (9, 0x01)]),
+            Err(RedundantEntry)
+        );
     }
 }

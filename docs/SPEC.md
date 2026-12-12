@@ -827,7 +827,23 @@ first-seen rule (see the table below: honest 59 → 75, grinding 33 → 79,
 all of them 1 block deep, with common-prefix outcomes and adversary shares
 essentially unchanged) — that is the measured price of making slot battles
 resolve by output rather than by arrival order, which an adversary who
-influences delivery order could otherwise pick the winner of.
+influences delivery order could otherwise pick the winner of. Reading a
+header's leader output for the tie-break changes no state (issue #331):
+the body is unauthenticated — only the pool and its commitment are checked
+before the proof — so the epoch nonce is resolved non-mutatingly, with the
+same semantics as the finalisation `apply` runs (a finalised epoch reads
+the map, the next folds the live accumulator, later epochs fold the
+cleared one, inside the commitment horizon). Before the fix the query
+finalised epochs and cleared the accumulator on the ledger it was handed,
+so a crafted future-epoch header with a failing proof could fix a later
+nonce before the current epoch's remaining blocks fed it (Measured;
+`tests/leader_output_query.rs` pins the bad-proof header leaving the
+ledger untouched, valid outputs matching the mutating finalisation at
+past, current, next and several-ahead epochs, and the horizon refusal).
+Limits: in-memory API hardening — the one in-repo caller already computed
+the output on a throwaway clone, so no chain-selection or simulator number
+moves, and the owner-invoked `nonce_for` finaliser the apply and forge
+paths depend on still advances state by design.
 
 **Genesis density rule (bootstrap only).** A node syncing from scratch
 cannot trust length alone: an adversary can present a long chain that is

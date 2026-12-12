@@ -313,10 +313,13 @@ impl Ledger {
     /// state, or `None` if the proof does not verify against the pool's
     /// commitment for the header's epoch. This is the same output `apply`
     /// checks with `is_leader`; it is exposed so chain selection can break
-    /// equal-length ties by leader output (SPEC §8a). Takes `&mut self`
-    /// only because resolving the epoch nonce may finalise earlier epochs,
-    /// exactly as in `apply`.
-    pub fn leader_output(&mut self, b: &HeaderBody) -> Option<Hash> {
+    /// equal-length ties by leader output (SPEC §8a). Changes nothing
+    /// (issue #331): the body is unauthenticated — only the pool and its
+    /// commitment are checked before the proof — so resolving the epoch
+    /// nonce through `nonce_for` let a crafted future-epoch header
+    /// finalise epochs and clear the accumulator on a live ledger even
+    /// when its proof then failed.
+    pub fn leader_output(&self, b: &HeaderBody) -> Option<Hash> {
         let epoch = self.params.epoch_of(b.slot);
         let index = self.params.slot_in_epoch(b.slot);
         if epoch > self.epoch.saturating_add(COMMITMENT_HORIZON_EPOCHS) {
@@ -324,7 +327,7 @@ impl Ledger {
         }
         let commitment = *self.pools.get(&b.pool_id)?.commitments.get(&epoch)?;
         let depth = ivrf::depth_for(self.params.slots_per_epoch);
-        let nonce = self.nonce_for(epoch);
+        let nonce = self.nonce_at(epoch)?;
         ivrf::verify(&commitment, depth, index, &nonce, &b.leader_proof).map(|out| out.leader)
     }
 
@@ -532,6 +535,33 @@ impl Ledger {
             self.acc = [0; 32];
         }
         self.nonces[&epoch]
+    }
+
+    /// The nonce `nonce_for(epoch)` would return on this state, computed
+    /// without moving it (issue #331): a finalised epoch reads the map,
+    /// the next epoch folds the live accumulator, and every epoch after
+    /// that folds the accumulator `nonce_for` would have cleared, with
+    /// an already-finalised entry winning over the fold exactly as its
+    /// `or_insert` does. `None` only for a missing finalised nonce,
+    /// which the public API cannot build — the fields are private, and
+    /// `Ledger::new` plus `nonce_for` keep every epoch up to the current
+    /// one in the map — where `nonce_for`'s indexing would panic. The
+    /// caller bounds `epoch` (the commitment horizon), so the fold is a
+    /// few hashes, never a loop whose length an attacker chooses.
+    fn nonce_at(&self, epoch: u64) -> Option<Hash> {
+        if epoch <= self.epoch {
+            return self.nonces.get(&epoch).copied();
+        }
+        let mut current = self.epoch;
+        let mut nonce = *self.nonces.get(&current)?;
+        let mut acc = self.acc;
+        while current < epoch {
+            let next = h("tesseract/nonce/epoch", &[&nonce, &acc]);
+            current += 1;
+            nonce = self.nonces.get(&current).copied().unwrap_or(next);
+            acc = [0; 32];
+        }
+        Some(nonce)
     }
 
     /// Preview of the next epoch's nonce: what `nonce_for` will finalise for

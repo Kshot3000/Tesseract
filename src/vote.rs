@@ -574,12 +574,22 @@ pub fn telescope_search(
     if !p.well_formed() {
         return (None, 0);
     }
-    let mut bins: Vec<Vec<u32>> = vec![Vec::new(); p.n_p];
+    // Sparse bins, keyed only by the bins seats actually occupy, and
+    // no path preallocation (issue #357): the dense
+    // `vec![Vec::new(); p.n_p]` and `Vec::with_capacity(p.u)` panicked
+    // on capacity overflow for hand-built huge dimensions before any
+    // work, even with a handful of seats. Seats keep input order
+    // within a bin, so the search order, chain and work count are the
+    // dense search's exactly. Not a work bound: a chain that actually
+    // survives many steps still costs that work.
+    let mut bins: std::collections::HashMap<usize, Vec<u32>> = std::collections::HashMap::new();
     for &s in seats {
-        bins[tele_bin(p.n_p, round, block, s)].push(s);
+        bins.entry(tele_bin(p.n_p, round, block, s))
+            .or_default()
+            .push(s);
     }
     let mut work = 0u64;
-    let mut path = Vec::with_capacity(p.u);
+    let mut path = Vec::new();
     for start in 0..p.starts {
         let c = tele_start(round, block, start);
         if dfs(p, &bins, &c, &mut path, &mut work) {
@@ -591,7 +601,7 @@ pub fn telescope_search(
 
 fn dfs(
     p: &TelescopeParams,
-    bins: &[Vec<u32>],
+    bins: &std::collections::HashMap<usize, Vec<u32>>,
     c: &Hash,
     path: &mut Vec<u32>,
     work: &mut u64,
@@ -599,7 +609,10 @@ fn dfs(
     if path.len() == p.u {
         return tele_final(c) < p.threshold;
     }
-    for &s in &bins[tele_target(p.n_p, c)] {
+    let Some(seats) = bins.get(&tele_target(p.n_p, c)) else {
+        return false;
+    };
+    for &s in seats {
         *work += 1;
         let next = tele_step(c, s);
         path.push(s);

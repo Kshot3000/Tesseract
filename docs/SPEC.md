@@ -53,7 +53,7 @@ Each stake pool holds:
 - Period `t` key pair: `ML-DSA.KeyGen(H("kes/leaf-seed", s_t))`.
 - Public key: Merkle root over `H("kes/vk", vk_t)` for `t = 0 … T-1`.
 - Signature for period `t`: `(t, vk_t, ML-DSA.Sign(sk_t, m), path_t)`, 3,929 bytes.
-- Verify: path length equals `log2 T`, `vk_t` is leaf `t`, and ML-DSA verifies.
+- Verify: `t < T` (tree padding is not lifetime — 5 and 8 periods share a depth, issue #317), path length equals the depth for `T`, `vk_t` is leaf `t`, and ML-DSA verifies. The hash-KES full verifier and the anchored header check enforce the same period bound `verify_anchor` always did, so an expired in-memory vote or certificate is refused at the primitive, not only by the wire decoder.
 - **Forward security.** Evolving replaces `s_t` with `s_{t+1}` and erases `s_t`.
   Recovering an earlier key requires inverting H. The key-generation `seed`
   must be erased too once `s_0` is derived, since it regenerates every period. A production version must

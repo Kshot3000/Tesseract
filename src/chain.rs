@@ -209,10 +209,18 @@ impl ChainStore {
     /// Returns whether the tip moved.
     pub fn adopt_heaviest(&mut self) -> bool {
         let tip_w = self.chain_weight(&self.tip).unwrap_or(0);
+        // Eligibility before the maximum (issue #335): picking the
+        // global heaviest first and then refusing it for a pruned tip
+        // state or a rollback beyond `k` let a too-deep boosted chain
+        // mask a shallower chain the node may actually switch to.
         let best = self
             .blocks
             .keys()
-            .filter(|b| self.is_ancestor(&self.finalized, b))
+            .filter(|b| {
+                self.is_ancestor(&self.finalized, b)
+                    && self.state(b).is_some()
+                    && self.rollback_depth(b) <= self.k
+            })
             .max_by(|a, b| {
                 let wa = self.chain_weight(a).unwrap_or(0);
                 let wb = self.chain_weight(b).unwrap_or(0);
@@ -225,14 +233,7 @@ impl ChainStore {
         if best == self.tip || self.chain_weight(&best).unwrap_or(0) <= tip_w {
             return false;
         }
-        // Never adopt a chain whose tip state was pruned as settled.
-        if self.state(&best).is_none() {
-            return false;
-        }
         let rolled_back = self.rollback_depth(&best);
-        if rolled_back > self.k {
-            return false;
-        }
         self.note_rollback(rolled_back);
         self.tip = best;
         true

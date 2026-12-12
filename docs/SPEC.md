@@ -591,7 +591,12 @@ A header `B` at slot `s` (epoch `e`, index `i`, KES period `t`) from pool `P` is
    release; a far-future epoch is then refused by the horizon, as above.
    The forger's iVRF key retention is derived from the same horizon plus
    one previous epoch (issue #339): a narrower magic window let a
-   max-horizon commitment delete the current epoch's own key.
+   max-horizon commitment delete the current epoch's own key. Every
+   producer applies the carrying filter, not just netsim (issue #361):
+   the genesis simulator carried its whole pending set in whatever
+   block came first, so a sparse chain whose first leader arrived past
+   the deadline panicked on its own honest block; a commitment whose
+   window closed is dropped and its pool produces nothing that epoch.
 2. `s` is greater than the tip's slot, `prev` is the tip hash, and `block_no` is the tip's plus one.
 3. `P` is registered. `π` verifies against `C_{P,e}` at index `i` under `η_e`, with path length `⌈log2 N⌉`.
 4. `y_leader < φ_f(σ_P)`.

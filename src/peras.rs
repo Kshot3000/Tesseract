@@ -77,7 +77,11 @@ pub fn vote_point(chain: &ChainId, round: u64, p: &Point) -> Hash {
     )
 }
 
-/// Cast `seat`'s Peras vote for `point` in `round`.
+/// Cast `seat`'s Peras vote for `point` in `round`. A malformed
+/// committee (see `vote::checked_total_weight`) is refused before
+/// the key is touched (issue #353): every certificate verifier
+/// rejects it as `BadCommittee`, so signing under it would spend
+/// the forward-only one-time key on a vote that can never certify.
 pub fn cast_vote(
     key: &mut HashKesSecret,
     pc: &PerasCommittee,
@@ -85,6 +89,7 @@ pub fn cast_vote(
     round: u64,
     point: &Point,
 ) -> Option<Vote> {
+    vote::checked_total_weight(&pc.weights, pc.committee.seats())?;
     vote::cast(
         key,
         &pc.committee,

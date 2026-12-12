@@ -615,7 +615,17 @@ liveness only; no header the ledger refused is now accepted. A refused
 evolution is likewise non-destructive (issue #329): asking either KES key
 for an earlier period, or one it does not have, leaves it as it was, so a
 forge attempt for a slot past the key's lifetime cannot erase the pool's
-actual current period on its way to returning nothing.
+actual current period on its way to returning nothing. The producer
+preflights the ledger's KES parameters against the key's own the same
+way (issue #355): a scheme the key was not built for, a tree shape the
+verifier refuses on path length, a period past the declared lifetime,
+or an offset past the key's own slots is refused in the KES-signing
+branch before evolution or any anchor reservation, so parameter drift
+between a pool and a ledger cannot spend forward-only periods on a
+header that cannot stand; same-depth parameters in range, which the
+verifier intentionally accepts, still forge, and classical headers
+stay ungated. Honest-forger liveness only; in-repo forgers are built
+from the ledger's own parameters, so no published number moves.
 
 ## 7a. Operational certificates on chain
 

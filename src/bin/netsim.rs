@@ -1450,6 +1450,13 @@ fn main() {
     // bound, so SPEC §12's eviction policy can be measured at scale
     // (issue #93). Absent: the default MAX_PENDING bound, unchanged.
     let pending_cap: Option<usize> = opt_int(&args, "pending");
+    if pending_cap == Some(0) {
+        // Issue #347: like pools=0/hops=0. The library's capacity 0 is
+        // a true zero, but a pressure measurement with no queue
+        // measures nothing and the pressure line's labels (full of
+        // re-broadcasts) would be false.
+        bad_arg("pending=0 — a pending-set bound is at least 1".into());
+    }
     // anchors=global|relay — how KES period anchors move (issue #87).
     // `global` (default) is the original model: one global known-anchor
     // list offered to every forger. `relay` delivers each pool's anchors

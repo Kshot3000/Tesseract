@@ -301,3 +301,72 @@ fn settled_blocks_forget_their_registrations() {
     assert_eq!(mp.rolled_back(&block.header.hash(), &[]), 0);
     assert!(mp.is_empty());
 }
+
+#[test]
+fn capacity_zero_queues_nothing_and_counts_refusals_honestly() {
+    // Issue #347: capacity 0 is a true zero, never clamped to 1.
+    // Nothing queues, so a repeat fresh submission is another refusal
+    // (there is no pending identity to duplicate), and a rollback
+    // re-broadcast is refused too — but it is not a fresh submission
+    // and it is not already pending.
+    let (genesis, mut pools) = setup(2);
+    let spe = genesis.params.slots_per_epoch;
+    let reg = commitment(&mut pools, 0, 2, spe);
+    let mut mp = Mempool::with_capacity(0);
+    assert!(!mp.submit(reg.clone()));
+    assert!(!mp.submit(reg.clone()));
+    assert!(mp.is_empty());
+    assert_eq!(mp.refused_fresh(), 2);
+    assert_eq!(mp.evicted(), 0);
+
+    // A block can still be recorded in flight (it was forged
+    // elsewhere); its rollback has nowhere to re-queue to. The record
+    // is consumed — capacity never changes, so a retry could never
+    // succeed — and the loss is counted as a refusal, not hidden.
+    let block = forge_block_on(&genesis, &mut pools, 1, 0, vec![reg.clone()]);
+    mp.include_block(&block);
+    let out = mp.rolled_back_detail(&block.header.hash(), &[]);
+    assert_eq!(out.requeued, 0);
+    assert_eq!(out.landed, 0);
+    assert_eq!(
+        out.already_pending, 0,
+        "nothing can be pending at capacity 0"
+    );
+    assert_eq!(out.refused, 1);
+    assert!(!out.no_record);
+    assert!(mp.is_empty());
+    assert_eq!(mp.refused_fresh(), 2, "a re-broadcast is not fresh");
+    assert_eq!(mp.refused_rebroadcast(), 1);
+    assert_eq!(mp.evicted(), 0);
+    assert!(mp.rolled_back_detail(&block.header.hash(), &[]).no_record);
+}
+
+#[test]
+fn capacity_one_controls_are_unchanged() {
+    // Issue #347 control: at capacity 1 a genuine duplicate is still
+    // already-pending and a fresh submission is still refused rather
+    // than displacing the protected re-broadcast.
+    let (genesis, mut pools) = setup(2);
+    let spe = genesis.params.slots_per_epoch;
+    let reg = commitment(&mut pools, 0, 2, spe);
+    let mut mp = Mempool::with_capacity(1);
+    let a = forge_block_on(&genesis, &mut pools, 1, 0, vec![reg.clone()]);
+    let b = forge_block_on(
+        &genesis,
+        &mut pools,
+        1,
+        a.header.body.slot + 1,
+        vec![reg.clone()],
+    );
+    mp.include_block(&a);
+    mp.include_block(&b);
+    assert_eq!(mp.rolled_back_detail(&a.header.hash(), &[]).requeued, 1);
+    let dup = mp.rolled_back_detail(&b.header.hash(), &[]);
+    assert_eq!(dup.requeued, 0);
+    assert_eq!(dup.already_pending, 1);
+    assert_eq!(dup.refused, 0);
+    assert_eq!(mp.refused_rebroadcast(), 0);
+    assert!(!mp.submit(raw_commitment(&pools, 9)));
+    assert_eq!(mp.refused_fresh(), 1);
+    assert_eq!(mp.pending(), std::slice::from_ref(&reg));
+}

@@ -363,10 +363,12 @@ fn block_on_a_pruned_parent_is_rejected() {
     }
     assert_eq!(store.prune_settled(), 2);
 
-    // Pool 1 forges on the state after block 1 — valid in isolation,
-    // but that parent state is pruned in the store, and any chain
-    // through it would roll back 4 > k anyway.
-    let rival = forge_on(&states[0], &mut pools, 1, 0);
+    // Pool 1 forges on the state after block 1, at its first lead
+    // after that block (issue #371: from 0 the producer now refuses
+    // the slot at or before the tip, which was never valid in
+    // isolation) — but that parent state is pruned in the store, and
+    // any chain through it would roll back 4 > k anyway.
+    let rival = forge_on(&states[0], &mut pools, 1, hs[0].body.slot + 1);
     assert_eq!(store.add(&rival), Err(Error::PrunedParent));
 }
 

@@ -783,9 +783,17 @@ impl Ledger {
         let nonce = self.nonce_for(epoch);
         // A parallel pre-check of exactly these inputs, if one passed.
         let cached = cache.and_then(|c| {
-            let rel = kes_period
-                .and_then(|p| p.checked_sub(oc.start_period))
-                .filter(|&r| r < max_kes)?;
+            // Issue #323: a scheme with no KES signature has no KES
+            // period to be in range of; demanding one silently kept
+            // every classical header past the lifetime out of the cache.
+            let rel = match def.kes {
+                None => None,
+                Some(_) => Some(
+                    kes_period
+                        .and_then(|p| p.checked_sub(oc.start_period))
+                        .filter(|&r| r < max_kes)?,
+                ),
+            };
             let inputs = CryptoInputs {
                 header,
                 commitment,
@@ -932,7 +940,9 @@ struct CryptoInputs<'a> {
     nonce: Hash,
     kes: Option<KesScheme>,
     oc: &'a OpCert,
-    rel: u32,
+    /// Relative KES period, `None` for a scheme that carries no KES
+    /// signature (issue #323).
+    rel: Option<u32>,
     offset: u64,
     anchor: Option<&'a PeriodAnchor>,
 }
@@ -1021,6 +1031,10 @@ impl CryptoInputs<'_> {
             Some(KesScheme::HashWots) => 2,
             Some(KesScheme::HashAnchored) => 3,
         };
+        let rel = match self.rel {
+            Some(r) => [&[1u8][..], &r.to_le_bytes()[..]].concat(),
+            None => vec![0],
+        };
         let vk = match &self.oc.classical_vk {
             Some(vk) => [&[1u8][..], &vk[..]].concat(),
             None => vec![0],
@@ -1036,7 +1050,7 @@ impl CryptoInputs<'_> {
                 &[kes],
                 &vk,
                 &self.oc.kes_pk,
-                &self.rel.to_le_bytes(),
+                &rel,
                 &self.offset.to_le_bytes(),
                 &params.max_kes_periods.to_le_bytes(),
                 &params.slots_per_kes_period.to_le_bytes(),
@@ -1067,7 +1081,7 @@ impl CryptoInputs<'_> {
                 self.kes,
                 &self.oc.kes_pk,
                 self.anchor,
-                self.rel,
+                self.rel?,
                 self.offset,
                 &signed,
                 sig,
@@ -1306,16 +1320,20 @@ impl Ledger {
             Some((oc, activation)) if b.slot >= *activation => oc,
             _ => pool.opcerts.get(&b.scheme_id)?,
         };
-        let rel = p
-            .kes_period_of(b.slot)?
-            .checked_sub(oc.start_period)
-            .filter(|&r| r < p.max_kes_periods)?;
+        let rel = match def.kes {
+            None => None,
+            Some(_) => Some(
+                p.kes_period_of(b.slot)?
+                    .checked_sub(oc.start_period)
+                    .filter(|&r| r < p.max_kes_periods)?,
+            ),
+        };
         let anchor = match &header.kes_sig {
             Some(KesSig::Slot(_)) => Some(
                 pool.anchors
-                    .get(&(oc.kes_pk, rel))
-                    .or_else(|| spec.anchors.get(&(b.pool_id, rel)).copied())
-                    .or_else(|| spec.self_anchors.get(&(b.pool_id, rel)))?,
+                    .get(&(oc.kes_pk, rel?))
+                    .or_else(|| spec.anchors.get(&(b.pool_id, rel?)).copied())
+                    .or_else(|| spec.self_anchors.get(&(b.pool_id, rel?)))?,
             ),
             _ => None,
         };

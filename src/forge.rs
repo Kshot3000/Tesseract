@@ -743,10 +743,6 @@ impl Forger {
         let nonce = ledger.nonce_for(epoch);
         let key = self.ivrf_keys.get(&epoch)?;
         let (_, proof) = key.eval(p.slot_in_epoch(slot), &nonce);
-        let period = p.kes_period_of(slot)?.checked_sub(self.start_period)?;
-        if !self.kes.evolve_to(period) {
-            return None;
-        }
         let (prev, block_no) = match ledger.tip() {
             Some((hash, no, _)) => (hash, no + 1),
             None => ([0; 32], 0),
@@ -766,6 +762,18 @@ impl Forger {
         let signed = body.signed_bytes();
         let kes_sig = match def.kes {
             Some(scheme) => {
+                // Issue #323: KES period and evolution belong to the
+                // schemes that sign with the key. Rule 8 restricts
+                // hybrid and PQ-only headers only, so a classical
+                // header is neither refused by an expired, unstarted
+                // or already-evolved KES key nor spends its
+                // forward-only evolution; the key catches up here, at
+                // the first header that uses it (evolution was always
+                // signing-driven — an idle pool does not evolve).
+                let period = p.kes_period_of(slot)?.checked_sub(self.start_period)?;
+                if !self.kes.evolve_to(period) {
+                    return None;
+                }
                 // Anchored era, but this period's anchor is not on the
                 // branch (never gossiped, or rolled back): sign the full
                 // form, which carries the anchor itself (SPEC §7b).

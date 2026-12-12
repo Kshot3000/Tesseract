@@ -653,7 +653,15 @@ fn tele_final(c: &Hash) -> u64 {
 
 /// Search for a Telescope chain over `seats` (distinct, all holding valid
 /// votes). Returns the start and the chain, plus the number of chain hashes
-/// computed (the prover's work).
+/// computed (the prover's work). Seats past `u16::MAX` are not searched
+/// (issue #372): a chain seat is a 2-byte wire reference, so the verifier
+/// refuses them and the encoder returns `None` — a committee past 65,536
+/// seats otherwise got `Some` certificates that could never verify or be
+/// encoded. Filtered, not refused whole, as the prover already drops
+/// duplicate seats: one unreferenceable vote must not cost a certificate
+/// the in-range votes can still make, and a set with nothing in range is
+/// the `None` every caller already handles. In-range seats keep their
+/// order, so an ordinary search's chain and work count are unchanged.
 pub fn telescope_search(
     p: &TelescopeParams,
     round: u64,
@@ -672,7 +680,7 @@ pub fn telescope_search(
     // dense search's exactly. Not a work bound: a chain that actually
     // survives many steps still costs that work.
     let mut bins: std::collections::HashMap<usize, Vec<u32>> = std::collections::HashMap::new();
-    for &s in seats {
+    for &s in seats.iter().filter(|&&s| s <= u32::from(u16::MAX)) {
         bins.entry(tele_bin(p.n_p, round, block, s))
             .or_default()
             .push(s);
@@ -791,7 +799,8 @@ impl<V: Ballot> TelescopeCert<V> {
 }
 
 /// Build a Telescope certificate from valid votes (already verified by the
-/// caller). None with probability at most `2^failure_bits` for `n_p` votes.
+/// caller). None with probability at most `2^failure_bits` for `n_p`
+/// votes a chain can reference (seats at most `u16::MAX`, issue #372).
 pub fn prove_telescope<V: Ballot>(
     p: &TelescopeParams,
     round: u64,

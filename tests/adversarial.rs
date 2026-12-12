@@ -284,7 +284,7 @@ fn peras_votes(n_seats: usize, n_votes: usize) -> (PerasCommittee, AnchorBook, V
 /// every mutation that decodes, signature by signature.
 fn peras_plain() -> (PerasCommittee, AnchorBook, PerasCert) {
     let (pc, book, votes) = peras_votes(8, 6);
-    let cert = PerasCert::new(PERAS_ROUND, PERAS_POINT, votes);
+    let cert = PerasCert::new(PERAS_ROUND, PERAS_POINT, votes).unwrap();
     assert_eq!(cert.verify(&pc), Ok(()));
     assert_eq!(cert.to_short().verify_short(&pc, &book), Ok(()));
     (pc, book, cert)
@@ -1602,7 +1602,7 @@ fn peras_certificates_decode_strictly() {
     )
     .unwrap();
     assert!(empty.votes.is_empty() && empty.verify(&pc).is_err());
-    let few = PerasCert::new(PERAS_ROUND, PERAS_POINT, cert.votes[..5].to_vec());
+    let few = PerasCert::new(PERAS_ROUND, PERAS_POINT, cert.votes[..5].to_vec()).unwrap();
     let few = wire::decode_peras_cert(&wire::encode_peras_cert(&few).unwrap(), c).unwrap();
     assert!(few.verify(&pc).is_err());
     let mut moved = bytes.clone();

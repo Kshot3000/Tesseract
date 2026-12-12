@@ -160,15 +160,26 @@ impl<V: Ballot> PerasCert<V> {
 
 impl PerasCert<Vote> {
     /// Collect valid votes into a certificate (sorted by seat, duplicates
-    /// dropped). The caller has checked each vote.
-    pub fn new(round: u64, point: Point, mut votes: Vec<Vote>) -> Self {
+    /// dropped). The caller has checked each vote. None when the distinct
+    /// votes number past `u16::MAX` and cannot be carried by the wire form's 2-byte
+    /// count (issue #377): the old infallible constructor emitted a
+    /// certificate that verified in memory while
+    /// `wire::encode_peras_cert` refused both its forms, so
+    /// `encoded_len` booked bytes no node could ship. Checked after
+    /// dedup, so a duplicate does not cost a certificate the distinct
+    /// votes can still make; refused whole, never truncated to a
+    /// quorum-looking subset the caller did not choose. A hand-assembled
+    /// oversized value (the fields are public) is still the encoder's
+    /// refusal, exactly as before.
+    pub fn new(round: u64, point: Point, mut votes: Vec<Vote>) -> Option<Self> {
         votes.sort_by_key(|v| v.seat);
         votes.dedup_by_key(|v| v.seat);
-        PerasCert {
+        u16::try_from(votes.len()).ok()?;
+        Some(PerasCert {
             round,
             point,
             votes,
-        }
+        })
     }
 
     pub fn verify(&self, pc: &PerasCommittee) -> Result<(), PerasError> {
@@ -328,9 +339,9 @@ mod tests {
         let votes: Vec<Vote> = (0..6)
             .map(|i| cast_vote(&mut keys[i], &pc, i as u32, 2, &B).unwrap())
             .collect();
-        let cert = PerasCert::new(2, B, votes.clone());
+        let cert = PerasCert::new(2, B, votes.clone()).unwrap();
         assert_eq!(cert.verify(&pc), Ok(()));
-        let few = PerasCert::new(2, B, votes[..5].to_vec());
+        let few = PerasCert::new(2, B, votes[..5].to_vec()).unwrap();
         assert_eq!(
             few.verify(&pc),
             Err(PerasError::BelowQuorum {
@@ -370,7 +381,7 @@ mod tests {
         let votes: Vec<Vote> = (0..6)
             .map(|i| cast_vote(&mut keys[i], &pc, i as u32, 2, &B).unwrap())
             .collect();
-        let cert = PerasCert::new(2, B, votes);
+        let cert = PerasCert::new(2, B, votes).unwrap();
         let short = cert.to_short();
         assert_eq!(short.verify_short(&pc, &book), Ok(()));
         assert!(2 * short.encoded_len() < cert.encoded_len() + 200);
@@ -404,7 +415,7 @@ mod tests {
             .collect();
         votes.insert(0, foreign);
         assert_eq!(
-            PerasCert::new(2, B, votes).verify(&pc),
+            PerasCert::new(2, B, votes).unwrap().verify(&pc),
             Err(PerasError::BadSignature(0))
         );
     }
@@ -418,7 +429,7 @@ mod tests {
             .collect();
         let tc = PerasTelescopeCert::prove(&pc, &p, 1, B, &votes).unwrap();
         assert_eq!(tc.verify(&pc, &p), Ok(()));
-        assert!(tc.encoded_len() < PerasCert::new(1, B, votes).encoded_len());
+        assert!(tc.encoded_len() < PerasCert::new(1, B, votes).unwrap().encoded_len());
         let moved = PerasTelescopeCert {
             point: Point { slot: 1, ..B },
             ..tc.clone()
@@ -442,19 +453,22 @@ mod tests {
             weights: vec![0; 8],
             ..pc.clone()
         };
-        let zero = PerasCert::new(2, B, vec![]).verify(&zero) == Err(PerasError::BadCommittee);
+        let zero =
+            PerasCert::new(2, B, vec![]).unwrap().verify(&zero) == Err(PerasError::BadCommittee);
         // Seven seats missing from the denominator.
         let short = PerasCommittee {
             weights: vec![1],
             ..pc.clone()
         };
-        let short = PerasCert::new(2, B, vec![v0]).verify(&short) == Err(PerasError::BadCommittee);
+        let short =
+            PerasCert::new(2, B, vec![v0]).unwrap().verify(&short) == Err(PerasError::BadCommittee);
         // A wrapping sum must not shrink the denominator to 1.
         let mut weights = vec![0; 8];
         weights[0] = u64::MAX;
         weights[1] = 2;
         let over = PerasCommittee { weights, ..pc };
-        let over = PerasCert::new(2, B, vec![v1]).verify(&over) == Err(PerasError::BadCommittee);
+        let over =
+            PerasCert::new(2, B, vec![v1]).unwrap().verify(&over) == Err(PerasError::BadCommittee);
         assert_eq!(
             (zero, short, over),
             (true, true, true),

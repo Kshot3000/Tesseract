@@ -645,3 +645,25 @@ impl ChainStore {
 /// Re-exported: rule 9 is checked in `ledger`, where every apply path
 /// goes through it, not only here.
 pub use crate::ledger::checkpoint_value;
+
+/// Test-only store skeleton: headers stored without ledger states or
+/// validation, so a boundary test can hold tens of thousands of them
+/// without forging a real chain (issue #377). Production stores only
+/// ever hold validated headers through `add`/`add_block`.
+#[cfg(test)]
+pub(crate) fn skeleton_store(headers: Vec<Header>) -> ChainStore {
+    let mut store = ChainStore::new(Ledger::new(crate::params::Params::small(), [42; 32]), 10);
+    for header in headers {
+        store.blocks.insert(
+            header.hash(),
+            Entry {
+                parent: header.body.prev,
+                block_no: header.body.block_no,
+                header,
+                state: None,
+                leader: None,
+            },
+        );
+    }
+    store
+}

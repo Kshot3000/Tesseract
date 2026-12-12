@@ -49,8 +49,11 @@ use crate::vote::{
 };
 
 /// Largest header a node will try to decode. The biggest header any scheme
-/// produces is 4,757 bytes (hybrid, ML-DSA-44 KES); Cardano's constitution
-/// caps `maxBlockHeaderSize` at 5,000 bytes (guardrail MBHS-01).
+/// produces at mainnet-like parameters is 4,757 bytes (hybrid, ML-DSA-44
+/// KES); Cardano's constitution caps `maxBlockHeaderSize` at 5,000 bytes
+/// (guardrail MBHS-01). Deeper iVRF/KES trees grow an ML-DSA header past
+/// the cap, so `genesis::params_sane` refuses a schedule whose canonical
+/// headers do not fit (issue #321).
 pub const MAX_HEADER_BYTES: usize = 5_000;
 
 /// Largest block a node will try to decode (header plus body).
@@ -289,6 +292,32 @@ fn header(r: &mut Reader, p: &Params) -> R<Header> {
         kes_sig,
         classical_sig,
     })
+}
+
+/// Encoded length of the one canonical header shape `scheme_id` requires
+/// under `p`, or `None` for an unregistered id (issue #321). Every field
+/// is fixed-size once the parameters fix the Merkle depths, so this is
+/// exact, not an upper bound: it is what lets `genesis::params_sane`
+/// refuse parameters whose headers the cap above would refuse unread,
+/// without a blanket epoch bound on schemes whose headers fit.
+pub fn canonical_header_len(p: &Params, scheme_id: u8) -> Option<usize> {
+    use crate::kes::KesScheme;
+    let def = crate::scheme::lookup(scheme_id)?;
+    // Scheme, block number, slot, prev/body/pool hashes, iVRF value,
+    // path count and path, opcert counter.
+    let body = 1 + 8 + 8 + 32 * 4 + 1 + 32 * ivrf::depth_for(p.slots_per_epoch) + 8;
+    let periods = depth(u64::from(p.max_kes_periods));
+    let slots = depth(p.slots_per_kes_period);
+    let wots = 1 + hashkes::LEN * N;
+    let kes = match def.kes {
+        None => 1,
+        Some(KesScheme::MlDsa44) => 1 + 4 + kes::VK_LEN + kes::SIG_LEN + 1 + 32 * periods,
+        Some(KesScheme::HashWots) => {
+            1 + 4 + 4 + N + wots + (1 + N * slots) + wots + (1 + N * periods)
+        }
+        Some(KesScheme::HashAnchored) => 1 + wots + (1 + N * slots),
+    };
+    Some(body + kes + 1 + if def.classical { 64 } else { 0 })
 }
 
 /// Decode a header received from a peer. The inverse of `Header::encode`.

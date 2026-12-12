@@ -1369,7 +1369,11 @@ and the path grows as the chain does, so a hand-built huge `n_p` or
 `u` no longer panics on a dense preallocation before any work —
 with the ordinary search order, chain and work count unchanged. That
 is not a work bound: a chain that actually survives many steps still
-costs that work.
+costs that work. The search is iterative too (issue #363): an
+explicit stack replaces one call frame per chain step, so a
+hand-built chain that survives 100,000 steps returns instead of
+aborting on stack overflow, again with the search order, chain and
+work count unchanged — and still not a work bound.
 Zero divisors and empty sessions fail closed the same way (issue #312): a
 committee with `rounds_per_period = 0` is refused by cast, both vote
 verifiers and `anchor_for` through one checked position helper, spending no

@@ -599,6 +599,15 @@ pub fn telescope_search(
     (None, work)
 }
 
+/// Depth-first search from one start, on an explicit stack (issue
+/// #363): the recursive form spent one call frame per chain step, so
+/// a hand-built chain that actually survived many steps — one bin,
+/// one seat, `u = 100_000` — aborted the process on stack overflow
+/// before the final filter was ever checked. The traversal is the
+/// recursive one's exactly: seats in input order within a bin, the
+/// same backtracking and work count, and the threshold checked only
+/// at `path.len() == p.u`. Not a work bound: a surviving chain still
+/// costs its hashes, and branching can still be exponential in `u`.
 fn dfs(
     p: &TelescopeParams,
     bins: &std::collections::HashMap<usize, Vec<u32>>,
@@ -612,14 +621,44 @@ fn dfs(
     let Some(seats) = bins.get(&tele_target(p.n_p, c)) else {
         return false;
     };
-    for &s in seats {
+    // One frame per chain step being tried: the hash before the step,
+    // the bin it targets, and the next seat in that bin to try. The
+    // root frame has no seat in `path`; every deeper frame has one.
+    let mut stack: Vec<(Hash, &[u32], usize)> = vec![(*c, seats, 0)];
+    while !stack.is_empty() {
+        let step = {
+            let (c, seats, next) = stack.last_mut().unwrap();
+            match seats.get(*next) {
+                Some(&s) => {
+                    *next += 1;
+                    Some((*c, s))
+                }
+                None => None,
+            }
+        };
+        let Some((c, s)) = step else {
+            // Bin exhausted: backtrack, dropping the seat that led
+            // here (the root frame led from no seat).
+            let root = stack.len() == 1;
+            stack.pop();
+            if !root {
+                path.pop();
+            }
+            continue;
+        };
         *work += 1;
-        let next = tele_step(c, s);
+        let next = tele_step(&c, s);
         path.push(s);
-        if dfs(p, bins, &next, path, work) {
-            return true;
+        if path.len() == p.u {
+            if tele_final(&next) < p.threshold {
+                return true;
+            }
+            path.pop();
+        } else if let Some(seats) = bins.get(&tele_target(p.n_p, &next)) {
+            stack.push((next, seats, 0));
+        } else {
+            path.pop();
         }
-        path.pop();
     }
     false
 }

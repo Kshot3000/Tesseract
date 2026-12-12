@@ -271,16 +271,28 @@ impl Mempool {
     /// equivocating blocks carrying the same registrations — each gets
     /// its own record.
     pub fn include_block(&mut self, block: &Block) {
+        // Issue #314: a body the header does not commit to records
+        // nothing and drains nothing, and an existing record is never
+        // overwritten by different registrations. A genuine duplicate
+        // still drains a late re-submission of what it carries.
+        if block.header.body.body_hash != block.body_hash() {
+            return;
+        }
         if block.registrations.is_empty() {
             return;
+        }
+        let hash = block.header.hash();
+        if let Some(existing) = self.in_flight.get(&hash) {
+            if existing != &block.registrations {
+                return;
+            }
         }
         let carried: Vec<Identity> = block.registrations.iter().map(identity).collect();
         self.pending.retain(|r| !carried.contains(&identity(r)));
         for id in &carried {
             self.rebroadcast.remove(id);
         }
-        self.in_flight
-            .insert(block.header.hash(), block.registrations.clone());
+        self.in_flight.insert(hash, block.registrations.clone());
     }
 
     /// A block left a chain: re-queue its registrations, except any whose

@@ -460,7 +460,14 @@ complete registration) fails `BadTag`, but any sequence of complete
 registrations appended decodes — each fixture registration on its own,
 73 zero bytes (an all-zero commitment) and 146 zero bytes (two) are
 pinned — and each is refused only by `apply_block` with `WrongBodyHash`.
-No decoder defect was found; `src/wire.rs` is unchanged. A seeded fuzzer feeds random
+No decoder defect was found; `src/wire.rs` is unchanged. The same
+body commitment is checked before every acceptance shortcut (issue
+#314): `ChainStore::add_block` refuses a swapped body with
+`WrongBodyHash` even when its header is already stored (not
+`Duplicate`), and `Mempool::include_block` records and drains nothing
+for a body the header does not commit to and never overwrites an
+existing rollback record with different registrations; a genuine
+duplicate is unchanged. A seeded fuzzer feeds random
 bytes and structure-aware mutations
 (byte sets, length-field rewrites, inserts, deletes, splices within each
 target's corpus — headers and blocks mix schemes, the other corpora are one

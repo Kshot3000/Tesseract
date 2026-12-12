@@ -34,26 +34,35 @@ pub struct GenesisPool {
 
 impl GenesisPool {
     /// Register this pool and its registrations in `ledger`. Every
-    /// registration must name this pool.
+    /// registration must name this pool. On any error `ledger` is
+    /// unchanged (issue #333): the pool lands before its registrations
+    /// are validated, so applying in place left a refused entry's pool,
+    /// stake and earlier registrations behind, and a corrected retry
+    /// then met `DuplicatePool` — the same clone-swap the ledger's
+    /// public apply paths use (issue #279).
     pub fn apply(&self, ledger: &mut Ledger) -> Result<Hash, Error> {
-        let id = ledger.register_pool(self.cold_vk.clone(), self.stake, None)?;
-        for r in &self.registrations {
-            match r {
-                Registration::Commitment {
-                    pool,
-                    epoch,
-                    commitment,
-                } if *pool == id => ledger.register_commitment(pool, *epoch, *commitment, None)?,
-                Registration::OpCert { pool, opcert } if *pool == id => {
-                    ledger.register_opcert(pool, opcert.clone(), None)?
+        ledger.atomically(|ledger| {
+            let id = ledger.register_pool(self.cold_vk.clone(), self.stake, None)?;
+            for r in &self.registrations {
+                match r {
+                    Registration::Commitment {
+                        pool,
+                        epoch,
+                        commitment,
+                    } if *pool == id => {
+                        ledger.register_commitment(pool, *epoch, *commitment, None)?
+                    }
+                    Registration::OpCert { pool, opcert } if *pool == id => {
+                        ledger.register_opcert(pool, opcert.clone(), None)?
+                    }
+                    Registration::Anchor { pool, anchor } if *pool == id => {
+                        ledger.register_anchor(pool, anchor.clone())?
+                    }
+                    _ => return Err(Error::UnknownPool),
                 }
-                Registration::Anchor { pool, anchor } if *pool == id => {
-                    ledger.register_anchor(pool, anchor.clone())?
-                }
-                _ => return Err(Error::UnknownPool),
             }
-        }
-        Ok(id)
+            Ok(id)
+        })
     }
 
     pub fn pool_id(&self) -> Hash {

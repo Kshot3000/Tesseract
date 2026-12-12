@@ -353,7 +353,16 @@ same rule covers a Telescope chain seat past its 2-byte reference (the
 old cast wrote seat 65,536 as seat 0, which the decoder accepted as
 that other certificate), a genesis past its 1-byte era or 2-byte pool
 and registration counts or with a wrong-length cold key, and a
-checkpoint record past its 4-byte key count (issue #310). A
+checkpoint record past its 4-byte key count (issue #310). The two
+count producers refuse at the same bound too (issue #377):
+`PerasCert::new` is fallible past 65,535 distinct votes (checked
+after dedup) and `Justification::build` returns `None` past 65,535
+headers, where both used to emit a value that verified or answered
+its oracle in memory while its encoder refused it and `encoded_len`
+booked unshippable bytes; refused whole, never truncated, and a
+hand-assembled oversized value stays the encoder's refusal. No
+measured committee or ancestry is anywhere near the bound, so no
+published number moves. A
 certificate below the 3/4 quorum, the empty one included, decodes,
 since the quorum, the signatures, the weights and the Telescope proof
 are the verifiers'. The count-free full
@@ -1380,11 +1389,21 @@ The certificate parameters themselves fail closed the same way (issue
 quorum are refused by prove, verify, search and the wire decoders — before
 this an empty certificate passed vacuously and `n_p = 0` panicked on the bin
 modulo. The choosers never emit these values, so no published number moves.
-The choosers' own loop bounds are total at extreme caller caps too
+The choosers' own loop bounds survive extreme caller caps too
 (issue #306): an infeasible ALBA request at `r_cap = u32::MAX` returns
 `None` instead of saturating its retry doubling into an endless loop,
 and the Telescope chain-length bound saturates instead of overflowing
 `8 * n_p`. Ordinary chosen parameters are unchanged. The Telescope
+scan also ends where it provably can (issue #375): it jumps to the
+first chain length the soundness skip admits instead of walking the
+skipped prefix (the whole saturated bound when `n_f / n_p` rounds to
+1 in `f64`), returns `None` once even `q = 1` needs more starts than
+the cap — a longer chain succeeds no oftener — and refuses a zero
+start cap, which a zero reliability target used to slip past into a
+one-start `Some`. The pruned scan is checked against the old one over
+a grid, with ordinary parameters unchanged; that is not a work
+bound, since a request that stays feasible at the cap for very many
+chain lengths still scans them. The Telescope
 search itself allocates nothing sized by those dimensions either
 (issue #357): bins are sparse, keyed only by the bins seats occupy,
 and the path grows as the chain does, so a hand-built huge `n_p` or
@@ -1412,6 +1431,23 @@ in-range votes can still make; the verifier already refused every
 such certificate, so this is builder/verifier consistency; no
 measured committee is anywhere near the bound, so no published
 number moves.
+The ALBA lottery tail allocates nothing sized by the caller either
+(issue #379): the binomial tail used to build a factorial table of
+`n + 1` floats, so a huge hand-built `n` panicked on capacity overflow
+and `n = usize::MAX` wrapped the length to zero, while the failure
+probability taken as `1 - exp(tail)` was NaN whenever rounding put the
+exponential above 1 — already at p = 1/2, `u = 1`, `n = 50` — so the
+chooser refused feasible parameters and a zero-bit request revealed
+297 votes instead of 1. The smaller side of the mode is now summed
+directly from an allocation-free term seed (a ratio product for a small
+side, the Stirling series in Kullback-Leibler form otherwise) with a
+geometric stopping bound, the failure comes from the lower tail itself,
+and the rounded integer threshold never exceeds the bisected
+probability. Checked against the old table over a grid and against exact
+integer tails, with every published lottery `u` and round count
+unchanged; that is not a work bound, since a `u` near the mode of a huge
+`n` still sums on the order of the standard deviation in terms and the
+chooser still scans `u` upward.
 Zero divisors and empty sessions fail closed the same way (issue #312): a
 committee with `rounds_per_period = 0` is refused by cast, both vote
 verifiers and `anchor_for` through one checked position helper, spending no

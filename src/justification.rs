@@ -60,7 +60,14 @@ pub struct Justification {
 impl Justification {
     /// Collect the headers from each voted block back to `target` (exclusive)
     /// from `store`. None if some voted block is not `target` and does not
-    /// descend from it in `store`.
+    /// descend from it in `store`, or if the distinct headers number past
+    /// `u16::MAX` and cannot be carried by the wire form's 2-byte count
+    /// (issue #377): the old builder returned a justification whose
+    /// oracle worked in memory while `wire::encode_justification`
+    /// refused it, and the simulator booked its `encoded_len` as
+    /// shipped evidence. Refused whole, never truncated — a shortened
+    /// ancestry proves nothing. Header size stays the encoder's check:
+    /// this takes no parameters, as the encoder's own docs record.
     pub fn build<'a>(
         store: &ChainStore,
         target: &Hash,
@@ -77,6 +84,9 @@ impl Justification {
                 let hd = store.header(&h)?.clone();
                 h = hd.body.prev;
                 headers.push(hd);
+                if headers.len() > usize::from(u16::MAX) {
+                    return None;
+                }
             }
         }
         headers.sort_by_key(|a| (a.body.block_no, a.hash()));
@@ -206,5 +216,64 @@ mod tests {
             headers: vec![a.clone()],
         };
         assert!(!j.oracle()(&[6u8; 32], &a.hash()));
+    }
+}
+
+#[cfg(test)]
+mod width_tests {
+    use super::*;
+    use crate::block::HeaderBody;
+    use crate::ivrf::IvrfProof;
+
+    /// Issue #377: the 2-byte header count on the producer side. A
+    /// skeleton store (no ledger states) holds a 65,536-header chain
+    /// cheaply; the headers are hash-linked but never validated, which
+    /// is all `build` and the oracle read.
+    #[test]
+    fn build_refuses_past_the_two_byte_count() {
+        let mk = |no: u64, prev: Hash| Header {
+            body: HeaderBody {
+                scheme_id: 0x03,
+                block_no: no,
+                slot: no,
+                prev,
+                body_hash: [1; 32],
+                pool_id: [2; 32],
+                leader_proof: IvrfProof {
+                    value: [3; 32],
+                    path: vec![[4; 32]; 2],
+                },
+                opcert_counter: 0,
+            },
+            kes_sig: None,
+            classical_sig: None,
+        };
+        let target = mk(0, [0; 32]);
+        let th = target.hash();
+        let mut hs = vec![target];
+        let mut prev = th;
+        for no in 1..=65_536 {
+            let h = mk(no, prev);
+            prev = h.hash();
+            hs.push(h);
+        }
+        let tip = prev;
+        let boundary = hs[65_535].hash();
+        let store = crate::chain::skeleton_store(hs);
+        // 65,536 distinct headers: refused whole, not truncated.
+        assert!(Justification::build(&store, &th, [&tip]).is_none());
+        // The boundary still builds, its oracle holds, and it encodes.
+        let j = Justification::build(&store, &th, [&boundary]).expect("the boundary builds");
+        assert_eq!(j.headers.len(), 65_535);
+        assert!(j.oracle()(&th, &boundary));
+        assert!(crate::wire::encode_justification(&j).is_some());
+        // The target itself still needs no headers.
+        assert_eq!(
+            Justification::build(&store, &th, [&th])
+                .unwrap()
+                .headers
+                .len(),
+            0
+        );
     }
 }

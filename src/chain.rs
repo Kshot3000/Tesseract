@@ -455,9 +455,9 @@ impl ChainStore {
             return Err(Error::PrunedParent);
         };
         // The leader output under the parent's state, for tie-breaking.
-        // Computed on a throwaway clone: resolving it may finalise epoch
-        // nonces, and the stored parent state must not move.
-        let leader = parent_state.clone().leader_output(&header.body);
+        // Read-only (issue #331), so the stored parent state cannot move
+        // and no throwaway clone is needed.
+        let leader = parent_state.leader_output(&header.body);
         // A scratch clone, dropped on error: that is what makes the
         // in-place apply paths safe here, and why the store pays one
         // clone per block, not the public paths' clone on top of it.

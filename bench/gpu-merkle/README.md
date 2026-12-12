@@ -56,27 +56,33 @@ Compiled the host version with g++ warnings-as-errors and compared 590,849
 pairs per repetition (1, 1024, 65536, 524288), including zero, all-ones, swapped
 order and deterministic random inputs. All three repetitions matched hashlib.
 A request for GPU mode against the CPU-only binary failed, with no timing table.
-No CUDA compiler or NVIDIA device was available here; CUDA build and GPU
-execution remain unverified. No measured GPU speedup, full-tree result or
-security claim is made.
+No CUDA compiler or NVIDIA device was available for that first stage. The
+real-hardware run has since been done: [`../results/gpu-merkle-cuda.md`](../results/gpu-merkle-cuda.md)
+(2026-12-11, issue #270) records nvcc 13.0 / sm_86 parity against the
+hashlib oracle on both RTX 3090s at every size, with the GPU slower than
+the single-threaded standalone C++ CPU baseline at the largest size
+(524288 pairs) under the fresh-process-per-repetition timer scope stated
+there. No measured GPU speedup, full-tree result or security claim is made.
 
 CI (`gpu-merkle-cpu` job) compiles the host path with warnings-as-errors and
 runs `test_probe.py`: two digest vectors pinned against the Rust `node()` in
 `src/merkle.rs` (so a framing or domain-tag change on either side fails),
 the hashlib oracle gate on small batches, wrong-output timing refusal, and
-the GPU-mode/malformed-input/bad-flag refusals. That is CPU-path regression
-coverage only — it says nothing about whether `probe.cu` compiles under
-nvcc or what a GPU does with it.
+the GPU-mode/malformed-input/bad-flag refusals. That job is CPU-path
+regression coverage only; CI's `cuda-compile` job compiles `probe.cu`
+under nvcc but runs nothing (CI has no GPU), so the only GPU-execution
+evidence is the Alien record linked above.
 
 ## Next steps, conditional on evidence
 
-1. Run CUDA parity on one GPU and then independently on the other.
-2. Compare optimized Rust CPU, multi-core CPU, and GPU end-to-end on actual
+CUDA parity on both GPUs is done (issue #270, evidence above). Next:
+
+1. Compare optimized Rust CPU, multi-core CPU, and GPU end-to-end on actual
    public Merkle levels with odd-width padding and independent root checks.
-3. Measure small-batch crossover, warm device buffers, transfers and memory;
+2. Measure small-batch crossover, warm device buffers, transfers and memory;
    use CPU for small batches if faster. Do not optimize VRAM occupancy by
    allocating unused memory.
-4. Prototype public WOTS+ vote verification only after the batch oracle
+3. Prototype public WOTS+ vote verification only after the batch oracle
    and error/refusal path are tested; CPU remains authoritative.
-5. Keep secret key generation out of scope until device erasure, lifecycle,
+4. Keep secret key generation out of scope until device erasure, lifecycle,
    isolation, fault handling and review have been addressed.

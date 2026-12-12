@@ -83,7 +83,12 @@ GPUs.
    allocation/transfers/sync/destruction and possibly CUDA context init per
    fresh process — not kernel-only throughput, full-tree speed, or a
    deployment decision; the CPU baseline is single-threaded standalone C++,
-   not the Rust baseline.
+   not the Rust baseline. **Done 2026-12-11:**
+   `bench/results/gpu-merkle-cuda.md` — parity against the hashlib oracle
+   on both RTX 3090s at every size; the GPU was slower than the
+   single-threaded standalone C++ CPU baseline at the largest size under
+   the fresh-process-per-repetition timer scope stated there, so no
+   speedup or deployment claim follows.
 2. **WOTS+ verification** (`bench/gpu-wots/README.md`):
 
        cargo build --release --example gpu_wots
@@ -94,8 +99,9 @@ GPUs.
        CUDA_VISIBLE_DEVICES=1 python3 bench/gpu-wots/run.py /tmp/tess-wots-cuda --gpu --sizes 1 64 1024
 
 Pass mark: every run prints "All outputs matched". Both probes already
-compile under nvcc 13.5 in CI (`cuda-compile`), but neither has run on a
-GPU. If the local nvcc is older and refuses `-std=c++17` or `sm_86`, report
+compile under nvcc 13.5 in CI (`cuda-compile`). The Merkle probe has since
+run on both GPUs (issue #270, evidence above); the WOTS+ probe has not run
+on a GPU. If the local nvcc is older and refuses `-std=c++17` or `sm_86`, report
 it verbatim.
 
 ## Stage 2: speed (1 hour). Can a GPU help a syncing node?

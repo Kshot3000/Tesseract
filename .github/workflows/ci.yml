@@ -95,7 +95,8 @@ jobs:
 
   gpu-merkle-cpu:
     # Host path only: the cuda-compile job compiles the CUDA, but CI has no
-    # GPU, so CUDA execution stays unverified until a real-hardware run. This job keeps the shared
+    # GPU, so no CI job runs it; the real-hardware parity record is
+    # bench/results/gpu-merkle-cuda.md (issue #270). This job keeps the shared
     # C++ parent hash, the hashlib oracle gate and the refusal paths from
     # rotting silently (bench/ code no CI run compiled was issue #259's
     # lesson), and REQUIRE_CXX makes a missing compiler fail, not skip.

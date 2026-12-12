@@ -161,7 +161,7 @@ fn main() {
     let votes: Vec<_> = (0..quorum)
         .map(|i| cast_vote(&mut ks[i], &pc, i as u32, round, &point).unwrap())
         .collect();
-    let full = PerasCert::new(round, point, votes.clone());
+    let full = PerasCert::new(round, point, votes.clone()).unwrap();
     let t0 = Instant::now();
     full.verify(&pc).unwrap();
     let vf = t0.elapsed();

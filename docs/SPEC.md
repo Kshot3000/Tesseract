@@ -353,7 +353,16 @@ same rule covers a Telescope chain seat past its 2-byte reference (the
 old cast wrote seat 65,536 as seat 0, which the decoder accepted as
 that other certificate), a genesis past its 1-byte era or 2-byte pool
 and registration counts or with a wrong-length cold key, and a
-checkpoint record past its 4-byte key count (issue #310). A
+checkpoint record past its 4-byte key count (issue #310). The two
+count producers refuse at the same bound too (issue #377):
+`PerasCert::new` is fallible past 65,535 distinct votes (checked
+after dedup) and `Justification::build` returns `None` past 65,535
+headers, where both used to emit a value that verified or answered
+its oracle in memory while its encoder refused it and `encoded_len`
+booked unshippable bytes; refused whole, never truncated, and a
+hand-assembled oversized value stays the encoder's refusal. No
+measured committee or ancestry is anywhere near the bound, so no
+published number moves. A
 certificate below the 3/4 quorum, the empty one included, decodes,
 since the quorum, the signatures, the weights and the Telescope proof
 are the verifiers'. The count-free full

@@ -9,7 +9,6 @@ use tesseract::genesis::{Genesis, GenesisPool};
 use tesseract::hashkes::HashKesSignature;
 use tesseract::params::Params;
 use tesseract::peras::{PerasTelescopeCert, Point};
-use tesseract::scheme::EraSchedule;
 use tesseract::vote::{Committee, TelescopeCert, TelescopeParams, Vote};
 use tesseract::wire;
 use tesseract::wots::LEN;
@@ -91,14 +90,14 @@ fn pool(i: u64) -> GenesisPool {
 
 #[test]
 fn genesis_counts_past_their_width_are_refused() {
-    let eras = |n: u64| {
-        let mut g = genesis(vec![]);
-        let id = g.params.era_schedule.entries()[0].1;
-        g.params.era_schedule = EraSchedule::new((0..n).map(|i| (i, id)).collect()).unwrap();
-        g
-    };
-    assert!(eras(255).encode().is_some());
-    assert_eq!(eras(256).encode(), None);
+    // The 1-byte era count is no longer reachable through the public
+    // constructor: the 255/256-entry schedules this fixture used to
+    // build were one id repeated, and issue #386 refuses a redundant
+    // entry at construction (tests/era_schedule_canonical.rs, which
+    // also enumerates that no valid schedule passes three entries
+    // under today's registry). The encoder's count check stays as
+    // defense; pools and registrations are still public fields, so
+    // their counts stay the encoder's refusal.
 
     assert!(genesis((0..65_535).map(pool).collect()).encode().is_some());
     assert_eq!(genesis((0..65_536).map(pool).collect()).encode(), None);

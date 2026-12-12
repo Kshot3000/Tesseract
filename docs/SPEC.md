@@ -362,7 +362,12 @@ its oracle in memory while its encoder refused it and `encoded_len`
 booked unshippable bytes; refused whole, never truncated, and a
 hand-assembled oversized value stays the encoder's refusal. No
 measured committee or ancestry is anywhere near the bound, so no
-published number moves. A
+published number moves. The genesis era count is the one width no
+producer can reach any more: `EraSchedule::new` refuses a redundant
+entry (issue #386, §11), which bounds a valid schedule at three
+entries under today's registry, and the encoder's count check stays
+as defense; pools and registrations are public fields with no
+validating constructor, so their counts stay the encoder's refusal. A
 certificate below the 3/4 quorum, the empty one included, decodes,
 since the quorum, the signatures, the weights and the Telescope proof
 are the verifiers'. The count-free full
@@ -1814,8 +1819,25 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   (rule 5): there is no separate node-local KES setting. Relabelling a hybrid
   header as PQ-only to drop its classical signature fails, and so does the reverse.
 - The schedule is validated when built: it starts at slot 0, slots strictly
-  increase, every id is registered, eras never go backwards, and all entries
-  use one KES construction. An invalid schedule is an error, not a panic.
+  increase, every id is registered, eras never go backwards, all entries
+  use one KES construction, and no entry repeats the id already in force
+  (issue #386). An invalid schedule is an error, not a panic, and a
+  redundant entry is refused whole rather than silently dropped, so the
+  entries stay what the caller passed. The repeat used to be accepted: it
+  changed no slot's scheme while changing the schedule hash, the checkpoint
+  value bound to it and the genesis encoding, so one schedule had several
+  identities, and a 256-entry redundant schedule was accepted by the
+  constructor and refused by the genesis encoder's 1-byte era count
+  (Measured, failing-first: `tests/era_schedule_canonical.rs` — a repeat in
+  each era and position is `RedundantEntry`, a non-consecutive return stays
+  `EraGoesBackwards`/`MixedKes`, the plain schedule keeps its exact hash,
+  checkpoint value and encoding, a hand-assembled redundant genesis is
+  refused by the decoder the WASM light client uses, and every four-id
+  sequence over today's registry is invalid, so no valid schedule passes
+  three entries or reaches the era count). Limits: this removes a redundant
+  spelling of a configuration; it authenticates neither the schedule nor a
+  checkpoint, and a registry that grows a fourth reachable entry must
+  revisit the count.
 - Every registry entry also names its cold-key scheme (SLH-DSA-SHA2-128s for
   all of 0x01 to 0x07), so ids keep fixed meanings if a second cold scheme is
   ever added.

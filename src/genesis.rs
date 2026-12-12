@@ -97,7 +97,9 @@ impl Genesis {
     /// registrations as `Registration::encode` writes them).
     /// `wire::decode_genesis` is the strict inverse. None when the layout
     /// cannot carry the value (issue #310): more eras than the 1-byte
-    /// count, more pools or registrations than a 2-byte count, or a cold
+    /// count (unreachable through `EraSchedule::new` since issue #386
+    /// refused redundant entries; the check stays as defense), more
+    /// pools or registrations than a 2-byte count, or a cold
     /// key that is not `COLD_VK_LEN` bytes (it carries no length, so a
     /// wrong-length key would shift every following field) — as the
     /// Peras and justification encoders refuse counts they cannot write,

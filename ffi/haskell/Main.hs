@@ -211,7 +211,10 @@ main = do
        && length [() | Left ErrReuse <- outcomes] == 7)
 
   -- an empty message is a message; parameters smaller than the key's
-  -- size the buffer too small, which must not spend the slot
+  -- must not spend the slot. This was ErrBuffer when the wrapper only
+  -- sized a buffer from them and the C call refused it (issue #264);
+  -- since issue #383 the wrapper checks them against the key first, so
+  -- the refusal is ErrParam, before any C call.
   ke <- ok "gen empty" <$> hkesGenerate (BS.replicate 32 0x15) mp spp
   pke <- hkesPublicKey ke
   (sigE, _) <- ok "empty sign" <$> hkesSign ke mp spp 0 BS.empty
@@ -219,7 +222,66 @@ main = do
   tooSmall <- hkesSign ke 2 4 1 msg
   afterSmall <- hkesSign ke mp spp 1 msg
   check "undersized parameters spend no slot"
-    (fmap fst tooSmall == Left ErrBuffer && isRight afterSmall)
+    (fmap fst tooSmall == Left ErrParam && isRight afterSmall)
+
+  -- redundant handle parameters (issue #383): the Rust handle stores a
+  -- key's parameters and the C calls take none, so the ones this wrapper
+  -- re-accepts must match the key exactly. Unchecked, same-depth drift
+  -- (5\/5 for an 8\/8 key: same tree depths, so the buffer fits) and
+  -- larger drift both spent the one-time slot on a signature no verifier
+  -- at the drifted shape accepts, and anchored drift consumed the anchor
+  -- reservation too. Every drift below is ErrParam, and the slot, anchor
+  -- or evaluation is still there for the correct parameters.
+  kf <- ok "gen drift" <$> hkesGenerate (BS.replicate 32 0x16) 8 8
+  pkf <- hkesPublicKey kf
+  sameDepth <- hkesSign kf 5 5 7 msg
+  afterSame <- hkesSign kf 8 8 7 msg
+  check "same-depth drift refused, slot unspent"
+    (fmap fst sameDepth == Left ErrParam
+       && either (const False)
+            (\(s, _) -> hkesVerify pkf 8 8 0 7 msg s == Right ()) afterSame)
+  let seedG = BS.replicate 32 0x17
+  kg <- ok "gen larger" <$> hkesGenerate seedG 8 8
+  larger <- hkesSign kg 64 64 3 msg
+  afterLarger <- hkesSign kg 8 8 3 msg
+  check "larger drift refused, slot unspent"
+    (fmap fst larger == Left ErrParam && isRight afterLarger)
+  let seedH = BS.replicate 32 0x18
+  kh <- ok "gen anchored drift" <$> hkesGenerate seedH 8 8
+  reserveCalls <- newIORef ([] :: [(Word32, Word64)])
+  let counting _ p o = modifyIORef' reserveCalls (++ [(p, o)]) >> pure True
+  anchoredDrift <- hkesSignAnchored kh counting 5 5 3 msg
+  callsAfterDrift <- readIORef reserveCalls
+  anchoredOk <- hkesSignAnchored kh counting 8 8 3 msg
+  callsAfterOk <- readIORef reserveCalls
+  check "anchored drift reserves and spends nothing"
+    (fmap fst anchoredDrift == Left ErrParam && callsAfterDrift == []
+       && isRight anchoredOk && callsAfterOk == [(0, 3)])
+  anchorDrift <- hkesAnchor kf 5
+  anchorOk <- hkesAnchor kf 8
+  check "anchor drift refused" (anchorDrift == Left ErrParam && isRight anchorOk)
+  anchorAtDrift <- hkesAnchorAt kf 5 1
+  anchorAtOk <- hkesAnchorAt kf 8 1
+  check "anchor-at drift refused" (anchorAtDrift == Left ErrParam && isRight anchorAtOk)
+  -- restored keys carry their parameters too, both restore paths
+  cpG <- hkesCheckpoint kg
+  kgr <- ok "restore drift" <$> hkesRestore seedG 8 8 cpG
+  restoredDrift <- hkesSign kgr 5 5 4 msg
+  restoredOk <- hkesSign kgr 8 8 4 msg
+  check "restored key drift refused, slot unspent"
+    (fmap fst restoredDrift == Left ErrParam && isRight restoredOk)
+  cpH <- hkesCheckpoint kh
+  (khr, _) <- ok "anchored restore drift"
+    <$> hkesRestoreAnchored seedH 8 8 cpH (Just (0, 3))
+  resumedDrift <- hkesSign khr 5 5 4 msg
+  resumedOk <- hkesSign khr 8 8 4 msg
+  check "anchored-restored key drift refused, slot unspent"
+    (fmap fst resumedDrift == Left ErrParam && isRight resumedOk)
+  vf <- ok "ivrf drift" <$> ivrfGenerate (BS.replicate 32 0x19) 5 slots
+  ivrfDrift <- ivrfEval vf 65 7 nonce
+  ivrfOk <- ivrfEval vf slots 7 nonce
+  check "ivrf drift refused"
+    (either (== ErrParam) (const False) ivrfDrift && isRight ivrfOk)
 
   -- finalizers: many keys allocated and dropped, then collected
   forM_ [1 .. 200 :: Int] $ \i -> do

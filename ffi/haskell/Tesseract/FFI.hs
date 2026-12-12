@@ -19,6 +19,14 @@
 --
 -- Verification functions are pure: the C calls they make have no side
 -- effects.
+--
+-- A key remembers the parameters it was made with. The Rust handle stores
+-- them and the C calls take none, so the parameters this module re-accepts
+-- on a key (to size an output buffer) are redundant: they must match the
+-- key exactly, and a mismatch is 'ErrParam' before any C call, buffer or
+-- anchor reservation. Unchecked, drifted parameters whose buffer happened
+-- to fit spent a one-time hash-KES slot -- and, anchored, its reservation
+-- -- on a signature no verifier at the drifted shape accepts (issue #383).
 
 -- A key may be shared between threads: each Rust handle carries its own
 -- lock and calls on it serialize, so two threads asking for the same
@@ -158,8 +166,9 @@ abiVersion = unsafePerformIO c_abi_version
 
 data CHkes
 
--- | A hash-KES secret key. Freed, and its secret zeroized, by its finalizer.
-newtype HkesKey = HkesKey (ForeignPtr CHkes)
+-- | A hash-KES secret key, with the (periods, slots per period) it was
+-- made with. Freed, and its secret zeroized, by its finalizer.
+data HkesKey = HkesKey Word32 Word64 (ForeignPtr CHkes)
 
 foreign import ccall unsafe "tess_hkes_sig_len" c_hkes_sig_len :: Word32 -> Word64 -> IO CSize
 foreign import ccall safe "tess_hkes_generate" c_hkes_generate :: Bytes -> Word32 -> Word64 -> Ptr (Ptr CHkes) -> IO Int32
@@ -179,45 +188,47 @@ stateLen = 13
 hkesSigLen :: Word32 -> Word64 -> Int
 hkesSigLen mp spp = fromIntegral (unsafePerformIO (c_hkes_sig_len mp spp))
 
-wrapHkes :: (Ptr (Ptr CHkes) -> IO Int32) -> IO (Either TessError HkesKey)
-wrapHkes make = alloca $ \out -> do
+wrapHkes :: Word32 -> Word64 -> (Ptr (Ptr CHkes) -> IO Int32)
+         -> IO (Either TessError HkesKey)
+wrapHkes mp spp make = alloca $ \out -> do
   poke out nullPtr
   rc <- make out
   case toResult rc of
     Left e -> pure (Left e)
-    Right () -> Right . HkesKey <$> (peek out >>= newForeignPtr p_hkes_free)
+    Right () -> Right . HkesKey mp spp <$> (peek out >>= newForeignPtr p_hkes_free)
 
 -- | Generate a key from a 32-byte secret seed, at period 0.
 hkesGenerate :: BS.ByteString -> Word32 -> Word64 -> IO (Either TessError HkesKey)
-hkesGenerate seed mp spp = withFixed 32 seed $ \s -> wrapHkes (c_hkes_generate s mp spp)
+hkesGenerate seed mp spp = withFixed 32 seed $ \s -> wrapHkes mp spp (c_hkes_generate s mp spp)
 
 -- | Regenerate a key from its seed and a checkpoint written by 'hkesSign'.
 hkesRestore :: BS.ByteString -> Word32 -> Word64 -> BS.ByteString -> IO (Either TessError HkesKey)
 hkesRestore seed mp spp st = withFixed 32 seed $ \s ->
-  withBytes st $ \sp sn -> wrapHkes (c_hkes_restore s mp spp sp sn)
+  withBytes st $ \sp sn -> wrapHkes mp spp (c_hkes_restore s mp spp sp sn)
 
 hkesPublicKey :: HkesKey -> IO BS.ByteString
-hkesPublicKey (HkesKey fp) = withForeignPtr fp $ \k ->
+hkesPublicKey (HkesKey _ _ fp) = withForeignPtr fp $ \k ->
   either (error . show) id <$> outBytes 32 (c_hkes_public_key k)
 
 hkesPeriod :: HkesKey -> IO Word32
-hkesPeriod (HkesKey fp) = withForeignPtr fp c_hkes_period
+hkesPeriod (HkesKey _ _ fp) = withForeignPtr fp c_hkes_period
 
 -- | Move forward to a period, erasing earlier periods' secrets. Never back.
 hkesEvolveTo :: HkesKey -> Word32 -> IO (Either TessError ())
-hkesEvolveTo (HkesKey fp) t = withForeignPtr fp $ \k -> toResult <$> c_hkes_evolve_to k t
+hkesEvolveTo (HkesKey _ _ fp) t = withForeignPtr fp $ \k -> toResult <$> c_hkes_evolve_to k t
 
 hkesCheckpoint :: HkesKey -> IO BS.ByteString
-hkesCheckpoint (HkesKey fp) = withForeignPtr fp $ \k ->
+hkesCheckpoint (HkesKey _ _ fp) = withForeignPtr fp $ \k ->
   either (error . show) id <$> outBytes stateLen (c_hkes_checkpoint k)
 
 -- | Sign slot @offset@ of the current period. Returns the signature and
 -- the checkpoint to persist durably /before/ the signature is released.
 hkesSign :: HkesKey -> Word32 -> Word64 -> Word64 -> BS.ByteString
          -> IO (Either TessError (BS.ByteString, BS.ByteString))
-hkesSign (HkesKey fp) mp spp offset msg =
-  withForeignPtr fp $ \k -> withBytes msg $ \m mn ->
-    signInto mp spp (c_hkes_sign k offset m mn)
+hkesSign (HkesKey mp0 spp0 fp) mp spp offset msg
+  | mp /= mp0 || spp /= spp0 = pure (Left ErrParam)
+  | otherwise = withForeignPtr fp $ \k -> withBytes msg $ \m mn ->
+      signInto mp spp (c_hkes_sign k offset m mn)
 
 -- Run a signing call with room for the signature and the checkpoint.
 signInto :: Word32 -> Word64 -> (Bytes -> CSize -> Ptr CSize -> Bytes -> IO Int32)
@@ -251,8 +262,9 @@ foreign import ccall safe "tess_hkes_restore_anchored" c_hkes_restore_anchored :
 -- nothing is signed.
 hkesSignAnchored :: HkesKey -> Reserve -> Word32 -> Word64 -> Word64 -> BS.ByteString
                  -> IO (Either TessError (BS.ByteString, BS.ByteString))
-hkesSignAnchored (HkesKey fp) reserve mp spp offset msg =
-  bracket (mkReserve cb) freeHaskellFunPtr $ \f ->
+hkesSignAnchored (HkesKey mp0 spp0 fp) reserve mp spp offset msg
+  | mp /= mp0 || spp /= spp0 = pure (Left ErrParam)
+  | otherwise = bracket (mkReserve cb) freeHaskellFunPtr $ \f ->
     withForeignPtr fp $ \k -> withBytes msg $ \m mn ->
       signInto mp spp (c_hkes_sign_anchored k f nullPtr offset m mn)
   where
@@ -270,7 +282,7 @@ hkesRestoreAnchored :: BS.ByteString -> Word32 -> Word64 -> BS.ByteString -> May
 hkesRestoreAnchored seed mp spp st hw = withFixed 32 seed $ \s -> withBytes st $ \sp sn -> do
   outP <- mallocForeignPtrBytes stateLen
   let (has, hp, ho) = maybe (0, 0, 0) (\(p, o) -> (1, p, o)) hw
-  r <- withForeignPtr outP $ \o -> wrapHkes (\out -> c_hkes_restore_anchored s mp spp sp sn has hp ho out o)
+  r <- withForeignPtr outP $ \o -> wrapHkes mp spp (\out -> c_hkes_restore_anchored s mp spp sp sn has hp ho out o)
   case r of
     Left e -> pure (Left e)
     Right k -> do
@@ -308,13 +320,17 @@ hkesSlotSigLen spp = fromIntegral (unsafePerformIO (c_hkes_slot_sig_len spp))
 -- | The current period's anchor. Builds the period's bottom tree if it is
 -- not built yet: call it when a period starts, off any leader slot.
 hkesAnchor :: HkesKey -> Word32 -> IO (Either TessError BS.ByteString)
-hkesAnchor (HkesKey fp) mp = withForeignPtr fp $ \k ->
-  outBytesLen (hkesAnchorLen mp) (c_hkes_anchor k)
+hkesAnchor (HkesKey mp0 _ fp) mp
+  | mp /= mp0 = pure (Left ErrParam)
+  | otherwise = withForeignPtr fp $ \k ->
+      outBytesLen (hkesAnchorLen mp) (c_hkes_anchor k)
 
 -- | A later period's anchor, without evolving the key.
 hkesAnchorAt :: HkesKey -> Word32 -> Word32 -> IO (Either TessError BS.ByteString)
-hkesAnchorAt (HkesKey fp) mp period = withForeignPtr fp $ \k ->
-  outBytesLen (hkesAnchorLen mp) (c_hkes_anchor_at k period)
+hkesAnchorAt (HkesKey mp0 _ fp) mp period
+  | mp /= mp0 = pure (Left ErrParam)
+  | otherwise = withForeignPtr fp $ \k ->
+      outBytesLen (hkesAnchorLen mp) (c_hkes_anchor_at k period)
 
 -- | The slot half of a full signature.
 hkesSlotPart :: Word32 -> Word64 -> BS.ByteString -> Either TessError BS.ByteString
@@ -342,8 +358,8 @@ hkesVerifySlot anchor mp spp period offset msg slot = unsafePerformIO $
 
 data CIvrf
 
--- | A pool's iVRF key for one epoch.
-newtype IvrfKey = IvrfKey (ForeignPtr CIvrf)
+-- | A pool's iVRF key for one epoch, with the epoch's slot count.
+data IvrfKey = IvrfKey Word64 (ForeignPtr CIvrf)
 
 foreign import ccall unsafe "tess_ivrf_proof_len" c_ivrf_proof_len :: Word64 -> IO CSize
 foreign import ccall safe "tess_ivrf_generate" c_ivrf_generate :: Bytes -> Word64 -> Word64 -> Ptr (Ptr CIvrf) -> IO Int32
@@ -361,16 +377,18 @@ ivrfGenerate seed epoch slots = withFixed 32 seed $ \s -> alloca $ \out -> do
   rc <- c_ivrf_generate s epoch slots out
   case toResult rc of
     Left e -> pure (Left e)
-    Right () -> Right . IvrfKey <$> (peek out >>= newForeignPtr p_ivrf_free)
+    Right () -> Right . IvrfKey slots <$> (peek out >>= newForeignPtr p_ivrf_free)
 
 ivrfCommitment :: IvrfKey -> IO BS.ByteString
-ivrfCommitment (IvrfKey fp) = withForeignPtr fp $ \k ->
+ivrfCommitment (IvrfKey _ fp) = withForeignPtr fp $ \k ->
   either (error . show) id <$> outBytes 32 (c_ivrf_commitment k)
 
 -- | Evaluate at a slot index: (leader output, nonce contribution, proof).
 ivrfEval :: IvrfKey -> Word64 -> Word64 -> BS.ByteString
          -> IO (Either TessError (BS.ByteString, BS.ByteString, BS.ByteString))
-ivrfEval (IvrfKey fp) slots index nonce = withForeignPtr fp $ \k -> withFixed 32 nonce $ \n -> do
+ivrfEval (IvrfKey slots0 fp) slots index nonce
+  | slots /= slots0 = pure (Left ErrParam)
+  | otherwise = withForeignPtr fp $ \k -> withFixed 32 nonce $ \n -> do
   loP <- mallocForeignPtrBytes 32
   noP <- mallocForeignPtrBytes 32
   r <- withForeignPtr loP $ \lo -> withForeignPtr noP $ \no ->

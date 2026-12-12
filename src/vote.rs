@@ -577,7 +577,10 @@ pub fn choose_telescope(
     rel_bits: u32,
     start_cap: u32,
 ) -> Option<TelescopeParams> {
-    if n_f == 0 || n_f >= n_p {
+    if n_f == 0 || n_f >= n_p || start_cap == 0 {
+        // A zero cap admits no starts (issue #375): before this,
+        // `rel_bits = 0` needed 0 starts, passed the cap check, and
+        // the later `max(1.0)` returned a one-start `Some`.
         return None;
     }
     let rel = f64::from(rel_bits) * std::f64::consts::LN_2;
@@ -585,10 +588,45 @@ pub fn choose_telescope(
     // Saturating, not `8 * n_p` (issue #306): a large public `n_p`
     // panicked in debug and wrapped the bound in release, even when
     // a short chain was feasible.
-    for u in 1..=n_p.saturating_mul(8) {
-        if (u as f64) * ratio > -f64::from(sec_bits) + 64.0 {
-            continue; // even q * starts = 2^64 could not help; keep going
+    let bound = n_p.saturating_mul(8);
+    // Jump to the first chain length the soundness skip admits
+    // (issue #375), instead of `continue`-ing over the skipped
+    // prefix one `u` at a time: at a narrow ratio that prefix is
+    // most of the scan, and when `n_f / n_p` rounds to 1 in `f64`
+    // (ratio 0, past 64 security bits) it is the whole saturated
+    // bound. At most 64 security bits nothing is skipped
+    // (`u * ratio <= 0 <= -sec_bits + 64`). Past that the skipped
+    // set is a prefix — `u as f64` is non-decreasing and the ratio
+    // is negative — so the division lands within `f64` rounding of
+    // its end, and re-checking the existing predicate either way
+    // from there makes the landing exact: no candidate the old
+    // scan tried is dropped, even where `u as f64` plateaus.
+    let skipped = |u: usize| (u as f64) * ratio > -f64::from(sec_bits) + 64.0;
+    let mut first = 1usize;
+    if sec_bits > 64 {
+        if ratio >= 0.0 {
+            return None; // every u is skipped
         }
+        let est = (-f64::from(sec_bits) + 64.0) / ratio;
+        // Compare in f64 before casting: a huge estimate clamps to
+        // the bound, and the predicate walks below settle it (a
+        // skipped bound means the whole scan was skipped).
+        first = if est >= bound as f64 {
+            bound
+        } else {
+            (est.ceil() as usize).max(1)
+        };
+        while first > 1 && !skipped(first - 1) {
+            first -= 1;
+        }
+        while skipped(first) {
+            if first == bound {
+                return None;
+            }
+            first += 1;
+        }
+    }
+    for u in first..=bound {
         let mut best: Option<TelescopeParams> = None;
         // q from 1 down to 2^-40 in quarter-powers of two.
         for k in 0..=160 {
@@ -596,10 +634,35 @@ pub fn choose_telescope(
             let threshold = (q * 18_446_744_073_709_551_616.0).min(u64::MAX as f64) as u64;
             let y = telescope_success(n_p, u, q);
             if y <= 0.0 {
+                if k == 0 {
+                    return None; // longer chains succeed no oftener, below
+                }
                 break;
             }
             let starts = (rel / -(-y).ln_1p()).ceil();
             if starts > f64::from(start_cap) {
+                if k == 0 {
+                    // Even q = 1 needs more starts than the cap, and
+                    // no larger u can fit either (issue #375): a
+                    // chain's success does not increase with its
+                    // length. Here n_p >= 2 (0 < n_f < n_p), each
+                    // direct step 1 - (1 - y/n)^n is at most y, and
+                    // past 100,000 steps the Fatou jump computes the
+                    // same decreasing probability — the f64 values
+                    // across that boundary, at plateaus and at huge
+                    // u, are pinned non-increasing in
+                    // tests/telescope_chooser_scan.rs, and the
+                    // smaller-q break just below already rests on
+                    // the same model monotonicity. This is the same
+                    // exact-q gate the old scan broke the inner loop
+                    // on, before any rounded-threshold candidate,
+                    // so no candidate it could accept is dropped.
+                    // rel_bits = 0 needs 0 starts and never exits
+                    // here. Not a work bound: a request that stays
+                    // feasible at the cap for very many chain
+                    // lengths still scans them.
+                    return None;
+                }
                 break; // smaller q only needs more starts
             }
             let cand = TelescopeParams {
@@ -1289,6 +1352,107 @@ mod tests {
             }
         }
         assert!(choose_telescope(100, 100, 128, 40, 1 << 10).is_none());
+    }
+
+    #[test]
+    fn pruned_chooser_matches_the_old_scan() {
+        // Issue #375: the pre-fix scan, verbatim, as the reference
+        // the skip jump and the infeasible-at-cap exit must agree
+        // with. A zero cap is the one deliberate difference (the
+        // old scan returned a one-start Some at rel_bits = 0), so
+        // the grid keeps caps positive. It crosses the skip
+        // boundary (65 and 128 bits, a ratio of exactly -1, narrow
+        // and wide ratios), rel_bits = 0, and caps that admit,
+        // starve and saturate the scan.
+        fn old(
+            n_p: usize,
+            n_f: usize,
+            sec_bits: u32,
+            rel_bits: u32,
+            start_cap: u32,
+        ) -> Option<TelescopeParams> {
+            if n_f == 0 || n_f >= n_p {
+                return None;
+            }
+            let rel = f64::from(rel_bits) * std::f64::consts::LN_2;
+            let ratio = (n_f as f64 / n_p as f64).log2();
+            for u in 1..=n_p.saturating_mul(8) {
+                if (u as f64) * ratio > -f64::from(sec_bits) + 64.0 {
+                    continue;
+                }
+                let mut best: Option<TelescopeParams> = None;
+                for k in 0..=160 {
+                    let q = 2f64.powf(-(k as f64) / 4.0);
+                    let threshold = (q * 18_446_744_073_709_551_616.0).min(u64::MAX as f64) as u64;
+                    let y = telescope_success(n_p, u, q);
+                    if y <= 0.0 {
+                        break;
+                    }
+                    let starts = (rel / -(-y).ln_1p()).ceil();
+                    if starts > f64::from(start_cap) {
+                        break;
+                    }
+                    let cand = TelescopeParams {
+                        n_p,
+                        n_f,
+                        u,
+                        starts: starts.max(1.0) as u32,
+                        threshold,
+                    };
+                    if cand.soundness_bits() <= -f64::from(sec_bits)
+                        && cand.failure_bits() <= -f64::from(rel_bits)
+                        && best.is_none_or(|b| cand.starts < b.starts)
+                    {
+                        best = Some(cand);
+                    }
+                }
+                if best.is_some() {
+                    return best;
+                }
+            }
+            None
+        }
+        let mut cases = 0;
+        for (n_p, n_f) in [
+            (2, 1),
+            (3, 2),
+            (10, 5),
+            (10, 9),
+            (54, 20),
+            (100, 50),
+            (100, 99),
+            (100, 1),
+        ] {
+            for sec in [16, 65, 128] {
+                for cap in [1, 64, 1 << 16] {
+                    cases += 1;
+                    assert_eq!(
+                        choose_telescope(n_p, n_f, sec, 40, cap),
+                        old(n_p, n_f, sec, 40, cap),
+                        "n_p={n_p} n_f={n_f} sec={sec} cap={cap}"
+                    );
+                }
+            }
+        }
+        // Exactly 64 security bits (nothing skipped) and 256.
+        for (n_p, n_f, sec, rel, cap) in [
+            (30, 13, 64, 20, 1 << 16),
+            (100, 50, 64, 40, 1),
+            (54, 20, 256, 40, 1 << 16),
+            (10, 5, 256, 0, 64),
+            (10, 5, 128, 0, 64),
+            (10, 9, 65, 0, 1),
+            (54, 20, 16, 8, 64),
+            (54, 20, 128, 8, 1 << 16),
+        ] {
+            cases += 1;
+            assert_eq!(
+                choose_telescope(n_p, n_f, sec, rel, cap),
+                old(n_p, n_f, sec, rel, cap),
+                "n_p={n_p} n_f={n_f} sec={sec} rel={rel} cap={cap}"
+            );
+        }
+        assert_eq!(cases, 80);
     }
 
     #[test]

@@ -1371,11 +1371,21 @@ The certificate parameters themselves fail closed the same way (issue
 quorum are refused by prove, verify, search and the wire decoders — before
 this an empty certificate passed vacuously and `n_p = 0` panicked on the bin
 modulo. The choosers never emit these values, so no published number moves.
-The choosers' own loop bounds are total at extreme caller caps too
+The choosers' own loop bounds survive extreme caller caps too
 (issue #306): an infeasible ALBA request at `r_cap = u32::MAX` returns
 `None` instead of saturating its retry doubling into an endless loop,
 and the Telescope chain-length bound saturates instead of overflowing
 `8 * n_p`. Ordinary chosen parameters are unchanged. The Telescope
+scan also ends where it provably can (issue #375): it jumps to the
+first chain length the soundness skip admits instead of walking the
+skipped prefix (the whole saturated bound when `n_f / n_p` rounds to
+1 in `f64`), returns `None` once even `q = 1` needs more starts than
+the cap — a longer chain succeeds no oftener — and refuses a zero
+start cap, which a zero reliability target used to slip past into a
+one-start `Some`. The pruned scan is checked against the old one over
+a grid, with ordinary parameters unchanged; that is not a work
+bound, since a request that stays feasible at the cap for very many
+chain lengths still scans them. The Telescope
 search itself allocates nothing sized by those dimensions either
 (issue #357): bins are sparse, keyed only by the bins seats occupy,
 and the path grows as the chain does, so a hand-built huge `n_p` or

@@ -1643,3 +1643,20 @@ fn sim_malformed_positionals_exit_2() {
         assert!(out.stdout.is_empty(), "{args:?} must print no report");
     }
 }
+
+#[test]
+fn pending_zero_exits_2_instead_of_running_without_a_queue() {
+    // Issue #347: pending=0 is degenerate like pools=0/hops=0 — a
+    // pressure measurement with no queue measures nothing, and the
+    // pressure line's labels would be false.
+    let out = Command::new(env!("CARGO_BIN_EXE_netsim"))
+        .args(["epochs=2", "pending=0"])
+        .output()
+        .expect("run netsim");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("pending=0"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

@@ -1963,7 +1963,11 @@ its parameter-set id, ids are immutable, and verifiers never negotiate.
   entry is a re-broadcast, and a re-broadcast that finds only
   re-broadcasts evicts the oldest of them (FIFO among equals), so a
   pool's only recovery path is never the first thing the bound
-  discards. Measured, not merely stated (bench/results/pending-pressure.md,
+  discards. Capacity 0 in the library is a true zero, never clamped
+  to 1 (issue #347): nothing queues, a refused rollback re-broadcast
+  is counted as refused (not fresh, not already pending) and its
+  record is consumed, and netsim refuses `pending=0` outright, since
+  a pressure measurement with no queue measures nothing. Measured, not merely stated (bench/results/pending-pressure.md,
   issue #93): across the honest, late-recovery and equivocate-recovery
   scenarios at bounds 2 through 1,024 the simulator never evicted a
   re-broadcast and never refused a fresh submission — every eviction

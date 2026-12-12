@@ -59,9 +59,18 @@
 //!   protected rollback re-broadcast: the FIFO-among-equals fallback
 //!   path. A re-broadcast evicted here is a registration whose only
 //!   recovery route the bound discarded.
-//! * [`Mempool::refused_fresh`] — fresh submissions refused because the
-//!   pending set was full of protected re-broadcasts. A refused
+//! * [`Mempool::refused_fresh`] — fresh submissions refused because no
+//!   entry could be evicted for them: the pending set was full of
+//!   protected re-broadcasts, or the capacity is zero. A refused
 //!   registration never entered the queue at all.
+//! * [`Mempool::refused_rebroadcast`] — rollback re-broadcasts refused
+//!   the same way. At any capacity of 1 or more the FIFO fallback always
+//!   makes room, so this fires only at capacity 0 (issue #347): a true
+//!   zero, never clamped to 1. Nothing queues there, the in-flight
+//!   record is still consumed (capacity never changes, so a retry could
+//!   never succeed), and the lost registration is counted here and in
+//!   [`RollbackOutcome::refused`] — not as a fresh refusal and not as
+//!   already pending.
 
 use std::collections::{HashMap, HashSet};
 
@@ -130,9 +139,21 @@ pub struct RollbackOutcome {
     /// (the first copy wins; a registration delivered to the node
     /// before the rollback — e.g. by the gossip relay — lands here).
     pub already_pending: usize,
+    /// Registrations the bound refused outright: only possible at
+    /// capacity 0, where nothing queues and no entry can be evicted
+    /// (issue #347). The record is consumed, so these are lost.
+    pub refused: usize,
     /// True when the block had no in-flight record (unknown or
     /// already consumed): nothing was re-queued.
     pub no_record: bool,
+}
+
+/// What one submission attempt did; `submit` flattens this to a bool,
+/// but a rollback must not count a refusal as already pending.
+enum SubmitOutcome {
+    Queued,
+    AlreadyPending,
+    Refused,
 }
 
 pub struct Mempool {
@@ -150,9 +171,11 @@ pub struct Mempool {
     /// Evictions whose victim was a protected rollback re-broadcast
     /// (the FIFO-among-equals fallback path).
     evicted_rebroadcast: u64,
-    /// Fresh submissions refused because the pending set was full of
-    /// protected re-broadcasts.
+    /// Fresh submissions refused because no entry could be evicted.
     refused_fresh: u64,
+    /// Rollback re-broadcasts refused because no entry could be
+    /// evicted (capacity 0 only; issue #347).
+    refused_rebroadcast: u64,
     /// The pending-set bound this mempool enforces.
     capacity: usize,
 }
@@ -169,7 +192,9 @@ impl Mempool {
     }
 
     /// A mempool with a non-default pending-set bound, so tests can
-    /// exercise the eviction policy at small scale.
+    /// exercise the eviction policy at small scale. Capacity 0 is a
+    /// true zero: nothing queues and every refusal is counted
+    /// (issue #347).
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             pending: Vec::new(),
@@ -178,6 +203,7 @@ impl Mempool {
             evicted: 0,
             evicted_rebroadcast: 0,
             refused_fresh: 0,
+            refused_rebroadcast: 0,
             capacity,
         }
     }
@@ -194,24 +220,33 @@ impl Mempool {
         self.evicted_rebroadcast
     }
 
-    /// Fresh submissions refused because the pending set was full of
-    /// protected re-broadcasts (a refused registration never queued).
+    /// Fresh submissions refused because no entry could be evicted for
+    /// them — the pending set full of protected re-broadcasts, or
+    /// capacity 0 (a refused registration never queued).
     pub fn refused_fresh(&self) -> u64 {
         self.refused_fresh
+    }
+
+    /// Rollback re-broadcasts refused because no entry could be
+    /// evicted for them. Only capacity 0 reaches this: at 1 or more the
+    /// FIFO-among-equals fallback always makes room (issue #347).
+    pub fn refused_rebroadcast(&self) -> u64 {
+        self.refused_rebroadcast
     }
 
     /// Queue a registration. Returns false if a registration with the
     /// same identity is already pending (the first submission wins,
     /// mirroring the ledger's first-commitment rule), or if the pending
     /// set is full and every entry is a protected rollback re-broadcast
-    /// (the submission is refused rather than displacing one). Returns
+    /// (the submission is refused rather than displacing one), or the
+    /// capacity is zero. Returns
     /// true when the registration was queued — possibly after evicting
     /// the oldest unprotected entry to make room.
     pub fn submit(&mut self, reg: Registration) -> bool {
-        self.submit_inner(reg, false)
+        matches!(self.submit_inner(reg, false), SubmitOutcome::Queued)
     }
 
-    fn submit_inner(&mut self, reg: Registration, rebroadcast: bool) -> bool {
+    fn submit_inner(&mut self, reg: Registration, rebroadcast: bool) -> SubmitOutcome {
         let id = identity(&reg);
         if let Some(existing) = self.pending.iter().find(|r| identity(r) == id) {
             // Already queued. A re-broadcast of the same identity still
@@ -220,7 +255,7 @@ impl Mempool {
             if rebroadcast {
                 self.rebroadcast.insert(identity(existing));
             }
-            return false;
+            return SubmitOutcome::AlreadyPending;
         }
         if self.pending.len() >= self.capacity {
             // Make room: the oldest entry the policy does not protect.
@@ -237,10 +272,15 @@ impl Mempool {
                     None
                 });
             let Some(victim) = victim else {
-                // Only a fresh submission can reach here: a re-broadcast
-                // always has the FIFO fallback once the set is full.
-                self.refused_fresh += 1;
-                return false;
+                // A fresh submission facing only re-broadcasts, or any
+                // submission at capacity 0, where the set is empty and
+                // even a re-broadcast has no FIFO victim (issue #347).
+                if rebroadcast {
+                    self.refused_rebroadcast += 1;
+                } else {
+                    self.refused_fresh += 1;
+                }
+                return SubmitOutcome::Refused;
             };
             let gone = self.pending.remove(victim);
             if self.rebroadcast.contains(&identity(&gone)) {
@@ -253,7 +293,7 @@ impl Mempool {
             self.rebroadcast.insert(id);
         }
         self.pending.push(reg);
-        true
+        SubmitOutcome::Queued
     }
 
     /// The queued registrations, in submission order.
@@ -320,6 +360,7 @@ impl Mempool {
                 requeued: 0,
                 landed: 0,
                 already_pending: 0,
+                refused: 0,
                 no_record: true,
             };
         };
@@ -328,15 +369,18 @@ impl Mempool {
             requeued: 0,
             landed: 0,
             already_pending: 0,
+            refused: 0,
             no_record: false,
         };
         for reg in regs {
             if landed.contains(&identity(&reg)) {
                 out.landed += 1;
-            } else if self.submit_inner(reg, true) {
-                out.requeued += 1;
             } else {
-                out.already_pending += 1;
+                match self.submit_inner(reg, true) {
+                    SubmitOutcome::Queued => out.requeued += 1,
+                    SubmitOutcome::AlreadyPending => out.already_pending += 1,
+                    SubmitOutcome::Refused => out.refused += 1,
+                }
             }
         }
         out

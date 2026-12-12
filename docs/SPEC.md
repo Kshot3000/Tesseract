@@ -896,6 +896,28 @@ the output on a throwaway clone, so no chain-selection or simulator number
 moves, and the owner-invoked `nonce_for` finaliser the apply and forge
 paths depend on still advances state by design.
 
+Duplicate identity in the store is exact, not the header hash alone
+(issue #385, the #308/#314 sibling): the header encoding the hash
+commits to is not injective over in-memory public-field headers (a
+hash-KES offset past `u32`, an ML-DSA vk/sig boundary shift), and
+identical body bytes can carry a different registration list (a
+commitment's encoding folded into a certificate's unframed cold
+signature), so a hash-only shortcut reported submissions a fresh
+store refuses as `Duplicate` once the genuine entry was stored. Only
+the exact header — and, for a block, a losslessly framed digest of
+the exact body it was stored from, never the payload itself —
+shortcuts, which needs no parent state and so survives pruning; a
+different submission sharing the hash is validated on its own merits,
+keeps its own error if it fails (`PrunedParent` when the parent state
+is gone), and is a `Duplicate` without rewriting the stored entry if
+it passes, since descendants may already have been validated against
+that entry (Measured; `tests/chain_duplicate_alias.rs`). Limits:
+in-memory API hardening — the strict wire decoder only builds
+canonical forms, no wire or hash byte changes, and no chain-selection
+or simulator number moves; the mempool's direct `include_block` still
+has no ledger to validate against and keeps #314's first-record rule,
+with the simulator calling it only after the store accepts.
+
 **Genesis density rule (bootstrap only).** A node syncing from scratch
 cannot trust length alone: an adversary can present a long chain that is
 sparse in the slots right after the fork. `ChainStore::adopt_genesis`

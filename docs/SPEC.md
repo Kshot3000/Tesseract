@@ -979,6 +979,18 @@ non-genesis block, so the old code already returned false for a
 missing vote block; the genesis-ancestor case was the public API).
 Stored-chain counts are unchanged.
 
+Eligibility is judged before weight (issue #335): `adopt_heaviest`
+used to pick the global heaviest finalized descendant and then refuse
+it for a pruned tip state or a rollback beyond `k`, so a too-deep
+boosted chain masked a shallower chain the node could actually switch
+to. Selection now filters finalized descendant, present tip state, and
+rollback at most `k` before the maximum, keeping the weight/length/hash
+ordering. All 11 Peras simulator cells behind the numbers below
+(honest seeds 0–2, 30% withhold seed 0, 30% coordinate seeds 0–2, 20%
+withhold seeds 0–2, 20% coordinate seed 0; pools=10 epochs=3 delay=2)
+were rerun pre/post with byte-identical stdout, so no number below
+moves.
+
 Measured on the default configuration below (seed 0, 30% adversary where
 present): all-honest Peras records 1,460 certificates across honest nodes
 and the tip chain ends at weight 2,513 against length 323, with the

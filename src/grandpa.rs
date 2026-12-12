@@ -273,7 +273,15 @@ pub enum JustificationError {
 impl<H: AncestryHeader, V: Ballot> GrandpaJustification<H, V> {
     /// Build a justification from precommits the caller has verified,
     /// fetching the headers between each precommit's block and the target
-    /// with `header`. None if some precommit's block is not reached.
+    /// with `header`. None if some precommit's block is not reached, or
+    /// if the ancestry would not verify (issue #369): a fetched header
+    /// that is not the block requested, a header whose number disagrees
+    /// with the precommit's claimed height, or a walk that does not land
+    /// exactly on the target height — the `BadNumber`/`BadAncestry`
+    /// grounds `verify_with` rejects, checked here so the builder never
+    /// emits a justification refused on ancestry or height. The builder
+    /// takes no voter set, so quorum, voter identity and signatures
+    /// stay the verifier's call.
     pub fn build(
         round: u64,
         target: (Hash, u64),
@@ -289,14 +297,31 @@ impl<H: AncestryHeader, V: Ballot> GrandpaJustification<H, V> {
                 if n <= target.1 {
                     return None;
                 }
-                if seen.insert(cur) {
+                let hd = if seen.insert(cur) {
                     let hd = header(&cur)?;
-                    cur = hd.parent();
+                    // The verifier keys headers by their own hash, so a
+                    // different header than the one requested — a
+                    // sibling with the same number and parent, say —
+                    // leaves the precommit's block unshipped.
+                    if hd.id() != cur {
+                        return None;
+                    }
                     ancestries.push(hd);
+                    ancestries.last().unwrap()
                 } else {
-                    cur = ancestries.iter().find(|h| h.id() == cur)?.parent();
+                    ancestries.iter().find(|h| h.id() == cur)?
+                };
+                if hd.number() != n {
+                    return None;
                 }
+                cur = hd.parent();
                 n -= 1;
+            }
+            // The target itself at the wrong height walks no headers,
+            // and a header number can jump over the target height
+            // while agreeing with the claim; both land elsewhere.
+            if n != target.1 {
+                return None;
             }
         }
         ancestries.sort_by_key(|h| (h.number(), h.id()));

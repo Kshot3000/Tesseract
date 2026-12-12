@@ -470,13 +470,102 @@ impl TelescopeParams {
 
 /// `1 - f^u(1 - q)` for offspring Binomial(n, 1/n), iterated on the
 /// complement `y = 1 - s` so small probabilities keep their precision.
+/// The map is `f(y) = 1 - (1 - y/n)^n`; callers give `q` in `[0, 1]`
+/// (the threshold, or the chooser's `2^-40..=1`).
+///
+/// A huge `u` must not hang the model (issue #367): the plain loop
+/// ran `u` times, so `u = usize::MAX` never returned in practice.
+/// At most 100,000 steps this is still that exact direct `f64`
+/// iteration, bit for bit (the chains chosen in this repo's controls
+/// are 14–228; the public fields, and an extreme chooser request,
+/// can ask for longer). Past it, iterate directly only until `y` is
+/// small and jump the rest in a Fatou coordinate. With
+/// `a = (n-1)/(2n)`, `x = a*y` and `z = 1/x`, the map is
+/// `x -> x - x^2 + B*x^3 - C*x^4 + D*x^5 - E*x^6 + ...` (the
+/// coefficients below are the binomial ones, rescaled), and
+/// `Phi(z) = z - (1-B)*ln z + c1/z + c2/z^2 + c3/z^3`, with the
+/// `c`s chosen to cancel the `z^-2`, `z^-3` and `z^-4` terms of
+/// `Phi(f(z)) - Phi(z)`, advances by `1 + O(z^-5)` a step. The
+/// omitted coefficient is at most about 1.89 (worst at `n = 2`;
+/// 0.15 at `n = 3`, about 0.01 for large `n`), so jumping only from
+/// `z >= 16,384` leaves a summable series-truncation error in `z`
+/// of order `1.89/(4*z^4)`, about `1e-17` — far below `f64`
+/// resolution in `y`, so ordinary `f64` rounding dominates the
+/// total. The regression test checks the jump against direct
+/// iteration at feasible large `u`. No cap or truncation of `u`: a
+/// huge chain's small probability is computed, not clamped.
 fn telescope_success(n: usize, u: usize, q: f64) -> f64 {
     let nf = n as f64;
-    let mut y = q;
-    for _ in 0..u {
-        y = -(nf * (-y / nf).ln_1p()).exp_m1();
+    let step = |y: f64| -(nf * (-y / nf).ln_1p()).exp_m1();
+    if u == 0 {
+        return q;
     }
-    y
+    if n == 0 || q == 0.0 {
+        // One step is the whole story, exactly as the loop gave it:
+        // NaN at n = 0, 0 at q = 0.
+        return step(q);
+    }
+    if u <= 100_000 {
+        let mut y = q;
+        for _ in 0..u {
+            y = step(y);
+        }
+        return y;
+    }
+    if n == 1 {
+        return q; // f(y) = y: one bin, the chain never dies
+    }
+    let a = (nf - 1.0) / (2.0 * nf);
+    // Direct steps until z = 1/(a*y) is large enough for the bound
+    // above. From q = 1 this is about 16,384 steps; a smaller q
+    // needs fewer, and u > 100,000 always leaves steps to jump.
+    let mut y = q;
+    let mut done = 0usize;
+    while 1.0 / (a * y) < 16_384.0 {
+        y = step(y);
+        done += 1;
+    }
+    // |coefficient of y^k| in f is prod_{i<k} (1 - i/n) / k!; B..E
+    // are those of x = a*y, so each is divided by a^(k-1).
+    let coeff = |k: usize| {
+        (0..k).map(|i| 1.0 - i as f64 / nf).product::<f64>()
+            / (1..=k).map(|i| i as f64).product::<f64>()
+    };
+    let (b, c, d, e) = (
+        coeff(3) / a.powi(2),
+        coeff(4) / a.powi(3),
+        coeff(5) / a.powi(4),
+        coeff(6) / a.powi(5),
+    );
+    let p = 1.0 - b;
+    let c1 = -b * b - b / 2.0 + c + 0.5;
+    let c2 =
+        -b.powi(3) / 2.0 - b * b / 4.0 + b * c - 7.0 * b / 12.0 + c / 2.0 - d / 2.0 + 1.0 / 3.0;
+    let c3 = -b.powi(4) / 3.0 - b.powi(3) / 6.0 + b * b * c + b * b / 36.0 + b * c / 2.0
+        - 2.0 * b * d / 3.0
+        - 8.0 * b / 9.0
+        - c * c / 3.0
+        + 2.0 * c / 3.0
+        - d / 2.0
+        + e / 3.0
+        + 13.0 / 36.0;
+    let phi = |z: f64| z - p * z.ln() + c1 / z + c2 / z.powi(2) + c3 / z.powi(3);
+    let z0 = 1.0 / (a * y);
+    let rest = (u - done) as f64;
+    let target = phi(z0) + rest;
+    // Phi is z plus a slowly varying correction, so Newton from
+    // z0 + rest lands in a few steps; at huge z the correction is
+    // under one ulp and the first step is already the answer.
+    let mut z = z0 + rest;
+    for _ in 0..8 {
+        let slope = 1.0 - p / z - c1 / z.powi(2) - 2.0 * c2 / z.powi(3) - 3.0 * c3 / z.powi(4);
+        let dz = (target - phi(z)) / slope;
+        z += dz;
+        if dz == 0.0 {
+            break;
+        }
+    }
+    1.0 / (a * z)
 }
 
 /// Choose the shortest chain `u` (then the fewest starts) meeting 2^-`sec_bits`

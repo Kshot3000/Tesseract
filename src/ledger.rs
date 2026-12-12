@@ -488,6 +488,16 @@ impl Ledger {
         }
     }
 
+    /// True if `pool`'s iVRF commitment for `epoch` is registered on
+    /// this branch. A pool leads with its local key whether or not the
+    /// commitment landed (issue #361); only this says a header for
+    /// the epoch can be valid here.
+    pub fn has_commitment(&self, pool: &Hash, epoch: u64) -> bool {
+        self.pools
+            .get(pool)
+            .is_some_and(|p| p.commitments.contains_key(&epoch))
+    }
+
     /// True if `pool` has an anchor on this branch for KES key `kes_pk` and
     /// relative period `period`.
     pub fn has_period_anchor(&self, pool: &Hash, kes_pk: &Hash, period: u32) -> bool {

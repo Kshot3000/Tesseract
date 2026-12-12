@@ -1331,7 +1331,11 @@ justification, a truncated weights vector dropped seats from the quorum
 denominator, and a wrapping sum shrank it. Weights remain the verifier's
 own input, so this is boundary hardening, not evidence an attacker can
 rewrite an honest ledger's committee; every in-repo weighted committee uses
-weight 1 per seat, so no published number moves.
+weight 1 per seat, so no published number moves. The signing wrappers apply
+the same checked total before touching the key (issue #353), so a malformed
+committee cannot spend a forward-only one-time KES key on a Peras vote or
+GRANDPA precommit every verifier would refuse; an individual zero weight
+stays valid.
 The certificate parameters themselves fail closed the same way (issue
 #304): ALBA/Telescope `u = 0`, Telescope `n_p = 0`, and a zero full-cert
 quorum are refused by prove, verify, search and the wire decoders — before

@@ -228,6 +228,11 @@ pub fn precommit_point(chain: &ChainId, set_id: u64, p: &Precommit) -> Hash {
 }
 
 /// Sign a precommit with the authority's precommit key for this set.
+/// A malformed voter set (see `vote::checked_total_weight`) is
+/// refused before the key is touched (issue #353): the justification
+/// verifier rejects it as `BadCommittee`, so signing under it would
+/// spend the forward-only one-time key on a precommit that can never
+/// justify.
 pub fn sign_precommit(
     key: &mut crate::hashkes::HashKesSecret,
     voters: &VoterSet,
@@ -235,6 +240,7 @@ pub fn sign_precommit(
     round: u64,
     p: Precommit,
 ) -> Option<SignedPrecommit> {
+    vote::checked_total_weight(&voters.weights, voters.committee.seats())?;
     let point = precommit_point(&voters.chain, voters.set_id, &p);
     Some(SignedPrecommit {
         precommit: p,

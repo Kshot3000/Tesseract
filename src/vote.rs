@@ -711,23 +711,28 @@ pub fn verify_telescope(
 
 // ------------------------------------------------------------ short votes
 
-/// Period anchors the verifier has accepted, one per (seat, KES period).
+/// Period anchors the verifier has accepted, one per (public key, KES
+/// period).
 ///
 /// In a deployment this is ledger state: each seat registers its anchor once
 /// per period, like an iVRF commitment, and every node holds the same book.
-/// The first valid anchor for a (seat, period) wins. A seat that reuses its
+/// The first valid anchor for a (key, period) wins. A seat that reuses its
 /// top one-time key to certify a second bottom root cannot replace it, so all
-/// verifiers check a seat's votes against the same root.
+/// verifiers check a seat's votes against the same root. Keyed by the public
+/// key, not the seat (issue #319, as the ledger's header anchors are): a
+/// book that outlives a committee rotation must neither verify a retired
+/// seat-holder's short votes under the new committee nor refuse the
+/// successor's anchor as a conflict.
 #[derive(Clone, Debug, Default)]
 pub struct AnchorBook {
-    anchors: std::collections::HashMap<(u32, u32), hashkes::PeriodAnchor>,
+    anchors: std::collections::HashMap<(Hash, u32), hashkes::PeriodAnchor>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AnchorError {
     UnknownSeat,
     Invalid,
-    /// A different anchor is already registered for this seat and period.
+    /// A different anchor is already registered for this key and period.
     Conflict,
 }
 
@@ -742,18 +747,18 @@ impl AnchorBook {
         if !hashkes::verify_anchor(pk, c.max_periods, &a) {
             return Err(AnchorError::Invalid);
         }
-        match self.anchors.get(&(seat, a.period)) {
+        match self.anchors.get(&(*pk, a.period)) {
             Some(old) if *old == a => Ok(()),
             Some(_) => Err(AnchorError::Conflict),
             None => {
-                self.anchors.insert((seat, a.period), a);
+                self.anchors.insert((*pk, a.period), a);
                 Ok(())
             }
         }
     }
 
-    pub fn get(&self, seat: u32, period: u32) -> Option<&hashkes::PeriodAnchor> {
-        self.anchors.get(&(seat, period))
+    pub fn get(&self, pk: &Hash, period: u32) -> Option<&hashkes::PeriodAnchor> {
+        self.anchors.get(&(*pk, period))
     }
 }
 
@@ -821,18 +826,20 @@ pub fn verify_short_vote(
     let Some((period, offset)) = c.position(round) else {
         return false;
     };
-    let Some(a) = book.get(v.seat, period) else {
+    let Some(pk) = c.keys.get(v.seat as usize) else {
         return false;
     };
-    (v.seat as usize) < c.seats()
-        && hashkes::verify_slot(
-            a,
-            c.rounds_per_period,
-            period,
-            offset,
-            &vote_message(c.scheme_id, round, block),
-            &v.sig,
-        )
+    let Some(a) = book.get(pk, period) else {
+        return false;
+    };
+    hashkes::verify_slot(
+        a,
+        c.rounds_per_period,
+        period,
+        offset,
+        &vote_message(c.scheme_id, round, block),
+        &v.sig,
+    )
 }
 
 /// Verify a Telescope certificate of short votes against registered anchors.

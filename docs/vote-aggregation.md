@@ -334,7 +334,7 @@ its path to the public key. `hashkes::PeriodAnchor` is that half, and
 anchor signs nothing new: it republishes the certificate the top key made
 once, when the period's tree was built.
 
-The first valid anchor for a (seat, period) wins. A seat that reuses its top
+The first valid anchor for a (public key, period) wins (issue #319: keyed by key, not seat, so a book outliving a rotation neither verifies a retired seat-holder nor locks out its successor; AURA chain state likewise). A seat that reuses its top
 one-time key to certify a second bottom root cannot replace its anchor, so
 every verifier checks its votes against the same root. Telescope still keys
 its hashes by seat, so short votes cannot be ground either.

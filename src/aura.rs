@@ -207,24 +207,31 @@ pub enum AuraError {
 }
 
 /// What a verifier remembers along one branch: the last slot and the
-/// authorities' period anchors proved so far.
+/// authorities' period anchors proved so far, by (public key, period)
+/// — not author index (issue #319): a new session re-keys every
+/// authority and resets periods, and this state carries across it
+/// (it alone holds the slot-must-increase check), so an index-keyed
+/// anchor would accept the retired session key and lock out its
+/// successor.
 #[derive(Clone, Debug, Default)]
 pub struct AuraChainState {
     last_slot: Option<u64>,
-    anchors: HashMap<(usize, u32), PeriodAnchor>,
+    anchors: HashMap<(Hash, u32), PeriodAnchor>,
 }
 
 impl AuraChainState {
-    /// Whether the author's anchor for this period is on the branch: if so
+    /// Whether this key's anchor for this period is on the branch: if so
     /// its next seal there is the short form.
-    pub fn has_anchor(&self, author: usize, period: u32) -> bool {
-        self.anchors.contains_key(&(author, period))
+    pub fn has_anchor(&self, pk: &Hash, period: u32) -> bool {
+        self.anchors.contains_key(&(*pk, period))
     }
 
     /// The anchor of `author`'s seals in this slot's period, if known.
     pub fn anchored_for(&self, cfg: &AuraConfig, slot: u64) -> bool {
-        cfg.key_position(slot)
-            .is_some_and(|(p, _)| cfg.author_of(slot).is_some_and(|a| self.has_anchor(a, p)))
+        cfg.key_position(slot).is_some_and(|(p, _)| {
+            cfg.author_of(slot)
+                .is_some_and(|a| self.has_anchor(&cfg.authorities[a], p))
+        })
     }
 
     /// Check an imported header as `sc-consensus-aura` does, then record
@@ -257,7 +264,7 @@ impl AuraChainState {
         let point = seal_point(&cfg.chain, &pre.hash(), slot);
         let learned = match &seal {
             AuraSeal::Full(s) => {
-                if self.has_anchor(author, period) {
+                if self.has_anchor(&cfg.authorities[author], period) {
                     return Err(AuraError::AnchorAlreadyOnChain { author, period });
                 }
                 let a = hashkes::verify_and_anchor(
@@ -275,7 +282,7 @@ impl AuraChainState {
             AuraSeal::Short(s) => {
                 let a = self
                     .anchors
-                    .get(&(author, period))
+                    .get(&(cfg.authorities[author], period))
                     .ok_or(AuraError::NoAnchor { author, period })?;
                 if !hashkes::verify_slot(a, cfg.turns_per_period, period, offset, &point, s) {
                     return Err(AuraError::BadSignature);
@@ -284,7 +291,7 @@ impl AuraChainState {
             }
         };
         if let Some(a) = learned {
-            self.anchors.insert((author, period), a);
+            self.anchors.insert((cfg.authorities[author], period), a);
         }
         self.last_slot = Some(slot);
         Ok((slot, author))

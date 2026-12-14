@@ -54,11 +54,11 @@ bound for each rare transcript. This is domination, not independence of publicat
 **Gap.** An enforceable recorded list with proofs at the cut would reduce
 non-bottom mismatch to collision finding by comparing paths up to the
 first equal digest of different inputs. Current roots carry no such
-witness. Need a quantum extraction or online binding theorem producing
-a slice-independent reference with bounded mismatch including verifier
-work, arbitrary roots, multi-target search and adaptive openings. Ordinary
-two-opening binding alone gives no algorithm to output a second opening.
-No numerical epsilon, standard-model reduction or quantum composition.
+witness. Ordinary two-opening binding alone gives no algorithm to output a
+second opening. The [terminal extraction reduction](ivrf-qrom-extraction.md)
+handles arbitrary roots for the independent-nonce game by transporting
+coin marginals instead of assuming an early reference in the real game.
+Standard-model security and chain-level quantum composition remain open.
 
 ## Proven · two checks on the classical argument
 

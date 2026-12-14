@@ -42,20 +42,14 @@ that any accepted opening uses a different value or opens bottom.
 Given the cut and list, threshold the corresponding G cells, drawing
 independent dummy coins for bottom. These coins have the product law
 at the fixed thresholds. Every reported win is contained in its coin
-except on the mismatch event. Real public cut plus reported wins can
-be coupled to switched ones with disagreement at most delta by maximal
-coupling of the classical outputs. On disagreement where cuts differ,
-one cannot simply reuse switched coins conditional on the real cut.
-
-For precision, compare real (cut,wins) to switched (cut,wins), then
-replace switched cut weights by real weights retaining switched conditional
-wins and coins (use arbitrary wins and product coins on unsupported cuts).
-The first distance is at most delta and the second at most delta by
-marginalization. More directly, the common mass of the original two
-joint laws can lose at most delta under reweighting. Thus a conservative
-failure bound is min(1, epsilon + 3 delta), charging also at most delta
-for the reweighted mismatch. For an externally fixed cut epsilon + delta
-suffices. This is domination, not independence of publication choices.
+except on the mismatch event. The public cut has exactly the same marginal in both games because
+the entire early oracle has the same law. Hence couple the classical wins
+(and eta) maximally conditional on that common cut. The average mismatch
+is the joint total variation distance, at most delta by the binary-test
+bound. Extend with switched coins conditional on switched outcomes.
+Their product law given the cut is preserved. Thus failure is at most
+min(1, epsilon + delta), averaged over cuts, without asserting this
+bound for each rare transcript. This is domination, not independence of publication choices.
 
 **Gap.** An enforceable recorded list with proofs at the cut would reduce
 non-bottom mismatch to collision finding by comparing paths up to the

@@ -1,6 +1,6 @@
 # From a locked recovery round to one election row
 
-**Proven · conditional direct-game reduction for review.** Applies to
+**Conjectured — proof submitted for review.** Applies to
 [the recovery proposal](beacon-recovery.md), not ec9ac3f's ledger.
 Companion to [PR #392's arbitrary-root argument](https://github.com/Kshot3000/Tesseract/blob/b1c03c00f4e2f776304f347518c4f953e5ee13d6/docs/ivrf-qrom-extraction.md).
 Here the lock precedes release. A malicious party can still evaluate
@@ -41,7 +41,7 @@ assumptions, not retrospective success conditions. A real channel
 replacement needs its own distinguishing cost. Do not condition the
 random oracle on no collision.
 
-**Proven under these hypotheses.** The probability of an accepted
+**Conjectured — proof submitted for review.** The probability of an accepted
 passing test is at most
 
     min(1, beta + p + 2J/sqrt(N) + 2q/sqrt(N)
@@ -148,7 +148,7 @@ test bound p and addition of all charges give the result.
 
 ## Composition and residual obligations
 
-**Proven.** For a fixed finite set of target epochs and observers,
+**Conjectured — proof submitted for review.** For a fixed finite set of target epochs and observers,
 repeat the proof from initial setup for each target using a new
 independent honest word. Sum the event bounds by union bound. Count
 all earlier work each time. Neither the same honest contributor nor

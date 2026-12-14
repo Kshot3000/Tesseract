@@ -159,6 +159,10 @@ size or stake threshold is proposed for adoption.
 
 ## Measured finite checks and next review
 
+Run `python3 scripts/enumerate_beacon.py` from the repository root with
+Python 3.10 or later. The script enumerates only the six small cases.
+The regression rows live in `scripts/test_beacon_recovery.py`.
+
 **Measured · exhaustive set enumeration, no network simulation.**
 For each row enumerate all ordered triples (F,M,S) of t-subsets with
 repetition. F is the corrupt set, M the missing votes and S the excluded

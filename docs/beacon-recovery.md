@@ -156,3 +156,36 @@ and framing. They are lower-level accounting, not header sizes.
 the corruption assumption. Polynomial-cost verifiable sharing would
 require its own post-quantum proof and engineering budget. No committee
 size or stake threshold is proposed for adoption.
+
+## Measured finite checks and next review
+
+**Measured · exhaustive set enumeration, no network simulation.**
+For each row enumerate all ordered triples (F,M,S) of t-subsets with
+repetition. F is the corrupt set, M the missing votes and S the excluded
+holders for one piece. Record n minus the cardinality of their union.
+Larger affirmative sets or fewer corrupt members cannot lower this
+count. These are configurations, not probabilities or observed attacks.
+
+| n | t | triples | zero honest affirmative holders | minimum |
+|---:|---:|---:|---:|---:|
+| 3 | 1 | 27 | 6 | 0 |
+| 4 | 1 | 64 | 0 | 1 |
+| 6 | 2 | 3,375 | 90 | 0 |
+| 7 | 2 | 9,261 | 0 | 1 |
+| 9 | 3 | 592,704 | 1,680 | 0 |
+| 10 | 3 | 1,728,000 | 0 | 1 |
+
+**Gap · adversarial test plan before any implementation approval.**
+Test a dealer withholding every message after lock, split private
+deliveries, a bogus affirmative bitmap, two context encodings, restart
+between lock and release, partial early disclosure, an empty window
+and a skipped epoch. Require one identical recovered value or an
+explicit stalled state. Test the boundary n=3t with the excluded voters
+counterexample. Reject replay of prior-epoch pieces, conflicting locks,
+a late root, and any recovery transcript missing even one selected
+position. Separately test loss of synchrony and record liveness failure
+without counting timeouts as successful recoveries.
+
+See the [conditional election proof](beacon-election-proof.md) for the
+pre-release privacy and adaptive commitment argument. These finite checks
+exercise only the combinatorial availability lemma.

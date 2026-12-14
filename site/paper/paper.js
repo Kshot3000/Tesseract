@@ -293,7 +293,7 @@
         f.text('C', x, y + 1, { size: 15, weight: 600, color: col('bg'), align: 'center', family: 'Spectral' });
         g.globalAlpha = fade * seg(t, 3.2, 3.8);
         f.text('commitment, registered on chain', x + 24 * k, y - 1, { size: 12.5, color: col('ink-2') });
-        f.text('fixed before the nonce exists', x + 24 * k, y + 15 * k, { size: 11.5, color: col('muted'), weight: 400 });
+        f.text('intended schedule; see empty-window gap', x + 24 * k, y + 15 * k, { size: 11.5, color: col('muted'), weight: 400 });
         g.globalAlpha = fade;
       }
       // Leaves.

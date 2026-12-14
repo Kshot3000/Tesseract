@@ -1,34 +1,15 @@
 
 # Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight
 
-White paper, draft 0.8, 10 December 2026. Research prototype, not audited.
+White paper, draft 0.9, 14 December 2026. Research prototype, not audited.
 
-Draft 0.8 adds the network, wire and Midnight evidence gathered since draft 0.7:
-- **Gossip under adversity changes traffic, not the chain.** In the simulator, registration
-  gossip limited to 2 or 3 peers a send, routed by an adversary that sees everything, relayed over
-  several hops, confined to ring and random graphs, or cut for two pools at once changed no
-  recorded chain outcome in any run; only the traffic moved (PRs #94 to #150, section 8.6).
-- **Blocks over a sparse graph.** Honest blocks relayed only along a ring or random graph shorten
-  the chain and raise rollbacks to as many as 259, at most 3 deep, while common prefix holds;
-  three quarters or more of those rollbacks are late arrivals (PRs #170, #185, section 8.6).
-- **Two gaps pinned by tests.** Commitment registrations carry no signature, so a bogus root that
-  lands first locks the named pool out of an epoch (PR #176). Restoring a node from an older disk
-  image lets the hash KES sign one used offset again (PR #152). Neither is fixed yet (section 10).
-- **Every peer format but one now has a strict decoder:** registrations, Substrate headers,
-  descendant-support, full-collection, lottery and Peras certificates (PRs #165 to #186,
-  section 9). GRANDPA justifications remain.
-- **A Midnight many-time key the size of Tesseract's bottom tree.** One registration covers
-  2^17 = 131,072 signatures, each still one transaction. A native build of Midnight's field hash,
-  checked against its JavaScript runtime, builds the tree in under 14 minutes on four cores
-  (section 11).
-- **Also new:** the Genesis density rule measured in nine bootstrap scenarios (PR #192,
-  section 3.8); descendant certificates under a registration eclipse, 0 of 61,506 proofs failed
-  (PR #143, section 8.5); header sync on 8 cores at ×3.8 to ×3.9 and $w = 256$ verification on a
-  desktop (PRs #118, #119, section 8.2); a sensitivity sweep of the diffusion model (PR #114,
-  section 8.1); why slashing alone would not deter coordinated equivocation (PR #146,
-  section 8.5); which parts of Peras's argument a smaller certificate threshold would have to
-  redo (PR #151, section 8.6); and what the open proof still needs for two of its assumptions
-  (PRs #157, #160, section 10).
+Draft 0.9 records the merged progress since draft 0.8 and corrects what later review found:
+- **Rollback protection for the block forger, in a reference model.** An external monotonic anchor reserves each hash-KES position before signing and carries signer-scoped key history; simulated same- and cross-period local rollbacks reopened nothing (PRs #222, #230, #262, section 4.4). A production adapter and vote, AURA and GRANDPA wiring remain gaps.
+- **Bindings and a verify-only light client.** A C ABI with Haskell bindings exposes the primitives (PR #225), and a WebAssembly client validates a chain from public genesis in Node and Chromium (PR #235, section 9). No Cardano or Midnight node uses either yet.
+- **Implementation hardening.** A recorded 69,000,000-case decoder fuzz run (PR #217), atomic ledger application, parameter-bound hash-KES derivation, exact chain-record duplicate handling (not duplicate iVRF roots) and forward-only-key preflight across signing paths (section 9). This is not an external audit.
+- **GPU parity, not GPU speed.** CUDA Merkle outputs matched the BLAKE2b-256 oracle, while the GPU was slower end to end at the largest measured size (PR #316, section 9).
+- **Cardano migration preparation.** A CIP-style draft now sits in the repository (PR #393). It has not been submitted, has no CIP number, and adds no Cardano ledger, hard-fork, wallet or node work.
+- **Two corrections stay in front.** Seeded simulator numbers spanning three or more epochs predate the open epoch-nonce defect in issue #285 and may move. Open proof research also found a hole in section 4.3's printed `Late` step, duplicate-root correlation and an empty-window beacon counterexample; PRs #392, #394 and #395 are unmerged, and all four proof gaps remain gaps (sections 6.3 and 10).
 
 ## Abstract
 
@@ -55,11 +36,17 @@ schedule, gains a few points of chain share without breaking settlement. Registr
 eclipsed, bounded, adversarially routed or confined to a sparse graph changed no recorded chain
 outcome there, and blocks confined to a sparse graph cost rollbacks but not settlement.
 
-This paper says exactly how much of that is proven. The properties of the individual building
-blocks are either proven here or cited from peer-reviewed work. The central claim, that Praos
-keeps its guarantees when its VRF is replaced by the iVRF under Tesseract's commitment-timing
-rules, is **not yet proven**. We state it as a conjecture, prove the key lemma it rests on in the
-classical random-oracle model, and list exactly what a full proof still needs.
+Since draft 0.8, the block forger has gained a tested external monotonic-anchor reference model
+against local rollback, the primitives have C and Haskell bindings, and a verify-only WebAssembly
+client validates chains from public genesis. None of that is node integration or a production
+anchor adapter.
+
+This paper says exactly how much of that is proven. The central claim, that Praos keeps its
+guarantees when its VRF is replaced by the iVRF under Tesseract's commitment-timing rules, is
+**not yet proven**. Later review found that section 4.3's printed classical proof misses child
+targets and needs explicit distinct-root scope; a repair is open and unmerged. All four
+iVRF-to-Praos proof gaps remain gaps, and seeded simulator numbers spanning three or more epochs
+predate the open epoch-nonce defect in issue #285 and may move.
 
 ## 1. How to read this paper
 
@@ -78,15 +65,14 @@ claim below carries one of these labels:
 | **[Gap]** | A known missing piece in the design or code, with where it is tracked. |
 
 "The prototype" means the Rust code at github.com/Kshot3000/Tesseract. Where a result depends on
-code in the repository, the PR number is given. Every PR this draft cites (up to #78) has merged
-to `main`.
+code in the repository, the PR number is given. Merged progress is described as merged; open
+PRs #392, #394 and #395 and their repair comments are labelled open and unmerged wherever they
+are mentioned.
 
-**Short answer to "is Tesseract provably secure?"** Not yet. Its building blocks are, under
-standard hash assumptions (with one exception, the hand-written hash KES, whose proof is
-by analogy to XMSS and SPHINCS+). The composition, "Praos with the iVRF", is a conjecture
-with a clear proof strategy (section 6). The protocol is also not yet proven against quantum
-adversaries in the formal sense, because the Praos proof and our key lemma are in the classical
-random-oracle model (section 7).
+**Short answer to "is Tesseract provably secure?"** Not yet. The hand-written hash KES still
+needs a proof for its exact construction or an audit, section 4.3's printed classical lemma is
+under repair, and the composition, "Praos with the iVRF", is a conjecture (section 6). The
+protocol is also not yet proven against quantum adversaries in the formal sense (section 7).
 
 ## 2. Background and threat
 
@@ -182,11 +168,12 @@ The proof is $32 + 32\lceil\log_2 N\rceil$ bytes, 640 bytes at $N = 432{,}000$.
 
 <!-- fig:ivrf -->
 
-### 3.4 The timing rules that make the iVRF safe [SPEC §7, PR #14]
+### 3.4 The commitment-timing rules [SPEC §7, PR #14]
 
-The iVRF's outputs are fixed the moment $C_{P,e}$ is fixed. So the commitment, and the stake it is
-weighted by, must both be fixed before anything that influences $\eta_e$ exists. $\eta_e$ is built
-from blocks in epoch $e-1$. Two rules enforce this:
+The iVRF's committed secrets and openings are fixed the moment $C_{P,e}$ is fixed; leader and nonce values also depend on $\eta_e$. So the commitment, and the stake it is
+weighted by, are intended to be fixed before anything that influences $\eta_e$ exists. $\eta_e$ is built
+from blocks in epoch $e-1$. Two rules aim at that condition; section 6.3 records an open,
+unmerged-research empty-window trace in which they do not give a fresh beacon:
 
 - **Rule 7.0 (stake snapshot).** $\sigma_P$ for epoch $e$ is the stake at the first slot of
   epoch $e-1$.
@@ -200,8 +187,7 @@ asked for (PR #28): a pool registered after genesis now waits for the next snaps
 entering the current one, and the test parameters' stability window (1,200 slots, about 60
 blocks) now sits well above the simulator's $k = 20$. Registrations ride inside block bodies
 (PR #23), so they exist only on the branch that carries them and are re-submitted from a mempool if
-that branch rolls back (PR #26). The security argument in section 6 assumes both rules hold as
-stated above.
+that branch rolls back (PR #26). The security argument in section 6 still has to settle when both rules give its beacon condition; the empty-window trace shows timing alone is not universal.
 
 Two simulator tests pin what happens when a registration goes wrong (PRs #52, #56). A pool that
 never submits its commitment for an epoch, or whose commitment is rolled back after rule 7.1's
@@ -260,8 +246,9 @@ denser but shorter chain beats a longer sparse one when the rollback it needs is
 refused when it is not, with the boundary exactly at $k$; equal density falls back to length, and
 a full tie keeps the current chain. This measures selection among chains a node already holds, not
 how a bootstrapping node finds them. An optional finality gadget (section 8.5)
-pins the chain at a block that more than two thirds of stake voted for; the node never leaves a
-finalized block.
+pins the ordinary chain-selection path at a block that more than two thirds of stake voted for.
+Genesis adoption still lacks a finalized-block check, so that switch path can leave a finalized
+block **[Gap, issue #197]**.
 
 ## 4. Security of the building blocks
 
@@ -307,10 +294,11 @@ one $(y^{\text{lead}}, y^{\text{nonce}})$ pair per pool per slot.
 Praos needs more than uniqueness. It needs leader outputs that are **unpredictable even when the
 adversary generates its own keys** (Praos's $\mathcal{F}_{\text{VRF}}$ guarantees this). The iVRF
 paper proves pseudorandomness only for honestly generated keys (Theorem 5.2 there), so we cannot
-cite it for this. Tesseract instead relies on the timing rule: the commitment is fixed before the
-nonce exists, and the nonce is hashed into the output. The following lemma makes that precise.
+cite it for this. Tesseract's intended schedule fixes the commitment before a fresh nonce and
+hashes that nonce into the output; section 6.3 records an empty-window trace in which the current
+timing rules do not give that freshness. The following lemma states the intended distinct-root game.
 
-**Lemma 2 (leader outputs are fresh coins) [Proven, classical random-oracle model].** Model $H$
+**Lemma 2 (leader outputs are fresh coins) [Conjectured, classical random-oracle model; proof text under repair].** Model $H$
 as a random oracle with 256-bit output. Consider an adversary $\mathcal{A}$ making at most $q$
 oracle queries, in the following game:
 
@@ -323,10 +311,20 @@ For each $(j, i)$, let $L_{j,i}$ be the event that $\mathcal{A}$ outputs a valid
 $(C_j, i)$ with $H(\texttt{ivrf/leader}, C_j, v, \eta, i) < T_j$, for thresholds $T_j$ fixed in step 1.
 Then there are independent events $L^*_{j,i}$ with $\Pr[L^*_{j,i}] = T_j / 2^{256}$ such that
 
-$$\Pr\big[\exists (j,i): L_{j,i} \wedge \neg L^*_{j,i}\big] \;\le\; \frac{2q^2 + q}{2^{256}}.$$
+$$\Pr\big[\exists (j,i): L_{j,i} \wedge \neg L^*_{j,i}\big] \;\le\; \varepsilon,$$
 
-In words: up to a negligible error, each adversarial pool's leader events are independent coins
-with the honest probability, exactly as with an ideal VRF.
+for a negligible $\varepsilon$ whose exact budget and constant the open repair must settle. Draft 0.8 printed $(2q^2+q)/2^{256}$ here; that constant is not certified.
+
+In words, the intended statement is that, up to a negligible error, distinct adversarial roots
+give independent coins with the honest probability. **Correction [Gap].** Open
+[issue #390](https://github.com/Kshot3000/Tesseract/issues/390) shows that the `Late` step below
+misses child targets: an adversary can query a parent on an arbitrary child digest early and
+obtain that digest late. The issue does not by itself refute a distinct-root numerical theorem,
+but it refutes the printed implication and does not certify draft 0.8's constant. An independently
+reviewed repair comment with deterministic early, late and verification budgets is open and
+unmerged; it covers a classical distinct-root game only, not the live cut, duplicate-pool
+independence, QROM, an adaptive beacon or Praos. The proof below is retained so the defect can be
+checked, not as a completed proof.
 
 *Proof.* Call the oracle queries $\mathcal{A}$ makes before $\eta$ is sampled *early*, and the rest
 *late*. For each $(j, i)$, let $v^*_{j,i}$ be the value, if any, for which the early queries
@@ -349,31 +347,34 @@ early, and they are distinct for distinct $(j, i)$ when the commitments are dist
 answers at these points are independent and uniform. Define $L^*_{j,i}$ as "the answer at $x_{j,i}$
 is below $T_j$" (and choose it as an independent coin of the same bias when
 $v^*_{j,i} = \bot$). Then $L_{j,i} \Rightarrow L^*_{j,i}$ outside the bad events, and the sum of
-their probabilities is at most $(2q^2 + q)/2^{256}$. ∎
+their probabilities is at most $(2q^2 + q)/2^{256}$. *(Defective draft 0.8 proof retained for checking; the `Late` step is the hole.)*
 
-*Duplicate commitments.* If two adversarial pools register the same commitment, their coins for a
-slot coincide, and the chance that either leads is $\max(\phi_f(\sigma_1), \phi_f(\sigma_2)) \le
-\phi_f(\sigma_1 + \sigma_2)$. So sharing commitments never helps the adversary lead more often,
-and the node could simply reject a duplicate commitment.
+*Duplicate commitments.* If two identities register the same root and use the same opening and
+equal threshold, their leader events coincide: joint eligibility is $p$, not $p^2$ for independent
+coins (open [issue #390](https://github.com/Kshot3000/Tesseract/issues/390)). The ledger's
+per-pool map does not supply the distinct-root scope the repaired game needs. Identity binding or
+an explicit duplicate rule is therefore part of the open proof and protocol work, not a detail the
+lemma already covers.
 
 *Notes on the lemma.*
 
 - **Where the timing rules enter.** Step 2 requires $\eta$ to be independent of $\mathcal{A}$'s
   view when the commitments **and thresholds** are fixed. Rule 7.1 fixes the commitments and rule
-  7.0 fixes the stake, hence the thresholds $T_j$, before any block feeding $\eta_e$ exists. Without
+  7.0 fixes the stake, hence the thresholds $T_j$, on the intended schedule. The empty-window
+  trace in section 6.3 shows that schedule does not universally make $\eta$ fresh. Without
   rule 7.0 an adversary could register many zero-stake pools, wait, and move stake to the pool with
   the best schedule. That was the grinding path VERIFY-1 found.
 - **The nonce is not uniform in reality.** The adversary influences $\eta_e$ by choosing which of
   its blocks to publish before the cutoff. Praos models this with a *resettable leaky beacon*
   $\mathcal{F}^{\tau,r}_{\text{RLB}}$: the adversary may see the next nonce early and resample it up
-  to $r$ times. Lemma 2 applies to each of the $r$ candidate nonces, so the adversary is choosing
+  to $r$ times. The intended Lemma 2 would have to apply to each of the $r$ candidate nonces before one could say the adversary is choosing
   among at most $r$ independent draws of the whole leader schedule, which is exactly what
   $\mathcal{F}_{\text{RLB}}$ grants it in Praos. Section 6 relies on this.
 - **Honest pools.** For an honestly generated key, $v_i = H(\texttt{ivrf/value}, \text{seed}_e, e, i)$
   with a secret seed, so in the random-oracle model each unrevealed $v_i$ is uniform and independent
   of everything the adversary sees until the pool reveals it or is corrupted. Hence honest
   leaders stay private until they publish, which is what Praos's adaptive-corruption argument uses.
-  **[Proven, ROM]** by the same freshness argument. In the standard model, the iVRF paper's Theorem
+  **[Proven, ROM]** by that secret-seed argument. In the standard model, the iVRF paper's Theorem
   5.2 gives the analogous property from PRG and PRF security **[Cited]**.
 - **Range extension.** $y^{\text{lead}}$ and $y^{\text{nonce}}$ are oracle answers on inputs with
   different tags, so they are independent, as with Praos's range-extended VRF since Babbage.
@@ -408,15 +409,34 @@ not affect Praos's properties, which already allow adversarial pools to equivoca
 if equivocation evidence is ever used for slashing; a 256-bit randomised digest would remove it.
 
 The one-time property depends on remembering the last signed slot across restarts, which
-VERIFY-1 rated the most important implementation item. It is now persisted write-ahead: the forger
+VERIFY-1 rated the most important implementation item. It is persisted write-ahead: the forger
 writes a checkpoint atomically to disk *before* releasing each signature, refuses to sign if the
-write fails, and restores from it on startup (PRs #30, #31). Tests pin that a restarted forger
-refuses to re-sign a released slot. That guarantee covers a crash and restart against the live
-store, not a restore from an older disk image **[Gap]** (PR #152). A test restores a valid but
-older checkpoint, as a backup or VM snapshot would: the store accepts it, because its 13 bytes
-carry no counter or chain anchor, and the restored forger signs one offset it had already released
-with the same one-time key, once per rollback. Closing this needs a high-water mark that an image
-restore cannot roll back, held on chain or in hardware outside the image; none is adopted.
+write fails, and restores from it on startup (PRs #30, #31). That local guarantee covers a crash
+and restart, not a restore from an older disk image (PR #152).
+
+**External monotonic anchor [Measured, reference model].** The adopted primary defense is state
+outside the restorable image. An opt-in anchored forger reserves each hash-KES position on the
+anchor before creating a signature, releases nothing on refusal or unavailability, and treats an
+anchor ahead of local state as authoritative ([PR #222](https://github.com/Kshot3000/Tesseract/pull/222)).
+Against an in-memory reference adapter kept alive across a simulated rollback of only the local
+file, same- and cross-period rollbacks reopened nothing, wrong-key and unavailable-anchor cases
+failed closed, and cloned signers racing one slot produced one release. Persisted local history
+and a signer-scoped anchor history now also refuse reused keys, stale clones and a rollback past a
+rotation in separate instances sharing that in-memory model
+([PR #262](https://github.com/Kshot3000/Tesseract/pull/262); rotation-seed refusal began in
+[PR #230](https://github.com/Kshot3000/Tesseract/pull/230)). Hash-KES derivation v2 binds tree
+parameters into key identity, so parameter drift fails identity checks; earlier timings were
+measured on v1 keys and were not remeasured for v2
+([PR #284](https://github.com/Kshot3000/Tesseract/pull/284)).
+
+The limits are part of the claim **[Gap]**. The trait and in-memory adapter do not prove a
+production TPM, HSM, separate signer or witness adapter's atomicity, durability or separation from
+the image. Anchoring is opt-in, lost-anchor recovery is not built, the C ABI per-key callback has
+no key history, and a malicious holder of an exportable key can sign around software checks.
+Vote, AURA and GRANDPA hash-KES paths are not wired to a checkpoint or anchor: seed-only restore
+released a different message at an already-used position on each path in
+[PR #227](https://github.com/Kshot3000/Tesseract/pull/227). The original unanchored cross-period
+pin remains [issue #158](https://github.com/Kshot3000/Tesseract/issues/158).
 
 **Proposition 4 (ML-DSA KES) [Cited components, Proven composition by standard argument].** The
 optional KES is a Merkle tree over 64 ML-DSA-44 public keys with a hash-chain seed. Its forward
@@ -641,8 +661,8 @@ classical PPT.
 **Conjecture 9 (Tesseract inherits Praos) [Conjectured].** Under the conditions of Theorem 8,
 against classical PPT adversaries, and with $H$ modelled as a random oracle, Tesseract's PQ-only
 era achieves persistence with parameter $k$ and liveness with parameter $u$, with error at most
-the Praos bound plus $(2q^2 + q)/2^{256}$ times the number of epochs and beacon resets, plus the forgery advantage
-against the KES, provided rules 7.0 and 7.1 hold with the stability window at least the rollback
+the Praos bound plus the repaired Lemma 2 error, once that repair is settled, times the number of epochs and beacon resets, plus the forgery advantage
+against the KES. Issue #390 does not certify draft 0.8's $(2q^2 + q)/2^{256}$ constant, so this draft does not carry it into the conjecture. The claim is also conditional on rules 7.0 and 7.1 holding with the stability window at least the rollback
 bound, and registrations are carried on chain.
 
 ### 6.3 Proof strategy
@@ -655,33 +675,45 @@ slot leaders.
 | What Praos needs from $\mathcal{F}_{\text{VRF}}$ | iVRF under rules 7.0 and 7.1 | Status |
 |---|---|---|
 | (a) One output per party per slot | Lemma 1 | **Proven** (collision resistance) |
-| (b) Adversarial parties' leader events are independent coins with probability $\phi_f(\sigma)$, even for keys they generate, given the beacon value | Lemma 2, per beacon value | **Proven** (classical ROM) |
+| (b) Adversarial parties' leader events are independent coins with probability $\phi_f(\sigma)$, even for keys they generate, given the beacon value | Lemma 2, per beacon value | **Gap** (printed proof under repair, issue #390) |
 | (c) Honest parties' outputs hidden until published, so adaptive corruption cannot target future leaders | Note to Lemma 2; iVRF Thm 5.2 | **Proven** (ROM) / **Cited** (standard model) |
-| (d) Beacon resets: the adversary's power to bias $\eta$ is no more than Praos's $r$ | Same nonce construction as Praos; Lemma 2 applies to each candidate | **Conjectured** |
-| (e) Per-epoch keys and registration fit Praos's dynamic-stake model | Rules 7.0, 7.1 | **Conjectured**; implemented (PRs #14, #28) |
+| (d) Beacon resets: the adversary's power to bias $\eta$ is no more than Praos's $r$ | Nonce construction and candidate bound still to redo | **Gap** |
+| (e) Per-epoch keys and registration fit Praos's dynamic-stake model | Rules 7.0, 7.1 | **Gap**; implemented (PRs #14, #28), model fit unproved |
 | (f) KES realises $\mathcal{F}_{\text{KES}}$ | Proposition 3 / 4 | **Conjectured** (hash KES) / standard (ML-DSA KES) |
 
 `docs/ouroboros-pq.md` section 4.6 (PR #54) checks the same question from the other side. It lists
 the nine assumptions the iVRF paper's own argument makes in Algorand's setting and labels each for
-Praos. Five hold: uniqueness (Proven), honest-key pseudorandomness (Cited), adversarial-key
-unpredictability (Proven, classical ROM, Lemma 2), and leader privacy and independent leader and
-nonce outputs (Proven, ROM). Four are open: Lemma 2 against a quantum adversary, the nonce-grinding
-bound redone for iVRF outputs, and whether rule 7.0's stake snapshot and rule 7.1's per-epoch keys
-fit Praos's dynamic-stake model. They are items 1 and 2 below, and section 7.
+Praos. That map predates issue #390's correction to Lemma 2's printed proof, so its classical
+adversarial-key entry must not be read as unqualified. The four named iVRF-to-Praos gaps remain
+**Gap**: Lemma 2 against a quantum adversary, the nonce-grinding bound redone for iVRF outputs,
+and whether rule 7.0's stake snapshot and rule 7.1's per-epoch keys fit Praos's dynamic-stake
+model. They are items 1 and 2 below, and section 7.
+
+**Open proof research [Gap, unmerged].** [PR #392](https://github.com/Kshot3000/Tesseract/pull/392)
+submits QROM, adaptive-beacon, snapshot, rotation and composition arguments, but its review
+records nine blocking proof-boundary items and no live Praos bound. Its independently checked
+empty-window counterexample matters: a final epoch-0 contributor, with epoch 1 empty, can compute
+$\eta_2$ before choosing its epoch-2 root and grind candidate roots, with no rollback needed.
+Timing rules alone therefore do not give a fresh beacon in that trace.
+[PR #394](https://github.com/Kshot3000/Tesseract/pull/394) proposes a recoverable committee
+beacon and [PR #395](https://github.com/Kshot3000/Tesseract/pull/395) identity-bound iVRF with
+polynomial protected entropy. Both are open research under blocking review; neither is adopted
+protocol, implemented consensus or a merged election bound. Repair comments posted after review
+narrow definitions and interfaces, but the PR heads and all four gaps are unmoved.
 
 The remaining work, item by item:
 
-1. **(d) Grinding bound.** Show that the number of distinct $\eta_e$ values the adversary can
-   induce is bounded as in Praos's Corollary 3. The iVRF's nonce outputs enter $\eta$ exactly as
-   ECVRF outputs do in Praos, so we expect the same counting argument to work, but it must be redone
-   with the iVRF's output definition and with the fact that the adversary's per-slot options are
-   fixed by its commitment.
+1. **(d) Grinding bound.** Bound the distinct $\eta_e$ values the adversary can induce, with the
+   iVRF's output definition and commitment schedule. The empty-window trace means this is not only
+   a counting exercise for the current rules: it needs a protocol change such as protected entropy
+   or an exceptional-trace tail, plus identity binding, or an explicit exclusion whose cost is
+   proved. Those are candidate requirements from open, unmerged research, not adopted design.
 2. **(e) Key lifecycle.** Praos assumes long-lived VRF keys registered with the stake. Tesseract
-   registers a fresh commitment per pool per epoch. The proof must show that the registration
-   schedule (rule 7.1), the stake snapshot (rule 7.0) and the stability window together give the
-   "commitment and threshold fixed before the beacon" condition of Lemma 2 on every chain an honest
-   node might adopt, including across rollbacks of up to $k$ blocks. `docs/ouroboros-pq.md`
-   section 7 lists this as open problem 2.
+   registers a fresh commitment per pool per epoch. The current registration schedule, stake
+   snapshot and stability window do not universally give the "commitment and threshold fixed before
+   a fresh beacon" condition, as the empty-window trace shows. A repaired protocol and proof must
+   cover every chain an honest node might adopt, including rollbacks of up to $k$ blocks.
+   `docs/ouroboros-pq.md` section 7 lists this as open problem 2.
 3. **Simulation.** Write a UC simulator (or a direct game-hopping proof) showing that an execution
    with the iVRF is indistinguishable from one with $\mathcal{F}_{\text{VRF}}$ to the Praos
    analysis. An alternative that may be simpler: define an "indexed VRF functionality" capturing
@@ -703,7 +735,7 @@ three issues, none of which is resolved here.
    "never queried before $\eta$" step does not transfer directly. **[Conjectured]** The one-way to
    hiding lemma (Unruh, JACM 2015; Ambainis, Hamburg and Unruh, Crypto 2019) bounds the chance a
    quantum adversary's queries touch inputs containing a high-min-entropy value it had not seen,
-   which should give a version of Lemma 2 with error about $q\sqrt{q/2^{256}}$ in place of $q/2^{256}$.
+   which may be one ingredient in a QROM version. Open, unmerged PR #392 explores that route under blocking review; this draft claims no QROM error term.
    Uniqueness (Lemma 1) holds against quantum adversaries because collision resistance of a random
    function does (Zhandry 2015).
 2. **Composition.** Praos's modular proof uses UC composition. Classical UC composition does not
@@ -720,8 +752,17 @@ era and the checkpoint exist.
 
 ## 8. Performance
 
-All timings are from a shared cloud Xeon VM (4 vCPU, 2.1 to 2.3 GHz) and are noisy; treat
+Timings are from a shared cloud Xeon VM (4 vCPU, 2.1 to 2.3 GHz) unless a desktop result is stated, and VM timings are noisy; treat
 differences under about 20% as noise. There is no measurement on a real phone yet.
+
+**Epoch-nonce warning [Gap].** Open [issue #285](https://github.com/Kshot3000/Tesseract/issues/285)
+shows that epoch-0 outputs leak into $\eta_2$ because the accumulator does not reset at the genesis
+boundary, although SPEC section 8 intends $\eta_2$ to come from epoch-1 outputs alone. Existing
+seeded simulator numbers spanning three or more epochs are therefore pre-fix. The issue's
+candidate-guard probe changed default honest rollbacks from 75 (deepest 1) to 86 (deepest 2),
+the honest chain from 323 to 322 and settlement median from 455 to 463. This draft does not
+silently patch the code or regenerate only some tables; affected numbers and conclusions may move
+in a coordinated fix-plus-regeneration slice.
 
 ### 8.1 Headers [Measured]
 
@@ -799,8 +840,10 @@ to ×3.9 at eight, still rising but sub-linear, with the same 4 µs in-order flo
 verifies a $w = 256$ WOTS+ signature in 463 to 468 µs, 8.7 to 9.7 times its $w = 16$ figure,
 which brackets the 9.0 times the hash count predicts (PR #119).
 
-`scripts/check_evidence.py` (PR #15) checks every row of the published benchmark tables against
-the raw JSON in CI, so the numbers in the docs cannot drift from the measurements.
+`scripts/check_evidence.py` (PR #15) checks three published tables (`bench/results/cert-model.md`,
+`bench/results/xeon-4core.md` and the measured table in `docs/signature-choice.md`) against the raw
+JSON in CI, plus specified header sizes in SPEC, this paper and the site chart against
+`bench/results/header-sizes.md`. It does not check every published or simulator number.
 
 **[Cited]** Published measurements on an Apple M4 core put ML-DSA-44 verification at 0.04 ms, and
 a Cortex-A72 (low-end phone class) about 19 times slower (arXiv 2505.02239). By that estimate, a
@@ -933,7 +976,7 @@ against 551.7.
 **Certificates inside the finality rule [Measured, weak evidence].** With `netsim fincert=1`
 (PR #64), a block finalizes only behind a verified Telescope certificate built from one round's
 votes. Draft 0.5 used votes for exactly the finalized block and reported that this path stalls
-under a network split. Two changes in this draft (raw runs in `bench/results/finality-desc.md`):
+under a network split. Two later changes (raw runs in `bench/results/finality-desc.md`):
 
 - **Descendant support** (`findesc=1`). The certificate counts a round vote for a block or any of
   its descendants toward that block, which is the tally's rule and GRANDPA's. Each ballot carries
@@ -1127,6 +1170,30 @@ CPU produces blocks, and no part of security depends on owning specialised hardw
 security depend on GPU work would turn the protocol into proof of work, which is a different
 security model and gains nothing against quantum attackers.
 
+**Bindings, light client and hardware measurements [Measured, scoped].**
+[PR #225](https://github.com/Kshot3000/Tesseract/pull/225) adds a C ABI and Haskell bindings for
+hash KES, anchored signing through a host callback, iVRF, the leader check and SLH-DSA operational
+certificates. Its record lists 36 exported functions, 168 C checks, 47 Haskell checks and 9 Rust
+ABI tests; no Cardano or Midnight node uses them, and the iVRF still needs ledger rules rather than
+only a crypto instance. [PR #235](https://github.com/Kshot3000/Tesseract/pull/235) adds a
+verify-only WebAssembly client with no imports: 62 checks and 0 failures in Node and Chromium in
+its record, and 348 anchored blocks in 36 ms in Node 22 and 37 ms in Chromium 158 on the stated
+machine. It has no fork choice, rollback or networking, starts from a trusted genesis hash, and
+was not measured on a phone.
+
+[PR #316](https://github.com/Kshot3000/Tesseract/pull/316) checked CUDA Merkle parity on real
+hardware: every output matched the BLAKE2b-256 oracle on CPU, GPU0 and GPU1. At 524,288 pairs the
+end-to-end medians were 111.700 ms on the single-threaded C++ CPU baseline, 164.788 ms on GPU0 and
+164.397 ms on GPU1, so the GPU was slower end to end in that fresh-process setup. The inputs were
+synthetic and public, with no keys or consensus integration. GPU WOTS+ verifier code and timing
+fixes merged in PRs #273 and #276 do not by themselves establish GPU WOTS+ execution or speed.
+
+Implementation hardening since draft 0.8 includes the 69,000,000-case decoder fuzz record in
+[PR #217](https://github.com/Kshot3000/Tesseract/pull/217), atomic public ledger application,
+malformed weight, stake, timing and arithmetic refusal, exact chain-record duplicate handling (not duplicate iVRF roots or unauthenticated commitments), bounded
+Telescope search work and preflight before forward-only keys are touched. These merged tests and
+fixes narrow implementation risk; they are not an external audit or a consensus proof.
+
 **AI adversaries are inside the model [Proven, by definition].** A machine-learning system that
 searches for attack strategies is a particular PPT (or QPT) algorithm. If Conjecture 9 holds, it
 holds against that algorithm too. No known learning method gives a speed-up against hash
@@ -1137,8 +1204,8 @@ finding the gaps *between* the model and the deployed system:
 
 | Risk | Status in Tesseract |
 |---|---|
-| Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Every peer message goes through a total, bounded, canonical decoder (SPEC §6a): since draft 0.7 that includes standalone registration gossip, Substrate headers end to end into AURA, descendant-support certificates and their justifications, full-collection and lottery certificates, and all four Peras certificate forms (PRs #165, #171, #179, #182, #186). The one peer format still without a decoder is the GRANDPA justification. CI flips bits at every byte of valid headers, votes, certificates and Midnight AURA seals and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings, then runs whatever decodes through the full verifier, the parallel sync path included, and checks it neither panics nor is accepted **[Measured]**. That found one remote stall, now fixed: a commitment for a far-future epoch, then a header for that epoch, made every node fold the epoch nonce through every epoch in between, about $2^{40}$ hashes for 70 bytes; commitments now reach at most four epochs ahead and such headers are refused first (SPEC §6a). No coverage-guided fuzzing or external audit yet. |
-| Side channels on PQ signing, especially on phones | ML-DSA signing is constant time per attempt in the crate used. Every path in this repository that touches key material has had a code-level review (PR #84, `docs/side-channel-review.md`): signing branches only on public values, verification holds no secrets, and the checkpoint store holds no keys. Its one gap, nothing erasing secrets from memory, is closed: every type that holds key material zeroes it on drop, both KES keys zero the old period's secret when they evolve, so a rotated-out or evolved key no longer stays readable, and a test fails the build if any of them, or a dependency's private key, stops doing so. Copies the compiler or allocator made earlier are out of reach. No timing, cache or power measurements were taken. FN-DSA excluded as default partly for this reason. |
+| Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Every peer message except GRANDPA justifications (issue #195) goes through a total, bounded, canonical decoder (SPEC §6a): since draft 0.7 that includes standalone registration gossip, Substrate headers end to end into AURA, descendant-support certificates and their justifications, full-collection and lottery certificates, and all four Peras certificate forms (PRs #165, #171, #179, #182, #186). The one peer format still without a decoder is the GRANDPA justification. CI flips bits at every byte of valid headers, votes, certificates and Midnight AURA seals and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings, then runs whatever decodes through the full verifier, the parallel sync path included, and checks it neither panics nor is accepted **[Measured]**. That found one remote stall, now fixed: a commitment for a far-future epoch, then a header for that epoch, made every node fold the epoch nonce through every epoch in between, about $2^{40}$ hashes for 70 bytes; commitments now reach at most four epochs ahead and such headers are refused first (SPEC §6a). No coverage-guided fuzzing or external audit yet. |
+| Side channels on PQ signing, especially on phones | ML-DSA signing is constant time per attempt in the crate used. The Rust key paths named in PR #84 (`src/hashkes.rs`, `src/kes.rs`, `src/block.rs`, `src/checkpoint.rs`, `src/forge.rs`; `docs/side-channel-review.md`) have had a code-level review: signing branches only on public values, verification holds no secrets, and the checkpoint store holds no keys. That review predates the FFI/bindings paths. Reviewed Rust key types zero key material on drop and both KES keys zero the old period's secret when they evolve, with a test pinning that behaviour; Rust also zeroizes key state it owns when an FFI handle is freed, but Haskell `ByteString` seeds are not mlocked or zeroized (`ffi/README.md`). Copies the compiler or allocator made earlier are out of reach. No timing, cache or power measurements were taken. FN-DSA excluded as default partly for this reason. |
 | Learned strategies that push parameters to the edge of the assumptions | Keep margins on $\Delta$ and the stake condition. The simulator now runs an optimising adversary as well as fixed heuristics: LAM plans its withholding from its own schedule and gains 1 to 4 points at 30% stake without breaking settlement (section 8.3) **[Measured]**. It is a planner, not a search over all strategies. |
 | Targeted DoS on predicted leaders | Private leader election (Lemma 2, note on honest pools). |
 | Social engineering of key holders | Out of scope for consensus. |
@@ -1147,9 +1214,12 @@ finding the gaps *between* the model and the deployed system:
 
 | Gap | Where tracked | Affects |
 |---|---|---|
-| Praos-with-iVRF proof (Conjecture 9): four of nine assumptions open; for assumptions 5 (fresh per-round seed) and 8 (stake snapshot fixed before the beacon), what a proof still needs is inventoried (PRs #157, #160) | Section 6.3; SPEC §12; `docs/ouroboros-pq.md` §4.6 | The main security claim |
+| Praos-with-iVRF proof (Conjecture 9): all four named proof gaps remain Gap; section 4.3's printed `Late` step and duplicate-root scope are under repair, and open, unmerged PRs #392, #394 and #395 establish no merged live bound | Sections 4.3, 6.3; issue #390; SPEC §12 | The main security claim |
+| Epoch-0 outputs leak into $\eta_2$; seeded simulator numbers spanning three or more epochs are pre-fix and may move | Issue #285; section 8 | Published simulator numbers and nonce freshness |
 | Commitment registrations carry no signature: a bogus root naming another pool, if it lands first, is kept, and that pool's genuine headers are refused for the epoch (pinned by a test, PR #176); no fix chosen | SPEC §12; `tests/registrations.rs` | Liveness of a targeted pool |
-| Hash-KES no-reuse survives a crash, not a restore from an older disk image: the restored forger re-signs one released offset (PR #152) | Section 4.4; SPEC §12 | Forward security in operation |
+| Anchored block forger is a reference model: no production adapter, anchoring is opt-in, lost-anchor recovery and exportable-key protection are missing, and vote/AURA/GRANDPA paths are unwired (PRs #222, #227, #262) | Section 4.4; SPEC §12; issue #158 | Forward security in operation |
+| GRANDPA justifications have no strict decoder | Issue #195; section 9 | Midnight wire safety |
+| Genesis adoption has no finalized-block check | Issue #197; section 3.8 | Finality on the Genesis switch path |
 | QROM and quantum composition | Section 7 | Security against quantum adversaries, formally |
 | Hash KES proof and audit | Proposition 3; SPEC §12 | Forward security |
 | Finality protocol: prevote/precommit, catch-up, slashing, authority-set handover; slashing alone would not deter a coordinated equivocation (arXiv:2609.30509) | Section 8.5; SPEC §8b, §8c | Peras and GRANDPA finality |
@@ -1157,6 +1227,7 @@ finding the gaps *between* the model and the deployed system:
 | Substrate encoding not checked against a running Midnight node | Section 11; `bench/results/chains.md` | Midnight integration |
 | WOTS+ verification in a Midnight contract: no BLAKE2b in Compact; one transaction is a $k = 23$ circuit Midnight's tooling cannot prove on 16 GB, so Preview verification takes 14 transactions. Over the field hash it takes one, with a key that is not Tesseract's and a hash not promised across upgrades | Section 11; `demo/midnight-preview`; issue #126 | Midnight integration |
 | Own-schedule lookahead: LAM gains above its stake at 20% to 30%; no mitigation adopted | Section 8.3; `docs/threat-model.md` A7 | Chain quality and rewards |
+| No multi-pool Tesseract testnet and no Cardano or Midnight node integration; Cardano migration text is unsubmitted draft preparation (PR #393) | Sections 5, 9, 11 | Deployment evidence |
 | Funds and pools whose owners never migrate | Section 5; `docs/threat-model.md` §8 | Cutover policy |
 | Committee sampling for vote certificates | Section 4.9 | Certificate soundness inside a protocol |
 | Who carries period anchors (chain state or gossip) | Section 4.9; `docs/vote-aggregation.md` | Short-vote bandwidth |
@@ -1179,15 +1250,21 @@ survive a partition (descendant support with stake-proportional seats), and the 
 finality latency measurements (PRs #47 to #49). Closed in draft 0.7: shipping the ancestry headers
 with descendant certificates (issue #88), and post-quantum finality evidence in each chain's own
 format, GRANDPA justifications for Midnight and Peras certificates for Cardano (PR #91), and the
-end-to-end side-channel review at code level (PR #84), with its one gap fixed: secrets are erased
-from memory when dropped or evolved; the period-anchor lockout under eclipse (PR #98);
+code-level side-channel review of the Rust key paths named at the time (PR #84), with reviewed
+Rust key types erasing secrets when dropped or evolved (later FFI/bindings are outside that review,
+and Haskell `ByteString` seeds are not mlocked or zeroized); the period-anchor lockout under eclipse (PR #98);
 single-core header sync, now pre-checked in parallel (SPEC §7c); post-quantum AURA block
 seals for Midnight (section 11); a remote stall through far-future commitments, found by
 fuzzing the verifier (section 9, SPEC §6a); and WOTS+ verification inside a Midnight contract,
 run on Midnight Preview (section 11, issue #126). Closed in draft 0.8: strict decoders for every
 remaining peer format but GRANDPA justifications (PRs #165 to #186), the relay-suppression
 mechanism (PR #111), the evidence-bytes drift (PR #156), a measurement of the Genesis density rule
-(PR #192), and a Midnight many-time key the size of Tesseract's bottom tree (section 11).
+(PR #192), and a Midnight many-time key the size of Tesseract's bottom tree (section 11). Added in draft 0.9,
+without upgrading the proof: the external monotonic-anchor reference model and key history
+(PRs #222, #262), measured unwired-path exposure (PR #227), C/Haskell bindings (PR #225), the
+verify-only WebAssembly client (PR #235), the recorded decoder fuzz run (PR #217), CUDA Merkle
+parity with a slower end-to-end GPU result (PR #316), and unsubmitted Cardano migration draft
+preparation (PR #393).
 
 ## 11. Midnight
 
@@ -1219,7 +1296,7 @@ That is a third of ML-DSA-44's header and 4.5 times today's: 9.5 MB a day of ext
 6-second slots, against 34 MB for ML-DSA-44. The first seal of each period builds that period's key
 tree (about 0.15 s), which a node can do ahead of its turn because AURA's schedule is public.
 
-GRANDPA is where this draft moves furthest. Its votes are now hash-KES votes with one-vote-per-round
+For GRANDPA, the prototype's votes are hash-KES votes with one-vote-per-round
 built into the key, its certificates are Telescope proofs of about 134 KB for a 500-seat committee
 (section 8.4), and a GRANDPA-style finality rule over those votes keeps finality safety in the
 simulator up to the stake threshold its network split predicts (section 8.5). Finality in the
@@ -1340,9 +1417,8 @@ authorisation for unshielded spending); both are outside consensus and outside T
 
 In order:
 
-1. Write the full proof of Conjecture 9 (section 6.3, items 1 to 3), first as a game-based proof in
-   the classical ROM.
-2. Replace or prove the hash KES (item 4); the durable one-time-key state it needs is done.
+1. Repair Lemma 2's classical text and duplicate-root scope, fix and regenerate issue #285's affected numbers, then write the full proof of Conjecture 9 (section 6.3, items 1 to 3).
+2. Replace or prove the hash KES (item 4), build a production anchor adapter, and wire vote, AURA and GRANDPA keys to it.
 3. Lift Lemma 2 and Proposition 10 to the QROM (section 7) and settle quantum composition.
 4. Get outside review: submit the proof to cryptographers who work on Ouroboros, and to a venue.
    Until then, every "Proven" in this paper means "proved here, not yet peer reviewed".
@@ -1357,7 +1433,7 @@ In order:
 |---|---|---|
 | 1 | Shor breaks every elliptic-curve component of Praos | Cited |
 | 2 | iVRF openings are unique (adversarial keys) | Proven for Tesseract's encoding; Cited (2022/993 Thm 5.1) |
-| 3 | Adversarial leader events are fresh coins given commitment and stake fixed before the nonce | Proven (classical ROM) |
+| 3 | Distinct adversarial roots give fresh leader coins given commitment and stake fixed before the nonce | Conjectured (classical ROM; printed proof under repair, issue #390) |
 | 4 | Honest leaders stay private until they publish | Proven (ROM); Cited (standard model) |
 | 5 | Hash KES is forward secure | Conjectured |
 | 6 | ML-DSA KES is forward secure | Cited components, standard composition |
@@ -1370,17 +1446,17 @@ In order:
 | 13 | Header sizes 1,598 B / 1,662 B (anchored hash KES) and 2,280 B / 2,344 B (hash KES) | Measured |
 | 14 | Timings in section 8.2, on two machines | Measured (noisy VM; single-threaded desktop) |
 | 15 | A Telescope certificate over short hash-KES votes is 134 KB and verifies in 10 ms (500 seats, proving more than 300 of 450) | Measured |
-| 16 | Simulator: common prefix holds at 30% stake against private-chain, equivocating, grinding and lookahead-aware adversaries, and breaks against a partition-capable one | Measured, but the simulator is too weak to count as evidence of security |
+| 16 | Simulator: common prefix holds at 30% stake against private-chain, equivocating, grinding and lookahead-aware adversaries, and breaks against a partition-capable one | Measured, pre-#285 where the run spans 3+ epochs, but the simulator is too weak to count as evidence of security |
 | 17 | Hardware choice does not affect security | Proven (by definition of the model) |
 | 18 | AI-driven attackers are covered by the model; AI's real impact is on implementations | Proven (by definition) / not a cryptographic claim |
 | 19 | A certificate cannot be accepted for a block that at most $n_f$ seats signed, except with probability below $2^{-128}$ per query | Proven (Proposition 10, classical ROM) |
-| 20 | Finality with PQ votes stays safe below the stake threshold and breaks above it, in the simulator | Measured, weak evidence |
-| 21 | A lookahead-aware withholding adversary takes 1 to 4 points more than its 30% stake, without breaking common prefix, in the simulator | Measured, weak evidence |
-| 22 | Finality by descendant-support Telescope certificate matches the vote tally in every measured run, partitions included, at stake-proportional seats and 128-bit model soundness, in the simulator | Measured, weak evidence |
+| 20 | Finality with PQ votes stays safe below the stake threshold and breaks above it, in the simulator | Measured, pre-#285 where the run spans 3+ epochs, weak evidence |
+| 21 | A lookahead-aware withholding adversary takes 1 to 4 points more than its 30% stake, without breaking common prefix, in the simulator | Measured, pre-#285 where the run spans 3+ epochs, weak evidence |
+| 22 | Finality by descendant-support Telescope certificate matches the vote tally in every measured run, partitions included, at stake-proportional seats and 128-bit model soundness, in the simulator | Measured, pre-#285 where the run spans 3+ epochs, weak evidence |
 | 23 | A $w = 256$ vote signature is 288 B and costs 9.0 times the verification hashes of $w = 16$ | Measured |
-| 24 | A finality certificate over short votes reproduces the full-vote certificate's simulator outcomes at about half the evidence per finalization | Measured, weak evidence |
-| 25 | Peras certification settles blocks about 40% faster in converging networks and does not rescue a 30% partition, in the simulator | Measured, weak evidence |
-| 26 | Checking descendant certificates from shipped headers alone, without the chain, changes no simulator decision, at 0.02 to 1.29 headers per finalization | Measured, weak evidence |
+| 24 | A finality certificate over short votes reproduces the full-vote certificate's simulator outcomes at about half the evidence per finalization | Measured, pre-#285 where the run spans 3+ epochs, weak evidence |
+| 25 | Peras certification settles blocks about 40% faster in converging networks and does not rescue a 30% partition, in the simulator | Measured, pre-#285 where the run spans 3+ epochs, weak evidence |
+| 26 | Checking descendant certificates from shipped headers alone, without the chain, changes no simulator decision, at 0.02 to 1.29 headers per finalization | Measured, pre-#285 where the run spans 3+ epochs, weak evidence |
 | 27 | A post-quantum GRANDPA justification with Substrate's verification rules is 54 KB with short hash-KES precommits at 100 authorities | Measured |
 | 28 | A post-quantum Peras certificate with the exact 3/4 quorum is 272 KB with short hash-KES votes at 500 seats | Measured |
 | 29 | A Midnight header sealed with hash KES under Substrate's AURA checks is 845 B (1,527 B for an author's first block of a period), against 186 B with sr25519 and 2,542 B with ML-DSA-44 | Measured |
@@ -1388,9 +1464,13 @@ In order:
 | 31 | With its chains over Midnight's field hash (`transientHash`), a WOTS+ verification is one $k = 17$ circuit; on Midnight Preview it took one transaction of 9,646 B and a 19.5 s proof | Measured on Midnight Preview (testnet); a different key from Tesseract's, and `transientHash` is not guaranteed to persist between Midnight upgrades |
 | 32 | Under a Merkle tree of $2^{10}$ such keys, one registration covers 1,024 signatures and each verification stays one $k = 17$ transaction; on Midnight Preview two leaves verified under one registration (9,645 B and an 18.6 s proof each) | Measured on Midnight Preview (testnet); the same caveats as claim 31 |
 | 33 | Under a tree of $2^{17}$ such keys, Tesseract's bottom-tree size, each verification is still one $k = 17$ transaction; on Midnight Preview leaves 7 and 131,071 verified under one registration (9,645 B and 9,640 B; 19.1 s and 19.4 s proofs), and a native build of the field hash makes the tree in 812 to 818 s on four cores | Measured on Midnight Preview (testnet) and locally; the same caveats as claim 31 |
-| 34 | Registration gossip limited to 2 or 3 peers a send, adversarially routed, relayed over several hops, confined to ring or random graphs, or eclipsed for one or two pools changes no recorded chain outcome, in the simulator | Measured, weak evidence |
-| 35 | Honest blocks relayed only along a sparse graph shorten the chain and raise rollbacks (deepest 3) while common prefix at depth 20 holds, in the simulator | Measured, weak evidence |
+| 34 | Registration gossip limited to 2 or 3 peers a send, adversarially routed, relayed over several hops, confined to ring or random graphs, or eclipsed for one or two pools changes no recorded chain outcome, in the simulator | Measured, pre-#285 where the run spans 3+ epochs, weak evidence |
+| 35 | Honest blocks relayed only along a sparse graph shorten the chain and raise rollbacks (deepest 3) while common prefix at depth 20 holds, in the simulator | Measured, pre-#285 where the run spans 3+ epochs, weak evidence |
 | 36 | Ouroboros Genesis's density rule, as implemented, adopts a denser chain exactly when the rollback is within $k$, falls back to length on equal density and keeps the current chain on a full tie, in nine bootstrap scenarios | Measured (chain-store scale, not the simulator) |
+| 37 | An opt-in anchored block forger reopened nothing across simulated same- and cross-period local rollbacks, with signer-scoped key history | Measured (in-memory reference model; no production adapter, vote/AURA/GRANDPA unwired) |
+| 38 | C and Haskell bindings expose the primitives, and a verify-only WebAssembly client validates a chain from public genesis in Node and Chromium | Measured (prototype; no node integration, fork choice, networking or phone result) |
+| 39 | A recorded decoder fuzz run covered 69,000,000 cases with zero decoder panics or canonical re-encoding violations in its stated scope | Measured (PR #217; not an audit) |
+| 40 | CUDA Merkle outputs matched the BLAKE2b-256 oracle, while GPU end-to-end medians were slower than the CPU baseline at 524,288 pairs | Measured (synthetic public inputs; parity, not speed or security) |
 
 ## References
 

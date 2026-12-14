@@ -145,3 +145,40 @@ selection, changing a registry across branches, or conditioning on a
 rare transcript. It is not a standard-model claim for the concrete hash.
 Independent review should check the cut copy, terminal measurement
 argument, mixed-query accounting and joint coupling before promotion.
+
+## Proven · finite independent candidate menu
+
+Suppose instead a menu of at most r nonce values is drawn at the cut
+from randomness independent of all oracle tables and early state,
+with each position uniform (dependence between positions is allowed).
+Use the same cut addresses for every candidate. Give the adversary the
+entire menu, allow adaptive evaluation and selection, and count W and R
+across the whole experiment. Include the menu in the shared classical
+conditioning data. The domination statement holds simultaneously for
+all distinct (nonce,root,index) triples with the first term replaced by
+
+    min(1, 2q sqrt(min(1,r/N))).
+
+Indeed the mean squared weight of each all-original early query on the
+union of menu slices is at most min(1,r/N) by the union bound for each
+basis input. Replace that union once by independent cells. For every
+fixed menu the patched early oracle in the real comparison is still
+uniform. The T extractor is indexed only by (root,index), so it is
+reused across the menu. Distinct nonce values give disjoint cells,
+duplicates share cells. The two marginal couplings work given cut and
+menu, with costs averaged over both. No postselection on the winner.
+
+For any upward-closed bad schedule predicate per candidate fixed by
+cut and menu, if its ideal product probability is at most p for each,
+the probability of selecting a reported schedule satisfying it is at
+most min(1, r p + the simultaneous domination error). On successful
+coupling some ideal row must satisfy its predicate, so a union bound
+suffices even for a selection algorithm with full lookahead. A predicate
+rewarding omitted wins need not be upward-closed. No such transfer is
+asserted there.
+
+**Gap.** The branch-support bound in [the chain note](ivrf-chain-obligations.md)
+does not give an independent menu. An accumulator generated using the
+same oracle and adaptively selected histories cannot simply be inserted
+into this corollary. Even a singleton of marginally uniform nonces can
+depend on the early table. The independence premise is substantive.

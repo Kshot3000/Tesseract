@@ -274,3 +274,36 @@ inclusion. In particular, a pool that evaluates all its slots before
 the cut cannot qualify by this lemma. For that case move the freeze
 earlier, prove a secrecy hybrid covering that access pattern, or add a
 separate source of entropy. No one of those changes is silently assumed.
+
+## 6. Proven counterexample to universal pre-beacon timing
+
+Consider a genesis-known eta1 and a pool with an eligible epoch-0
+block at a slot permitted for epoch-2 registration. Assume no earlier
+epoch-2 registration for that pool, a known prefix, and an execution
+where that block is the final contributor before epoch 2 on the chosen
+history. In particular epoch 1 can have no contributing blocks. Assume
+the block and its payload are otherwise valid, and the pool can choose
+its payload before signing. This is a schedule counterexample, not a
+claim about its likelihood under any stake distribution.
+
+On ec9ac3f the producer can compute the final accumulator before
+choosing that payload. Its own contribution uses the epoch-0 root,
+value, nonce and index, not the epoch-2 registration inside the body.
+If outside cutoff it contributes nothing. With no further contributions
+eta2 is now computable. After the intended epoch-0 fix an empty
+epoch-1 window makes this even simpler: the initial accumulator is zero.
+The producer can evaluate multiple candidate epoch-2 roots against
+this same eta2 and include just one. For n distinct fresh leader cells
+at one target index, bias p, independent of the fixed history, the
+chance of at least one win is 1-(1-p)^n by multiplying the miss
+probabilities. This calculation is for the fixed opportunity experiment,
+not conditional on a later chain winning a fork race. The first-wins
+map and the slot deadline are respected. No rollback is required.
+
+Thus even perfect agreement on that registration does not imply that
+its producer chose it before learning a possible beacon outcome.
+A universal fresh-beacon premise requires a later unpredictable step
+or an explicit exception for such histories. A probabilistic theorem
+must pay for their adoption or limit their effect using a separate
+grinding argument. Repairing #285, authentication and a deeper deadline
+alone do not resolve the empty-window example.

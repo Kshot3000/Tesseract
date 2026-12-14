@@ -29,7 +29,7 @@ SITE = "https://kshot3000.github.io/Tesseract/"
 REPO = "https://github.com/Kshot3000/Tesseract"
 
 # Bump when paper.css or paper.js change, so browsers fetch the new files.
-ASSET_VERSION = "6"
+ASSET_VERSION = "7"
 
 LABELS = {
     "proven": "Proven",
@@ -44,8 +44,8 @@ LABELS = {
 FIGURES = {
     "ivrf": (
         "Leader election with the indexed VRF",
-        "A pool commits to one secret per slot with a Merkle root <i>C</i>, registered on chain "
-        "before the epoch nonce &eta; exists. When &eta; arrives, each slot's leader value is a hash of "
+        "A pool commits to one secret per slot with a Merkle root <i>C</i>, registered on chain on "
+        "the intended schedule before a fresh epoch nonce &eta;; section 6.3 records an empty-window exception. When &eta; arrives, each slot's leader value is a hash of "
         "<i>C</i>, the slot's secret and &eta;. Slots under the stake threshold win, and a winner proves it "
         "by opening one leaf and its path. Each loop draws a new nonce, so a new set of slots wins.",
         "Animation: sixteen slot secrets are hashed up a Merkle tree into a commitment. A nonce "
@@ -335,8 +335,8 @@ def main():
     desc = (
         f"Draft {version} of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader "
         "election, block signing, cold keys, 1,598-byte headers and 134 KB vote certificates. New: "
-        "post-quantum finality certificates that survive a network split, matching the vote tally in every "
-        "measured run, and Peras settlement measured. Every claim is labelled, and the central proof is still open."
+        "a monotonic-anchor reference model, bindings and a verify-only light client, with the epoch-nonce "
+        "and proof corrections in front. Every claim is labelled, and all four proof gaps remain open."
     )
     short_title = "Tesseract white paper: post-quantum Ouroboros for Cardano and Midnight"
     ld = {
@@ -345,6 +345,7 @@ def main():
         "headline": title,
         "version": version,
         "datePublished": "2026-12-09",
+        "dateModified": "2026-12-14",
         "description": desc,
         "url": SITE + "paper/",
         "image": SITE + "paper/card.png",
@@ -424,6 +425,7 @@ TEMPLATE = """<!DOCTYPE html>
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Tesseract white paper, draft {version}: a fine-line tesseract beside the title, with the paper's key figures.">
 <meta property="article:published_time" content="2026-12-09">
+<meta property="article:modified_time" content="2026-12-14">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{short_title}">
 <meta name="twitter:description" content="{desc}">
@@ -465,7 +467,7 @@ TEMPLATE = """<!DOCTYPE html>
     <p class="kicker"><span>White paper</span><span>Draft {version}</span><span>{date}</span></p>
     <h1>{h1}</h1>
     <p class="dek">Ouroboros Praos keeps its structure. Its elliptic-curve VRF, block signatures, cold keys and committee votes are replaced by constructions whose security rests on hash functions alone.</p>
-    <p class="status"><b>{status}</b> The building blocks are proven or cited; the central composition is a conjecture with a stated proof strategy.</p>
+    <p class="status"><b>{status}</b> Lemma 2 is under repair, the hand-written hash KES still needs an exact-construction proof or audit, and all four iVRF-to-Praos proof gaps remain open.</p>
     <div class="cover-cta">
       <a class="btn primary" href="#abstract">Read the paper <span aria-hidden="true">&darr;</span></a>
       <a class="btn" href="{pdf}">Download PDF</a>

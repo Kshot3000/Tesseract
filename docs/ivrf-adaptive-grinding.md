@@ -40,7 +40,10 @@ define g_j for each early leader call j as follows. Measure just its
 nonce coordinate z before the call, keep a private copy, and resume
 the same circuit including that call. Count success if the final valid
 selected nonce equals z. Allow a larger event containing this one.
-Use the real oracle throughout. This is an interrupted-query probability,
+Replace row z of the leader table by a fresh independent row either
+immediately before or immediately after that call, permanently. Take
+g_j to be the larger of these two probabilities. All other rows stay
+unchanged. Include any checked witness from section 3 in the circuit. This is an interrupted-query probability,
 not the chance of guessing a value from the unmodified final transcript.
 Then
 
@@ -98,11 +101,7 @@ Split the changed call into its two unitary terms. One has F' through
 the call and F afterwards, the other has F' strictly before and F from
 that call onward. Here the oracle changes on the measured row, so
 **ordinary interrupted execution alone does not bound both terms**.
-Use the following precise definition in the displayed theorem:
-g_j is the maximum of the two success probabilities with a fresh
-independent row substituted at z immediately BEFORE or immediately AFTER
-the measured call, leaving every other row unchanged. The prefix uses
-its original table. Indeed for fixed y the pair (F',F) has exactly
+This is why the theorem specifies both switch times. Indeed for fixed y the pair (F',F) has exactly
 this joint law on branch z=y. Summing the squared projected branch
 norms is the probability of the corresponding measured experiment.
 Each of the two terms therefore costs <= sqrt(g_j). Triangle inequality

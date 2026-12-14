@@ -3,7 +3,7 @@
 Scope **Gap**. Research game against ec9ac3f. No Praos transfer. See also
 [the remaining obligations](ivrf-chain-obligations.md).
 
-## Proven · fresh nonce slice, quantum queries
+## Conjectured — proof submitted for review · fresh nonce slice, quantum queries
 
 Let N = 2^256. Use an ideal random function on injective domain-separated
 encodings, with coherent XOR access. Include all oracle-dependent setup
@@ -32,7 +32,7 @@ continuation channel cannot increase it. Average over the tables. This
 argument never measures a query log. It does not give the distinguisher
 the early table as auxiliary input.
 
-## Proven · conditional one-sided domination
+## Conjectured — proof submitted for review · conditional one-sided domination
 
 In switched execution suppose a reference list assigns one value or bottom
 to each pool/index at the cut, independently of G jointly with F, early

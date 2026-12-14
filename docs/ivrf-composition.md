@@ -1,6 +1,6 @@
 # What composes, and what must change
 
-**Proven · conditional finite-horizon statement.** Base ec9ac3f.
+**Conjectured — proof submitted for review.** Base ec9ac3f.
 This composes a schedule failure game. It is neither UC emulation nor
 a proof of persistence for the running chain. Read the [adaptive
 selection proof](ivrf-adaptive-grinding.md) for D, Db, q, r, P, L, N,
@@ -8,7 +8,7 @@ and the two interrupted experiments. All charges may be clipped at one.
 
 ## 1. QROM and hidden honest leaves
 
-**Proven.** The [independent-nonce theorem](ivrf-qrom-extraction.md)
+**Conjectured — proof submitted for review.** The [independent-nonce theorem](ivrf-qrom-extraction.md)
 covers arbitrary roots and one-sided domination at distinct addresses.
 For chain nonces use the adaptive proof instead. Here is a sufficient
 early secrecy lemma for its section 3. It does not require treating a
@@ -71,7 +71,7 @@ without reading hidden coins, e.g. stop at the first request to evaluate
 the target value outside tree construction. If the implementation
 precomputes all future outputs this sufficient condition needs revision.
 
-**Proven.** Fix a universe of B possible honest contributing positions
+**Conjectured — proof submitted for review.** Fix a universe of B possible honest contributing positions
 (pool,epoch,index), independent of the coins, and union over it. In
 each measured experiment with early list extraction let u upper-bound
 the probability of a valid matching selection with no such contributor
@@ -120,7 +120,7 @@ Any change to snapshot dates is a protocol decision, not made here.
 
 ## 3. Rotation
 
-**Proven.** With immutable cut records, the per-epoch theorem permits
+**Conjectured — proof submitted for review.** With immutable cut records, the per-epoch theorem permits
 the next cut to depend on all earlier public outcomes. Fresh addresses
 within that cut suffice for its product-row test. Across epochs no
 claim of independence is needed for the union in section 4. Replayed
@@ -149,7 +149,7 @@ These alternatives require design review. No credential choice is made.
 
 ## 4. Finite-horizon composition
 
-**Proven.** Fix E target games before execution, e.g. one per target
+**Conjectured — proof submitted for review.** Fix E target games before execution, e.g. one per target
 epoch and honest observer. Use a separate game per observation time
 if needed, or a checked selector returning one failing history for that
 epoch. Budget the selector, witness reconstruction, and all computation
@@ -206,7 +206,7 @@ composition follows from this inequality.
 
 ## 5. Stronger version with an instrumented witness filter
 
-**Proven.** The interrupted-experiment term u can be removed if the
+**Conjectured — proof submitted for review.** The interrupted-experiment term u can be removed if the
 following monitor is available. Before execution fix a finite universe
 of honest positions and an immutable classical audit log. For each
 position record any disqualifying exposure, evaluation, corruption or
@@ -253,7 +253,7 @@ enforce this directly with an externally verifiable source of protected
 entropy, with separate liveness obligations. The present ledger does
 not verify the monitor's private predicate.
 
-**Proven · mixed schedule tests.** On a subset of cut addresses require
+**Conjectured — proof submitted for review.** On a subset of cut addresses require
 the game to supply and verify a genuine opening for every address after
 selection regardless of whether it wins. Record its eligibility bit from
 the oracle, not its publication bit. Include those openings in W and

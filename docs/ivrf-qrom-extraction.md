@@ -1,6 +1,6 @@
 # Arbitrary roots in the independent-nonce game
 
-**Proven · paper-and-pencil reduction under the cited QROM results.**
+**Conjectured — proof submitted for review.**
 For independent review. This is a single classical cut, single fresh
 nonce statement. It does not model a selected beacon or prove Praos.
 Read the [slice switch](ivrf-proof-supplement.md) first.
@@ -146,7 +146,7 @@ rare transcript. It is not a standard-model claim for the concrete hash.
 Independent review should check the cut copy, terminal measurement
 argument, mixed-query accounting and joint coupling before promotion.
 
-## Proven · finite independent candidate menu
+## Conjectured — proof submitted for review · finite independent candidate menu
 
 Suppose instead a menu of at most r nonce values is drawn at the cut
 from randomness independent of all oracle tables and early state,

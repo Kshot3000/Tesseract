@@ -1,6 +1,6 @@
 # Adaptive beacon selection without an independent candidate menu
 
-**Proven · conditional game bound, submitted for independent review.**
+**Conjectured — proof submitted for review.**
 Base ec9ac3f. Uses the [DFMS extraction conventions](ivrf-qrom-extraction.md)
 and [branch count](ivrf-chain-obligations.md). The following is a direct
 query argument. No Praos reset count is assumed.
@@ -35,7 +35,7 @@ Extra verification on other branches counts in query budgets. For
 duplicate addresses use shared uniform words and calculate p in that
 law. Per-pool independent biases are then generally wrong.
 
-**Proven.** In the experiment with private tree extraction at the cut,
+**Conjectured — proof submitted for review.** In the experiment with private tree extraction at the cut,
 define g_j for each early leader call j as follows. Measure just its
 nonce coordinate z before the call, keep a private copy, and resume
 the same circuit including that call. Count success if the final valid
@@ -56,7 +56,7 @@ and the number of histories need not be small.
 
 ## 2. Proof
 
-**Proven.** In terminal tree extraction, except for the collision term
+**Conjectured — proof submitted for review.** In terminal tree extraction, except for the collision term
 of D, all accepted attempts match the extracted values. For a bottom
 entry use a fixed dummy value at the same root and index. Test the full
 eligibility vector computed from F on the resulting list, even for
@@ -110,7 +110,7 @@ or conditioning on successful selection occurs.
 
 ## 3. Turning the early term into a chain obligation
 
-**Proven.** For an epoch e >= 2 require a checked witness for the
+**Conjectured — proof submitted for review.** For an epoch e >= 2 require a checked witness for the
 selected transition. It gives the nonce/epoch input (prior nonce,
 final accumulator), and at most L ordered folds. Each fold supplies
 the nonce/acc input (previous accumulator, contribution) and the
@@ -150,7 +150,7 @@ history and the early list are retained in the comparison. This proves
 the inequality. The witness requirement is essential: accepting an
 unverified arbitrary nonce would defeat the reduction.
 
-**Proven conditional refinement.** Suppose except with probability u
+**Conjectured — proof submitted for review.** Suppose except with probability u
 in each early-list experiment the selected transition must contain a
 designated honest contribution whose value is unpredictable at list
 time. Precisely, for every classical guess based on the list-time view
@@ -170,3 +170,67 @@ against it. Feasibility of that history must be priced, not assumed
 certain or impossible. Epochs 0 and 1 need a separate setup game.
 The path count bounds support, the query inequality bounds adaptive
 selection, and neither supplies an honest contribution theorem.
+
+## 4. Numerical price at the two repository presets
+
+**Gap. The bound is vacuous for live consensus.** There is no established
+upper bound below one for the missing-contributor term u or the real
+exceptional-trace term beta. Neither preset specifies query budgets.
+Even granting an ideal monitor, the conjectured expression can saturate
+before any schedule probability is added. The following is sensitivity
+analysis of a submitted formula, not measured security or a stake limit.
+
+**Cited · repository inputs.** src/params.rs sets f=1/20 in both cases.
+For a normal single-window transition use the following values. K is the
+rollback limit, not a bound on oracle work. At the contaminated eta2
+boundary these single-window inputs do not apply.
+
+| Preset | slots s | cutoff L | depth d | K | stability slots |
+|---|---:|---:|---:|---:|---:|
+| small | 2,400 | 1,600 | 12 | 20 | 1,200 |
+| cardano_mainnet_like | 432,000 | 288,000 | 19 | 2,160 | 129,600 |
+
+**Conjectured — proof submitted for review.** Price the monitored case
+of [composition §5](ivrf-composition.md) for a single selected history.
+For illustration use ten pools, all indices, one attempt per address,
+P=W=10s, B=10L possible protected positions and b=1+2L. Set each of
+q,r,Q,R,Qb,Rb,J to the same upper budget m. These are independent
+caps for the corresponding counters, not a claim that each counter
+equals m on one trace. Count all participants, verifier work and all
+prior epochs. More forks, attempts, pools or setup can require larger
+caps. Assume beta=0 solely to expose the best-case price. Use N=2^256.
+
+    C(m) = [40 exp(2) (m+2)^3 + 2]/N
+    D    = 8 P(d+1) m sqrt(2/N) + W(d+1) C(m)
+    Db   = 8 b m sqrt(2/N) + b C(m)
+    H    = L/N + 2m sqrt(3/N)
+    G    = min(1, Db + B H)
+    F    = D + 4m² G
+    A(p) = D + [(1+2m) sqrt(p) + 2m sqrt(G)]²
+
+**Proven arithmetic.** F is the unclipped floor at p=0. If F >= 1
+there is no nonnegative p giving a nontrivial result. Otherwise
+A(p) < 1 exactly when p < [(sqrt(1-D)-2m sqrt(G))/(1+2m)]², by taking
+the nonnegative square root. Values below are rounded evaluations
+before clipping. A dash means the admissible range is empty.
+
+| Preset | m | F | strict upper limit on p | A(2^-80) |
+|---|---:|---:|---:|---:|
+| small | 2^32 | 0.00008535 | 1.330e-20 | 0.0002907 |
+| small | 2^36 | 0.3496 | 8.845e-24 | 0.5130 |
+| small | 2^40 | 1432 | — | 1587 |
+| cardano_mainnet_like | 2^32 | 0.01536 | 1.040e-20 | 0.01736 |
+| cardano_mainnet_like | 2^36 | 62.92 | — | 64.92 |
+| cardano_mainnet_like | 2^40 | 257710 | — | 259740 |
+
+The example p=2^-80 is a hypothetical rare-event cap. For scale,
+under distinct independent addresses with individual bias at most
+1/20, winning all 19 preselected addresses has probability at most
+(1/20)^19 < 2^-80. That predicate is not a chain failure reduction.
+A single event of probability 1/20 already saturates every row.
+At the larger preset even the 2^32 example adds to more than one
+over 58 identical games by the proposed union bound. A nonzero beta
+only worsens it. The B H charge multiplied by 4m² is the dominant
+floor in these examples. A protocol change or a tighter reduction must
+address that amplification before these expressions can support a
+security claim.

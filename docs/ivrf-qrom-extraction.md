@@ -119,26 +119,20 @@ uses the DFMS statements directly.
    conditional on the cut, regardless of how the later algorithm queries
    G. Evaluate the same coin rule in the terminal experiment, where it
    need not have product law. There a win without its coin implies a
-   mismatched opening, bounded in step 2. Step 3 transfers that event
-   bound to the moved experiment with one swap charge.
+   mismatched opening, bounded in step 2. The final
+   coupling uses only one swap charge, as follows.
 
-   For clarity, avoid charging the swaps twice. For each cut and any
-   upward-closed set U of win vectors, terminal wins in U imply terminal
-   coins in U except on mismatch. Transfer **only the coin marginal**
-   for this inequality to the moved experiment, at the step 3 cost.
-   The same inequality holds for an arbitrary cut-dependent family of
-   such U, averaged over the cut. Transfer the win marginal to real by
-   step 1. This gives the displayed total error.
-
-   To see that these inequalities give a single coupling, put real
-   (cut,wins) mass on the left and ideal (cut,coins) mass on the right.
-   Join matching cuts with wins componentwise below coins by infinite
-   capacity edges. For any subset of left vertices its neighbors are
-   precisely its upward closure within each cut. The mass deficit is
-   therefore bounded by the displayed error. By finite max-flow/min-cut
-   (source and sink capacities the two masses), at least one minus that
-   error can be paired legally. Pair residual masses arbitrarily within
-   each cut, possible because cut marginals agree. This proves the claim.
+   Start with the terminal joint law of cut, wins and coins. Its wins
+   are exactly switched wins. Its (cut,coins) marginal is within the
+   step 3 distance of the moved product-coin marginal, since G and dummy
+   randomness can be retained in the comparison. Couple terminal coins
+   maximally to moved coins given the same cut. Separately couple terminal
+   wins maximally to real wins given the same cut. Attach both kernels
+   to the terminal joint sample, each reading only its own coordinate
+   and the cut. All cut marginals agree, so the two mean mismatch
+   probabilities are the corresponding joint total variation distances.
+   Outside those mismatches and the step 2 error, real wins are dominated
+   by the moved coins. Union bounding gives the displayed expression.
 
 ## Gap · protocol boundary
 

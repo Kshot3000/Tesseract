@@ -203,3 +203,74 @@ Otherwise retain these terms as open. Do not use a target common-prefix
 theorem to justify its own snapshot assumption without a first-failure
 induction. No Praos percentage, hash-KES theorem or end-to-end quantum
 composition follows from this inequality.
+
+## 5. Stronger version with an instrumented witness filter
+
+**Proven.** The interrupted-experiment term u can be removed if the
+following monitor is available. Before execution fix a finite universe
+of honest positions and an immutable classical audit log. For each
+position record any disqualifying exposure, evaluation, corruption or
+nonstandard use through the cut. Define these by operations and access
+requests, not tests of the hidden value. Include all private computation
+by the modeled honest parties. A position qualifies only when it meets
+the entire prefix lemma through the cut and belongs to the honest
+pool's actual generated tree. Require a matching recorded honest
+contribution from that position in the checked transition, including
+the actual secret value and its nonce input. Verify this correspondence
+after selection using a research monitor's private state. Never supply
+that state to the adversary. Count all monitor calls. A mere pool label
+or syntactically valid path is insufficient. Use authenticated attribution
+or an explicit equality check to the honest record.
+
+Make this a necessary condition of the valid-selection flag in section
+2 of the adaptive proof. It is computed inside the circuit, independently
+of both private extractors. In every interrupted experiment, any counted
+selection now has a protected contributor by construction: the measured
+call precedes the cut, the operational log cannot be rewritten, and
+matching the honest record is checked on that very run. On a match of
+the reverse list at least one eligible position reached list time before
+its disqualifying operation. The per-position stopped-prefix argument
+therefore applies even if the continuation changes which contributor
+is selected. Hence use
+
+    G_e = min(1, Db_e + B_e H_e)
+
+and charge real target failures for which no qualifying witness exists
+to beta. There is no conditioning on the filter passing, no assumption
+of a helpful scheduler in a switched experiment, and no extra factor
+for the probability of acceptance. The filter is a proof device, not
+an instruction to disclose secrets or reject blocks in the ledger.
+
+**Proven · deterministic sufficient inclusion test.** On a selected
+branch let m count actual pre-cutoff contributions in the relevant
+window. If m >= b+1 and at most b come from positions outside the
+qualifying honest set, at least one qualifies, by subtraction. This
+uses contributions on that branch, not total messages, a local tip
+height or scheduled leaders. If separately proved real-execution tails
+for m <= b and for more than b nonqualifying contributions are x and
+y, their contribution to beta is at most x+y. A stronger protocol could
+enforce this directly with an externally verifiable source of protected
+entropy, with separate liveness obligations. The present ledger does
+not verify the monitor's private predicate.
+
+**Proven · mixed schedule tests.** On a subset of cut addresses require
+the game to supply and verify a genuine opening for every address after
+selection regardless of whether it wins. Record its eligibility bit from
+the oracle, not its publication bit. Include those openings in W and
+all calls in the budgets. For these coordinates terminal matching gives
+equality, not just domination. Consequently the test may be arbitrary
+on these coordinates and need only be upward-closed on the other
+reported wins. The terminal implication in the adaptive proof holds
+coordinate by coordinate and the rest of that proof is unchanged.
+This covers predicates combining too few honest eligible slots with
+too many adversarial opportunities, provided the required honest
+openings are available to the proof game. It does not count actual
+delivery or convert eligibility to chain growth.
+
+**Gap.** The stronger version moves the missing contribution estimate
+to ordinary executions. It does not estimate x or y, prove any monitor
+qualification frequency, or supply the deterministic consensus failure
+inclusion. In particular, a pool that evaluates all its slots before
+the cut cannot qualify by this lemma. For that case move the freeze
+earlier, prove a secrecy hybrid covering that access pattern, or add a
+separate source of entropy. No one of those changes is silently assumed.

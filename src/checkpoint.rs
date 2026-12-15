@@ -15,8 +15,11 @@
 //! makes each save intact; it does not order concurrent writers, so two
 //! live signers sharing one store remain outside the guarantee (the
 //! external anchor is what refuses a second signer a position). On Unix
-//! the parent directory is synced after the rename, so the rename itself,
-//! not just the file contents, is durable.
+//! the parent directory is synced after the rename — for a bare relative
+//! filename too, whose parent Rust spells as the empty path — and a parent
+//! directory the store itself creates is synced into its own parent first,
+//! so the rename and any directory made for it, not just the file
+//! contents, are durable (issue #401).
 //! A forger that persists before releasing each signature (see
 //! [`crate::forge::Forger`]) therefore always has a durable record of every
 //! released signature, and a restart restores to at least that state — a
@@ -48,7 +51,9 @@
 //! parameters. A well-formed but older state is not in that class: it loads
 //! as if current, which is the rollback boundary above.
 
-use std::fs::{self, File};
+use std::fs;
+#[cfg(unix)]
+use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -166,7 +171,22 @@ impl CheckpointStore {
     fn write_atomically(&self, bytes: &[u8]) -> io::Result<()> {
         if let Some(parent) = self.path.parent() {
             if !parent.as_os_str().is_empty() {
+                // Which ancestors are missing has to be read before
+                // `create_dir_all` makes them (issue #401). Syncing each
+                // created directory into its own parent happens right
+                // after the creation and before the temp write, so a sync
+                // failure here is reported with the live checkpoint still
+                // untouched; only the rename's own directory sync, below,
+                // necessarily comes after the live file has moved. A
+                // directory another process creates between the check and
+                // `create_dir_all` is synced anyway, which is harmless.
+                #[cfg(unix)]
+                let missing = missing_directories(parent);
                 fs::create_dir_all(parent)?;
+                #[cfg(unix)]
+                for dir in &missing {
+                    sync_directory(directory_to_sync(dir))?;
+                }
             }
         }
         // A temp name no other writer shares, created exclusively so a
@@ -192,12 +212,16 @@ impl CheckpointStore {
             return Err(e);
         }
         // The file was synced before the rename; sync the directory so
-        // the rename survives a crash too. Directory handles are a Unix
-        // notion here, so other platforms keep the file sync only.
+        // the rename survives a crash too, whatever spelling named it —
+        // a bare relative filename's parent is the empty path, and
+        // filtering that out left its rename unsynced (issue #401). A
+        // failure here still returns `Err` though the live file has
+        // moved: the caller must not release a signature behind a
+        // checkpoint whose rename may not be durable. Directory handles
+        // are a Unix notion here, so other platforms keep the file sync
+        // only.
         #[cfg(unix)]
-        if let Some(parent) = self.path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            File::open(parent)?.sync_all()?;
-        }
+        sync_directory(directory_to_sync(&self.path))?;
         Ok(())
     }
 
@@ -291,6 +315,53 @@ impl CheckpointStore {
         s.push(format!(".tmp-{}-{n}", std::process::id()));
         PathBuf::from(s)
     }
+}
+
+/// The directory holding `path`'s entry, the one a sync makes that entry
+/// durable in (issue #401). Rust spells a bare relative name's parent as
+/// the empty path and gives the root and the empty path no parent at all;
+/// an empty or missing parent means the current directory. That fallback
+/// never rescues a save to the root or the empty path: both fail at the
+/// temp creation or the rename, before any sync is reached, and the root
+/// is never a directory this store creates.
+#[cfg(unix)]
+fn directory_to_sync(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
+}
+
+/// The ancestors of `dir` that do not exist yet, `dir` included, shallow
+/// first — the directories `create_dir_all` is about to make, each of
+/// which then has to be synced into its own parent (issue #401). The walk
+/// stops at the first existing ancestor, at the empty parent a bare
+/// relative name carries, or where there is no parent.
+///
+/// `exists` follows symlinks and answers `false` on any error, so a
+/// dangling symlink or an unreadable ancestor can read as missing here,
+/// and a chain through a file stops at the file. None of that is masked:
+/// the caller runs `create_dir_all` next, which surfaces each of those
+/// as its own error, and syncs only after it succeeds. Paths are not normalized, so a
+/// `..` component can put an extra, harmless sync in the list.
+#[cfg(unix)]
+fn missing_directories(dir: &Path) -> Vec<PathBuf> {
+    let mut missing = Vec::new();
+    let mut current = Some(dir);
+    while let Some(path) = current {
+        if path.as_os_str().is_empty() || path.exists() {
+            break;
+        }
+        missing.push(path.to_path_buf());
+        current = path.parent();
+    }
+    missing.reverse();
+    missing
+}
+
+#[cfg(unix)]
+fn sync_directory(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
 }
 
 #[cfg(test)]
@@ -503,5 +574,72 @@ mod tests {
                 "live record is one writer's whole record"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_sync_covers_every_path_spelling() {
+        // Issue #401: a bare relative filename synced no directory at
+        // all, because its parent is the empty path. The fsync itself is
+        // not portably unit-observable — there is no crash simulation
+        // in-tree — so this pins the resolution the sync goes through,
+        // for the checkpoint and for a directory the store creates
+        // alike; the syscall trace is the observed evidence either side
+        // of the fix.
+        for (path, dir) in [
+            ("kes.ckpt", "."),
+            ("./kes.ckpt", "."),
+            ("sub/kes.ckpt", "sub"),
+            ("/kes.ckpt", "/"),
+            ("a/b/kes.ckpt", "a/b"),
+            ("sub", "."),
+            ("a/b", "a"),
+        ] {
+            assert_eq!(directory_to_sync(Path::new(path)), Path::new(dir), "{path}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn created_parents_are_computed_shallow_first_and_errors_stay_errors() {
+        // Issue #401, second half: a parent the store creates was synced
+        // after the rename, but the directory holding its entry never
+        // was. As above, the fsync is not unit-observable; this pins the
+        // created-ancestor computation the syncs are driven from, and
+        // that a file or dangling-symlink parent still fails in
+        // `create_dir_all` rather than being masked.
+        let store = tmp_store("created-parents", 4, 10);
+        let root = store.path().parent().unwrap().to_path_buf();
+        fs::create_dir_all(&root).unwrap();
+        assert_eq!(missing_directories(&root), Vec::<PathBuf>::new());
+        assert_eq!(
+            missing_directories(&root.join("a/b")),
+            vec![root.join("a"), root.join("a/b")],
+            "a missing chain, shallow first"
+        );
+        fs::create_dir_all(root.join("a")).unwrap();
+        assert_eq!(
+            missing_directories(&root.join("a/b")),
+            vec![root.join("a/b")],
+            "only the still-missing tail of a partly existing chain"
+        );
+        assert_eq!(missing_directories(&root.join("a")), Vec::<PathBuf>::new());
+        // A first save two new directories deep lands and round-trips.
+        let nested = CheckpointStore::new(root.join("c/d/kes.ckpt"), 4, 10);
+        let state = HashKesState {
+            period: 1,
+            last_signed: Some(2),
+        };
+        nested.save(&state).unwrap();
+        assert_eq!(nested.load().unwrap(), Some(state));
+        // A parent that is a file, and a dangling symlink, are still the
+        // errors they were before the missing-ancestor walk existed.
+        fs::write(root.join("file"), b"x").unwrap();
+        std::os::unix::fs::symlink(root.join("nowhere"), root.join("dangle")).unwrap();
+        for parent in ["file", "dangle"] {
+            let bad = CheckpointStore::new(root.join(parent).join("kes.ckpt"), 4, 10);
+            assert!(bad.save(&state).is_err(), "{parent}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 }

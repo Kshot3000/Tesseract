@@ -298,3 +298,21 @@ fn gpu_wots_malformed_arguments_exit_2() {
         ],
     );
 }
+
+/// Issue #397: unrepresentable example counts exit 2, not
+/// capacity-overflow panic 101 (verified exit 101 on 6249c3c).
+#[test]
+fn unrepresentable_example_counts_exit_2() {
+    let max = usize::MAX.to_string();
+    refuses("sync", &[(&[&format!("pools={max}")], "cannot fit a Vec")]);
+    refuses(
+        "diffusion",
+        &[
+            (&[&format!("nodes={max}"), "peers=1"], "cannot fit a Vec"),
+            (
+                &["nodes=3", "peers=1", &format!("runs={max}")],
+                "cannot fit a Vec",
+            ),
+        ],
+    );
+}

@@ -688,6 +688,18 @@ fn bad_arg(msg: String) -> ! {
     std::process::exit(2);
 }
 
+/// Issue #397: a well-formed count whose per-item `Vec` cannot exist
+/// (a `Vec` holds at most `isize::MAX` bytes) used to panic with
+/// capacity overflow, exit 101. Representability only, derived from
+/// the element types the count sizes — no cap on merely large runs.
+fn check_representable(name: &str, n: usize, elem: usize) {
+    if elem > 0 && n > isize::MAX as usize / elem {
+        bad_arg(format!(
+            "{name}={n} — {n} items of {elem} bytes cannot fit a Vec"
+        ));
+    }
+}
+
 /// Collect `key=value` tokens strictly: a token without `=`, an empty
 /// key or value, an unknown key, or a duplicate key all exit 2 rather
 /// than being dropped or silently winning/losing in a `HashMap`.
@@ -1315,6 +1327,23 @@ fn main() {
     if epochs == 0 {
         bad_arg("epochs=0 — a run needs at least 1 epoch".into());
     }
+    // Issue #397: bound by the largest per-pool Vec element this run
+    // allocates (forgers, chain stores, mempools, adjacency, vote maps).
+    check_representable(
+        "pools",
+        n,
+        [
+            std::mem::size_of::<Forger>(),
+            std::mem::size_of::<ChainStore>(),
+            std::mem::size_of::<Mempool>(),
+            std::mem::size_of::<Vec<usize>>(),
+            std::mem::size_of::<HashMap<u64, RoundVotes>>(),
+            std::mem::size_of::<HashMap<(u64, Hash), usize>>(),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0),
+    );
     let delay: u64 = arg_int(&args, "delay", 2);
     // Issue #253: well-formed extremes must not wrap. 2^59 epochs made
     // `epochs * 2400` wrap to 0 and the run printed "common prefix:
@@ -1448,6 +1477,14 @@ fn main() {
         if t < n {
             bad_arg(format!("seats={t} — seats must be at least pools={n}"));
         }
+        // Issue #397: seats are dealt (Vec<usize> ids, Vec<u64> stakes)
+        // even in a non-voting run; a voting run also sizes one
+        // hash-KES vote key per seat.
+        let mut elem = std::mem::size_of::<usize>().max(std::mem::size_of::<u64>());
+        if voting {
+            elem = elem.max(std::mem::size_of::<tesseract::hashkes::HashKesSecret>());
+        }
+        check_representable("seats", t, elem);
     }
     // miss=<pool>:<epoch> — that pool's commitment for that epoch is
     // never submitted (SPEC §12 key-storage failure; see module docs).

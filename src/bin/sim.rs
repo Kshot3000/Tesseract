@@ -14,6 +14,17 @@ use tesseract::genesis::pool_seed;
 use tesseract::ledger::Ledger;
 use tesseract::params::Params;
 
+/// Issue #397: a well-formed count whose per-item `Vec` cannot exist
+/// (a `Vec` holds at most `isize::MAX` bytes) used to panic with
+/// capacity overflow, exit 101. Representability only, derived from
+/// the element type the count sizes — no cap on merely large runs.
+fn check_representable(name: &str, n: usize, elem: usize) {
+    if elem > 0 && n > isize::MAX as usize / elem {
+        eprintln!("{name}={n} — {n} items of {elem} bytes cannot fit a Vec");
+        std::process::exit(2);
+    }
+}
+
 fn main() {
     // Strict positionals (issue #210): the old `filter_map(parse().ok())`
     // dropped a malformed argument and shifted the rest — `sim abc 6`
@@ -44,6 +55,11 @@ fn main() {
         std::process::exit(2);
     }
 
+    check_representable(
+        "pools",
+        n_pools,
+        std::mem::size_of::<Forger>().max(std::mem::size_of::<(usize, [u8; 32])>()),
+    );
     let params = Params::small();
     // Issue #253: 2^59 epochs wrapped `epochs * 2400` to 0 and printed
     // a zero-slot report with NaN rates, exit 0. Representability only.

@@ -57,3 +57,32 @@ fn vote_periods_past_u32_refuse_instead_of_wrapping() {
         refused(env!("CARGO_BIN_EXE_netsim"), &args, "past u32");
     }
 }
+
+/// Issue #397: unrepresentable counts exit 2, not capacity-overflow
+/// panic 101. All three were verified exit 101 on 6249c3c; seats are
+/// dealt even in a non-voting run, so inert `seats=` refuses too.
+#[test]
+fn unrepresentable_counts_refuse_instead_of_panicking() {
+    let max = usize::MAX.to_string();
+    refused(env!("CARGO_BIN_EXE_sim"), &[&max, "1"], "cannot fit a Vec");
+    refused(
+        env!("CARGO_BIN_EXE_netsim"),
+        &[&format!("pools={max}"), "epochs=1"],
+        "cannot fit a Vec",
+    );
+    refused(
+        env!("CARGO_BIN_EXE_netsim"),
+        &["pools=2", "epochs=1", &format!("seats={max}")],
+        "cannot fit a Vec",
+    );
+    // Control: a small honest run still runs.
+    let out = Command::new(env!("CARGO_BIN_EXE_sim"))
+        .args(["2", "1"])
+        .output()
+        .expect("run sim");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

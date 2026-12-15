@@ -87,6 +87,17 @@ fn pool_seed(i: usize) -> [u8; 32] {
     seed
 }
 
+/// Issue #397: a well-formed count whose per-item `Vec` cannot exist
+/// (a `Vec` holds at most `isize::MAX` bytes) used to panic with
+/// capacity overflow, exit 101. Representability only, derived from
+/// the element type the count sizes — no cap on merely large runs.
+fn check_representable(name: &str, n: usize, elem: usize) {
+    if elem > 0 && n > isize::MAX as usize / elem {
+        eprintln!("{name}={n} — {n} items of {elem} bytes cannot fit a Vec");
+        std::process::exit(2);
+    }
+}
+
 fn main() {
     let args = parse_args();
     let kes = match arg("kes", "anchored", &args) {
@@ -124,6 +135,7 @@ fn main() {
         eprintln!("threads={n} blocks={n_blocks} — no more threads than blocks can run");
         std::process::exit(2);
     }
+    check_representable("pools", n_pools, std::mem::size_of::<Forger>());
     let mut genesis = Ledger::new(params.clone(), [42; 32]);
     let mut pools: Vec<Forger> = (0..n_pools)
         .map(|i| Forger::new(&pool_seed(i), &params))

@@ -308,6 +308,17 @@ fn real(name: &str, v: &str) -> f64 {
     }
 }
 
+/// Issue #397: a well-formed count whose per-item `Vec` cannot exist
+/// (a `Vec` holds at most `isize::MAX` bytes) used to panic with
+/// capacity overflow, exit 101. Representability only, derived from
+/// the element type the count sizes — no cap on merely large runs.
+fn check_representable(name: &str, n: usize, elem: usize) {
+    if elem > 0 && n > isize::MAX as usize / elem {
+        eprintln!("{name}={n} — {n} items of {elem} bytes cannot fit a Vec");
+        std::process::exit(2);
+    }
+}
+
 fn main() {
     let args = parse_args();
     let n = count("nodes", arg("nodes", "3000", &args));
@@ -357,6 +368,8 @@ fn main() {
         eprintln!("latmul={latmul:?} — scaled inter-region latencies are not finite in f64");
         std::process::exit(2);
     }
+    check_representable("nodes", n, std::mem::size_of::<Vec<usize>>());
+    check_representable("runs", runs, std::mem::size_of::<usize>());
     // Header validation times: Tesseract's are measured on one core
     // (bench/results/parallel-sync.md, in-order apply_block); Praos's is
     // an assumption of the same order (Ed25519 + ECVRF + KES).

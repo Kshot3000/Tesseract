@@ -97,7 +97,47 @@ impl IvrfKey {
         self.epoch
     }
 
-    /// Evaluate at slot `index` (0-based within the epoch) under `nonce`.
+    /// Whether this key can evaluate slot `index` of an epoch of
+    /// `slots_per_epoch` slots (issue #399): the tree depth the
+    /// verifier demands for that epoch, and a leaf at `index`.
+    /// Depth, not exact length, as in issue #349 — a 16-leaf key
+    /// under a 10-slot epoch shares depth 4 and is what the
+    /// verifier intentionally accepts. Checked before any nonce,
+    /// key, or anchor work by the forger's `Option` consumers,
+    /// which used to panic past the key and, in range at the wrong
+    /// depth, spend the forward-only KES key on a header refused
+    /// on path length.
+    pub fn can_eval(&self, slots_per_epoch: u64, index: u64) -> bool {
+        self.tree.depth() == depth_for(slots_per_epoch)
+            && index < u64::try_from(self.tree.len()).unwrap_or(u64::MAX)
+    }
+
+    /// Whether this key covers a whole epoch of `slots_per_epoch`
+    /// slots (issue #399): the depth above and at least one leaf
+    /// per slot, so a count over the epoch is never partial.
+    pub fn covers_epoch(&self, slots_per_epoch: u64) -> bool {
+        slots_per_epoch > 0
+            && self.tree.depth() == depth_for(slots_per_epoch)
+            && u64::try_from(self.tree.len()).unwrap_or(u64::MAX) >= slots_per_epoch
+    }
+
+    /// [`IvrfKey::eval`] under the [`IvrfKey::can_eval`] check:
+    /// `None` for a key whose shape drifted from the epoch, never
+    /// a panic or a proof of the wrong depth.
+    pub fn eval_checked(
+        &self,
+        slots_per_epoch: u64,
+        index: u64,
+        nonce: &Hash,
+    ) -> Option<(IvrfOutput, IvrfProof)> {
+        self.can_eval(slots_per_epoch, index)
+            .then(|| self.eval(index, nonce))
+    }
+
+    /// Evaluate at slot `index` (0-based within the epoch) under
+    /// `nonce`. Panics past the key's leaves: this form has no
+    /// refusal channel, so callers guard the index themselves
+    /// (the FFI does) or use [`IvrfKey::eval_checked`].
     pub fn eval(&self, index: u64, nonce: &Hash) -> (IvrfOutput, IvrfProof) {
         let v = value(&self.seed, self.epoch, index);
         let out = outputs(&self.commitment(), &v, nonce, index);

@@ -709,8 +709,13 @@ impl Forger {
     pub fn check_leader(&self, ledger: &mut Ledger, slot: u64) -> Option<Hash> {
         let p = ledger.params.clone();
         let key = self.ivrf_keys.get(&p.epoch_of(slot))?;
+        // Issue #399: the key's shape against this ledger's epoch,
+        // before `nonce_for` finalises epochs on a drifted call.
+        if !key.can_eval(p.slots_per_epoch, p.slot_in_epoch(slot)) {
+            return None;
+        }
         let nonce = ledger.nonce_for(p.epoch_of(slot));
-        let (out, _) = key.eval(p.slot_in_epoch(slot), &nonce);
+        let (out, _) = key.eval_checked(p.slots_per_epoch, p.slot_in_epoch(slot), &nonce)?;
         ledger
             .is_leader(&self.pool_id(), p.epoch_of(slot), &out.leader)
             .then_some(out.leader)
@@ -721,8 +726,12 @@ impl Forger {
     pub fn ivrf_output(&self, ledger: &mut Ledger, slot: u64) -> Option<IvrfOutput> {
         let p = ledger.params.clone();
         let key = self.ivrf_keys.get(&p.epoch_of(slot))?;
+        // Issue #399, as in `check_leader`: shape before nonce.
+        if !key.can_eval(p.slots_per_epoch, p.slot_in_epoch(slot)) {
+            return None;
+        }
         let nonce = ledger.nonce_for(p.epoch_of(slot));
-        let (out, _) = key.eval(p.slot_in_epoch(slot), &nonce);
+        let (out, _) = key.eval_checked(p.slots_per_epoch, p.slot_in_epoch(slot), &nonce)?;
         Some(out)
     }
 
@@ -732,9 +741,15 @@ impl Forger {
     /// so the nonce is the only input an adversary can still influence.
     pub fn count_leader_slots(&self, ledger: &Ledger, epoch: u64, nonce: &Hash) -> Option<u64> {
         let key = self.ivrf_keys.get(&epoch)?;
+        // Issue #399: a depth mismatch or fewer leaves than the
+        // ledger's epoch refuses the whole count, never a partial
+        // one (and never a panic part-way through).
+        if !key.covers_epoch(ledger.params.slots_per_epoch) {
+            return None;
+        }
         let mut n = 0;
         for i in 0..ledger.params.slots_per_epoch {
-            let (out, _) = key.eval(i, nonce);
+            let (out, _) = key.eval_checked(ledger.params.slots_per_epoch, i, nonce)?;
             if ledger.is_leader(&self.pool_id(), epoch, &out.leader) {
                 n += 1;
             }
@@ -825,9 +840,19 @@ impl Forger {
         };
         let p = ledger.params.clone();
         let epoch = p.epoch_of(slot);
-        let nonce = ledger.nonce_for(epoch);
         let key = self.ivrf_keys.get(&epoch)?;
-        let (_, proof) = key.eval(p.slot_in_epoch(slot), &nonce);
+        // Issue #399: the iVRF key's shape against this ledger's
+        // epoch, before the nonce state or the forward-only KES
+        // key (or its anchor) is touched — past the key this used
+        // to panic, and in range at the wrong depth it spent the
+        // one-time leaf on a header refused on path length. Every
+        // scheme carries the leader proof, so unlike the KES
+        // preflight (#355) this one is not branch-local.
+        if !key.can_eval(p.slots_per_epoch, p.slot_in_epoch(slot)) {
+            return None;
+        }
+        let nonce = ledger.nonce_for(epoch);
+        let (_, proof) = key.eval_checked(p.slots_per_epoch, p.slot_in_epoch(slot), &nonce)?;
         let scheme_id = p.scheme_id_at(slot);
         let def = scheme::lookup(scheme_id)?;
         let body = HeaderBody {

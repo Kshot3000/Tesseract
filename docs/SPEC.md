@@ -669,6 +669,18 @@ against a view whose tip is the parent, and an empty ledger has no
 tip to be after. Builder/verifier consistency only — in-repo
 callers forge in ascending slots on views whose tips are earlier,
 so no published number moves.
+Rule 3's path length binds the producer too (issue #399): an iVRF
+key is stored with whatever `slots_per_epoch` its commitment was
+prepared under, so `check_leader`, `ivrf_output`,
+`count_leader_slots`, and `forge` preflight the key's shape
+against the ledger's epoch — the depth rule 3 demands and a leaf
+at the slot, a whole epoch's leaves for the count — before any
+nonce, key, or anchor work, instead of panicking past the key or
+spending the forward-only KES leaf on a proof refused on path
+length; same-depth keys in range, which the verifier
+intentionally accepts, still evaluate. Honest-forger liveness
+only; in-repo callers prepare commitments from the ledger's own
+parameters, so no published number moves.
 
 ## 7a. Operational certificates on chain
 

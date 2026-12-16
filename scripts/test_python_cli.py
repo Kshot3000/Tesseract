@@ -149,6 +149,21 @@ class PythonCli(unittest.TestCase):
                 {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
         self.refused(p, "invented-tag-never-ran")
         self.assertEqual(out.read_bytes(), before)
+        # Review: huge-int secs re-runs (it crashed math.isfinite, even
+        # under --force), and corrupt bytes are a named exit 2.
+        huge = copy.deepcopy(ok)
+        huge["secs"] = 10 ** 400
+        for extra in ([], ["--force"]):
+            out = self.write("huge.jsonl", [huge])
+            p = run(["scripts/combined_cuts_134.py"] + extra + [name],
+                    {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertNotIn("Traceback", p.stderr)
+        out.write_bytes(b"\xff\n")
+        p = run(["scripts/combined_cuts_134.py", name],
+                {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+        self.refused(p, "invalid UTF-8")
+        self.assertEqual(out.read_bytes(), b"\xff\n")
         out.write_text("{not json\n")
         p = run(["scripts/combined_cuts_134.py", name],
                 {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
@@ -186,6 +201,13 @@ class PythonCli(unittest.TestCase):
             self.assertEqual((after[0]["scen"], after[0]["args"], after[0]["rc"]),
                              (recs[0]["scen"], recs[0]["args"], 0))
             self.assertEqual(after[1:], recs[1:])
+        c = copy.deepcopy(recs)
+        c[0]["secs"] = 10 ** 400
+        out = self.write("144-huge.jsonl", c)
+        p = run(["scripts/combined_cuts_144.py", "--jobs", "1"],
+                {"RUN144_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("1 runs", p.stdout)
         # All 24 wrong plus an invented tag used to exit 0, keep the
         # wrong args and silently drop the invented record. Now the
         # invented tag fails closed, --force included, file unchanged.

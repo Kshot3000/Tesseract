@@ -175,6 +175,17 @@ class TableExitCodes(unittest.TestCase):
         self.failed(mutated(lambda r: r.update(rc=False)), "not a runner record")
         self.failed(mutated(lambda r: r.update(rc="0")), "not a runner record")
         self.failed(mutated(lambda r: r.pop("metrics")), "not a runner record")
+        # Review: an int too large to convert to float crashed
+        # math.isfinite, and corrupt bytes / parser-limit lines crashed
+        # the reader -- malformed input is a named exit 2, no traceback.
+        self.failed(mutated(lambda r: r.update(secs=10 ** 400)), "secs", name)
+        for label, data in (("invalid UTF-8", b"\xff\fe\n"),
+                            ("invalid JSON", b"[" * 10000 + b"]" * 10000 + b"\n"),
+                            ("invalid JSON", b'{"tag": "x", "rc": '
+                             + b"1" * 5000 + b', "metrics": {}}\n')):
+            q = self.tmp / f"corrupt{len(data)}.jsonl"
+            q.write_bytes(data)
+            self.failed(run(S134, q), label)
         # Latest wins both ways: a corrected re-run appended after a
         # wrong record passes with the committed tables; a wrong
         # re-run cannot hide behind the stale success before it.

@@ -147,6 +147,9 @@ def read_records(path, prog, missing_ok=False):
         _refuse(prog, f"cannot read {path}: {e.strerror or e}")
     except OSError as e:
         _refuse(prog, f"cannot read {path}: {e.strerror or e}")
+    except UnicodeDecodeError as e:
+        # A corrupt evidence file is malformed input, not a crash.
+        _refuse(prog, f"cannot read {path}: invalid UTF-8 at byte {e.start}")
     records = []
     for n, line in enumerate(lines, 1):
         if not line.strip():
@@ -155,6 +158,11 @@ def read_records(path, prog, missing_ok=False):
             r = json.loads(line)
         except json.JSONDecodeError as e:
             _refuse(prog, f"{path}:{n}: invalid JSON ({e.msg})")
+        except (ValueError, RecursionError):
+            # The parser's other refusals -- an integer past the digit
+            # limit, nesting past the recursion limit -- are the same
+            # malformed line, named the same way.
+            _refuse(prog, f"{path}:{n}: invalid JSON (unparseable record)")
         if not isinstance(r, dict) or type(r.get("tag")) is not str \
                 or type(r.get("rc")) is not int \
                 or not isinstance(r.get("metrics"), dict):
@@ -173,7 +181,15 @@ def exact_identity(r, cfg):
 
 def valid_secs(r):
     secs = r.get("secs")
-    return type(secs) in (int, float) and math.isfinite(secs) and secs >= 0
+    if type(secs) not in (int, float):
+        return False
+    try:
+        # math.isfinite converts an int to float, and an int too large
+        # for that (10**400 in review) raised OverflowError instead of
+        # simply not being a duration a runner could have written.
+        return math.isfinite(secs) and secs >= 0
+    except OverflowError:
+        return False
 
 def done_record(r, cfg):
     """The only record a runner may skip and a table may print: the

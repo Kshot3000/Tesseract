@@ -25,6 +25,9 @@ Checks:
      Qualitative comparisons around the tables and the external
      other-hardware table remain review material rather than brittle
      prose pins.
+  7. The measured tables in (2) and (3) and the SPEC table in (4) pin
+     their exact column headings and row widths (issue #423); the
+     white-paper header table remains outside that slice.
 
 Run from the repository root:  python3 scripts/check_evidence.py
 """
@@ -45,6 +48,14 @@ FAILS = []
 COLUMNS = [(1, "nist_level"), (2, "pk_bytes"), (3, "sig_bytes"),
            (4, "keygen_us"), (5, "sign_us"), (6, "verify_us"),
            (7, "par_verify_per_s")]
+# Exact headings for the positional measured tables (issue #423). The two
+# publications word the final Verify/s column differently, so each caller
+# names its own heading instead of sharing a loose approximation.
+XEON_MEASURED_HEADER = ["Scheme", "NIST level", "PK (B)", "Sig/proof (B)",
+                        "Keygen (µs)", "Sign (µs)", "Verify (µs)",
+                        "Verify/s, all 4 cores"]
+SIGNATURE_CHOICE_MEASURED_HEADER = XEON_MEASURED_HEADER[:-1] + ["Verify/s, 4 cores"]
+SPEC_HEADER_SIZE_HEADER = ["KES", "PQ-only", "Hybrid (+ Ed25519)"]
 
 
 def fail(msg):
@@ -105,6 +116,19 @@ def marked_tables(text, header_marker):
     return tables
 
 
+def pinned_rows(text, marker, header, where, kind):
+    """Rows only from marked tables whose heading is exactly `header`.
+
+    A renamed, reordered or extended heading is a named failure and its
+    rows are not trusted positionally (issues #415, #423).
+    """
+    for found, rows in marked_tables(text, marker):
+        if found != header:
+            fail(f"{where}: {kind} columns {found!r}, expected {header!r}")
+            continue
+        yield from rows
+
+
 def scheme_key(name):
     """Match doc scheme labels to JSON labels by their leading token."""
     return name.split(" (")[0].strip()
@@ -159,17 +183,10 @@ def check_derived_header_crypto(root=None, model=None):
     """
     root = ROOT if root is None else root
     model = cert_model_output(root) if model is None else model
-    def pinned_rows(text, marker, header, where):
-        for found, rows in marked_tables(text, marker):
-            if found != header:
-                fail(f"{where}: header-crypto columns {found!r}, "
-                     f"expected {header!r}")
-                continue
-            yield from rows
-
     expected = {}
     for cells in pinned_rows(model, "Header crypto total (B)",
-                             HEADER_CRYPTO_MODEL_HEADER, "cert_size.py output"):
+                             HEADER_CRYPTO_MODEL_HEADER, "cert_size.py output",
+                             "header-crypto"):
         if cells[0] in expected:
             fail(f"cert_size.py output: duplicate scheme {cells[0]!r}")
             continue
@@ -179,7 +196,7 @@ def check_derived_header_crypto(root=None, model=None):
     seen = set()
     for cells in pinned_rows((root / "docs/signature-choice.md").read_text(),
                              "Scheme for KES leaves", HEADER_CRYPTO_DOC_HEADER,
-                             "docs/signature-choice.md"):
+                             "docs/signature-choice.md", "header-crypto"):
         label = cells[0]
         scheme = HEADER_CRYPTO_ROWS.get(label)
         if scheme is None:
@@ -531,7 +548,7 @@ def typical_sig(source=None):
     return {}
 
 
-def check_table(path, rows, columns, annotated=False):
+def check_table(path, rows, columns, header, annotated=False):
     """columns: list of (column index, JSON field) pairs to compare.
 
     Rows are accounted for by scheme identity, never by count (issue
@@ -547,6 +564,10 @@ def check_table(path, rows, columns, annotated=False):
     other cell quotes a plain number, and a stray typical/maximum
     annotation in any of them is refused rather than having one of
     its numbers ignored.
+
+    `header` is required, not optional (issue #423): positional cells are
+    only checked numbers if the exact headings and row width above them
+    are pinned too.
     """
     typical = typical_sig() if annotated else {}
     by_key = {}
@@ -559,7 +580,8 @@ def check_table(path, rows, columns, annotated=False):
         fail(f"bench/model/cert_size.py: TYPICAL_SIG scheme {scheme!r} "
              "not in the raw results")
     seen = set()
-    for cells in table_rows(path.read_text(), "NIST level"):
+    for cells in pinned_rows(path.read_text(), "NIST level", header,
+                             where(path), "measured-table"):
         key = scheme_key(cells[0])
         r = by_key.get(key)
         if r is None:
@@ -569,8 +591,9 @@ def check_table(path, rows, columns, annotated=False):
             fail(f"{where(path)}: {cells[0]}: duplicate row")
             continue
         seen.add(key)
-        if len(cells) <= max(idx for idx, _ in columns):
-            fail(f"{where(path)}: {cells[0]}: row has {len(cells)} cells, too few to check")
+        if len(cells) != len(header):
+            fail(f"{where(path)}: {cells[0]}: row has {len(cells)} cells, "
+                 f"expected {len(header)}")
             continue
         for idx, field in columns:
             cell = cells[idx]
@@ -677,9 +700,12 @@ def check_header_sizes(root=None):
         elif num(cell) != raw[kind]:
             fail(f"{where}: {kind} header: doc {cell!r}, raw {raw[kind]}")
 
-    for cells in table_rows((root / "docs/SPEC.md").read_text(), "| KES | PQ-only |"):
-        if len(cells) < 3:
-            fail(f"docs/SPEC.md: {cells[0]}: row has {len(cells)} cells, too few to check")
+    for cells in pinned_rows((root / "docs/SPEC.md").read_text(), "| KES | PQ-only |",
+                             SPEC_HEADER_SIZE_HEADER, "docs/SPEC.md",
+                             "header-size"):
+        if len(cells) != len(SPEC_HEADER_SIZE_HEADER):
+            fail(f"docs/SPEC.md: {cells[0]}: row has {len(cells)} cells, "
+                 f"expected {len(SPEC_HEADER_SIZE_HEADER)}")
             continue
         kes, _ = header_kind(cells[0])
         if kes is None:
@@ -720,11 +746,13 @@ def main():
     rows = json.loads(RAW.read_text())
     derived = check_derived_header_crypto(model=check_cert_model())
     votes = check_vote_certificate_and_registry()
-    check_table(ROOT / "bench/results/xeon-4core.md", rows, COLUMNS)
+    check_table(ROOT / "bench/results/xeon-4core.md", rows, COLUMNS,
+                XEON_MEASURED_HEADER)
     # signature-choice.md rounds keygen for slow schemes (the precision-
     # aware comparison already covers that) and labels levels and Falcon
     # sizes by hand; annotated=True pins those labels exactly (#407).
-    check_table(ROOT / "docs/signature-choice.md", rows, COLUMNS, annotated=True)
+    check_table(ROOT / "docs/signature-choice.md", rows, COLUMNS,
+                SIGNATURE_CHOICE_MEASURED_HEADER, annotated=True)
     headers = check_header_sizes()
     if FAILS:
         print("FAIL")

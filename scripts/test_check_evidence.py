@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416).
+"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416, #423).
 
 The gate's measured-table check used to count rows instead of naming
 them: a duplicated scheme masked a deleted one, and a row for a scheme
@@ -34,7 +34,7 @@ def check(lines, rows=ROWS):
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "table.md"
         p.write_text("\n".join(lines) + "\n")
-        ce.check_table(p, rows, COLUMNS)
+        ce.check_table(p, rows, COLUMNS, ce.XEON_MEASURED_HEADER)
     return list(ce.FAILS)
 
 
@@ -62,13 +62,29 @@ class RowAccounting(unittest.TestCase):
         lines = ["| ML-DSA-44 | 2 | 1312 |" if l.startswith("| ML-DSA-44") else l
                  for l in TABLE]
         fails = check(lines)
-        self.assertTrue(any("ML-DSA-44" in f and "too few" in f for f in fails), fails)
+        self.assertTrue(any("ML-DSA-44" in f and "expected 8" in f for f in fails), fails)
 
     def test_hand_edited_number_still_fails(self):
         lines = [l.replace("| 2420 |", "| 2421 |") if l.startswith("| ML-DSA-44") else l
                  for l in TABLE]
         fails = check(lines)
         self.assertTrue(any("sig_bytes" in f for f in fails), fails)
+
+    def test_column_headings_and_row_width_are_pinned(self):
+        # Issue #423: correct positional cells under swapped, re-unit-ed
+        # or extended headings are wrong published numbers.
+        head = TABLE[0]
+        for bad in (head.replace("Sign (µs) | Verify (µs)",
+                                 "Verify (µs) | Sign (µs)"),
+                    head.replace("Sign (µs)", "Sign (ms)"),
+                    head.replace("Verify/s, all 4 cores", "Verify/s, 4 cores"),
+                    head + " Extra |"):
+            with self.subTest(bad=bad):
+                fails = check([bad] + TABLE[1:])
+                self.assertTrue(any("measured-table columns" in f for f in fails), fails)
+        lines = [l + " 999 |" if l.startswith("| ML-DSA-44") else l for l in TABLE]
+        fails = check(lines)
+        self.assertTrue(any("ML-DSA-44" in f and "expected 8" in f for f in fails), fails)
 
     def test_duplicate_raw_scheme_is_refused(self):
         fails = check(TABLE, rows=ROWS + [ROWS[1]])
@@ -83,7 +99,8 @@ def check_doc(text):
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "signature-choice.md"
         p.write_text(text)
-        ce.check_table(p, ROWS, COLUMNS, annotated=True)
+        ce.check_table(p, ROWS, COLUMNS,
+                       ce.SIGNATURE_CHOICE_MEASURED_HEADER, annotated=True)
     return list(ce.FAILS)
 
 
@@ -160,6 +177,16 @@ class SignatureChoiceAnnotations(unittest.TestCase):
                 self.assertEqual(ce.typical_sig(p), {})
                 self.assertTrue(any("unmutated" in f for f in ce.FAILS), ce.FAILS)
 
+    def test_measured_column_headings_are_pinned(self):
+        # Issue #423, annotated publication: its final Verify/s wording
+        # differs from xeon-4core.md and is pinned as written here.
+        for old, new in [("Sign (µs)", "Sign (ms)"),
+                         ("Sign (µs) | Verify (µs)", "Verify (µs) | Sign (µs)"),
+                         ("Verify/s, 4 cores |", "Verify/s, all 4 cores |"),
+                         ("Verify/s, 4 cores |", "Verify/s, 4 cores | Extra |")]:
+            with self.subTest(new=new):
+                self.assertMutationFails(old, new, "measured-table columns")
+
     def test_plain_table_refuses_the_annotated_form(self):
         lines = [l.replace("| 752 |", "| 666 typ. (752 max) |")
                  if l.startswith("| FN-DSA-512") else l for l in TABLE]
@@ -219,11 +246,21 @@ class HeaderRowAccounting(unittest.TestCase):
 
     def test_spec_short_row_fails_instead_of_crashing(self):
         self.assertFails(edited("docs/SPEC.md", SPEC_HASH, "| Hash KES | 2,280 B |"),
-                         "too few")
+                         "row has 2 cells, expected 3")
 
     def test_spec_missing_row_is_named_by_kind(self):
         self.assertFails(edited("docs/SPEC.md", SPEC_HASH + "\n", ""),
                          "('hash', 'PqOnly')", "missing")
+
+    def test_spec_column_headings_and_row_width_are_pinned(self):
+        # Issue #423. The white-paper table is outside this slice.
+        head = "| KES | PQ-only | Hybrid (+ Ed25519) |"
+        for bad in (head.replace("Ed25519", "Falcon"), head + " Extra |"):
+            with self.subTest(bad=bad):
+                self.assertFails(edited("docs/SPEC.md", head, bad),
+                                 "header-size columns")
+        self.assertFails(edited("docs/SPEC.md", SPEC_HASH, SPEC_HASH + " 999 B |"),
+                         "Hash KES", "expected 3")
 
     def test_whitepaper_unknown_row_is_refused(self):
         self.assertFails(edited("docs/whitepaper.md", WP_HASH,

@@ -220,10 +220,33 @@ impl<V: Ballot> PerasTelescopeCert<V> {
     }
 }
 
+/// The committee/params predicates a Peras Telescope certificate is
+/// judged by before its proof is looked at: weights one per seat with
+/// a checked nonzero total, equal weight per seat (the Telescope
+/// counts seats), and `n_p` no wider than the committee. One gate for
+/// provers and verifiers (issue #410): the provers used to check none
+/// of it, so honest votes under a legitimate stake-weighted committee
+/// — plain certificates are stake-weighted and `cast_vote` accepts
+/// one — proved a certificate, search and `encoded_len` included,
+/// that could never verify under the exact committee and params
+/// handed to the prover.
+fn telescope_gate(pc: &PerasCommittee, p: &TelescopeParams) -> Result<(), PerasError> {
+    if vote::checked_total_weight(&pc.weights, pc.committee.seats()).is_none() {
+        return Err(PerasError::BadCommittee);
+    }
+    if pc.weights.windows(2).any(|w| w[0] != w[1]) || p.n_p > pc.committee.seats() {
+        return Err(PerasError::BadTelescope);
+    }
+    Ok(())
+}
+
 impl PerasTelescopeCert<Vote> {
-    /// Prove from valid votes. None if the Telescope search fails (with
-    /// probability at most 2^failure_bits for `n_p` votes a chain can
-    /// reference, seats at most `u16::MAX`, issue #372).
+    /// Prove from valid votes. None if the committee or params fail
+    /// the gate the verifier applies first (malformed or unequal
+    /// weights, `n_p` past the seat count, issue #410), or if the
+    /// Telescope search fails (with probability at most 2^failure_bits
+    /// for `n_p` votes a chain can reference, seats at most
+    /// `u16::MAX`, issue #372).
     pub fn prove(
         pc: &PerasCommittee,
         p: &TelescopeParams,
@@ -231,6 +254,7 @@ impl PerasTelescopeCert<Vote> {
         point: Point,
         votes: &[Vote],
     ) -> Option<Self> {
+        telescope_gate(pc, p).ok()?;
         let pt = vote_point(&pc.chain, round, &point);
         Some(PerasTelescopeCert {
             round,
@@ -242,12 +266,7 @@ impl PerasTelescopeCert<Vote> {
     /// Verify; the committee's seats must carry equal weight, since the
     /// Telescope counts seats.
     pub fn verify(&self, pc: &PerasCommittee, p: &TelescopeParams) -> Result<(), PerasError> {
-        if vote::checked_total_weight(&pc.weights, pc.committee.seats()).is_none() {
-            return Err(PerasError::BadCommittee);
-        }
-        if pc.weights.windows(2).any(|w| w[0] != w[1]) || p.n_p > pc.committee.seats() {
-            return Err(PerasError::BadTelescope);
-        }
+        telescope_gate(pc, p)?;
         let pt = vote_point(&pc.chain, self.round, &self.point);
         if vote::verify_telescope(&pc.committee, p, self.round, &pt, &self.cert) {
             Ok(())
@@ -258,7 +277,10 @@ impl PerasTelescopeCert<Vote> {
 }
 
 impl PerasTelescopeCert<ShortVote> {
-    /// Prove from short votes (each seat's anchor registered in `book`).
+    /// Prove from short votes (each seat's anchor registered in the
+    /// book the verifier will use). None on the same committee/params
+    /// gate as [`PerasTelescopeCert::prove`] (issue #410), or if the
+    /// search fails.
     pub fn prove_short(
         pc: &PerasCommittee,
         p: &TelescopeParams,
@@ -266,6 +288,7 @@ impl PerasTelescopeCert<ShortVote> {
         point: Point,
         votes: &[ShortVote],
     ) -> Option<Self> {
+        telescope_gate(pc, p).ok()?;
         let pt = vote_point(&pc.chain, round, &point);
         Some(PerasTelescopeCert {
             round,
@@ -280,12 +303,7 @@ impl PerasTelescopeCert<ShortVote> {
         book: &AnchorBook,
         p: &TelescopeParams,
     ) -> Result<(), PerasError> {
-        if vote::checked_total_weight(&pc.weights, pc.committee.seats()).is_none() {
-            return Err(PerasError::BadCommittee);
-        }
-        if pc.weights.windows(2).any(|w| w[0] != w[1]) || p.n_p > pc.committee.seats() {
-            return Err(PerasError::BadTelescope);
-        }
+        telescope_gate(pc, p)?;
         let pt = vote_point(&pc.chain, self.round, &self.point);
         if vote::verify_telescope_short(&pc.committee, book, p, self.round, &pt, &self.cert) {
             Ok(())

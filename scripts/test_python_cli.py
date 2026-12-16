@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Issues #266/#403: the Python evidence scripts refuse arguments
+"""Issues #266/#403/#437: the Python evidence scripts refuse arguments
 they do not understand, a runner whose runs failed does not exit 0,
-and a resume record is the run its tag names, not the tag alone.
+a resume record is the run its tag names, not the tag alone, and a
+record without the complete metrics it exists to carry is not done.
 
 Refusals must be fast, exit 2, name the argument, and touch no output
 file. Valid paths use a stub netsim and temp outputs only -- no real
@@ -37,9 +38,44 @@ class PythonCli(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.empty = self.tmp / "empty.jsonl"
         self.empty.write_text("")
+        # Issue #437: a valid stub run must extract exactly the
+        # metrics its config can produce, so the stub is arg-aware
+        # the way netsim's report is (values are the tables'
+        # business, completeness is this one).
         self.stub = self.tmp / "netsim-stub"
-        self.stub.write_text("#!/bin/sh\nexit 0\n")
+        self.stub.write_text(f"#!{sys.executable}\n" + """
+import sys
+a = dict(x.split("=", 1) for x in sys.argv[1:] if "=" in x)
+print("blocks forged: 10; slots with more than one leader: 0")
+print("registrations re-submitted after rollbacks: 0")
+print("re-submissions recovered by the submitting pool's own node: 0")
+print("honest chain length: 10 blocks")
+print("honest rollbacks: 0 total, deepest 0 blocks")
+print("common prefix at depth 5: held "
+      "(slots with honest chains disagreeing: 0)")
+if "watch" in a:
+    print("gossip deliveries of pool 1 registrations to peers: 2; "
+          "re-queues of pool 1 registrations after rollbacks: 0 by "
+          "its own node, 0 by peers; pool 1 blocks forged on a "
+          "branch missing a registration (invalid, never "
+          "published): 0; pool 1 blocks on the honest chain by "
+          "epoch: [1, 2]")
+if "topo" in a:
+    print("gossip topology: " + a["topo"])
+if any(k in a for k in ("fanout", "fanoutadv", "fanoutknow")):
+    print("gossip fanout: at most 2 peers per registration-gossip "
+          "send (stub); registration gossip deliveries scheduled: 3")
+if float(a.get("adv", 0)) > 0 and a.get("mode") in ("equivocate", "coordinate"):
+    print("equivocations: 0; adversary blocks in the honest chain: "
+          "0 of 10 (0.0%)")
+if "late" in a:
+    print("late re-submission: pool 1 commitment for epoch 2 did "
+          "not complete the scripted path")
+""")
         self.stub.chmod(0o755)
+        self.blank = self.tmp / "netsim-blank"
+        self.blank.write_text("#!/bin/sh\nexit 0\n")
+        self.blank.chmod(0o755)
 
     def refused(self, p, needle):
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
@@ -223,6 +259,87 @@ class PythonCli(unittest.TestCase):
                     {"RUN144_OUT": str(out), "NETSIM_BIN": str(self.stub)})
             self.refused(p, "invented-tag-never-ran")
             self.assertEqual(out.read_bytes(), before)
+
+    def test_runners_require_complete_metrics(self):
+        # Issue #437: done checked rc/identity/secs only, so a record
+        # stripped of the metrics it exists to carry skipped forever,
+        # and a fresh rc=0 run whose output extracted nothing exited 0.
+        ok = committed("bench/results/combined-134-post137.jsonl")[0]
+        name = ok["tag"]
+        mutations = []
+        for fn in (lambda m: m.clear(),
+                   lambda m: m.update(chain=[None]),
+                   lambda m: m.update(chain=["1", "2"]),
+                   lambda m: m.update(invented=["1"]),
+                   lambda m: m.update(topo=["mesh"])):
+            c = copy.deepcopy(ok)
+            fn(c["metrics"])
+            mutations.append(c)
+        for i, c in enumerate(mutations):
+            out = self.write(f"437-134-{i}.jsonl", [c])
+            p = run(["scripts/combined_cuts_134.py", name],
+                    {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertNotIn("skip", p.stdout)
+            latest = json.loads(out.read_text().splitlines()[-1])
+            self.assertEqual(latest["metrics"]["chain"], ["10"])
+        # Review: topo and the late path are config-mandated, not
+        # optional -- deleting either re-runs instead of skipping,
+        # and the mesh record above carrying a well-formed topo it
+        # cannot produce was already one of the mutations.
+        all134 = committed("bench/results/combined-134-post137.jsonl")
+        for i, (tagname, drop) in enumerate(
+                (("x-honest-rand3-f2-s0", ("topo",)),
+                 ("a-late-f2", ("late_land", "late_fail")))):
+            c = copy.deepcopy(next(r for r in all134
+                                   if r["tag"] == tagname))
+            for k in drop:
+                c["metrics"].pop(k, None)
+            out = self.write(f"437-134-drop{i}.jsonl", [c])
+            p = run(["scripts/combined_cuts_134.py", tagname],
+                    {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertNotIn("skip", p.stdout)
+            latest = json.loads(out.read_text().splitlines()[-1])
+            self.assertTrue(any(k in latest["metrics"] for k in drop))
+        # Fresh empty output: exit 2 naming the metrics, the record
+        # preserved for inspection, and resume re-runs it.
+        out = self.tmp / "437-134-fresh.jsonl"
+        p = run(["scripts/combined_cuts_134.py", name],
+                {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.blank)})
+        self.refused(p, "missing/malformed metrics")
+        rec = json.loads(out.read_text())
+        self.assertEqual((rec["rc"], rec["metrics"]), (0, {}))
+        p = run(["scripts/combined_cuts_134.py", name],
+                {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertNotIn("skip", p.stdout)
+        # #144: all 24 stripped records re-run, one invented metric
+        # key re-runs alone, and a fresh empty matrix fails with its
+        # records preserved instead of reporting done.
+        recs = committed("bench/results/combined-144-rand3-f1.jsonl")
+        c = copy.deepcopy(recs)
+        for r in c:
+            r["metrics"] = {}
+        out = self.write("437-144-stripped.jsonl", c)
+        p = run(["scripts/combined_cuts_144.py", "--jobs", "6"],
+                {"RUN144_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("24 runs", p.stdout)
+        c = copy.deepcopy(recs)
+        c[0]["metrics"]["invented"] = ["1"]
+        out = self.write("437-144-invented.jsonl", c)
+        p = run(["scripts/combined_cuts_144.py", "--jobs", "1"],
+                {"RUN144_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("1 runs", p.stdout)
+        out = self.tmp / "437-144-fresh.jsonl"
+        p = run(["scripts/combined_cuts_144.py", "--jobs", "6"],
+                {"RUN144_OUT": str(out), "NETSIM_BIN": str(self.blank)})
+        self.refused(p, "missing/malformed metrics")
+        after = [json.loads(l) for l in out.read_text().splitlines()]
+        self.assertEqual(len(after), 24)
+        self.assertTrue(all(r["metrics"] == {} for r in after))
 
 
 if __name__ == "__main__":

@@ -136,10 +136,24 @@ def main():
         for tag in TAGS:
             if tag in all_recs:
                 f.write(json.dumps(all_recs[tag]) + "\n")
+    # Issue #437: rc=0 whose output does not extract completely
+    # (report drift, an empty stub) is a failed run too -- the record
+    # stays in the file for inspection, and resume re-runs it because
+    # it is not a done record.
+    for tag in todo:
+        rec = recs[tag]
+        problems = base.metric_problems(base.CONFIGS[tag], rec["metrics"]) \
+            if rec["rc"] == 0 else []
+        if problems:
+            print(f"{tag}: missing/malformed metrics: "
+                  f"{', '.join(problems)}", file=sys.stderr)
     # Judge the merged file, not only this pass: on a resumed run the
     # previously-done tags are absent from `recs` and are not failures.
-    bad = [t for t in TAGS if all_recs.get(t, {}).get("rc") != 0]
-    print(f"done: {sum(t in all_recs for t in TAGS)} tags in {OUT}; nonzero/missing rc: {bad or 'none'}")
+    # Done is the shared check, so a fresh record with incomplete
+    # metrics fails here exactly as resume would re-run it (#437).
+    bad = [t for t in TAGS
+           if not base.done_record(all_recs.get(t), base.CONFIGS[t])]
+    print(f"done: {sum(t in all_recs for t in TAGS)} tags in {OUT}; failed/missing/incomplete: {bad or 'none'}")
     if bad:
         sys.exit(2)
 

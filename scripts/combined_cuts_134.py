@@ -194,11 +194,58 @@ def valid_secs(r):
     except OverflowError:
         return False
 
+def metric_problems(cfg, metrics):
+    """Metric keys that keep a record from being this config's evidence
+    (issue #437), in required-then-file order.
+
+    The key set is exact, derived from the config's args the way
+    netsim emits the report: the core figures always, watch only
+    under watch=, topo only under topo=, fanout only under a fanout
+    bound, equiv only for an equivocating/coordinating adversary,
+    and under late= exactly one of the scripted path's two lines.
+    A key the config cannot produce is a problem, not decoration.
+    Every capture is the extractor's: its exact group count, every
+    capture a string. Fresh records carry tuples, JSONL records
+    lists; both are the same capture. Values themselves are not
+    judged here: a complete record of wrong numbers is the table
+    checks' job, not this one.
+    """
+    if not isinstance(metrics, dict):
+        return ["metrics"]
+    args = dict(a.split("=", 1) for a in cfg["args"])
+    need = ["resub", "ownrec", "chain", "rollbacks", "prefix",
+            "prefix_slots", "forged"]
+    if "watch" in args:
+        need.append("watch")
+    if float(args.get("adv", 0)) > 0 \
+            and args.get("mode") in ("equivocate", "coordinate"):
+        need.append("equiv")
+    if "topo" in args:
+        need.append("topo")
+    if any(k in args for k in ("fanout", "fanoutadv", "fanoutknow")):
+        need.append("fanout")
+    late = [k for k in ("late_land", "late_fail") if k in metrics] \
+        if "late" in args else []
+    problems = []
+    if "late" in args and len(late) != 1:
+        problems.append("late_land/late_fail")
+    for k in need + late + [k for k in metrics
+                            if k not in need and k not in late]:
+        v = metrics.get(k)
+        if k not in need and k not in late \
+                or type(v) not in (list, tuple) \
+                or len(v) != re.compile(RE[k]).groups \
+                or not all(type(c) is str for c in v):
+            problems.append(k)
+    return problems
+
 def done_record(r, cfg):
     """The only record a runner may skip and a table may print: the
-    latest record for the tag, exact identity, rc=0, a real duration."""
+    latest record for the tag, exact identity, rc=0, a real duration,
+    and the complete metrics the record exists to carry (#437 -- a
+    stripped record used to skip forever instead of re-running)."""
     return r is not None and r["rc"] == 0 and exact_identity(r, cfg) \
-        and valid_secs(r)
+        and valid_secs(r) and not metric_problems(cfg, r["metrics"])
 
 def latest_records(records, expected):
     """(latest record per expected tag, unknown tags in file order).
@@ -283,7 +330,17 @@ def main():
         if tag in done and not force:
             print(f"{tag}: skip (already done)")
             continue
-        if run_one(tag)["rc"] != 0:
+        rec = run_one(tag)
+        # Issue #437: rc=0 whose output does not extract completely
+        # (report drift, an empty stub) is a failed run too -- the
+        # record stays in the file for inspection, and resume re-runs
+        # it because it is not a done record.
+        problems = metric_problems(CONFIGS[tag], rec["metrics"]) \
+            if rec["rc"] == 0 else []
+        if problems:
+            print(f"{tag}: missing/malformed metrics: "
+                  f"{', '.join(problems)}", file=sys.stderr)
+        if rec["rc"] != 0 or problems:
             bad.append(tag)
     if bad:
         # Issue #266: failed runs are a failed invocation, as in the

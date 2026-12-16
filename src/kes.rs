@@ -43,7 +43,33 @@ pub struct KesSignature {
 }
 
 impl KesSignature {
-    pub fn encode(&self, out: &mut Vec<u8>) {
+    /// Append the wire form. `None`, appending nothing, when the
+    /// verification key or signature is not its exact length or the
+    /// path count is past one byte (issue #443: the form carries no
+    /// vk/sig lengths, so a byte moved across their boundary used to
+    /// encode byte-identically, and 256 nodes wrote a count byte of
+    /// 0).
+    pub fn encode(&self, out: &mut Vec<u8>) -> Option<()> {
+        self.fits_fixed_widths().then(|| self.encode_unchecked(out))
+    }
+
+    /// Whether the params-independent fixed widths can be written
+    /// exactly (issues #439, #443): vk and signature at their exact
+    /// lengths, path count in one byte. Canonical depth, period and
+    /// validity stay the decoder's and verifier's checks.
+    pub(crate) fn fits_fixed_widths(&self) -> bool {
+        self.vk.len() == VK_LEN
+            && self.sig.len() == SIG_LEN
+            && u8::try_from(self.path.len()).is_ok()
+    }
+
+    /// The total form, kept only for the header hash path
+    /// (`KesSig` through `Header::encode` and `Header::hash`, and
+    /// blocks). Refusing there is a hash-semantics decision of its
+    /// own (issues #435, #443 name it open); this keeps those bytes
+    /// identical. The justification envelope is not a hash input and
+    /// refuses first (issue #439).
+    pub(crate) fn encode_unchecked(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.period.to_le_bytes());
         out.extend_from_slice(&self.vk);
         out.extend_from_slice(&self.sig);
@@ -257,25 +283,23 @@ impl KesSig {
     /// the decoder's check.
     pub(crate) fn fits_fixed_widths(&self) -> bool {
         match self {
-            KesSig::MlDsa(s) => {
-                s.vk.len() == VK_LEN && s.sig.len() == SIG_LEN && u8::try_from(s.path.len()).is_ok()
-            }
+            KesSig::MlDsa(s) => s.fits_fixed_widths(),
             KesSig::Hash(s) => s.fits_fixed_widths(),
             KesSig::Slot(s) => s.fits_fixed_widths(),
         }
     }
 
     pub fn encode(&self, out: &mut Vec<u8>) {
+        // Header bytes are hash inputs, so this path stays total
+        // (and truncating for hand-built values) until that
+        // hash-semantics decision is taken; issues #435 and #443 name
+        // it open. The standalone encoders and the justification
+        // envelope (issue #439) refuse.
         match self {
             KesSig::MlDsa(s) => {
                 out.push(0);
-                s.encode(out)
+                s.encode_unchecked(out)
             }
-            // Header bytes are hash inputs, so this path stays total
-            // (and truncating for hand-built values) until that
-            // hash-semantics decision is taken; issue #435 names it
-            // open. The standalone encoders and the justification
-            // envelope (issue #439) refuse.
             KesSig::Hash(s) => {
                 out.push(1);
                 s.encode_unchecked(out)

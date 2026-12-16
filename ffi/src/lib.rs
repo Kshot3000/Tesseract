@@ -1063,7 +1063,12 @@ pub unsafe extern "C" fn tess_opcert_issue(
             start_period,
         );
         let mut bytes = Vec::new();
-        oc.encode(&mut bytes);
+        // A just-issued certificate's cold signature is exact-length,
+        // so refusal is unreachable; propagate it rather than unwrap
+        // (issue #443).
+        if oc.encode(&mut bytes).is_none() {
+            return TESS_ERR_PARAM;
+        }
         write(out, &bytes);
         *out_len = bytes.len();
         TESS_OK

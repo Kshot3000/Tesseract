@@ -99,7 +99,7 @@ fn opcert_round_trips() {
     let cold = ColdKey::from_seed(&[7; 32]);
     for classical in [None, Some([8u8; 32])] {
         let oc = cold.issue_opcert(3, classical, [9; 32], 4, 5);
-        let bytes = enc(|v| oc.encode(v));
+        let bytes = enc(|v| oc.encode(v).unwrap());
         let back = wire::decode_opcert(&bytes).unwrap();
         assert_eq!(back, oc);
         assert!(back.verify(&cold.vk));
@@ -107,7 +107,7 @@ fn opcert_round_trips() {
     }
     // the classical-key flag must be 0 or 1
     let oc = cold.issue_opcert(3, None, [9; 32], 4, 5);
-    let mut bytes = enc(|v| oc.encode(v));
+    let mut bytes = enc(|v| oc.encode(v).unwrap());
     bytes[1] = 2;
     assert!(matches!(
         wire::decode_opcert(&bytes),

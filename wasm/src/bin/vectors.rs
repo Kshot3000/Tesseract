@@ -175,7 +175,7 @@ fn mainnet(dir: &Path) {
     let id = scheme::id_for(Era::PqOnly, KesScheme::HashAnchored);
     let oc = cold.issue_opcert(id, None, pk, 0, 0);
     let mut oc_b = Vec::new();
-    oc.encode(&mut oc_b);
+    oc.encode(&mut oc_b).unwrap();
 
     let json = format!(
         "{{\n  \"max_periods\": {periods},\n  \"slots_per_period\": {spp},\n  \

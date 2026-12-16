@@ -124,9 +124,9 @@ fn main() {
 
     let ivrf_bytes = 32 + 1 + 32 * proof.path.len(); // value, path count byte, path
     let mut kes_bytes = Vec::new();
-    sig.encode(&mut kes_bytes);
+    sig.encode(&mut kes_bytes).unwrap();
     let mut oc_bytes = Vec::new();
-    oc.encode(&mut oc_bytes);
+    oc.encode(&mut oc_bytes).unwrap();
     // scheme id + block no + slot + prev + body hash + pool id + counter,
     // then the KES tag byte and the classical-signature flag byte.
     let fixed = 1 + 8 + 8 + 32 + 32 + 32 + 8 + 1 + 1;

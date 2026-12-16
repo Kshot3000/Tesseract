@@ -98,7 +98,7 @@ fn opcert_issue_refuses_undecodable_and_weak_classical_keys() {
     let direct = ColdKey::from_seed(&seed);
     let mine = direct.issue_opcert(0x02, Some([2; 32]), kes, 8, 0);
     let mut bytes = Vec::new();
-    mine.encode(&mut bytes);
+    mine.encode(&mut bytes).unwrap();
     assert_eq!(
         unsafe { tess_opcert_verify(vk.as_ptr(), bytes.as_ptr(), bytes.len()) },
         TESS_OK

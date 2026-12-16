@@ -150,7 +150,7 @@ fn opcerts_from_the_abi_verify_in_the_crate() {
     // hand-made pair issue now refuses: verify is signature-only
     let mine = direct.issue_opcert(4, None, kes, 3, 12);
     let mut bytes = Vec::new();
-    mine.encode(&mut bytes);
+    mine.encode(&mut bytes).unwrap();
     assert_eq!(
         unsafe { tess_opcert_verify(vk.as_ptr(), bytes.as_ptr(), bytes.len()) },
         TESS_OK

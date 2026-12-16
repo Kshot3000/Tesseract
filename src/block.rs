@@ -134,7 +134,23 @@ impl OpCert {
         vk.verify(&self.signed_bytes(), &sig, OPCERT_CTX)
     }
 
-    pub fn encode(&self, out: &mut Vec<u8>) {
+    /// Append the wire form. `None`, appending nothing, when the cold
+    /// signature is not exactly [`COLD_SIG_LEN`] (issue #443: it was
+    /// appended at any length with no prefix, so a hand-built
+    /// certificate one byte either way encoded to bytes
+    /// `wire::decode_opcert` refuses as truncated or trailing).
+    /// Scheme shape and signature validity stay the ledger's and
+    /// verifier's checks.
+    pub fn encode(&self, out: &mut Vec<u8>) -> Option<()> {
+        (self.cold_sig.len() == COLD_SIG_LEN).then(|| self.encode_unchecked(out))
+    }
+
+    /// The total form, kept only for `Registration::encode`, whose
+    /// bytes are a body-hash input through `encode_body`. Refusing
+    /// there is a hash-semantics decision of its own (issue #443
+    /// names it open, with the standalone-registration and genesis
+    /// paths that reuse it); this keeps those bytes identical.
+    pub(crate) fn encode_unchecked(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.signed_bytes());
         out.extend_from_slice(&self.cold_sig);
     }
@@ -266,7 +282,8 @@ impl Registration {
             Registration::OpCert { pool, opcert } => {
                 out.push(1);
                 out.extend_from_slice(pool);
-                opcert.encode(out);
+                // Body-hash input: total path, issue #443 open neighbour.
+                opcert.encode_unchecked(out);
             }
             Registration::Anchor { pool, anchor } => {
                 out.push(2);

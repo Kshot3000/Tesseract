@@ -11,12 +11,15 @@ Checks:
      prints for bench/results/xeon-4core.json.
   2. Every row of bench/results/xeon-4core.md matches the JSON.
   3. Every row of the measured table in docs/signature-choice.md matches
-     the JSON (after removing thousands separators and annotations).
+     the JSON, including keygen and its hand-written NIST labels; Falcon
+     typical sizes, which are not in the JSON, must at least agree with
+     bench/model/cert_size.py's TYPICAL_SIG (consistency, not provenance).
   4. Header sizes in docs/SPEC.md §6, docs/whitepaper.md §8.1 and the
      site's bar chart match bench/results/header-sizes.md (forged headers).
 
 Run from the repository root:  python3 scripts/check_evidence.py
 """
+import ast
 import json
 import re
 import subprocess
@@ -26,6 +29,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "bench/results/xeon-4core.json"
 FAILS = []
+# Every measured-table column, so tests source the same list main() runs.
+COLUMNS = [(1, "nist_level"), (2, "pk_bytes"), (3, "sig_bytes"),
+           (4, "keygen_us"), (5, "sign_us"), (6, "verify_us"),
+           (7, "par_verify_per_s")]
 
 
 def fail(msg):
@@ -86,7 +93,55 @@ def where(path):
         return path
 
 
-def check_table(path, rows, columns):
+def typical_sig(source=None):
+    """TYPICAL_SIG from bench/model/cert_size.py, read without running it.
+
+    These Falcon typical sizes are not in the raw JSON, so checking the
+    doc against them is a consistency gate, not provenance (issue #407).
+    The literal is only the value cert_size.py runs with if nothing else
+    binds or mutates the name, so exactly one top-level assignment is
+    required and any other binding, augmented or subscript mutation,
+    or method use beyond .get fails closed, as does a missing or
+    malformed constant: the
+    annotated Falcon cells then have nothing to agree with and are refused.
+    """
+    source = ROOT / "bench/model/cert_size.py" if source is None else source
+    try:
+        tree = ast.parse(source.read_text())
+    except (OSError, SyntaxError) as e:
+        fail(f"bench/model/cert_size.py: cannot read TYPICAL_SIG ({e})")
+        return {}
+    assigns = [node for node in tree.body
+               if isinstance(node, ast.Assign) and len(node.targets) == 1
+               and isinstance(node.targets[0], ast.Name)
+               and node.targets[0].id == "TYPICAL_SIG"]
+    allowed = assigns[0].targets[0] if len(assigns) == 1 else None
+    mutated = any(
+        (isinstance(n, ast.Name) and n.id == "TYPICAL_SIG"
+         and isinstance(n.ctx, (ast.Store, ast.Del)) and n is not allowed)
+        or (isinstance(n, ast.Subscript) and isinstance(n.ctx, (ast.Store, ast.Del))
+            and isinstance(n.value, ast.Name) and n.value.id == "TYPICAL_SIG")
+        or (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and n.name == "TYPICAL_SIG")
+        or (isinstance(n, ast.alias) and (n.asname or n.name) == "TYPICAL_SIG")
+        or (isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+            and n.value.id == "TYPICAL_SIG" and n.attr != "get")
+        for n in ast.walk(tree))
+    if len(assigns) == 1 and not mutated:
+        try:
+            value = ast.literal_eval(assigns[0].value)
+        except ValueError:
+            value = None
+        if (isinstance(value, dict) and value and all(
+                isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool)
+                for k, v in value.items())):
+            return value
+    fail("bench/model/cert_size.py: TYPICAL_SIG is not one unmutated "
+         "top-level {scheme: int} dict")
+    return {}
+
+
+def check_table(path, rows, columns, annotated=False):
     """columns: list of (column index, JSON field) pairs to compare.
 
     Rows are accounted for by scheme identity, never by count (issue
@@ -94,13 +149,25 @@ def check_table(path, rows, columns):
     verbatim kept the total and passed, and a row naming a scheme the
     raw results do not contain was skipped, so invented numbers in a
     published measured table were never examined.
+
+    annotated=True is docs/signature-choice.md, whose hand labels are
+    pinned exactly instead of skipped (issue #407): a dash for raw NIST
+    level 0, the footnoted asterisk on Hash-VRF only, and Falcon cells
+    quoting cert_size.py's typical size beside the raw maximum. Every
+    other cell quotes a plain number, and a stray typical/maximum
+    annotation in any of them is refused rather than having one of
+    its numbers ignored.
     """
+    typical = typical_sig() if annotated else {}
     by_key = {}
     for r in rows:
         key = scheme_key(r["scheme"])
         if key in by_key:
             fail(f"raw results: duplicate scheme {key!r}")
         by_key[key] = r
+    for scheme in sorted(typical.keys() - {r["scheme"] for r in rows}):
+        fail(f"bench/model/cert_size.py: TYPICAL_SIG scheme {scheme!r} "
+             "not in the raw results")
     seen = set()
     for cells in table_rows(path.read_text(), "NIST level"):
         key = scheme_key(cells[0])
@@ -118,13 +185,32 @@ def check_table(path, rows, columns):
         for idx, field in columns:
             cell = cells[idx]
             raw = r[field]
-            # Falcon rows quote the typical size first and the raw maximum in brackets.
-            if "max" in cell:
-                m = re.search(r"\(([\d,]+) max\)", cell)
-                if m is None:
-                    fail(f"{where(path)}: {cells[0]} {field}: malformed maximum {cell!r}")
+            if field == "nist_level":
+                if not isinstance(raw, int) or isinstance(raw, bool):
+                    fail(f"{where(path)}: {cells[0]} {field}: raw level {raw!r} is not an int")
                     continue
-                cell = m.group(1)
+                expected = str(raw)
+                if annotated and raw == 0:
+                    expected = "–"
+                elif annotated and key == "Hash-VRF":
+                    expected = f"{raw}*"
+                if cell != expected:
+                    fail(f"{where(path)}: {cells[0]} {field}: doc {cell!r}, raw {raw}")
+                continue
+            if field == "sig_bytes" and annotated and r["scheme"] in typical:
+                m = re.fullmatch(r"(\d[\d,]*) typ\. \((\d[\d,]*) max\)", cell)
+                if m is None:
+                    fail(f"{where(path)}: {cells[0]} {field}: malformed typical/maximum {cell!r}")
+                    continue
+                if int(m.group(1).replace(",", "")) != typical[r["scheme"]]:
+                    fail(f"{where(path)}: {cells[0]} {field}: doc {cell!r}, "
+                         f"cert_size.py TYPICAL_SIG {typical[r['scheme']]}")
+                if int(m.group(2).replace(",", "")) != raw:
+                    fail(f"{where(path)}: {cells[0]} {field}: doc {cell!r}, raw {raw}")
+                continue
+            if "typ" in cell.lower() or "max" in cell.lower():
+                fail(f"{where(path)}: {cells[0]} {field}: unexpected annotation {cell!r}")
+                continue
             if not close(num(cell), raw, cell):
                 fail(f"{where(path)}: {cells[0]} {field}: doc {cells[idx]!r}, raw {raw}")
     for key in sorted(by_key.keys() - seen):
@@ -243,12 +329,11 @@ def check_header_sizes(root=None):
 def main():
     rows = json.loads(RAW.read_text())
     check_cert_model()
-    measured = [(2, "pk_bytes"), (3, "sig_bytes"), (5, "sign_us"),
-                (6, "verify_us"), (7, "par_verify_per_s")]
-    check_table(ROOT / "bench/results/xeon-4core.md", rows, [(1, "nist_level"), (4, "keygen_us")] + measured)
-    # signature-choice.md rounds keygen for slow schemes and labels levels by hand,
-    # so it is checked on the columns it quotes exactly.
-    check_table(ROOT / "docs/signature-choice.md", rows, measured)
+    check_table(ROOT / "bench/results/xeon-4core.md", rows, COLUMNS)
+    # signature-choice.md rounds keygen for slow schemes (the precision-
+    # aware comparison already covers that) and labels levels and Falcon
+    # sizes by hand; annotated=True pins those labels exactly (#407).
+    check_table(ROOT / "docs/signature-choice.md", rows, COLUMNS, annotated=True)
     headers = check_header_sizes()
     if FAILS:
         print("FAIL")

@@ -107,13 +107,15 @@ def parse_args(argv):
 
 def main():
     force, jobs = parse_args(sys.argv[1:])
-    done = set()
-    if os.path.exists(OUT) and not force:
-        with open(OUT, encoding="utf-8") as f:
-            for line in f:
-                r = json.loads(line)
-                if r["rc"] == 0:
-                    done.add(r["tag"])
+    # Issue #403: read the existing file even under --force, so an
+    # invented tag fails closed instead of being silently dropped by
+    # the rewrite, and skip only an exact-identity latest rc=0 record
+    # -- a wrong-identity or later-failed tag re-runs.
+    latest, unknown = base.latest_records(
+        base.read_records(OUT, "combined_cuts_144.py", missing_ok=True), TAGS)
+    base.refuse_unknown(unknown, OUT, "combined_cuts_144.py")
+    done = set() if force else {
+        t for t, r in latest.items() if base.done_record(r, base.CONFIGS[t])}
     todo = [t for t in TAGS if t not in done]
     missing = [t for t in todo if t not in base.CONFIGS]
     if missing:
@@ -124,13 +126,11 @@ def main():
     with ThreadPoolExecutor(max_workers=jobs) as ex:
         for tag, rec in ex.map(run_one, todo):
             recs[tag] = rec
-    # Merge with any previously-done records already in OUT, rewrite in TAGS order.
-    all_recs = {}
-    if os.path.exists(OUT):
-        with open(OUT, encoding="utf-8") as f:
-            for line in f:
-                r = json.loads(line)
-                all_recs[r["tag"]] = r
+    # Merge with the checked records already in OUT (latest per tag,
+    # unknowns refused above), rewrite in TAGS order. The snapshot
+    # read at the start is the one judged; re-reading here would let
+    # an unchecked record into the rewrite.
+    all_recs = dict(latest)
     all_recs.update(recs)
     with open(OUT, "w", encoding="utf-8") as f:
         for tag in TAGS:

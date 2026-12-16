@@ -7,7 +7,7 @@ Results: bench/results/combined-134.jsonl by default. Build the release
 netsim binary first; RUN134_OUT, NETSIM_BIN and NETSIM_CWD override the
 repository-relative defaults.
 """
-import json, os, re, subprocess, sys, time
+import json, math, os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -114,6 +114,99 @@ def extract(out):
             m[key] = rx.groups() if rx.groups() else rx.group(0)
     return m
 
+# Issue #403: a record is the run its tag names, not the tag alone.
+# The runners write scen/args/secs beside every tag; until now nothing
+# read them back, so the wrong invocation under a tag, an invented tag,
+# or identity fields deleted outright passed both tables and both
+# runners. These checks are shared by all four scripts (the #144 runner
+# and both table generators already import this module) so the four
+# cannot drift apart again.
+
+def _refuse(prog, msg):
+    print(f"{prog}: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+def read_records(path, prog, missing_ok=False):
+    """Every JSONL record in path, or a named exit 2 (#266/#282).
+
+    A missing file is an empty resume file only for a runner that says
+    so; a table generator with no input has nothing to verify. Blank
+    lines carry no record. Anything that is not a runner record --
+    invalid JSON, not an object, a non-string tag, an rc that is not an
+    int (False == 0 in Python, so a bool rc is not a success), or no
+    metrics object -- refuses by file and line, never a traceback.
+    scen/args/secs are judged by the identity checks below, not here:
+    a runner re-runs a tag whose identity is wrong instead of dying.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.readlines()
+    except FileNotFoundError as e:
+        if missing_ok:
+            return []
+        _refuse(prog, f"cannot read {path}: {e.strerror or e}")
+    except OSError as e:
+        _refuse(prog, f"cannot read {path}: {e.strerror or e}")
+    records = []
+    for n, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError as e:
+            _refuse(prog, f"{path}:{n}: invalid JSON ({e.msg})")
+        if not isinstance(r, dict) or type(r.get("tag")) is not str \
+                or type(r.get("rc")) is not int \
+                or not isinstance(r.get("metrics"), dict):
+            _refuse(prog, f"{path}:{n}: not a runner record (tag/rc/metrics)")
+        records.append(r)
+    return records
+
+def exact_identity(r, cfg):
+    """The record names cfg's exact invocation: scenario, and the args
+    list itself -- order and types included, so a reordered, extended,
+    stringified or deleted args field is a different run."""
+    args = r.get("args")
+    return type(r.get("scen")) is str and r["scen"] == cfg["scen"] \
+        and type(args) is list and all(type(a) is str for a in args) \
+        and args == cfg["args"]
+
+def valid_secs(r):
+    secs = r.get("secs")
+    return type(secs) in (int, float) and math.isfinite(secs) and secs >= 0
+
+def done_record(r, cfg):
+    """The only record a runner may skip and a table may print: the
+    latest record for the tag, exact identity, rc=0, a real duration."""
+    return r is not None and r["rc"] == 0 and exact_identity(r, cfg) \
+        and valid_secs(r)
+
+def latest_records(records, expected):
+    """(latest record per expected tag, unknown tags in file order).
+
+    Latest wins (#282): a corrected re-run appended after a wrong or
+    failed one is the record, and a wrong or failed re-run cannot hide
+    behind the stale success before it. A tag outside the expected set
+    is unknown however many times it appears.
+    """
+    wanted = set(expected)
+    latest, unknown = {}, []
+    for r in records:
+        if r["tag"] in wanted:
+            latest[r["tag"]] = r
+        elif r["tag"] not in unknown:
+            unknown.append(r["tag"])
+    return latest, unknown
+
+def refuse_unknown(unknown, path, prog):
+    # A runner never silently discards an invented tag (the #144 rewrite
+    # used to drop it) and never runs beside one: the file is not this
+    # runner's output until a person says what the extra record is.
+    if unknown:
+        _refuse(prog, f"{path}: unknown tag(s), not in this runner's "
+                      f"configs: {', '.join(unknown)}")
+
+
 def run_one(tag):
     cfg = CONFIGS[tag]
     t0 = time.time()
@@ -159,13 +252,13 @@ def parse_args(argv):
 
 def main():
     force, tags = parse_args(sys.argv[1:])
-    done = set()
-    if os.path.exists(OUT):
-        with open(OUT, encoding="utf-8") as f:
-            for line in f:
-                r = json.loads(line)
-                if r["rc"] == 0:
-                    done.add(r["tag"])
+    # Issue #403: skip only an exact-identity latest rc=0 record. The
+    # old any-rc=0-ever tag set skipped the wrong invocation under a
+    # tag, and a later failed re-run behind a stale success.
+    latest, unknown = latest_records(
+        read_records(OUT, "combined_cuts_134.py", missing_ok=True), CONFIGS)
+    refuse_unknown(unknown, OUT, "combined_cuts_134.py")
+    done = {t for t, r in latest.items() if done_record(r, CONFIGS[t])}
     bad = []
     for tag in tags:
         if tag in done and not force:

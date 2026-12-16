@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Issue #266: the Python evidence scripts refuse arguments they do not
-understand, and a runner whose runs failed does not exit 0.
+"""Issues #266/#403: the Python evidence scripts refuse arguments
+they do not understand, a runner whose runs failed does not exit 0,
+and a resume record is the run its tag names, not the tag alone.
 
 Refusals must be fast, exit 2, name the argument, and touch no output
 file. Valid paths use a stub netsim and temp outputs only -- no real
 simulation and no repository file is written.
 """
+import copy
 import json
 import os
 import subprocess
@@ -22,6 +24,11 @@ def run(args, env=None):
     e.update(env or {})
     return subprocess.run([sys.executable] + args, capture_output=True,
                           text=True, env=e, cwd=ROOT, timeout=120)
+
+
+
+def committed(path):
+    return [json.loads(l) for l in (ROOT / path).read_text().splitlines() if l]
 
 
 @unittest.skipIf(os.name == "nt", "stub netsim is a shell script")
@@ -94,6 +101,106 @@ class PythonCli(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("1 workers", p.stdout)
         self.assertEqual(len(out.read_text().splitlines()), 24)
+
+
+    def write(self, name, recs):
+        p = self.tmp / name
+        p.write_text("".join(json.dumps(r) + "\n" for r in recs))
+        return p
+
+    def test_134_resume_skips_only_exact_latest_success(self):
+        # Issue #403: any rc=0 tag ever used to skip. A failing stub
+        # proves a skip; the stub succeeding proves a re-run happened.
+        failing = self.tmp / "netsim-fail"
+        failing.write_text("#!/bin/sh\nexit 1\n")
+        failing.chmod(0o755)
+        ok = committed("bench/results/combined-134-post137.jsonl")[0]
+        name = ok["tag"]
+        out = self.write("exact.jsonl", [ok])
+        p = run(["scripts/combined_cuts_134.py", name],
+                {"RUN134_OUT": str(out), "NETSIM_BIN": str(failing)})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("skip (already done)", p.stdout)
+        wrong = copy.deepcopy(ok)
+        wrong["scen"] = "late"
+        wrong["args"] = ["pools=99", "seed=424242"]
+        stripped = copy.deepcopy(ok)
+        for k in ("args", "scen", "secs"):
+            stripped.pop(k)
+        failed_later = copy.deepcopy(ok)
+        failed_later["rc"] = 1
+        for i, seed in enumerate(([wrong], [stripped], [ok, failed_later],
+                                  [ok, wrong])):
+            out = self.write(f"rerun{i}.jsonl", seed)
+            p = run(["scripts/combined_cuts_134.py", name],
+                    {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertNotIn("skip", p.stdout)
+            latest = json.loads(out.read_text().splitlines()[-1])
+            self.assertEqual((latest["scen"], latest["args"], latest["rc"]),
+                             (ok["scen"], ok["args"], 0))
+        # An invented tag or malformed line fails closed: exit 2, the
+        # file byte-unchanged, nothing run.
+        invented = copy.deepcopy(ok)
+        invented["tag"] = "invented-tag-never-ran"
+        out = self.write("invented.jsonl", [ok, invented])
+        before = out.read_bytes()
+        p = run(["scripts/combined_cuts_134.py", name],
+                {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+        self.refused(p, "invented-tag-never-ran")
+        self.assertEqual(out.read_bytes(), before)
+        out.write_text("{not json\n")
+        p = run(["scripts/combined_cuts_134.py", name],
+                {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+        self.refused(p, "invalid JSON")
+        self.assertEqual(out.read_text(), "{not json\n")
+
+    def test_144_resume_identity_and_invented_tag(self):
+        failing = self.tmp / "netsim-fail"
+        failing.write_text("#!/bin/sh\nexit 1\n")
+        failing.chmod(0o755)
+        recs = committed("bench/results/combined-144-rand3-f1.jsonl")
+        out = self.write("144-exact.jsonl", recs)
+        p = run(["scripts/combined_cuts_144.py", "--jobs", "1"],
+                {"RUN144_OUT": str(out), "NETSIM_BIN": str(failing)})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("0 runs", p.stdout)
+        # One wrong-identity tag re-runs alone and is corrected; a
+        # later failed record re-runs instead of only failing.
+        for i, seed in enumerate((None, "later")):
+            c = copy.deepcopy(recs)
+            if seed is None:
+                c[0]["scen"] = "late"
+                c[0]["args"] = ["pools=99", "seed=424242"]
+            else:
+                again = copy.deepcopy(c[0])
+                again["rc"] = 1
+                c.append(again)
+            out = self.write(f"144-rerun{i}.jsonl", c)
+            p = run(["scripts/combined_cuts_144.py", "--jobs", "1"],
+                    {"RUN144_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("1 runs", p.stdout)
+            after = [json.loads(l) for l in out.read_text().splitlines()]
+            self.assertEqual(len(after), 24)
+            self.assertEqual((after[0]["scen"], after[0]["args"], after[0]["rc"]),
+                             (recs[0]["scen"], recs[0]["args"], 0))
+            self.assertEqual(after[1:], recs[1:])
+        # All 24 wrong plus an invented tag used to exit 0, keep the
+        # wrong args and silently drop the invented record. Now the
+        # invented tag fails closed, --force included, file unchanged.
+        c = copy.deepcopy(recs)
+        for r in c:
+            r["args"] = ["pools=99", "seed=424242"]
+        invented = copy.deepcopy(c[0])
+        invented["tag"] = "invented-tag-never-ran"
+        out = self.write("144-invented.jsonl", c + [invented])
+        before = out.read_bytes()
+        for extra in ([], ["--force"]):
+            p = run(["scripts/combined_cuts_144.py", "--jobs", "1"] + extra,
+                    {"RUN144_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+            self.refused(p, "invented-tag-never-ran")
+            self.assertEqual(out.read_bytes(), before)
 
 
 if __name__ == "__main__":

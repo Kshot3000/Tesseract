@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for check_evidence row accounting (issues #240, #243, #407).
+"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415).
 
 The gate's measured-table check used to count rows instead of naming
 them: a duplicated scheme masked a deleted one, and a row for a scheme
@@ -13,6 +13,8 @@ Run from the repository root:
 import importlib.util
 import json
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -275,6 +277,127 @@ class HeaderRowAccounting(unittest.TestCase):
         self.assertFails(lambda r: duplicate(r, lambda l: l), "duplicate forged header")
         self.assertFails(lambda r: duplicate(r, lambda l: l.replace("2280", "1")),
                          "duplicate forged header")
+
+
+DERIVED_FILES = ["bench/model/cert_size.py", "bench/results/xeon-4core.json",
+                 "docs/signature-choice.md"]
+MLDSA_HEADER = "| ML-DSA-44 | 3,924 | 640 | 4,564 |"
+SLH_HEADER = "| SLH-DSA-128s | 8,080 | 640 | 8,720 |"
+
+
+def check_derived(mutate=None, model=None):
+    """check_derived_header_crypto over a temp copy of the real inputs.
+
+    No cert-model.md is copied: expected values must come from re-running
+    cert_size.py on the raw JSON, not from printed numbers (issue #415).
+    """
+    ce.FAILS.clear()
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        for f in DERIVED_FILES:
+            (root / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / f, root / f)
+        if mutate:
+            mutate(root)
+        checked = ce.check_derived_header_crypto(root, model=model)
+    return checked, list(ce.FAILS)
+
+
+class DerivedHeaderCrypto(unittest.TestCase):
+    def assertFails(self, mutate, *needles, model=None):
+        _, fails = check_derived(mutate, model=model)
+        for needle in needles:
+            self.assertTrue(any(needle in f for f in fails), (needle, fails))
+
+    def test_unmutated_inputs_pass(self):
+        self.assertEqual(check_derived(), (4, []))
+
+    def test_wrong_cell_in_each_column_fails(self):
+        for old, new, needle in [
+                ("| 448 | 80 | 528 |", "| 44 | 80 | 528 |", "KES sig"),
+                ("| FN-DSA-512 | 1,755 | 640 |", "| FN-DSA-512 | 1,755 | 64 |", "VRF"),
+                (MLDSA_HEADER, MLDSA_HEADER.replace("4,564", "1"), "recomputed 4564")]:
+            with self.subTest(needle=needle):
+                self.assertFails(edited("docs/signature-choice.md", old, new), needle)
+
+    def test_raw_json_drift_fails_without_any_printed_model(self):
+        # A raw size change moves the recomputation; the stale doc fails
+        # even though no cert-model.md exists in the temp tree.
+        def mutate(root):
+            p = root / "bench/results/xeon-4core.json"
+            rows = json.loads(p.read_text())
+            next(r for r in rows if r["scheme"] == "ML-DSA-44")["sig_bytes"] += 1
+            p.write_text(json.dumps(rows))
+        self.assertFails(mutate, "ML-DSA-44 KES sig", "recomputed 3925")
+
+    def test_deleted_and_invented_and_duplicate_rows_are_named(self):
+        self.assertFails(edited("docs/signature-choice.md", SLH_HEADER + "\n", ""),
+                         "SLH-DSA-128s", "missing")
+        self.assertFails(edited("docs/signature-choice.md", SLH_HEADER,
+                                SLH_HEADER + "\n| Invented-9000 | 1 | 1 | 2 |"),
+                         "Invented-9000", "pinned subset")
+        # A duplicate cannot mask a missing row (issue #240's lesson).
+        self.assertFails(edited("docs/signature-choice.md", SLH_HEADER, MLDSA_HEADER),
+                         "duplicate", "SLH-DSA-128s")
+
+    def test_short_and_malformed_cells_fail_instead_of_crashing(self):
+        self.assertFails(edited("docs/signature-choice.md", MLDSA_HEADER,
+                                "| ML-DSA-44 | 3,924 | 640 |"), "expected 4")
+        self.assertFails(edited("docs/signature-choice.md", MLDSA_HEADER,
+                                MLDSA_HEADER + " extra |"), "expected 4")
+        for bad in ("4,564 approx", "4,56", "4564.0", "-4564", ",", "abc"):
+            with self.subTest(bad=bad):
+                self.assertFails(edited("docs/signature-choice.md", MLDSA_HEADER,
+                                        MLDSA_HEADER.replace("4,564", bad)),
+                                 "malformed header-crypto cell")
+
+    def test_column_headings_are_pinned_on_both_sides(self):
+        # Positional values under swapped/renamed headings are wrong
+        # published numbers (independent review of issue #415).
+        doc = "| Scheme for KES leaves | KES sig (B) | + VRF (B) | Total (B) |"
+        for bad in ("| Scheme for KES leaves | Total (B) | + VRF (B) | KES sig (B) |",
+                    doc.replace("(B)", "(KiB)"),
+                    doc + " Extra |"):
+            with self.subTest(bad=bad):
+                self.assertFails(edited("docs/signature-choice.md", doc, bad),
+                                 "header-crypto columns")
+        model = ce.cert_model_output()
+        head = next(l for l in model.splitlines() if "Header crypto total (B)" in l)
+        swapped = (head.replace("KES sig (B)", "TMP")
+                   .replace("Header crypto total (B)", "KES sig (B)")
+                   .replace("TMP", "Header crypto total (B)"))
+        self.assertFails(None, "cert_size.py output: header-crypto columns",
+                         model=model.replace(head, swapped, 1))
+        self.assertFails(None, "header-crypto columns",
+                         model=model.replace(head, head + " Extra |", 1))
+
+    def test_main_wiring_refuses_a_wrong_derived_cell(self):
+        files = DERIVED_FILES + HEADER_FILES + [
+            "scripts/check_evidence.py", "bench/results/cert-model.md",
+            "bench/results/xeon-4core.md"]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for f in set(files):
+                (root / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / f, root / f)
+            edited("docs/signature-choice.md", MLDSA_HEADER,
+                   MLDSA_HEADER.replace("4,564", "1"))(root)
+            run = subprocess.run([sys.executable, str(root / "scripts/check_evidence.py")],
+                                 capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("recomputed 4564", run.stdout)
+
+    def test_missing_or_malformed_model_scheme_is_named(self):
+        model = ce.cert_model_output()
+        line = next(l for l in model.splitlines() if l.startswith("| ML-DSA-44 | 2420"))
+        self.assertFails(None, "ML-DSA-44: mapped scheme missing",
+                         model=model.replace(line + "\n", "", 1))
+        self.assertFails(None, "duplicate scheme",
+                         model=model.replace(line, line + "\n" + line, 1))
+        self.assertFails(None, "malformed header-crypto row",
+                         model=model.replace(line, "| ML-DSA-44 | 2420 | x | 640 | 4564 |", 1))
+        self.assertFails(None, "malformed header-crypto row",
+                         model=model.replace(line, "| ML-DSA-44 | 2420 |", 1))
 
 
 class Num(unittest.TestCase):

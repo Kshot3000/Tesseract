@@ -1470,6 +1470,16 @@ fn main() {
     let peras = !fin && peras_flag;
     let voting = fin || peras;
     let boost: u64 = arg_int(&args, "boost", 15);
+    if peras && boost == 0 {
+        // Issue #431: record_boost returns false when the boost does
+        // not exceed the recorded 0, so a live Peras run at boost=0
+        // counted every observed quorum as no quorum and entered
+        // cooldown instead of certifying — and a zero boost is
+        // indistinguishable from no certificate in boost_of, so
+        // the certificate arm of cert-settlement could never
+        // engage. Set-but-inert stays allowed (no peras=1, or fin=1 winning over it).
+        bad_arg("boost=0 — a live Peras certificate boost is at least 1".into());
+    }
     let cooldown_rounds: u64 = arg_int(&args, "cooldown", 3);
     let round_len: u64 = arg_int(&args, "round", 20);
     if round_len == 0 {
@@ -2632,7 +2642,9 @@ fn main() {
                             }
                         } else {
                             cool_until[i] = r.saturating_add(cooldown_rounds);
-                            if honest.contains(&i) {
+                            // cooldown=0 skips no round, so it enters
+                            // no cooldown to count (issue #431).
+                            if cooldown_rounds > 0 && honest.contains(&i) {
                                 cooldowns += 1;
                             }
                         }

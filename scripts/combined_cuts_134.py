@@ -272,8 +272,35 @@ def refuse_unknown(unknown, path, prog):
         _refuse(prog, f"{path}: unknown tag(s), not in this runner's "
                       f"configs: {', '.join(unknown)}")
 
+def open_output(path, prog, append=False):
+    """The output handle, opened before simulation work (issue #445).
 
-def run_one(tag):
+    Creating a missing file is fine; truncating an existing one is
+    not -- the #144 runner rewrites only after its matrix finishes,
+    so its previous evidence must survive the runs, and the #134
+    runner appends. A path that cannot be written (a missing parent,
+    a read-only file) is the same named exit 2 as every other runner
+    refusal, before netsim is called at all.
+    """
+    flags = os.O_CREAT | (os.O_WRONLY | os.O_APPEND if append else os.O_RDWR)
+    try:
+        fd = os.open(path, flags, 0o666)
+    except OSError as e:
+        _refuse(prog, f"cannot write {path}: {e.strerror or e}")
+    return os.fdopen(fd, "a" if append else "r+", encoding="utf-8")
+
+def write_output(f, path, prog, text, rewrite=False):
+    try:
+        if rewrite:
+            f.seek(0)
+            f.truncate()
+        f.write(text)
+        f.flush()
+    except OSError as e:
+        _refuse(prog, f"cannot write {path}: {e.strerror or e}")
+
+
+def run_one(tag, out_f):
     cfg = CONFIGS[tag]
     t0 = time.time()
     try:
@@ -289,8 +316,7 @@ def run_one(tag):
            "rc": rc, "secs": round(dt, 1), "metrics": extract(out)}
     if rc != 0:
         rec["stderr_tail"] = err[-500:]
-    with open(OUT, "a", encoding="utf-8") as f:
-        f.write(json.dumps(rec) + "\n")
+    write_output(out_f, OUT, "combined_cuts_134.py", json.dumps(rec) + "\n")
     print(f"{tag}: rc={rc} {dt:.1f}s watch={rec['metrics'].get('watch')}")
     return rec
 
@@ -325,23 +351,33 @@ def main():
         read_records(OUT, "combined_cuts_134.py", missing_ok=True), CONFIGS)
     refuse_unknown(unknown, OUT, "combined_cuts_134.py")
     done = {t for t, r in latest.items() if done_record(r, CONFIGS[t])}
+    # Issue #445: an output that cannot be appended to refuses before
+    # the first simulation, not after it. A skip-only invocation
+    # writes nothing, so it needs no writable output.
+    todo = [t for t in tags if force or t not in done]
+    out_f = open_output(OUT, "combined_cuts_134.py", append=True) \
+        if todo else None
     bad = []
-    for tag in tags:
-        if tag in done and not force:
-            print(f"{tag}: skip (already done)")
-            continue
-        rec = run_one(tag)
-        # Issue #437: rc=0 whose output does not extract completely
-        # (report drift, an empty stub) is a failed run too -- the
-        # record stays in the file for inspection, and resume re-runs
-        # it because it is not a done record.
-        problems = metric_problems(CONFIGS[tag], rec["metrics"]) \
-            if rec["rc"] == 0 else []
-        if problems:
-            print(f"{tag}: missing/malformed metrics: "
-                  f"{', '.join(problems)}", file=sys.stderr)
-        if rec["rc"] != 0 or problems:
-            bad.append(tag)
+    try:
+        for tag in tags:
+            if tag in done and not force:
+                print(f"{tag}: skip (already done)")
+                continue
+            rec = run_one(tag, out_f)
+            # Issue #437: rc=0 whose output does not extract completely
+            # (report drift, an empty stub) is a failed run too -- the
+            # record stays in the file for inspection, and resume re-runs
+            # it because it is not a done record.
+            problems = metric_problems(CONFIGS[tag], rec["metrics"]) \
+                if rec["rc"] == 0 else []
+            if problems:
+                print(f"{tag}: missing/malformed metrics: "
+                      f"{', '.join(problems)}", file=sys.stderr)
+            if rec["rc"] != 0 or problems:
+                bad.append(tag)
+    finally:
+        if out_f is not None:
+            out_f.close()
     if bad:
         # Issue #266: failed runs are a failed invocation, as in the
         # #144 runner -- not exit 0 over a file of rc!=0 records.

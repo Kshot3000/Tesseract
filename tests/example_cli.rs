@@ -316,3 +316,61 @@ fn unrepresentable_example_counts_exit_2() {
         ],
     );
 }
+
+/// Issue #451: `wots_vectors` generated both bodies, then wrote the
+/// two files one at a time with `unwrap()`, so a `wots-blake2b.json`
+/// that cannot be written panicked (exit 101) only after the previous
+/// `wots-sha256.json` had already been overwritten. All outputs are
+/// pre-opened now. The output directory is hardcoded from
+/// `CARGO_MANIFEST_DIR`, so this saves the tracked vectors and
+/// restores them on drop, panic included; the other `wots_vectors`
+/// invocations in the suite refuse their arguments before touching
+/// the filesystem, and no other test reads these files.
+#[test]
+fn wots_vectors_refuses_bad_output_before_touching_previous_set() {
+    struct Restore(Vec<(PathBuf, Vec<u8>)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            for (path, bytes) in &self.0 {
+                if path.is_dir() {
+                    let _ = std::fs::remove_dir(path);
+                }
+                let _ = std::fs::write(path, bytes);
+            }
+        }
+    }
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("demo/midnight-preview/vectors");
+    let sha = dir.join("wots-sha256.json");
+    let blake = dir.join("wots-blake2b.json");
+    let tracked_sha = std::fs::read(&sha).unwrap();
+    let tracked_blake = std::fs::read(&blake).unwrap();
+    let _restore = Restore(vec![
+        (sha.clone(), tracked_sha.clone()),
+        (blake.clone(), tracked_blake.clone()),
+    ]);
+
+    std::fs::write(&sha, b"SENTINEL-PREVIOUS-SHA256-VECTORS").unwrap();
+    std::fs::remove_file(&blake).unwrap();
+    std::fs::create_dir(&blake).unwrap();
+    let out = run("wots_vectors", &[]);
+    assert_eq!(out.status.code(), Some(2), "{:?}", out.status);
+    assert!(out.stdout.is_empty(), "must print no report");
+    let msg = String::from_utf8(out.stderr).unwrap();
+    assert!(msg.contains("wots-blake2b.json"), "{msg:?}");
+    assert_eq!(
+        std::fs::read(&sha).unwrap(),
+        b"SENTINEL-PREVIOUS-SHA256-VECTORS",
+        "previous wots-sha256.json must be intact"
+    );
+    assert!(blake.is_dir());
+
+    // Control: regenerating over longer previous files is
+    // byte-identical to the tracked vectors, with no tail left.
+    std::fs::remove_dir(&blake).unwrap();
+    std::fs::write(&sha, vec![b'x'; tracked_sha.len() + 4096]).unwrap();
+    std::fs::write(&blake, vec![b'x'; tracked_blake.len() + 4096]).unwrap();
+    let out = run("wots_vectors", &[]);
+    assert!(out.status.success(), "{:?}: {:?}", out.status, out.stderr);
+    assert_eq!(std::fs::read(&sha).unwrap(), tracked_sha);
+    assert_eq!(std::fs::read(&blake).unwrap(), tracked_blake);
+}

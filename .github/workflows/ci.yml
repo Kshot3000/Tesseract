@@ -92,6 +92,18 @@ jobs:
           echo "$out (exit $code)"
           test "$code" -eq 2
           case "$out" in *--quik*) ;; *) echo "error did not name --quik"; exit 1;; esac
+      # An unwritable --json path exits 2 naming it, before any
+      # benchmarking (issue #441) — not a panic after the full run.
+      - name: sigbench refuses an unwritable --json path up front
+        run: |
+          set +e
+          out=$(cargo run --quiet --locked --manifest-path bench/Cargo.toml -- --json no-such-dir/out.json 2>&1)
+          code=$?
+          set -e
+          echo "$out (exit $code)"
+          test "$code" -eq 2
+          case "$out" in *no-such-dir/out.json*) ;; *) echo "error did not name the path"; exit 1;; esac
+          case "$out" in *benchmarking*) echo "benchmark work ran first"; exit 1;; *) ;; esac
 
   gpu-merkle-cpu:
     # Host path only: the cuda-compile job compiles the CUDA, but CI has no

@@ -63,6 +63,7 @@ use tesseract::hashkes::{self, HashKesSecret, HashKesState};
 use tesseract::ivrf::{self, IvrfKey};
 use tesseract::leader;
 use tesseract::merkle::depth;
+use tesseract::scheme;
 use tesseract::wire::{self, WireError};
 use tesseract::wots::{LEN, N};
 
@@ -995,9 +996,13 @@ pub unsafe extern "C" fn tess_pool_id(cold_vk: *const u8, id_out: *mut u8) -> i3
 
 /// Issue an operational certificate: the cold key delegates block signing
 /// for header scheme `scheme_id` to the KES key `kes_pk`, from
-/// `start_period`, with issue counter `counter`. `classical_vk` is the
-/// 32-byte Ed25519 hot key for hybrid eras, or null in the post-quantum-only
-/// era. SLH-DSA-128s signing takes a fraction of a second.
+/// `start_period`, with issue counter `counter`. `scheme_id` must be in
+/// the registry, and `classical_vk` -- the 32-byte Ed25519 hot key -- must
+/// be present exactly when that scheme requires it (0x01/0x02/0x04/0x06)
+/// and null for the post-quantum-only schemes (0x03/0x05/0x07); any other
+/// pair is `TESS_ERR_PARAM`, refused before signing, because the ledger
+/// would refuse the certificate at registration (issue #413).
+/// SLH-DSA-128s signing takes a fraction of a second.
 #[no_mangle]
 pub unsafe extern "C" fn tess_opcert_issue(
     key: *const TessCold,
@@ -1013,6 +1018,17 @@ pub unsafe extern "C" fn tess_opcert_issue(
     guard(|| {
         need!(key, kes_pk, out, out_len);
         let classical = hash_in(classical_vk);
+        // The ledger's registration predicates, at the boundary that signs
+        // (issue #413): an unknown id, or classical-key presence that
+        // disagrees with the scheme, can only mint a certificate
+        // registration always refuses. Before the buffer check, so a bad
+        // pair says PARAM whatever the capacity.
+        let Some(def) = scheme::lookup(scheme_id) else {
+            return TESS_ERR_PARAM;
+        };
+        if def.classical != classical.is_some() {
+            return TESS_ERR_PARAM;
+        }
         if out_cap < tess_opcert_len(u8::from(classical.is_some())) {
             return TESS_ERR_BUFFER;
         }

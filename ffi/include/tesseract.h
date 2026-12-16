@@ -163,7 +163,9 @@ int32_t tess_cold_generate(const uint8_t seed[32], tess_cold **out);
 void    tess_cold_free(tess_cold *key);
 int32_t tess_cold_vk(const tess_cold *key, uint8_t vk_out[TESS_COLD_VK_LEN]);
 int32_t tess_pool_id(const uint8_t cold_vk[TESS_COLD_VK_LEN], uint8_t id_out[32]);
-/* classical_vk: 32-byte Ed25519 hot key for hybrid eras, or NULL. */
+/* scheme_id must be registered; classical_vk is the 32-byte Ed25519 hot
+ * key, required for 0x01/0x02/0x04/0x06 and NULL for 0x03/0x05/0x07.
+ * Any other pair returns TESS_ERR_PARAM before signing. */
 int32_t tess_opcert_issue(const tess_cold *key, uint8_t scheme_id,
                           const uint8_t *classical_vk, const uint8_t kes_pk[32],
                           uint64_t counter, uint32_t start_period,

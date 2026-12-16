@@ -98,17 +98,21 @@ impl IvrfKey {
     }
 
     /// Whether this key can evaluate slot `index` of an epoch of
-    /// `slots_per_epoch` slots (issue #399): the tree depth the
-    /// verifier demands for that epoch, and a leaf at `index`.
+    /// `slots_per_epoch` slots (issue #399): `index` inside the
+    /// epoch itself (issue #453), the tree depth the verifier
+    /// demands for that epoch, and a leaf at `index`.
     /// Depth, not exact length, as in issue #349 — a 16-leaf key
     /// under a 10-slot epoch shares depth 4 and is what the
-    /// verifier intentionally accepts. Checked before any nonce,
-    /// key, or anchor work by the forger's `Option` consumers,
+    /// verifier intentionally accepts, but its leaves 10..=15 are
+    /// no slots of that epoch, and a zero-slot epoch has none at
+    /// all. Checked before any nonce, key, or anchor work by the
+    /// forger's `Option` consumers,
     /// which used to panic past the key and, in range at the wrong
     /// depth, spend the forward-only KES key on a header refused
     /// on path length.
     pub fn can_eval(&self, slots_per_epoch: u64, index: u64) -> bool {
-        self.tree.depth() == depth_for(slots_per_epoch)
+        index < slots_per_epoch
+            && self.tree.depth() == depth_for(slots_per_epoch)
             && index < u64::try_from(self.tree.len()).unwrap_or(u64::MAX)
     }
 
@@ -122,8 +126,8 @@ impl IvrfKey {
     }
 
     /// [`IvrfKey::eval`] under the [`IvrfKey::can_eval`] check:
-    /// `None` for a key whose shape drifted from the epoch, never
-    /// a panic or a proof of the wrong depth.
+    /// `None` for an index outside the epoch or a key whose shape
+    /// drifted from it, never a panic or a proof of the wrong depth.
     pub fn eval_checked(
         &self,
         slots_per_epoch: u64,

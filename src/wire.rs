@@ -797,6 +797,9 @@ pub fn decode_substrate_header(bytes: &[u8], max_bytes: usize) -> R<SubstrateHea
 /// as [`encode_peras_cert`] refuses a count it cannot write: the old cast
 /// wrote seat 65,536 as seat 0, byte-identical to the seat-0 certificate,
 /// which the strict decoder then accepted as that other certificate.
+/// None likewise when a ballot's fixed-width fields cannot be written
+/// exactly (issue #433: a full vote's hash-KES offset past its 4-byte
+/// field, or any node count past one byte).
 pub fn encode_telescope<V: Ballot>(cert: &TelescopeCert<V>) -> Option<Vec<u8>> {
     let chain: Vec<u16> = cert
         .chain
@@ -809,7 +812,7 @@ pub fn encode_telescope<V: Ballot>(cert: &TelescopeCert<V>) -> Option<Vec<u8>> {
         out.extend_from_slice(&s.to_le_bytes());
     }
     for v in &cert.votes {
-        v.encode_to(&mut out);
+        v.encode_to(&mut out)?;
     }
     Some(out)
 }
@@ -943,17 +946,20 @@ fn ordered_ballot<V: Ballot>(
 
 /// Wire form of a full-collection certificate, the layout
 /// `FullCert::encoded_len` states: the votes back to back, with no count
-/// prefix. None is needed: a vote is fixed-size under the committee
+/// prefix. No count is needed: a vote is fixed-size under the committee
 /// (every hash-KES count byte must equal the length the parameters fix),
 /// so the votes are self-delimiting and the count is the bytes present.
 /// The votes are written in the order held; the decoder accepts only
-/// increasing seat order.
-pub fn encode_full_cert(cert: &FullCert) -> Vec<u8> {
+/// increasing seat order. None when a vote's fixed-width fields
+/// cannot be written exactly (issue #433: hash-KES offset past its
+/// 4-byte field, or a node count past one byte), as the Telescope
+/// and Peras encoders refuse what their layouts cannot carry.
+pub fn encode_full_cert(cert: &FullCert) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(cert.encoded_len());
     for v in &cert.votes {
-        v.encode(&mut out);
+        v.encode_to(&mut out)?;
     }
-    out
+    Some(out)
 }
 
 /// Decode a full-collection certificate. The inverse of
@@ -982,14 +988,17 @@ pub fn decode_full_cert(bytes: &[u8], c: &Committee) -> R<FullCert> {
 /// `AlbaCert::encoded_len` states: attempt (4 bytes), then the revealed
 /// votes back to back, with no count prefix — the parameters fix the
 /// count at `u`. The votes are written in the order held; the decoder
-/// accepts only increasing seat order.
-pub fn encode_alba_cert(cert: &AlbaCert) -> Vec<u8> {
+/// accepts only increasing seat order. None when a vote's
+/// fixed-width fields cannot be written exactly (issue #433:
+/// hash-KES offset past its 4-byte field, or a node count past one
+/// byte).
+pub fn encode_alba_cert(cert: &AlbaCert) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(cert.encoded_len());
     out.extend_from_slice(&cert.attempt.to_le_bytes());
     for v in &cert.votes {
-        v.encode(&mut out);
+        v.encode_to(&mut out)?;
     }
-    out
+    Some(out)
 }
 
 /// Decode an ALBA lottery certificate. The inverse of
@@ -1046,7 +1055,10 @@ fn peras_head(r: &mut Reader) -> R<(u64, Point)> {
 /// to back, full or short. None when the votes cannot be carried in
 /// that layout — more than the 2-byte count holds, as
 /// [`encode_justification`] refuses a count it cannot write rather than
-/// truncating it. The votes are written in the order held; the decoder
+/// truncating it, or a ballot's fixed-width fields past their widths
+/// (issue #433: a full vote's hash-KES offset past its 4-byte field,
+/// or any node count past one byte). The votes are written in the
+/// order held; the decoder
 /// accepts only increasing seat order.
 pub fn encode_peras_cert<V: Ballot>(cert: &PerasCert<V>) -> Option<Vec<u8>> {
     let count = u16::try_from(cert.votes.len()).ok()?;
@@ -1054,7 +1066,7 @@ pub fn encode_peras_cert<V: Ballot>(cert: &PerasCert<V>) -> Option<Vec<u8>> {
     push_peras_head(&mut out, cert.round, &cert.point);
     out.extend_from_slice(&count.to_le_bytes());
     for v in &cert.votes {
-        v.encode_to(&mut out);
+        v.encode_to(&mut out)?;
     }
     Some(out)
 }

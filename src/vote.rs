@@ -971,8 +971,12 @@ fn dfs(
 pub trait Ballot: Clone {
     fn seat(&self) -> u32;
     fn wire_len(&self) -> usize;
-    /// Append the wire form (`wire_len` bytes).
-    fn encode_to(&self, out: &mut Vec<u8>);
+    /// Append the wire form (`wire_len` bytes). None, appending
+    /// nothing, when a fixed-width field cannot carry the value
+    /// (issue #433: a full vote's hash-KES offset past `u32` used to
+    /// truncate to the low offset's bytes, which the strict decoder
+    /// accepts as that other vote).
+    fn encode_to(&self, out: &mut Vec<u8>) -> Option<()>;
 }
 
 impl Ballot for Vote {
@@ -982,8 +986,21 @@ impl Ballot for Vote {
     fn wire_len(&self) -> usize {
         self.encoded_len()
     }
-    fn encode_to(&self, out: &mut Vec<u8>) {
-        self.encode(out)
+    fn encode_to(&self, out: &mut Vec<u8>) -> Option<()> {
+        u32::try_from(self.sig.offset).ok()?;
+        // The four node counts are one byte each: past 255 the count
+        // wraps while every node is still written, so the bytes no
+        // longer name this vote either.
+        for part in [
+            &self.sig.wots,
+            &self.sig.bottom_path,
+            &self.sig.top_wots,
+            &self.sig.top_path,
+        ] {
+            u8::try_from(part.len()).ok()?;
+        }
+        self.encode(out);
+        Some(())
     }
 }
 
@@ -1178,8 +1195,14 @@ impl Ballot for ShortVote {
     fn wire_len(&self) -> usize {
         self.encoded_len()
     }
-    fn encode_to(&self, out: &mut Vec<u8>) {
-        self.encode(out)
+    fn encode_to(&self, out: &mut Vec<u8>) -> Option<()> {
+        // No offset is sent; the two node counts are one byte each,
+        // refused past 255 as the full vote's are.
+        for part in [&self.sig.wots, &self.sig.bottom_path] {
+            u8::try_from(part.len()).ok()?;
+        }
+        self.encode(out);
+        Some(())
     }
 }
 
@@ -1256,9 +1279,12 @@ impl<V: Ballot> Ballot for Support<V> {
     fn wire_len(&self) -> usize {
         32 + self.vote.wire_len()
     }
-    fn encode_to(&self, out: &mut Vec<u8>) {
+    fn encode_to(&self, out: &mut Vec<u8>) -> Option<()> {
+        let mut inner = Vec::new();
+        self.vote.encode_to(&mut inner)?;
         out.extend_from_slice(&self.block);
-        self.vote.encode_to(out)
+        out.extend_from_slice(&inner);
+        Some(())
     }
 }
 

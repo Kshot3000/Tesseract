@@ -11,6 +11,8 @@
 //! (issue #259).
 
 use std::ffi::OsString;
+use std::fs::{File, OpenOptions};
+use std::io::{Seek, SeekFrom, Write};
 
 pub const USAGE: &str = "usage: tesseract-sigbench [--quick] [--json out.json]";
 
@@ -64,9 +66,32 @@ pub fn parse(args: &[String]) -> Result<(bool, Option<String>), String> {
     Ok((quick, json_out))
 }
 
+/// Open the `--json` path for writing before any benchmark work
+/// (issue #441), creating it if needed but without truncating an
+/// existing file: an unwritable path is refused up front, and a run
+/// that fails or is interrupted before [`write_json`] leaves the
+/// previous results intact.
+pub fn open_json(path: &str) -> Result<File, String> {
+    OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|e| format!("--json {path}: {e}"))
+}
+
+/// Replace the contents of a handle from [`open_json`] with `body`,
+/// so a shorter result never leaves a tail of the previous one.
+pub fn write_json(file: &mut File, path: &str, body: &str) -> Result<(), String> {
+    let fail = |e| format!("--json {path}: {e}");
+    file.set_len(0).map_err(fail)?;
+    file.seek(SeekFrom::Start(0)).map_err(fail)?;
+    file.write_all(body.as_bytes()).map_err(fail)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{parse, utf8};
+    use super::{open_json, parse, utf8, write_json};
     use std::ffi::OsString;
 
     fn args(v: &[&str]) -> Vec<String> {
@@ -118,6 +143,46 @@ mod tests {
             utf8([OsString::from("--quick")]),
             Ok(vec!["--quick".to_string()])
         );
+    }
+
+    fn temp_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("tesseract-sigbench-{}-{name}", std::process::id()))
+    }
+
+    #[test]
+    fn unwritable_json_paths_are_named_errors() {
+        let missing = temp_path("no-such-dir").join("out.json");
+        let missing = missing.to_str().unwrap();
+        let e = open_json(missing).expect_err("missing parent must refuse");
+        assert!(e.contains(missing), "expected {missing:?} in {e:?}");
+        let dir = std::env::temp_dir();
+        let dir = dir.to_str().unwrap();
+        let e = open_json(dir).expect_err("a directory must refuse");
+        assert!(e.contains(dir), "expected {dir:?} in {e:?}");
+    }
+
+    #[test]
+    fn opening_preserves_and_writing_fully_replaces() {
+        let path = temp_path("replace.json");
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(&path, "previous results, longer than the new body").unwrap();
+        let p = path.to_str().unwrap();
+        let mut f = open_json(p).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "previous results, longer than the new body",
+            "open must not truncate"
+        );
+        write_json(&mut f, p, "[]").unwrap();
+        drop(f);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[]");
+        std::fs::remove_file(&path).unwrap();
+        // A path that does not exist yet is created.
+        let mut f = open_json(p).unwrap();
+        write_json(&mut f, p, "[1]").unwrap();
+        drop(f);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[1]");
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[cfg(unix)]

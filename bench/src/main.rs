@@ -191,6 +191,16 @@ fn main() {
             std::process::exit(2);
         }
     };
+    // Open the --json path before any benchmark work (issue #441):
+    // unwritable exits 2 now, not a panic after the full run, and an
+    // existing file is not truncated until the new results are ready.
+    let mut json_file = match json_out.as_deref().map(cli::open_json).transpose() {
+        Ok(file) => file,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    };
     oqs::init();
 
     let cands: Vec<(Algorithm, &str, u8)> = vec![
@@ -230,8 +240,12 @@ fn main() {
             r.par_verify_per_s
         );
     }
-    if let Some(p) = json_out {
-        std::fs::write(&p, serde_json::to_string_pretty(&rows).unwrap()).unwrap();
+    if let (Some(p), Some(file)) = (&json_out, &mut json_file) {
+        let body = serde_json::to_string_pretty(&rows).expect("rows serialize");
+        if let Err(e) = cli::write_json(file, p, &body) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
         eprintln!("wrote {p}");
     }
 }

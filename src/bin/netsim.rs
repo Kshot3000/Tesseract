@@ -700,6 +700,44 @@ fn check_representable(name: &str, n: usize, elem: usize) {
     }
 }
 
+/// Issue #421: the exact integer stake split, computed once so
+/// validation and registration cannot drift apart. Netsim divides a
+/// fixed 1,000,000 units; a stated side that truncates to 0 used to
+/// run anyway and publish a report for a different scenario (a tiny
+/// positive `adv=` with a stakeless adversary, a near-one `adv=`
+/// with stakeless honest pools, or more pools than units). Refuse
+/// instead of redistributing remainders or rescaling the total,
+/// either of which would quietly change measured scenarios. The
+/// stated endpoints are not truncations: `adv=0` has no adversary
+/// and `adv=1` is the caller's degenerate scenario. Returns
+/// `(adversary stake, every other pool's stake)`; the adversary
+/// stake is 0 when there is no adversary.
+fn stake_split(n: usize, alpha: f64) -> (u64, u64) {
+    const TOTAL: u64 = 1_000_000;
+    if alpha == 0.0 {
+        let per_pool = TOTAL / n as u64;
+        if per_pool == 0 {
+            bad_arg(format!(
+                "pools={n} — per-pool stake truncates to 0 of {TOTAL} units"
+            ));
+        }
+        return (0, per_pool);
+    }
+    let adversary = (alpha * TOTAL as f64) as u64;
+    if adversary == 0 {
+        bad_arg(format!(
+            "adv={alpha} — adversary stake truncates to 0 of {TOTAL} units"
+        ));
+    }
+    let honest = ((1.0 - alpha) * TOTAL as f64) as u64 / (n as u64 - 1);
+    if alpha < 1.0 && honest == 0 {
+        bad_arg(format!(
+            "adv={alpha} at pools={n} — honest stake truncates to 0 units per pool of {TOTAL}"
+        ));
+    }
+    (adversary, honest)
+}
+
 /// Collect `key=value` tokens strictly: a token without `=`, an empty
 /// key or value, an unknown key, or a duplicate key all exit 2 rather
 /// than being dropped or silently winning/losing in a `HashMap`.
@@ -1374,6 +1412,7 @@ fn main() {
             "adv={alpha} at pools={n} — an adversary needs at least 1 honest pool"
         ));
     }
+    let (adversary_stake, pool_stake) = stake_split(n, alpha);
     let k: u64 = arg_int(&args, "k", params.security_param);
     // Issue #200: opt-in settled-state pruning period in slots.
     // `prune=<slots>` makes every node call `ChainStore::prune_settled()`
@@ -1654,13 +1693,11 @@ fn main() {
     // an independent KES key state that has not signed the slots copy one
     // signs. It never registers; pool 0's registration covers both.
     let mut twin = adv.map(|_| Forger::new(&[101u8; 32], &params));
-    let total = 1_000_000u64;
     let mut stakes = vec![0u64; n];
     for (i, p) in pools.iter_mut().enumerate() {
         let stake = match adv {
-            Some(a) if i == a => (alpha * total as f64) as u64,
-            Some(_) => ((1.0 - alpha) * total as f64) as u64 / (n as u64 - 1),
-            None => total / n as u64,
+            Some(a) if i == a => adversary_stake,
+            _ => pool_stake,
         };
         stakes[i] = stake;
         p.register(&mut genesis, stake).unwrap();

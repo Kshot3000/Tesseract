@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Issue #282: the table generators exit 2 on incomplete or
-contradicting JSONL instead of printing MISSING/DIFFERS and exiting 0.
+"""Issues #282/#403: the table generators exit 2 on incomplete,
+contradicting, or wrong-identity JSONL instead of printing
+MISSING/DIFFERS -- or clean tables for the wrong run -- and exiting 0.
 
 Every case mutates a temp copy of the committed records; no repository
 file is written and no simulation runs.
@@ -119,6 +120,90 @@ class TableExitCodes(unittest.TestCase):
         del tag(c, "x-honest-rand3-f2-s0")["metrics"]["watch"]
         self.failed(run(S134, self.write(c)), "x-honest-rand3-f2-s0", "watch")
         self.failed(run(S134, self.tmp / "nope.jsonl"), "cannot read")
+
+
+    def test_wrong_identity_and_invented_tags_fail(self):
+        # Issue #403: the tag alone used to be the identity. The wrong
+        # invocation under a displayed tag, plus an invented tag,
+        # printed byte-identical tables and exited 0.
+        for script, path, name in ((S134, F134, "x-honest-rand3-f2-s0"),
+                                   (S144, F144, "x-honest-rand3-f1-s0")):
+            c = records(path)
+            r = tag(c, name)
+            r["scen"] = "equiv"
+            r["args"] = ["pools=99", "epochs=99", "adv=0.99", "seed=424242",
+                         "topo=ring:9", "fanoutadv=9"]
+            invented = copy.deepcopy(c[0])
+            invented["tag"] = "invented-tag-never-ran"
+            p = run(script, self.write(c + [invented]))
+            self.failed(p, "unknown tags", "invented-tag-never-ran",
+                        "not the run their tag names", name)
+            self.assertIn("structural checks", p.stdout)
+            # Identity fields deleted from every record.
+            c = records(path)
+            for r in c:
+                for k in ("args", "scen", "secs"):
+                    r.pop(k, None)
+            self.failed(run(script, self.write(c)),
+                        "not the run their tag names")
+        # A tag no row shows is checked too, and a #134 tag is unknown
+        # in the #144 file even though its config exists.
+        c = records(F134)
+        tag(c, "a-honest-f2")["args"] = ["pools=99"]
+        self.failed(run(S134, self.write(c)), "a-honest-f2")
+        self.failed(run(S144, self.write(records(F144)
+                                         + [tag(records(F134), "c-honest-mesh")])),
+                    "unknown tags", "c-honest-mesh")
+
+    def test_identity_is_exact_list_types_and_latest(self):
+        a = records(F134)
+        name = "x-honest-rand3-f2-s0"
+        def mutated(fn):
+            c = copy.deepcopy(a)
+            fn(tag(c, name))
+            return run(S134, self.write(c))
+        # Order, length, container and element types, scenario alone.
+        self.failed(mutated(lambda r: r.update(args=r["args"][::-1])), name)
+        self.failed(mutated(lambda r: r.update(args=r["args"] + ["seed=9"])), name)
+        self.failed(mutated(lambda r: r.update(args=" ".join(r["args"]))), name)
+        self.failed(mutated(lambda r: r.update(args=r["args"][:-1] + [2])), name)
+        self.failed(mutated(lambda r: r.update(scen="equiv")), name)
+        self.failed(mutated(lambda r: r.pop("secs")), "secs", name)
+        self.failed(mutated(lambda r: r.update(secs=float("nan"))), "secs", name)
+        self.failed(mutated(lambda r: r.update(secs=-1.0)), "secs", name)
+        # False == 0 in Python; a bool or string rc is not a success.
+        self.failed(mutated(lambda r: r.update(rc=False)), "not a runner record")
+        self.failed(mutated(lambda r: r.update(rc="0")), "not a runner record")
+        self.failed(mutated(lambda r: r.pop("metrics")), "not a runner record")
+        # Review: an int too large to convert to float crashed
+        # math.isfinite, and corrupt bytes / parser-limit lines crashed
+        # the reader -- malformed input is a named exit 2, no traceback.
+        self.failed(mutated(lambda r: r.update(secs=10 ** 400)), "secs", name)
+        # The deep line may hit the parser limit or parse and fail the
+        # record shape, by interpreter; either is a named exit 2 at :1:.
+        for label, data in (("invalid UTF-8", b"\xff\fe\n"),
+                            (":1:", b"[" * 10000 + b"]" * 10000 + b"\n"),
+                            ("invalid JSON", b'{"tag": "x", "rc": '
+                             + b"1" * 5000 + b', "metrics": {}}\n')):
+            q = self.tmp / f"corrupt{len(data)}.jsonl"
+            q.write_bytes(data)
+            self.failed(run(S134, q), label)
+        # The named byte is file-absolute, not decoder-chunk-relative:
+        # an invalid byte after a whole committed file names its place.
+        data = (ROOT / F134).read_bytes()
+        q = self.tmp / "corrupt-end.jsonl"
+        q.write_bytes(data + b"\xff")
+        self.failed(run(S134, q), f"invalid UTF-8 at byte {len(data)}")
+        # Latest wins both ways: a corrected re-run appended after a
+        # wrong record passes with the committed tables; a wrong
+        # re-run cannot hide behind the stale success before it.
+        wrong = copy.deepcopy(tag(a, name))
+        wrong["args"] = ["pools=99", "seed=424242"]
+        c = [wrong if r["tag"] == name else r for r in copy.deepcopy(a)]
+        p = run(S134, self.write(c + [tag(a, name)]))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(p.stdout, run(S134).stdout)
+        self.failed(run(S134, self.write(copy.deepcopy(a) + [wrong])), name)
 
 
 if __name__ == "__main__":

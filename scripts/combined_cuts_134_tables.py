@@ -3,8 +3,9 @@
 
 Usage: python scripts/combined_cuts_134_tables.py [jsonl]
        (default: bench/results/combined-134-post137.jsonl)
-Prints markdown tables + structural checks to stdout. Exit 2 (issue
-#282) when the input is incomplete or a structural check differs --
+Prints markdown tables + structural checks to stdout. Exit 2 (issues
+#282/#403) when the input is incomplete, a record is not the run
+its tag names, or a structural check differs --
 the tables still print, but they do not pass.
 """
 import json, os, sys
@@ -29,31 +30,34 @@ EXPECTED = list(_runner.CONFIGS)
 FAILURES = []
 
 recs = {}
-try:
-    with open(path, encoding="utf-8") as _f:
-        _lines = _f.readlines()
-except OSError as _e:
-    print(f"combined_cuts_134_tables.py: cannot read {path}: {_e.strerror or _e}", file=sys.stderr)
-    sys.exit(2)
-for _n, _line in enumerate(_lines, 1):
-    if not _line.strip():
+# Issue #403: a record is the run its tag names, not the tag alone.
+# Expected tags only, and the latest record per tag (#282) must carry
+# the config's exact scenario and args list with rc=0 and a real
+# duration; the checks are the runner module's, shared by all four
+# scripts. Unknown, wrong-identity and malformed-secs records are
+# failures below -- the tables still print, but they do not pass.
+_latest, _unknown = _runner.latest_records(
+    _runner.read_records(path, "combined_cuts_134_tables.py"), EXPECTED)
+if _unknown:
+    FAILURES.append(f"unknown tags, not in the runner's configs: "
+                    f"{', '.join(_unknown)}")
+_wrong, _bad_secs = [], []
+for _t in EXPECTED:
+    _r = _latest.get(_t)
+    if _r is None:
         continue
-    try:
-        r = json.loads(_line)
-    except json.JSONDecodeError as _e:
-        print(f"combined_cuts_134_tables.py: {path}:{_n}: invalid JSON ({_e.msg})", file=sys.stderr)
-        sys.exit(2)
-    if not isinstance(r, dict) or not isinstance(r.get("tag"), str) \
-            or (r.get("rc") == 0 and not isinstance(r.get("metrics"), dict)):
-        print(f"combined_cuts_134_tables.py: {path}:{_n}: not a runner record (tag/rc/metrics)",
-              file=sys.stderr)
-        sys.exit(2)
-    # Issue #282: the latest record for a tag wins (the #134 runner appends
-    # on --force), so a failed re-run cannot hide behind a stale rc=0 one.
-    if r.get("rc") == 0:
-        recs[r["tag"]] = r["metrics"]
-    else:
-        recs.pop(r["tag"], None)
+    if not _runner.exact_identity(_r, _runner.CONFIGS[_t]):
+        _wrong.append(_t)
+    elif _r["rc"] == 0 and not _runner.valid_secs(_r):
+        _bad_secs.append(_t)
+    elif _r["rc"] == 0:
+        recs[_t] = _r["metrics"]
+if _wrong:
+    FAILURES.append(f"records whose scen/args are not the run their tag "
+                    f"names: {', '.join(_wrong)}")
+if _bad_secs:
+    FAILURES.append(f"records with a missing or malformed secs: "
+                    f"{', '.join(_bad_secs)}")
 # A record stripped of metrics is incomplete too: None == None would
 # otherwise read as IDENTICAL. Lengths are the runner extractor's group
 # counts; watch is absent only from the fanoutadv-only late invocation
@@ -79,7 +83,8 @@ for _t in EXPECTED:
         print(f"combined_cuts_134_tables.py: {path}: record {_t} has missing/malformed "
               f"metrics: {', '.join(_bad)}", file=sys.stderr)
         sys.exit(2)
-_missing = [t for t in EXPECTED if t not in recs]
+_missing = [t for t in EXPECTED if t not in recs
+            and t not in _wrong and t not in _bad_secs]
 if _missing:
     FAILURES.append(f"missing or rc!=0 records ({len(_missing)} of "
                     f"{len(EXPECTED)}): {', '.join(_missing)}")

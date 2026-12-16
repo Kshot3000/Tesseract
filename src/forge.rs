@@ -421,6 +421,10 @@ impl Forger {
     /// operational certificates (and, under an anchored KES scheme, its
     /// first period anchor).
     pub fn register(&mut self, ledger: &mut Ledger, stake: u64) -> Result<Hash, Error> {
+        // Issue #419: before the entry is built, or a drifted
+        // ledger accepts the pool and its stake for a key whose
+        // every KES forge there issue #355's preflight refuses.
+        self.check_ledger_kes(ledger)?;
         let mut entry = self.genesis_pool(stake);
         let anchored = ledger.params.kes_scheme() == KesScheme::HashAnchored;
         if !anchored {
@@ -547,6 +551,34 @@ impl Forger {
         self.rotate_kes_inner(ledger, seed, start_period, now)
     }
 
+    /// The ledger-level KES preflight registration and rotation
+    /// share (issues #359, #419): `kes_matches` at the key's first
+    /// position — scheme exact, shape by depth, declared lifetime
+    /// non-empty; per-slot period and offset bounds stay `forge`'s
+    /// check — plus a non-zero period length, which the depth
+    /// predicate alone misses for an ML-DSA key (no bottom tree)
+    /// even though `kes_period_of` then maps no slot to a period.
+    /// A schedule with no KES era signs nothing with the key and
+    /// stays ungated (issue #323). The schedule is validated to
+    /// carry at most one KES construction. Era coverage is not
+    /// this check: which eras a pool can serve stays the ledger's
+    /// per-header certificate rule.
+    fn check_ledger_kes(&self, ledger: &Ledger) -> Result<(), Error> {
+        if let Some(scheme) = ledger
+            .params
+            .era_schedule
+            .ids()
+            .find_map(|id| scheme::lookup(id).and_then(|d| d.kes))
+        {
+            if ledger.params.slots_per_kes_period == 0
+                || !self.kes_matches(scheme, &ledger.params, 0, 0)
+            {
+                return Err(Error::KesParamsMismatch);
+            }
+        }
+        Ok(())
+    }
+
     fn rotate_kes_inner(
         &mut self,
         ledger: &mut Ledger,
@@ -561,23 +593,8 @@ impl Forger {
         // ledger whose KES parameters drifted must be refused
         // before anything is generated, registered, enrolled, or
         // persisted, or the pool trades a working key for one whose
-        // every KES forge there issue #355's preflight refuses. The
-        // same predicate, at the successor's first position:
-        // scheme exact, shape by depth, declared lifetime
-        // non-empty; per-slot period and offset bounds stay
-        // `forge`'s check. A schedule with no KES era signs nothing
-        // with the key and stays ungated (issue #323). The schedule
-        // is validated to carry at most one KES construction.
-        if let Some(scheme) = ledger
-            .params
-            .era_schedule
-            .ids()
-            .find_map(|id| scheme::lookup(id).and_then(|d| d.kes))
-        {
-            if !self.kes_matches(scheme, &ledger.params, 0, 0) {
-                return Err(Error::KesParamsMismatch);
-            }
-        }
+        // every KES forge there issue #355's preflight refuses.
+        self.check_ledger_kes(ledger)?;
         let kes = KesKey::generate(
             self.scheme,
             seed,

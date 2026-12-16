@@ -94,13 +94,15 @@ pub enum Error {
     /// it under a fresh checkpoint could re-open released one-time
     /// leaves, so the rotation is refused untouched.
     KesKeyReused,
-    /// A KES rotation handed a ledger whose KES scheme or tree shape
-    /// drifted from the forger's own (issue #359): the successor is
-    /// generated from the forger's parameters, so adopting it there
-    /// would drop a working key — anchored, burn it externally — for
-    /// one whose every KES forge on that ledger issue #355's
-    /// preflight refuses. Refused before anything is generated,
-    /// registered, enrolled, or persisted.
+    /// A registration or KES rotation handed a ledger whose KES
+    /// scheme or tree shape drifted from the forger's own, or whose
+    /// KES period has no slots (issues #359, #419): the key is
+    /// built from the forger's parameters, so registering it there
+    /// would land a pool, and adopting a successor there would
+    /// drop a working key — anchored, burn it externally — for one
+    /// whose every KES forge on that ledger issue #355's preflight
+    /// refuses. Refused before anything is generated, registered,
+    /// enrolled, or persisted.
     KesParamsMismatch,
     /// The parent block is stored, but its ledger state has been pruned
     /// as settled (SPEC §8a), so a child cannot be validated against it.

@@ -658,6 +658,10 @@ burns it externally — so a ledger whose KES scheme or tree shape
 drifted is refused before anything is generated, registered,
 enrolled, or persisted, by the same predicate at the successor's
 first position; a schedule with no KES era stays ungated.
+Registration carries that shared ledger check too (issue #419),
+before the genesis entry is built, with a zero-length KES period
+refused on both paths — the depth predicate alone misses it for
+an ML-DSA key, which has no bottom tree.
 Honest-forger liveness only; in-repo forgers are built
 from the ledger's own parameters, so no published number moves.
 Rule 2 binds the producer the same way (issue #371): `forge` takes

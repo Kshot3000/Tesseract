@@ -330,7 +330,7 @@ impl Ledger {
     pub fn leader_output(&self, b: &HeaderBody) -> Option<Hash> {
         let epoch = self.params.epoch_of(b.slot);
         let index = self.params.slot_in_epoch(b.slot);
-        if epoch > self.epoch.saturating_add(COMMITMENT_HORIZON_EPOCHS) {
+        if self.past_commitment_horizon(epoch) {
             return None;
         }
         let commitment = *self.pools.get(&b.pool_id)?.commitments.get(&epoch)?;
@@ -541,6 +541,19 @@ impl Ledger {
         self.tip
     }
 
+    /// Whether `epoch` is more than `COMMITMENT_HORIZON_EPOCHS` past
+    /// this ledger's current epoch — the one bound `apply`
+    /// (`TooFarAhead`), `leader_output`, and the forger's preflight
+    /// (issue #409) share, so no copy of it can drift. Saturating, as
+    /// the copies it replaces were: a current epoch near `u64::MAX`
+    /// has no epoch past its horizon, never a wrapped one. A
+    /// commitment's own horizon is measured from the slot it lands
+    /// in, and pre-verification's from the epoch its run has reached,
+    /// so those two stay where they are.
+    pub(crate) fn past_commitment_horizon(&self, epoch: u64) -> bool {
+        epoch > self.epoch.saturating_add(COMMITMENT_HORIZON_EPOCHS)
+    }
+
     /// Advance the nonce state to `epoch`, finalising every epoch in between.
     /// Returns that epoch's nonce.
     pub fn nonce_for(&mut self, epoch: u64) -> Hash {
@@ -748,7 +761,7 @@ impl Ledger {
         // Rule 7.1 bounds how far ahead a commitment reaches, so a header
         // further ahead than that cannot be valid; refusing it here keeps
         // `nonce_for` below to a few hashes.
-        if epoch > self.epoch.saturating_add(COMMITMENT_HORIZON_EPOCHS) {
+        if self.past_commitment_horizon(epoch) {
             return Err(Error::TooFarAhead {
                 epoch,
                 current: self.epoch,

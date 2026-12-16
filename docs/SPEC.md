@@ -681,6 +681,17 @@ length; same-depth keys in range, which the verifier
 intentionally accepts, still evaluate. Honest-forger liveness
 only; in-repo callers prepare commitments from the ledger's own
 parameters, so no published number moves.
+Rule 1's horizon binds the producer the same way (issue #409):
+`check_leader`, `ivrf_output`, and `forge` refuse a slot more than
+`COMMITMENT_HORIZON_EPOCHS` epochs past the ledger's current epoch
+— the one predicate `apply` (`TooFarAhead`) and `leader_output`
+share — before any nonce, key, anchor, or checkpoint work, instead
+of finalising the nonce state an epoch at a time toward a drifted
+slot and spending the forward-only KES leaf on a header the ledger
+refuses first; the boundary epoch still forges and applies, and
+the bound is scheme-blind, as in `apply`. `count_leader_slots`
+takes a supplied nonce and mutates nothing, so it stays ungated.
+Honest-forger liveness only (`tests/forge_commitment_horizon.rs`).
 
 ## 7a. Operational certificates on chain
 

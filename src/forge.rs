@@ -708,16 +708,26 @@ impl Forger {
     /// Returns the leader output so a simulator can break slot ties.
     pub fn check_leader(&self, ledger: &mut Ledger, slot: u64) -> Option<Hash> {
         let p = ledger.params.clone();
-        let key = self.ivrf_keys.get(&p.epoch_of(slot))?;
+        let epoch = p.epoch_of(slot);
+        // Issue #409: the commitment horizon `apply` refuses past
+        // (`TooFarAhead`) and `leader_output` already carries,
+        // before `nonce_for` finalises an epoch at a time toward a
+        // slot the caller chose. First, as in `apply`, which checks
+        // it before the pool or its commitment; the #399 shape
+        // check below is pre-mutation either way.
+        if ledger.past_commitment_horizon(epoch) {
+            return None;
+        }
+        let key = self.ivrf_keys.get(&epoch)?;
         // Issue #399: the key's shape against this ledger's epoch,
         // before `nonce_for` finalises epochs on a drifted call.
         if !key.can_eval(p.slots_per_epoch, p.slot_in_epoch(slot)) {
             return None;
         }
-        let nonce = ledger.nonce_for(p.epoch_of(slot));
+        let nonce = ledger.nonce_for(epoch);
         let (out, _) = key.eval_checked(p.slots_per_epoch, p.slot_in_epoch(slot), &nonce)?;
         ledger
-            .is_leader(&self.pool_id(), p.epoch_of(slot), &out.leader)
+            .is_leader(&self.pool_id(), epoch, &out.leader)
             .then_some(out.leader)
     }
 
@@ -725,12 +735,17 @@ impl Forger {
     /// if this pool has a key for the slot's epoch.
     pub fn ivrf_output(&self, ledger: &mut Ledger, slot: u64) -> Option<IvrfOutput> {
         let p = ledger.params.clone();
-        let key = self.ivrf_keys.get(&p.epoch_of(slot))?;
+        let epoch = p.epoch_of(slot);
+        // Issue #409, as in `check_leader`: horizon before nonce.
+        if ledger.past_commitment_horizon(epoch) {
+            return None;
+        }
+        let key = self.ivrf_keys.get(&epoch)?;
         // Issue #399, as in `check_leader`: shape before nonce.
         if !key.can_eval(p.slots_per_epoch, p.slot_in_epoch(slot)) {
             return None;
         }
-        let nonce = ledger.nonce_for(p.epoch_of(slot));
+        let nonce = ledger.nonce_for(epoch);
         let (out, _) = key.eval_checked(p.slots_per_epoch, p.slot_in_epoch(slot), &nonce)?;
         Some(out)
     }
@@ -840,6 +855,17 @@ impl Forger {
         };
         let p = ledger.params.clone();
         let epoch = p.epoch_of(slot);
+        // Issue #409: the commitment horizon, in `apply`'s own
+        // order — linkage above, then the horizon, before the pool
+        // or its commitment — so a drifted far slot finalises no
+        // nonce epoch and spends no forward-only KES position (or
+        // anchor reservation, or checkpoint) on a header the ledger
+        // refuses `TooFarAhead` first. Scheme-blind, as in `apply`:
+        // a classical header is bound too, so this is not in the KES
+        // branch below.
+        if ledger.past_commitment_horizon(epoch) {
+            return None;
+        }
         let key = self.ivrf_keys.get(&epoch)?;
         // Issue #399: the iVRF key's shape against this ledger's
         // epoch, before the nonce state or the forward-only KES

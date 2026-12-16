@@ -15,7 +15,8 @@
 //!   core, the baseline any GPU number must be read against.
 //!
 //! Record: ps (16) | addr 3 x u64le (24) | digest (16) | 35 chain values (560) = 616 bytes.
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::Instant;
 use tesseract::hash::h;
@@ -73,6 +74,26 @@ fn gen(count: usize, dir: &Path, seed: u64) {
     if count == 0 || count > MAX {
         die("count must be 1..262144");
     }
+    // Create the directory and pre-open every output before any
+    // generation work (issue #449), without truncating: an unwritable
+    // output is refused up front, and a failure on a later file can no
+    // longer have already destroyed the previous fixture's earlier
+    // files. This is not atomicity — a failure during the final writes
+    // themselves can still leave a partial fixture.
+    fs::create_dir_all(dir).unwrap_or_else(|e| die(&format!("{}: {e}", dir.display())));
+    let mut outs: Vec<(&str, File)> = ["in.bin", "want.bin", "keys.bin"]
+        .iter()
+        .map(|name| {
+            let path = dir.join(name);
+            let file = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&path)
+                .unwrap_or_else(|e| die(&format!("{}: {e}", path.display())));
+            (*name, file)
+        })
+        .collect();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let per = count.div_ceil(threads);
     let parts: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = std::thread::scope(|s| {
@@ -133,13 +154,19 @@ fn gen(count: usize, dir: &Path, seed: u64) {
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    fs::create_dir_all(dir).unwrap_or_else(|e| die(&format!("{}: {e}", dir.display())));
-    for (k, name) in ["in.bin", "want.bin", "keys.bin"].iter().enumerate() {
+    for (k, (name, file)) in outs.iter_mut().enumerate() {
         let all: Vec<u8> = parts
             .iter()
             .flat_map(|p| [&p.0, &p.1, &p.2][k].iter().copied())
             .collect();
-        fs::write(dir.join(name), all).unwrap_or_else(|e| die(&format!("{name}: {e}")));
+        // Replace through the pre-opened handle, so a shorter fixture
+        // never leaves a tail of a longer previous one.
+        let write = |file: &mut File| -> std::io::Result<()> {
+            file.set_len(0)?;
+            file.seek(SeekFrom::Start(0))?;
+            file.write_all(&all)
+        };
+        write(file).unwrap_or_else(|e| die(&format!("{name}: {e}")));
     }
     // The tampered records must be rejected; check the fixture before use.
     let want = fs::read(dir.join("want.bin")).unwrap();

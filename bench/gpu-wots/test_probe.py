@@ -60,6 +60,41 @@ class ProbeCpuPath(unittest.TestCase):
         for f in ("in.bin", "want.bin", "keys.bin"):
             self.assertEqual((again / f).read_bytes(), (self.dir / "fx" / f).read_bytes(), f)
 
+    def test_gen_refuses_bad_output_before_touching_previous_fixture(self):
+        # Issue #449: gen used to generate everything, then write the
+        # three files one at a time, so a want.bin that cannot be
+        # written was discovered only after the previous in.bin had
+        # already been overwritten. All outputs are pre-opened now.
+        d = self.dir / "blocked"
+        d.mkdir()
+        (d / "in.bin").write_bytes(b"SENTINEL-PREVIOUS-FIXTURE")
+        (d / "keys.bin").write_bytes(b"SENTINEL-KEYS")
+        (d / "want.bin").mkdir()
+        r = subprocess.run([str(ORACLE), "gen", "200", str(d)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("want.bin", r.stderr)
+        self.assertEqual((d / "in.bin").read_bytes(), b"SENTINEL-PREVIOUS-FIXTURE")
+        self.assertEqual((d / "keys.bin").read_bytes(), b"SENTINEL-KEYS")
+        # A target that is a plain file is refused the same way.
+        f = self.dir / "a-file"
+        f.write_text("x")
+        r = subprocess.run([str(ORACLE), "gen", "200", str(f)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertEqual(f.read_text(), "x")
+
+    def test_gen_shorter_over_longer_leaves_no_tail(self):
+        # Control for #449's pre-opened handles: regenerating fewer
+        # records over a longer fixture is byte-identical to a fresh
+        # generation, with no tail of the previous files.
+        d, fresh = self.dir / "shrink", self.dir / "shrink-fresh"
+        subprocess.run([str(ORACLE), "gen", "200", str(d)], check=True, capture_output=True)
+        subprocess.run([str(ORACLE), "gen", "4", str(d)], check=True, capture_output=True)
+        subprocess.run([str(ORACLE), "gen", "4", str(fresh)], check=True, capture_output=True)
+        for name in ("in.bin", "want.bin", "keys.bin"):
+            self.assertEqual((d / name).read_bytes(), (fresh / name).read_bytes(), name)
+
     def test_refusals(self):
         fx = self.dir / "fx" / "in.bin"
         out = self.dir / "o.bin"

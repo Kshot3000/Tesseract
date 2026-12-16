@@ -30,7 +30,10 @@
 //! Two deliberate differences from Substrate: a voter appearing twice is
 //! rejected (Substrate counts an equivocator's weight; here the hash-KES
 //! one-time key already refuses a second precommit in a round, so a
-//! duplicate means a cloned key, and the producer can drop it), and the
+//! second distinct precommit means a cloned key — the identical
+//! precommit twice may only be duplicate collection — and the
+//! producer can drop either; the builder refuses a list that still
+//! carries one, issue #425), and the
 //! ancestry walk starts from the commit target rather than the lowest
 //! precommit (they coincide for the commits GRANDPA produces).
 //!
@@ -273,8 +276,20 @@ pub enum JustificationError {
 impl<H: AncestryHeader, V: Ballot> GrandpaJustification<H, V> {
     /// Build a justification from precommits the caller has verified,
     /// fetching the headers between each precommit's block and the target
-    /// with `header`. None if some precommit's block is not reached, or
-    /// if the ancestry would not verify (issue #369): a fetched header
+    /// with `header`. None if one ballot seat appears twice (issue
+    /// #425): `verify_with` can never return `Ok` for such a list
+    /// under any voter set — unless an earlier committee, set,
+    /// target, header or ballot error returns first, an unknown
+    /// repeated seat is `UnknownVoter` at its first occurrence and a
+    /// known one `DuplicateVoter` at its second. The list is refused
+    /// whole rather than deduplicated: dropping a duplicate is the
+    /// producer's call (module doc), this builder is no vote
+    /// collector, and since issue #369 it refuses a structurally
+    /// invalid list rather than selecting a subset of it — silently
+    /// keeping one of a cloned key's precommits would hide that the
+    /// list was invalid. None, too, if some precommit's block is not
+    /// reached, or if the ancestry would not verify (issue #369): a
+    /// fetched header
     /// that is not the block requested, a header whose number disagrees
     /// with the precommit's claimed height, or a walk that does not land
     /// exactly on the target height — the `BadNumber`/`BadAncestry`
@@ -288,6 +303,10 @@ impl<H: AncestryHeader, V: Ballot> GrandpaJustification<H, V> {
         precommits: Vec<SignedPrecommit<V>>,
         header: impl Fn(&Hash) -> Option<H>,
     ) -> Option<Self> {
+        let mut voted = HashSet::new();
+        if precommits.iter().any(|sp| !voted.insert(sp.vote.seat())) {
+            return None;
+        }
         let mut seen = HashSet::new();
         let mut ancestries = Vec::new();
         for sp in &precommits {

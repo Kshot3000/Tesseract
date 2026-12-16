@@ -16,6 +16,9 @@ Checks:
      bench/model/cert_size.py's TYPICAL_SIG (consistency, not provenance).
   4. Header sizes in docs/SPEC.md §6, docs/whitepaper.md §8.1 and the
      site's bar chart match bench/results/header-sizes.md (forged headers).
+  5. The derived Header crypto table in docs/signature-choice.md matches
+     a fresh bench/model/cert_size.py recomputation from the raw JSON
+     (issue #415), not the printed cert-model.md numbers.
 
 Run from the repository root:  python3 scripts/check_evidence.py
 """
@@ -71,19 +74,135 @@ def table_rows(text, header_marker):
             yield cells
 
 
+def marked_tables(text, header_marker):
+    """(header, body rows) for every table whose header contains the marker.
+
+    table_rows discards the header, so positional checks through it alone
+    cannot see columns renamed or reordered without moving the cells
+    (issue #415 review); callers that pin column meanings use this.
+    """
+    tables, current = [], None
+    for line in text.splitlines() + [""]:
+        if not line.startswith("|"):
+            if current is not None and header_marker in current[0]:
+                tables.append((current[1], current[2]))
+            current = None
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if current is None:
+            current = (line, cells, [])
+        elif not line.startswith("|---"):
+            current[2].append(cells)
+    return tables
+
+
 def scheme_key(name):
     """Match doc scheme labels to JSON labels by their leading token."""
     return name.split(" (")[0].strip()
 
 
-def check_cert_model():
-    out = subprocess.run(
-        [sys.executable, "-I", str(ROOT / "bench/model/cert_size.py"), str(RAW)],
+def cert_model_output(root=None):
+    """Fresh cert_size.py recomputation from the raw JSON (issue #415)."""
+    root = ROOT if root is None else root
+    return subprocess.run(
+        [sys.executable, "-I", str(root / "bench/model/cert_size.py"),
+         str(root / "bench/results/xeon-4core.json")],
         capture_output=True, text=True, check=True,
     ).stdout
+
+
+def check_cert_model():
+    out = cert_model_output()
     committed = (ROOT / "bench/results/cert-model.md").read_text()
     if out != committed:
         fail("bench/results/cert-model.md is stale: re-run bench/model/cert_size.py")
+    return out
+
+
+# docs/signature-choice.md quotes a deliberate 4-of-9 subset of the model,
+# under shorter labels; identity-pin exactly that subset (issue #415), so
+# an intentional row addition requires editing this map too.
+HEADER_CRYPTO_ROWS = {
+    "Ed25519 + ECVRF (today)": "Ed25519 (classical baseline)",
+    "ML-DSA-44": "ML-DSA-44",
+    "FN-DSA-512": "FN-DSA-512 (Falcon)",
+    "SLH-DSA-128s": "SLH-DSA-SHA2-128s",
+}
+# Column meanings are pinned too: positional values under swapped or
+# renamed headings are wrong published numbers, not a pass.
+HEADER_CRYPTO_DOC_HEADER = ["Scheme for KES leaves", "KES sig (B)",
+                            "+ VRF (B)", "Total (B)"]
+HEADER_CRYPTO_MODEL_HEADER = ["Scheme", "Sig (B)", "KES sig (B)",
+                              "+ VRF proof (B)", "Header crypto total (B)",
+                              "Share of 88 KB block"]
+
+
+def check_derived_header_crypto(root=None, model=None):
+    """Derived Header crypto table vs a fresh model run (issue #415).
+
+    Expected values come from re-running bench/model/cert_size.py on the
+    raw JSON, never from the printed cert-model.md, so changing a model
+    assumption or a raw size without updating the doc fails here even if
+    cert-model.md was regenerated. Falcon typical size and the Ed25519
+    448/80 constants still flow through cert_size.py: consistency with
+    the model, not provenance. Rows are accounted for by identity and
+    malformed input is a named failure, not a traceback (#240/#243/#278).
+    """
+    root = ROOT if root is None else root
+    model = cert_model_output(root) if model is None else model
+    def pinned_rows(text, marker, header, where):
+        for found, rows in marked_tables(text, marker):
+            if found != header:
+                fail(f"{where}: header-crypto columns {found!r}, "
+                     f"expected {header!r}")
+                continue
+            yield from rows
+
+    expected = {}
+    for cells in pinned_rows(model, "Header crypto total (B)",
+                             HEADER_CRYPTO_MODEL_HEADER, "cert_size.py output"):
+        if cells[0] in expected:
+            fail(f"cert_size.py output: duplicate scheme {cells[0]!r}")
+            continue
+        expected[cells[0]] = cells
+    for scheme in sorted(set(HEADER_CRYPTO_ROWS.values()) - expected.keys()):
+        fail(f"cert_size.py output: {scheme}: mapped scheme missing")
+    seen = set()
+    for cells in pinned_rows((root / "docs/signature-choice.md").read_text(),
+                             "Scheme for KES leaves", HEADER_CRYPTO_DOC_HEADER,
+                             "docs/signature-choice.md"):
+        label = cells[0]
+        scheme = HEADER_CRYPTO_ROWS.get(label)
+        if scheme is None:
+            fail(f"docs/signature-choice.md: {label}: header-crypto row "
+                 "not in the pinned subset")
+            continue
+        if label in seen:
+            fail(f"docs/signature-choice.md: {label}: duplicate header-crypto row")
+            continue
+        seen.add(label)
+        if len(cells) != 4:
+            fail(f"docs/signature-choice.md: {label}: row has {len(cells)} "
+                 "cells, expected 4")
+            continue
+        source = expected.get(scheme)
+        if source is None:
+            continue  # already named above
+        if len(source) != 6 or not all(re.fullmatch(r"[0-9]+", c) for c in source[2:5]):
+            fail(f"cert_size.py output: {scheme}: malformed header-crypto "
+                 f"row {source!r}")
+            continue
+        for name, cell, want in zip(("KES sig", "VRF", "Total"),
+                                    cells[1:], source[2:5]):
+            if not re.fullmatch(r"[0-9]{1,3}(?:,[0-9]{3})*|[0-9]+", cell):
+                fail(f"docs/signature-choice.md: {label} {name}: "
+                     f"malformed header-crypto cell {cell!r}")
+            elif int(cell.replace(",", "")) != int(want):
+                fail(f"docs/signature-choice.md: {label} {name}: doc "
+                     f"{cell!r}, recomputed {want}")
+    for label in sorted(HEADER_CRYPTO_ROWS.keys() - seen):
+        fail(f"docs/signature-choice.md: {label}: header-crypto row missing")
+    return len(seen)
 
 
 def where(path):
@@ -328,7 +447,7 @@ def check_header_sizes(root=None):
 
 def main():
     rows = json.loads(RAW.read_text())
-    check_cert_model()
+    derived = check_derived_header_crypto(model=check_cert_model())
     check_table(ROOT / "bench/results/xeon-4core.md", rows, COLUMNS)
     # signature-choice.md rounds keygen for slow schemes (the precision-
     # aware comparison already covers that) and labels levels and Falcon
@@ -340,7 +459,8 @@ def main():
         for f in FAILS:
             print("  " + f)
         sys.exit(1)
-    print(f"PASS: {len(rows)} schemes checked in 3 published tables; {headers} header sizes in 3 places")
+    print(f"PASS: {len(rows)} schemes checked in 3 published tables; "
+          f"{derived} derived header-crypto rows; {headers} header sizes in 3 places")
 
 
 if __name__ == "__main__":

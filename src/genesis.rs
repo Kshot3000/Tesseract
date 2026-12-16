@@ -104,9 +104,9 @@ impl Genesis {
     /// wrong-length key would shift every following field) — as the
     /// Peras and justification encoders refuse counts they cannot write,
     /// rather than reporting success with truncated bytes that do not
-    /// round-trip. The registrations themselves are not checked, as a
-    /// justification does not check its headers: one the decoder would
-    /// refuse can still encode here.
+    /// round-trip. The registrations themselves are not checked (the
+    /// justification envelope checks only its headers' fixed widths,
+    /// issue #439): one the decoder would refuse can still encode here.
     pub fn encode(&self) -> Option<Vec<u8>> {
         let p = &self.params;
         let mut b = Vec::new();

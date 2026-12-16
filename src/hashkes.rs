@@ -209,8 +209,14 @@ impl HashKesSignature {
     /// (issue #435: offset `1 << 32` used to encode byte-identically
     /// to offset 0, and 256 nodes wrote a count byte of 0).
     pub fn encode(&self, out: &mut Vec<u8>) -> Option<()> {
-        u32::try_from(self.offset).ok()?;
-        counts_fit(&self.parts()).then(|| self.encode_unchecked(out))
+        self.fits_fixed_widths().then(|| self.encode_unchecked(out))
+    }
+
+    /// Whether the offset and every node count fit the fixed fields
+    /// the wire form writes (issues #435, #439). Params-independent:
+    /// canonical depths and ranges stay the decoder's check.
+    pub(crate) fn fits_fixed_widths(&self) -> bool {
+        u32::try_from(self.offset).is_ok() && counts_fit(&self.parts())
     }
 
     fn parts(&self) -> [&Vec<Node>; 4] {
@@ -228,9 +234,10 @@ impl HashKesSignature {
 
     /// The total, truncating form, kept only for the paths whose
     /// bytes are hash inputs (`KesSig` through `Header::encode` and
-    /// `Header::hash`, blocks and the justification envelope).
-    /// Refusing there is a hash-semantics decision of its own
-    /// (issue #435 names it open); this keeps those bytes identical.
+    /// `Header::hash`, and blocks). Refusing there is a
+    /// hash-semantics decision of its own (issue #435 names it
+    /// open); this keeps those bytes identical. The justification
+    /// envelope is not a hash input and refuses first (issue #439).
     pub(crate) fn encode_unchecked(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.period.to_le_bytes());
         out.extend_from_slice(&(self.offset as u32).to_le_bytes());
@@ -656,7 +663,13 @@ impl SlotSig {
     /// Append the wire form. `None`, appending nothing, when a node
     /// count is past its one-byte field (issue #435).
     pub fn encode(&self, out: &mut Vec<u8>) -> Option<()> {
-        counts_fit(&[&self.wots, &self.bottom_path]).then(|| self.encode_unchecked(out))
+        self.fits_fixed_widths().then(|| self.encode_unchecked(out))
+    }
+
+    /// Whether both node counts fit their one-byte fields
+    /// (issues #435, #439).
+    pub(crate) fn fits_fixed_widths(&self) -> bool {
+        counts_fit(&[&self.wots, &self.bottom_path])
     }
 
     /// The total, truncating form for the header hash path; see

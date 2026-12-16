@@ -3,8 +3,9 @@
 //! encoded byte-identically to offset 0 in the raw signature, a
 //! standalone vote and a full AURA seal, and a 256-node count wrote
 //! a count byte of 0 in the slot, short-vote, anchor, short-seal
-//! and standalone iVRF forms. The header/block/justification hash
-//! paths stay total and are named open, not tested as fixed here.
+//! and standalone iVRF forms. The header/block hash paths stay total
+//! and are named open, not tested as fixed here; the justification
+//! envelope, which is not a hash input, refuses in issue #439.
 
 use tesseract::aura::{self, AuraConfig, AuraSeal, AURA_ENGINE_ID};
 use tesseract::grandpa::{DigestItem, SubstrateHeader};

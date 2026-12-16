@@ -99,14 +99,22 @@ impl Genesis {
     /// cannot carry the value (issue #310): more eras than the 1-byte
     /// count (unreachable through `EraSchedule::new` since issue #386
     /// refused redundant entries; the check stays as defense), more
-    /// pools or registrations than a 2-byte count, or a cold
+    /// pools or registrations than a 2-byte count, a cold
     /// key that is not `COLD_VK_LEN` bytes (it carries no length, so a
-    /// wrong-length key would shift every following field) — as the
-    /// Peras and justification encoders refuse counts they cannot write,
-    /// rather than reporting success with truncated bytes that do not
-    /// round-trip. The registrations themselves are not checked (the
-    /// justification envelope checks only its headers' fixed widths,
-    /// issue #439): one the decoder would refuse can still encode here.
+    /// wrong-length key would shift every following field), or a
+    /// registration past its fixed widths (issue #447: an opcert
+    /// cold signature at any length but `COLD_SIG_LEN`, or an anchor
+    /// node count past one byte, both written unchecked through the
+    /// total `Registration::encode`) — as the Peras and justification
+    /// encoders refuse what they cannot write, rather than reporting
+    /// success with truncated bytes that do not round-trip. Envelope
+    /// only, as in issue #439: canonical depths, periods, scheme ids,
+    /// signature validity and pool matching stay the decoder's and
+    /// ledger's checks, so a representable registration the decoder
+    /// would refuse can still encode here. `Registration::encode`
+    /// itself stays total and byte-identical — its bytes are a
+    /// body-hash input, and the body-hash, standalone-registration,
+    /// header and block total paths stay open.
     pub fn encode(&self) -> Option<Vec<u8>> {
         let p = &self.params;
         let mut b = Vec::new();
@@ -153,6 +161,9 @@ impl Genesis {
             b.extend_from_slice(&pool.stake.to_le_bytes());
             b.extend_from_slice(&u16::try_from(pool.registrations.len()).ok()?.to_le_bytes());
             for r in &pool.registrations {
+                if !r.fits_fixed_widths() {
+                    return None;
+                }
                 r.encode(&mut b);
             }
         }

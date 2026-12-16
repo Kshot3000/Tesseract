@@ -625,14 +625,22 @@ impl PeriodAnchor {
     /// Append the wire form. `None`, appending nothing, when a node
     /// count is past its one-byte field (issue #435).
     pub fn encode(&self, out: &mut Vec<u8>) -> Option<()> {
-        counts_fit(&[&self.top_wots, &self.top_path]).then(|| self.encode_unchecked(out))
+        self.fits_fixed_widths().then(|| self.encode_unchecked(out))
+    }
+
+    /// Whether both node counts fit their one-byte fields
+    /// (issues #435, #447). Params-independent: the canonical
+    /// depth and period stay the decoder's checks.
+    pub(crate) fn fits_fixed_widths(&self) -> bool {
+        counts_fit(&[&self.top_wots, &self.top_path])
     }
 
     /// The total, truncating form, kept only for an anchor inside
     /// `Registration::encode` / `encode_body`, whose bytes are a
-    /// body-hash input (and genesis registrations, documented as
-    /// not checked). Issue #435 names that path open; this keeps
-    /// its bytes identical.
+    /// body-hash input. Issue #435 names that path open, with the
+    /// standalone-registration path that reuses it; this keeps
+    /// its bytes identical. The genesis envelope is not a hash
+    /// input and refuses first (issue #447).
     pub(crate) fn encode_unchecked(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.period.to_le_bytes());
         out.extend_from_slice(&self.pub_seed);

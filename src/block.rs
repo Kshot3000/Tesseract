@@ -148,8 +148,9 @@ impl OpCert {
     /// The total form, kept only for `Registration::encode`, whose
     /// bytes are a body-hash input through `encode_body`. Refusing
     /// there is a hash-semantics decision of its own (issue #443
-    /// names it open, with the standalone-registration and genesis
-    /// paths that reuse it); this keeps those bytes identical.
+    /// names it open, with the standalone-registration path that
+    /// reuses it); this keeps those bytes identical. The genesis
+    /// envelope is not a hash input and refuses first (issue #447).
     pub(crate) fn encode_unchecked(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.signed_bytes());
         out.extend_from_slice(&self.cold_sig);
@@ -267,6 +268,21 @@ pub enum Registration {
 }
 
 impl Registration {
+    /// Whether the params-independent fixed widths the wire form
+    /// writes can carry this registration (issue #447): a
+    /// commitment is fixed-size, an opcert's cold signature must
+    /// be exactly [`COLD_SIG_LEN`], and an anchor's node counts
+    /// must fit their one-byte fields. Canonical depths, periods,
+    /// scheme ids, signature validity and pool matching stay the
+    /// decoder's and ledger's checks.
+    pub(crate) fn fits_fixed_widths(&self) -> bool {
+        match self {
+            Registration::Commitment { .. } => true,
+            Registration::OpCert { opcert, .. } => opcert.cold_sig.len() == COLD_SIG_LEN,
+            Registration::Anchor { anchor, .. } => anchor.fits_fixed_widths(),
+        }
+    }
+
     pub fn encode(&self, out: &mut Vec<u8>) {
         match self {
             Registration::Commitment {

@@ -23,7 +23,7 @@ use tesseract::params::{KesScheme, Params};
 fn parse_args() -> Vec<(String, String)> {
     const KEYS: [&str; 5] = ["kes", "blocks", "pools", "threads", "reps"];
     let mut out: Vec<(String, String)> = Vec::new();
-    for a in std::env::args().skip(1) {
+    for a in tesseract::cli::args() {
         let Some((k, v)) = a.split_once('=') else {
             eprintln!(
                 "unknown argument {a} — expected key=value ({})",

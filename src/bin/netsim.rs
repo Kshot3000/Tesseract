@@ -743,7 +743,7 @@ fn stake_split(n: usize, alpha: f64) -> (u64, u64) {
 /// than being dropped or silently winning/losing in a `HashMap`.
 fn parse_args() -> HashMap<String, String> {
     let mut args: HashMap<String, String> = HashMap::new();
-    for a in std::env::args().skip(1) {
+    for a in tesseract::cli::args() {
         let Some((k, v)) = a.split_once('=') else {
             bad_arg(format!("argument {a:?} — expected key=value"));
         };

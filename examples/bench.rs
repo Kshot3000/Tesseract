@@ -34,7 +34,7 @@ fn main() {
     // the default bench for a typo'd mode (`wots-verfy`), silently picked
     // one of two modes named together, and ignored extras — the wrong
     // bench with plausible, publishable output.
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = tesseract::cli::args();
     match args
         .iter()
         .map(String::as_str)

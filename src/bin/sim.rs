@@ -29,7 +29,7 @@ fn main() {
     // Strict positionals (issue #210): the old `filter_map(parse().ok())`
     // dropped a malformed argument and shifted the rest — `sim abc 6`
     // ran 6 pools for the default epochs — and ignored extras.
-    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let raw: Vec<String> = tesseract::cli::args();
     if raw.len() > 2 {
         eprintln!(
             "expected at most [pools] [epochs], got {} arguments: {}",

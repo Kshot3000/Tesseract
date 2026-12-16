@@ -254,7 +254,7 @@ fn centile(sorted: &[f64], p: f64) -> f64 {
 fn parse_args() -> Vec<(String, String)> {
     const KEYS: [&str; 6] = ["nodes", "peers", "runs", "slow", "slowmbps", "latmul"];
     let mut out: Vec<(String, String)> = Vec::new();
-    for a in std::env::args().skip(1) {
+    for a in tesseract::cli::args() {
         let Some((k, v)) = a.split_once('=') else {
             eprintln!(
                 "unknown argument {a} — expected key=value ({})",

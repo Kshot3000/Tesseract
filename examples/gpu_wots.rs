@@ -218,7 +218,7 @@ fn bench(dir: &Path, reps: usize) {
 }
 
 fn main() {
-    let a: Vec<String> = std::env::args().skip(1).collect();
+    let a: Vec<String> = tesseract::cli::args();
     let num = |s: &str| {
         s.parse::<u64>()
             .unwrap_or_else(|_| die(&format!("not a number: {s}")))

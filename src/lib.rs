@@ -8,6 +8,7 @@ pub mod aura;
 pub mod block;
 pub mod chain;
 pub mod checkpoint;
+pub mod cli;
 pub mod forge;
 pub mod genesis;
 pub mod grandpa;

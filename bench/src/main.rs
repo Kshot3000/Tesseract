@@ -183,7 +183,7 @@ fn bench_hashvrf(quick: bool) -> Row {
 fn main() {
     // Strict CLI (issue #249): see cli.rs — a typo'd flag must not
     // silently run another bench or drop the JSON output.
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = cli::args();
     let (quick, json_out) = match cli::parse(&args) {
         Ok(parsed) => parsed,
         Err(e) => {

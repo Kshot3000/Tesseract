@@ -231,7 +231,7 @@ fn mainnet(dir: &Path) {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = tesseract::cli::args();
     let (Some(out), rest) = (args.first(), &args[1.min(args.len())..]) else {
         eprintln!("usage: vectors <out-dir> [--mainnet]");
         std::process::exit(2);

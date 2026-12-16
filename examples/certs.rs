@@ -15,7 +15,7 @@ use tesseract::vote::*;
 fn main() {
     // Strict CLI (issue #249): any argument used to be ignored, so a
     // typo'd or misremembered flag still produced this bench's numbers.
-    if let Some(a) = std::env::args().nth(1) {
+    if let Some(a) = tesseract::cli::args().into_iter().next() {
         eprintln!("unknown argument {a} — certs takes no arguments");
         std::process::exit(2);
     }

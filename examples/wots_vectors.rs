@@ -163,7 +163,7 @@ fn vectors<H: DomainHash>(instance: &str, note: &str) -> String {
 fn main() {
     // Strict CLI (issue #249): any argument used to be ignored, so a
     // typo'd or misremembered flag still produced this bench's numbers.
-    if let Some(a) = std::env::args().nth(1) {
+    if let Some(a) = tesseract::cli::args().into_iter().next() {
         eprintln!("unknown argument {a} — wots_vectors takes no arguments");
         std::process::exit(2);
     }

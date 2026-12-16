@@ -48,13 +48,16 @@ export async function run(lc, files, now) {
     check(tip && tip.blockNo === BigInt(exp.tip.block_no), `${kes}: tip block_no`);
     check(tip && tip.slot === BigInt(exp.tip.slot), `${kes}: tip slot`);
     check(chain.nonce(exp.nonce.epoch) === exp.nonce.value, `${kes}: epoch ${exp.nonce.epoch} nonce`);
-    let threw = false;
+    let nonceError = "";
     try {
       chain.nonce(exp.nonce.epoch + 1);
-    } catch {
-      threw = true;
+    } catch (e) {
+      nonceError = e.message;
     }
-    check(threw, `${kes}: nonce past the next epoch is refused`);
+    check(
+      nonceError.includes("is more than one past tip epoch"),
+      `${kes}: nonce past the next epoch is refused with its reason: ${nonceError}`,
+    );
 
     // Replayed and out-of-order blocks are refused; the tip stays.
     const again = chain.apply(blocks[blocks.length - 1]);

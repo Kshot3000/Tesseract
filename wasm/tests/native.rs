@@ -90,3 +90,72 @@ fn alloc_and_free_round_trip() {
     unsafe { tw_free(p, 16) };
     assert_eq!(tw_abi_version(), 1);
 }
+
+#[test]
+fn every_live_chain_refusal_sets_its_own_error() {
+    // Issue #405: five refusals on a live handle used to leave the error
+    // empty on a fresh chain, or stale from an earlier refusal.
+    let params = Params::small();
+    let Simulation {
+        genesis, blocks, ..
+    } = simulate(&params, 3, 1, 50);
+    let g = genesis.encode().unwrap();
+    unsafe {
+        let c = tw_chain_open(g.as_ptr(), g.len());
+        assert!(!c.is_null());
+        assert_eq!(last_error(c), "");
+        let mut out = [0u8; 48];
+
+        // Each message differs from the one before it, so exact equality
+        // pins both the fresh-chain and stale-replacement cases.
+        assert_eq!(tw_chain_tip(c, out.as_mut_ptr()), TW_INVALID);
+        assert_eq!(last_error(c), "no block applied yet");
+        assert_eq!(tw_chain_tip(c, std::ptr::null_mut()), TW_ERR_NULL);
+        assert_eq!(last_error(c), "null tip output");
+        assert_eq!(tw_chain_nonce(c, 99, out.as_mut_ptr()), TW_ERR_PARAM);
+        assert_eq!(last_error(c), "epoch 99 is more than one past tip epoch 0");
+        assert_eq!(tw_chain_nonce(c, 0, std::ptr::null_mut()), TW_ERR_NULL);
+        assert_eq!(last_error(c), "null nonce output");
+        assert_eq!(tw_chain_apply(c, std::ptr::null(), 5), TW_ERR_NULL);
+        assert_eq!(last_error(c), "null block");
+
+        // Errno-style reads: a successful nonce or tip does not erase the
+        // reason a host may still be about to read. A successful apply
+        // does clear it, as it always has.
+        assert_eq!(tw_chain_nonce(c, 0, out.as_mut_ptr()), TW_OK);
+        assert_eq!(last_error(c), "null block");
+        for b in &blocks {
+            let e = wire::encode_block(b);
+            assert_eq!(tw_chain_apply(c, e.as_ptr(), e.len()), TW_OK);
+        }
+        assert_eq!(last_error(c), "");
+        let bad = [1u8, 2, 3];
+        assert_eq!(tw_chain_apply(c, bad.as_ptr(), bad.len()), TW_ERR_DECODE);
+        let decode_error = last_error(c);
+        assert!(decode_error.starts_with("block does not decode:"));
+        assert_eq!(tw_chain_tip(c, out.as_mut_ptr()), TW_OK);
+        assert_eq!(last_error(c), decode_error);
+
+        // Documented exceptions: no handle, or a standalone primitive,
+        // means a return code only; neither rewrites this chain's error.
+        assert_eq!(
+            tw_chain_apply(std::ptr::null_mut(), out.as_ptr(), 1),
+            TW_ERR_NULL
+        );
+        assert_eq!(
+            tw_chain_tip(std::ptr::null(), out.as_mut_ptr()),
+            TW_ERR_NULL
+        );
+        assert_eq!(
+            tw_chain_nonce(std::ptr::null(), 0, out.as_mut_ptr()),
+            TW_ERR_NULL
+        );
+        let pk = [0u8; 32];
+        assert_eq!(
+            tw_hkes_verify(pk.as_ptr(), 0, 1, 0, 0, pk.as_ptr(), 0, pk.as_ptr(), 0),
+            TW_ERR_PARAM
+        );
+        assert_eq!(last_error(c), decode_error);
+        tw_chain_close(c);
+    }
+}

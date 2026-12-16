@@ -22,6 +22,7 @@
 //! that sees a trap must discard the instance, not keep using it.
 
 use std::slice;
+use std::sync::Mutex;
 
 use tesseract::block::COLD_VK_LEN;
 use tesseract::genesis::Genesis;
@@ -122,7 +123,24 @@ pub unsafe extern "C" fn tw_free(p: *mut u8, len: usize) {
 /// and every block applied since, plus the reason for the last refusal.
 pub struct TwChain {
     ledger: Ledger,
-    last_error: String,
+    // Interior mutability because the read exports take a const handle
+    // and their refusals must still record why (issue #405). This does
+    // not make a handle safe to use concurrently: the ledger beside it
+    // is not locked.
+    last_error: Mutex<String>,
+}
+
+impl TwChain {
+    fn set_error(&self, msg: String) {
+        *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = msg;
+    }
+
+    fn error(&self) -> String {
+        self.last_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
 }
 
 /// Open a chain from an encoded genesis. Returns a handle, or null if the
@@ -148,7 +166,7 @@ pub unsafe extern "C" fn tw_chain_open(genesis: *const u8, len: usize) -> *mut T
     match g.ledger() {
         Ok(ledger) => Box::into_raw(Box::new(TwChain {
             ledger,
-            last_error: String::new(),
+            last_error: Mutex::new(String::new()),
         })),
         Err(e) => {
             set_open_error(format!("genesis registration refused: {e}"));
@@ -168,8 +186,8 @@ fn set_open_error(s: String) {
 /// Validate one encoded block against the chain and, if it is valid,
 /// apply it. `TW_OK`: applied, the tip moved. `TW_INVALID`: the ledger
 /// refused it (wrong parent, bad signature, not a leader, ...).
-/// `TW_ERR_DECODE`: not a well-formed block. On anything but `TW_OK` the
-/// chain is unchanged and `tw_last_error` says why.
+/// `TW_ERR_DECODE`: not a well-formed block. On anything but `TW_OK` with
+/// a live handle the chain is unchanged and `tw_last_error` says why.
 ///
 /// # Safety
 /// `chain` must come from `tw_chain_open`; `block` must point to `len`
@@ -180,12 +198,13 @@ pub unsafe extern "C" fn tw_chain_apply(chain: *mut TwChain, block: *const u8, l
         return TW_ERR_NULL;
     };
     let Some(bytes) = input(block, len) else {
+        c.set_error("null block".into());
         return TW_ERR_NULL;
     };
     let b = match wire::decode_block(bytes, &c.ledger.params) {
         Ok(b) => b,
         Err(e) => {
-            c.last_error = format!("block does not decode: {e}");
+            c.set_error(format!("block does not decode: {e}"));
             return TW_ERR_DECODE;
         }
     };
@@ -199,27 +218,34 @@ pub unsafe extern "C" fn tw_chain_apply(chain: *mut TwChain, block: *const u8, l
     match next.apply_block(&b) {
         Ok(()) => {
             c.ledger = next;
-            c.last_error.clear();
+            c.set_error(String::new());
             TW_OK
         }
         Err(e) => {
-            c.last_error = format!("block refused: {e}");
+            c.set_error(format!("block refused: {e}"));
             TW_INVALID
         }
     }
 }
 
 /// Write the tip to `out` (48 bytes: block hash, block number u64 LE,
-/// slot u64 LE). `TW_INVALID` if no block has been applied yet.
+/// slot u64 LE). `TW_INVALID` if no block has been applied yet. On a
+/// refusal with a live handle, `tw_last_error` says why; success leaves
+/// an earlier refusal's reason in place.
 ///
 /// # Safety
 /// `chain` from `tw_chain_open`; `out` writable for 48 bytes.
 #[no_mangle]
 pub unsafe extern "C" fn tw_chain_tip(chain: *const TwChain, out: *mut u8) -> i32 {
-    let (Some(c), false) = (chain.as_ref(), out.is_null()) else {
+    let Some(c) = chain.as_ref() else {
         return TW_ERR_NULL;
     };
+    if out.is_null() {
+        c.set_error("null tip output".into());
+        return TW_ERR_NULL;
+    }
     let Some((hash, block_no, slot)) = c.ledger.tip() else {
+        c.set_error("no block applied yet".into());
         return TW_INVALID;
     };
     write(out, &hash);
@@ -231,20 +257,29 @@ pub unsafe extern "C" fn tw_chain_tip(chain: *const TwChain, out: *mut u8) -> i3
 /// Write the epoch nonce for `epoch` to `out` (32 bytes), as the chain
 /// stands: for an epoch whose nonce is not final yet, the value it would
 /// take if no more blocks came. `epoch` may be at most one past the tip's
-/// epoch. Changes nothing.
+/// epoch. Changes no ledger state. On a refusal with a live handle,
+/// `tw_last_error` says why; success leaves an earlier refusal's reason
+/// in place.
 ///
 /// # Safety
 /// `chain` from `tw_chain_open`; `out` writable for 32 bytes.
 #[no_mangle]
 pub unsafe extern "C" fn tw_chain_nonce(chain: *const TwChain, epoch: u64, out: *mut u8) -> i32 {
-    let (Some(c), false) = (chain.as_ref(), out.is_null()) else {
+    let Some(c) = chain.as_ref() else {
         return TW_ERR_NULL;
     };
+    if out.is_null() {
+        c.set_error("null nonce output".into());
+        return TW_ERR_NULL;
+    }
     let tip_epoch = c
         .ledger
         .tip()
         .map_or(0, |(_, _, slot)| c.ledger.params.epoch_of(slot));
-    if epoch > tip_epoch + 1 {
+    if epoch > tip_epoch.saturating_add(1) {
+        c.set_error(format!(
+            "epoch {epoch} is more than one past tip epoch {tip_epoch}"
+        ));
         return TW_ERR_PARAM;
     }
     let mut l = c.ledger.clone();
@@ -253,15 +288,20 @@ pub unsafe extern "C" fn tw_chain_nonce(chain: *const TwChain, epoch: u64, out: 
 }
 
 /// Copy the reason for the last refusal into `out` (UTF-8, at most `cap`
-/// bytes) and return its full length. With a null `chain`, the reason
-/// `tw_chain_open` last returned null. Empty when nothing was refused.
+/// bytes) and return its full length. Every non-`TW_OK` chain call with a
+/// live handle sets its own reason; read it after such a return, because
+/// a successful tip or nonce read leaves it in place (a successful apply
+/// clears it). With a null `chain`, the reason `tw_chain_open` last
+/// returned null. Null-chain calls and the standalone primitive checks
+/// have no handle to store into and return a code only. For a live
+/// handle, empty when nothing was refused or after a successful apply.
 ///
 /// # Safety
 /// `chain` null or from `tw_chain_open`; `out` writable for `cap` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn tw_last_error(chain: *const TwChain, out: *mut u8, cap: usize) -> usize {
     let msg = match chain.as_ref() {
-        Some(c) => c.last_error.clone(),
+        Some(c) => c.error(),
         None => OPEN_ERROR.with(|e| e.borrow().clone()),
     };
     if !out.is_null() {

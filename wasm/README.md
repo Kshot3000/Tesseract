@@ -70,7 +70,7 @@ chain.close();
 | `tw_chain_apply(chain, block, len)` | Validate one block (`encode_block`) and apply it if valid |
 | `tw_chain_tip(chain, out48)` | Tip hash, block number, slot |
 | `tw_chain_nonce(chain, epoch, out32)` | An epoch's nonce, at most one epoch past the tip's |
-| `tw_last_error(chain, out, cap)` | Why the last call was refused (null chain: why `tw_chain_open` failed) |
+| `tw_last_error(chain, out, cap)` | Why the last live-chain call was refused (null chain: why `tw_chain_open` failed) |
 | `tw_chain_close(chain)` | Free the handle |
 | `tw_hkes_verify`, `tw_hkes_verify_anchor`, `tw_hkes_verify_slot` | Hash-KES checks, as in the [C ABI](../ffi/README.md) |
 | `tw_ivrf_verify` | iVRF proof check, returning the leader and nonce outputs |
@@ -79,6 +79,12 @@ chain.close();
 
 Return codes match the C ABI: `0` ok, `1` checked and refused, `-1` null
 pointer, `-2` parameter out of range, `-5` does not decode.
+
+Every non-ok chain call with a live handle sets its own `tw_last_error`
+reason (issue #405). Read it after such a return: like `errno`, a successful
+tip or nonce read leaves an earlier reason in place, while a successful apply
+clears it. Null-chain calls and the standalone primitive checks have no handle
+to store into and return a code only.
 
 `fips204` and `fips205` pull in `getrandom`, which has no source of
 randomness on `wasm32-unknown-unknown`. The module registers one that

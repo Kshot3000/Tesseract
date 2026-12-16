@@ -235,7 +235,7 @@ export class Chain {
     if (e === null) throw new Error(`nonce(${epoch}): ${codeName(ERR_PARAM)}`);
     return this.lc._with([32], ([p]) => {
       const code = this.lc.x.tw_chain_nonce(h, e, p);
-      if (code !== OK) throw new Error(`nonce(${epoch}): ${codeName(code)}`);
+      if (code !== OK) throw new Error(`nonce(${epoch}): ${codeName(code)}: ${this.lc._lastError(h)}`);
       return hex(this.lc._read(p, 32));
     });
   }

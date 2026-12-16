@@ -365,7 +365,7 @@ static void test_cold(void) {
   uint8_t seed[32], vk[TESS_COLD_VK_LEN], id[32], kes[32], hot[32], got[32], other_vk[TESS_COLD_VK_LEN];
   fill(seed, 32, 0x66);
   fill(kes, 32, 0x77);
-  fill(hot, 32, 0x88);
+  fill(hot, 32, 0x03); /* decompresses as a non-weak Ed25519 point */
   tess_cold *k = NULL, *k2 = NULL;
   EQ(tess_cold_generate(seed, &k), TESS_OK);
   EQ(tess_cold_vk(k, vk), TESS_OK);

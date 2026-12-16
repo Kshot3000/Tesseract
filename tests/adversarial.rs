@@ -114,7 +114,7 @@ fn era_blocks(kes: KesScheme) -> Vec<(Ledger, Block)> {
             let params = ledger.params.clone();
             let oc = pool
                 .cold
-                .issue_opcert(params.scheme_id_at(s), Some([5; 32]), [6; 32], 1, 0);
+                .issue_opcert(params.scheme_id_at(s), Some([3; 32]), [6; 32], 1, 0);
             let commitment = pool.prepare_commitment(4, params.slots_per_epoch);
             (
                 vec![

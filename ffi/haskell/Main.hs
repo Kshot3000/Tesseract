@@ -163,7 +163,7 @@ main = do
   vk <- coldVerKey cold
   check "pool id" (isRight (poolId vk))
   let kes = BS.replicate 32 0x77
-      hot = BS.replicate 32 0x88
+      hot = BS.replicate 32 0x03 -- decompresses as a non-weak Ed25519 point
   oc <- ok "issue" <$> opCertIssue cold 3 Nothing kes 9 4
   check "opcert verify" (opCertVerify vk oc == Right ())
   check "opcert fields" (opCertFields oc == Right (OpCertFields 3 kes 9 4 Nothing))

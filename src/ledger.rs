@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
-use crate::block::{pool_id, Block, Header, HeaderBody, OpCert, Registration};
+use crate::block::{
+    classical_vk_decodes_nonweak, pool_id, Block, Header, HeaderBody, OpCert, Registration,
+};
 use crate::hash::{h, Hash};
 use crate::hashkes::{self, PeriodAnchor};
 use crate::ivrf;
@@ -422,6 +424,17 @@ impl Ledger {
         let def = scheme::lookup(oc.scheme_id).ok_or(Error::UnknownScheme(oc.scheme_id))?;
         if def.classical != oc.classical_vk.is_some() {
             return Err(Error::CredentialMismatch);
+        }
+        // Issue #427: presence is not a key. An undecodable or weak
+        // Ed25519 point can never pass the strict header verifier, so
+        // refuse it before the counter, a pending promotion, or an
+        // activation slot is consumed.
+        if oc
+            .classical_vk
+            .as_ref()
+            .is_some_and(|vk| !classical_vk_decodes_nonweak(vk))
+        {
+            return Err(Error::BadOpCert);
         }
         if !oc.verify(&p.cold_vk) {
             return Err(Error::BadOpCert);

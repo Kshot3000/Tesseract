@@ -1,5 +1,6 @@
 //! Block headers, operational certificates and cold keys.
 
+use ed25519_dalek::VerifyingKey;
 use fips205::slh_dsa_sha2_128s as slh;
 use fips205::traits::{KeyGen, SerDes, Signer, Verifier};
 
@@ -76,6 +77,17 @@ impl ColdKey {
 
 pub fn pool_id(cold_vk: &[u8]) -> Hash {
     h("tesseract/pool-id", &[cold_vk])
+}
+
+/// True iff `vk` decompresses as an Ed25519 verifying key and is not a
+/// weak (small-order) point (issue #427). Those are the strict header
+/// verifier's necessary key conditions: `VerifyingKey::from_bytes` refuses
+/// an undecodable point, and `verify_strict` refuses a weak key for every
+/// signature. Registration and the C ABI issuer share this one predicate,
+/// so neither lands or signs a certificate rejected for either condition.
+/// It does not prove the operator holds the corresponding secret.
+pub fn classical_vk_decodes_nonweak(vk: &[u8; 32]) -> bool {
+    VerifyingKey::from_bytes(vk).is_ok_and(|vk| !vk.is_weak())
 }
 
 /// Operational certificate: the cold key delegates block signing to a KES key

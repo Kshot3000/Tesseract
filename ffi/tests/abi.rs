@@ -121,7 +121,7 @@ fn opcerts_from_the_abi_verify_in_the_crate() {
     assert_eq!(unsafe { tess_cold_vk(k, vk.as_mut_ptr()) }, TESS_OK);
     assert_eq!(&vk[..], &direct.vk[..]);
     let kes = [0x9eu8; 32];
-    let hot = [0x7fu8; 32];
+    let hot = [3u8; 32]; // decompresses as a non-weak Ed25519 point
     let mut out = vec![0u8; tess_opcert_len(1)];
     let mut n = 0usize;
     let rc = unsafe {

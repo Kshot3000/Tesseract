@@ -121,21 +121,30 @@ def main():
     if missing:
         print(f"missing configs: {missing}")
         sys.exit(1)
-    print(f"{len(todo)} runs, {jobs} workers -> {OUT}", flush=True)
-    recs = {}
-    with ThreadPoolExecutor(max_workers=jobs) as ex:
-        for tag, rec in ex.map(run_one, todo):
-            recs[tag] = rec
-    # Merge with the checked records already in OUT (latest per tag,
-    # unknowns refused above), rewrite in TAGS order. The snapshot
-    # read at the start is the one judged; re-reading here would let
-    # an unchecked record into the rewrite.
-    all_recs = dict(latest)
-    all_recs.update(recs)
-    with open(OUT, "w", encoding="utf-8") as f:
-        for tag in TAGS:
-            if tag in all_recs:
-                f.write(json.dumps(all_recs[tag]) + "\n")
+    # Issue #445: open without truncating before any simulation. An
+    # unwritable output used to be discovered only after the whole
+    # in-memory matrix had run, and the previous evidence must stay
+    # in place until the rewrite below.
+    out_f = base.open_output(OUT, "combined_cuts_144.py")
+    try:
+        print(f"{len(todo)} runs, {jobs} workers -> {OUT}", flush=True)
+        recs = {}
+        with ThreadPoolExecutor(max_workers=jobs) as ex:
+            for tag, rec in ex.map(run_one, todo):
+                recs[tag] = rec
+        # Merge with the checked records already in OUT (latest per tag,
+        # unknowns refused above), rewrite in TAGS order. The snapshot
+        # read at the start is the one judged; re-reading here would let
+        # an unchecked record into the rewrite.
+        all_recs = dict(latest)
+        all_recs.update(recs)
+        base.write_output(
+            out_f, OUT, "combined_cuts_144.py",
+            "".join(json.dumps(all_recs[tag]) + "\n"
+                    for tag in TAGS if tag in all_recs),
+            rewrite=True)
+    finally:
+        out_f.close()
     # Issue #437: rc=0 whose output does not extract completely
     # (report drift, an empty stub) is a failed run too -- the record
     # stays in the file for inspection, and resume re-runs it because

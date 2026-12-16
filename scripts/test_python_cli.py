@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Issues #266/#403/#437: the Python evidence scripts refuse arguments
-they do not understand, a runner whose runs failed does not exit 0,
-a resume record is the run its tag names, not the tag alone, and a
-record without the complete metrics it exists to carry is not done.
+"""Issues #266/#403/#437/#445: the Python evidence scripts refuse
+arguments they do not understand, a runner whose runs failed does
+not exit 0, a resume record is the run its tag names, not the tag
+alone, a record without the complete metrics it exists to carry is
+not done, and an unwritable output refuses before simulation work.
 
 Refusals must be fast, exit 2, name the argument, and touch no output
 file. Valid paths use a stub netsim and temp outputs only -- no real
@@ -340,6 +341,103 @@ if "late" in a:
         after = [json.loads(l) for l in out.read_text().splitlines()]
         self.assertEqual(len(after), 24)
         self.assertTrue(all(r["metrics"] == {} for r in after))
+
+    def test_runners_open_output_before_simulation(self):
+        # Issue #445: a missing parent used to cost one #134 run or
+        # the whole 24-run in-memory #144 matrix, then traceback.
+        # The counting wrapper proves netsim is not called at all,
+        # and can snapshot the output it sees during the first run.
+        counting = self.tmp / "netsim-counting"
+        counting.write_text(f"#!{sys.executable}\n" + """
+import os, subprocess, sys
+with open(os.environ["STUB_COUNT"], "a") as f:
+    f.write("x\\n")
+snapshot = os.environ.get("STUB_SNAPSHOT")
+if snapshot and not os.path.exists(snapshot):
+    with open(os.environ["STUB_OUTPUT"], "rb") as f:
+        data = f.read()
+    with open(snapshot, "wb") as f:
+        f.write(data)
+sys.exit(subprocess.run(
+    [os.environ["STUB_REAL"]] + sys.argv[1:]).returncode)
+""")
+        counting.chmod(0o755)
+
+        def counted(name, out, outenv, snapshot=None):
+            count = self.tmp / f"{name}.count"
+            env = {outenv: str(out), "NETSIM_BIN": str(counting),
+                   "STUB_COUNT": str(count), "STUB_REAL": str(self.stub),
+                   "STUB_OUTPUT": str(out)}
+            if snapshot is not None:
+                env["STUB_SNAPSHOT"] = str(snapshot)
+            return count, env
+
+        for name, args, outenv in (
+                ("445-134-missing",
+                 ["scripts/combined_cuts_134.py", "c-honest-mesh"],
+                 "RUN134_OUT"),
+                ("445-144-missing",
+                 ["scripts/combined_cuts_144.py", "--jobs", "6"],
+                 "RUN144_OUT")):
+            out = self.tmp / name / "out.jsonl"
+            count, env = counted(name, out, outenv)
+            self.refused(run(args, env), str(out))
+            self.assertFalse(count.exists(), name)
+            self.assertFalse(out.exists(), name)
+
+        ok134 = committed("bench/results/combined-134-post137.jsonl")[0]
+        recs144 = committed("bench/results/combined-144-rand3-f1.jsonl")
+        if os.geteuid() != 0:
+            # Root can write a 0o444 file, so only a normal user can
+            # pin the read-only leg; CI is that user.
+            for name, args, outenv, seed in (
+                    ("445-134-readonly",
+                     ["scripts/combined_cuts_134.py", "c-honest-mesh"],
+                     "RUN134_OUT", []),
+                    ("445-144-readonly",
+                     ["scripts/combined_cuts_144.py", "--jobs", "1"],
+                     "RUN144_OUT", recs144[:1])):
+                out = self.write(f"{name}.jsonl", seed)
+                before = out.read_bytes()
+                out.chmod(0o444)
+                count, env = counted(name, out, outenv)
+                self.refused(run(args, env), str(out))
+                self.assertFalse(count.exists(), name)
+                self.assertEqual(out.read_bytes(), before)
+
+        # A #134 skip-only invocation writes nothing, so a read-only
+        # completed output is not refused.
+        out = self.write("445-134-done.jsonl", [ok134])
+        before = out.read_bytes()
+        out.chmod(0o444)
+        count, env = counted("445-134-done", out, "RUN134_OUT")
+        p = run(["scripts/combined_cuts_134.py", ok134["tag"]], env)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("skip (already done)", p.stdout)
+        self.assertFalse(count.exists())
+        self.assertEqual(out.read_bytes(), before)
+
+        # Opening is not truncating: during the first run of each
+        # runner the previous evidence is still exactly in place.
+        out = self.write("445-134-append.jsonl", [ok134])
+        before = out.read_bytes()
+        snapshot = self.tmp / "445-134.snapshot"
+        count, env = counted("445-134-append", out, "RUN134_OUT", snapshot)
+        p = run(["scripts/combined_cuts_134.py", "c-honest-ring1"], env)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(snapshot.read_bytes(), before)
+        self.assertTrue(out.read_bytes().startswith(before))
+        self.assertEqual(len(count.read_text().splitlines()), 1)
+
+        out = self.write("445-144-rewrite.jsonl", recs144[:1])
+        before = out.read_bytes()
+        snapshot = self.tmp / "445-144.snapshot"
+        count, env = counted("445-144-rewrite", out, "RUN144_OUT", snapshot)
+        p = run(["scripts/combined_cuts_144.py", "--jobs", "1"], env)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(snapshot.read_bytes(), before)
+        self.assertEqual(len(out.read_text().splitlines()), 24)
+        self.assertEqual(len(count.read_text().splitlines()), 23)
 
 
 if __name__ == "__main__":

@@ -248,6 +248,23 @@ pub enum KesSig {
 }
 
 impl KesSig {
+    /// Whether every params-independent fixed width can be written
+    /// exactly (issue #439): the ML-DSA verification key and
+    /// signature at their exact lengths — the wire form carries no
+    /// lengths, so a byte moved across their boundary is the same
+    /// bytes — with its path count in one byte, or the hash forms'
+    /// own #435 widths. Canonical depths, periods and ranges stay
+    /// the decoder's check.
+    pub(crate) fn fits_fixed_widths(&self) -> bool {
+        match self {
+            KesSig::MlDsa(s) => {
+                s.vk.len() == VK_LEN && s.sig.len() == SIG_LEN && u8::try_from(s.path.len()).is_ok()
+            }
+            KesSig::Hash(s) => s.fits_fixed_widths(),
+            KesSig::Slot(s) => s.fits_fixed_widths(),
+        }
+    }
+
     pub fn encode(&self, out: &mut Vec<u8>) {
         match self {
             KesSig::MlDsa(s) => {
@@ -257,7 +274,8 @@ impl KesSig {
             // Header bytes are hash inputs, so this path stays total
             // (and truncating for hand-built values) until that
             // hash-semantics decision is taken; issue #435 names it
-            // open. The standalone encoders refuse.
+            // open. The standalone encoders and the justification
+            // envelope (issue #439) refuse.
             KesSig::Hash(s) => {
                 out.push(1);
                 s.encode_unchecked(out)

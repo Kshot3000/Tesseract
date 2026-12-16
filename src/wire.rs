@@ -1184,16 +1184,29 @@ pub fn decode_peras_telescope_cert_short(
 /// states: a 2-byte header count, then each header behind a 2-byte length.
 /// None when the value cannot be carried in that layout, or when the
 /// decoder would refuse its framing anyway: more headers than the count
-/// holds, a header over [`MAX_HEADER_BYTES`], or headers not strictly
+/// holds, a header over [`MAX_HEADER_BYTES`], headers not strictly
 /// increasing in the canonical `(block_no, hash)` order (a reordering or
-/// a duplicate). This takes no `Params`, so it does not check the headers
-/// themselves: one with, say, a wrong-length iVRF path or an out-of-range
-/// KES period can still encode here and be refused by the decoder.
+/// a duplicate), or a header whose params-independent fixed widths
+/// cannot be written exactly (issue #439: a hash-KES offset past its
+/// 4-byte field shipped byte-identically to a smaller offset, a
+/// 256-node field wrote a count byte of 0, and the ML-DSA vk/sig carry
+/// no lengths, so a byte moved across their boundary was the same
+/// header bytes). This envelope is not a hash input, so refusing here
+/// touches no hash semantics; `Header::encode` and the block path stay
+/// total. This takes no `Params`, so it does not check canonical
+/// depths, periods, scheme shape or validity: a header with, say, a
+/// wrong-depth iVRF path or an out-of-range KES period can still
+/// encode here and be refused by the decoder.
 pub fn encode_justification(j: &Justification) -> Option<Vec<u8>> {
     let count = u16::try_from(j.headers.len()).ok()?;
     let mut encoded = Vec::new();
     let mut prev = None;
     for h in &j.headers {
+        if u8::try_from(h.body.leader_proof.path.len()).is_err()
+            || h.kes_sig.as_ref().is_some_and(|s| !s.fits_fixed_widths())
+        {
+            return None;
+        }
         let bytes = h.encode();
         if bytes.len() > MAX_HEADER_BYTES {
             return None;

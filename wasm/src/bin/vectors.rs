@@ -21,7 +21,9 @@
 //! Every key here comes from a fixed seed: test material only.
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Seek, SeekFrom, Write as IoWrite};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use tesseract::block::{ColdKey, Registration};
@@ -41,8 +43,64 @@ fn hex(b: &[u8]) -> String {
     })
 }
 
-fn chain(dir: &Path, kes: KesScheme) {
-    std::fs::create_dir_all(dir).unwrap();
+/// One output, pre-opened before any generation work (issue #455).
+struct Out {
+    path: PathBuf,
+    file: File,
+}
+
+/// The five outputs of one chain directory.
+struct ChainOuts {
+    genesis: Out,
+    blocks: Out,
+    bad_registration: Out,
+    next: Out,
+    expected: Out,
+}
+
+fn die(msg: String) -> ! {
+    eprintln!("vectors: {msg}");
+    std::process::exit(2)
+}
+
+/// Open `path` for writing without truncating it: an unwritable output
+/// is refused up front, exit 2 naming the path, while the previous
+/// vector set is still intact. This is not atomicity — a failure
+/// during the final writes themselves can still leave a partial set,
+/// and a refusal may have created earlier missing outputs empty.
+fn preopen(path: PathBuf) -> Out {
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .unwrap_or_else(|e| die(format!("{}: {e}", path.display())));
+    Out { path, file }
+}
+
+fn chain_outs(dir: &Path) -> ChainOuts {
+    fs::create_dir_all(dir).unwrap_or_else(|e| die(format!("{}: {e}", dir.display())));
+    ChainOuts {
+        genesis: preopen(dir.join("genesis.bin")),
+        blocks: preopen(dir.join("blocks.bin")),
+        bad_registration: preopen(dir.join("bad-registration.bin")),
+        next: preopen(dir.join("next.bin")),
+        expected: preopen(dir.join("expected.json")),
+    }
+}
+
+/// Replace through the pre-opened handle, so a shorter regeneration
+/// never leaves a tail of a longer previous file.
+fn write_out(out: &mut Out, bytes: &[u8]) {
+    let write = |file: &mut File| -> std::io::Result<()> {
+        file.set_len(0)?;
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(bytes)
+    };
+    write(&mut out.file).unwrap_or_else(|e| die(format!("{}: {e}", out.path.display())));
+}
+
+fn chain(outs: &mut ChainOuts, kes: KesScheme) {
     let params = Params::small().with_kes(kes);
     let Simulation {
         genesis,
@@ -50,14 +108,14 @@ fn chain(dir: &Path, kes: KesScheme) {
         mut forgers,
         state,
     } = simulate(&params, 4, 3, 90);
-    std::fs::write(dir.join("genesis.bin"), genesis.encode().unwrap()).unwrap();
+    write_out(&mut outs.genesis, &genesis.encode().unwrap());
     let mut all = Vec::new();
     for b in &blocks {
         let e = wire::encode_block(b);
         all.extend_from_slice(&(e.len() as u32).to_le_bytes());
         all.extend_from_slice(&e);
     }
-    std::fs::write(dir.join("blocks.bin"), &all).unwrap();
+    write_out(&mut outs.blocks, &all);
 
     // The native time to rebuild and validate, for comparison.
     let t = Instant::now();
@@ -106,12 +164,8 @@ fn chain(dir: &Path, kes: KesScheme) {
     }
     let refused = state.clone().apply_block(&forged[0]).unwrap_err();
     state.clone().apply_block(&forged[1]).unwrap();
-    std::fs::write(
-        dir.join("bad-registration.bin"),
-        wire::encode_block(&forged[0]),
-    )
-    .unwrap();
-    std::fs::write(dir.join("next.bin"), wire::encode_block(&forged[1])).unwrap();
+    write_out(&mut outs.bad_registration, &wire::encode_block(&forged[0]));
+    write_out(&mut outs.next, &wire::encode_block(&forged[1]));
     let next_hash = forged[1].header.hash();
 
     let json = format!(
@@ -128,7 +182,7 @@ fn chain(dir: &Path, kes: KesScheme) {
         hex(&next_hash),
         forged[1].header.body.slot,
     );
-    std::fs::write(dir.join("expected.json"), json).unwrap();
+    write_out(&mut outs.expected, json.as_bytes());
     println!(
         "{kes:?}: {} blocks, {} bytes, native validation {native_ms:.1} ms",
         blocks.len(),
@@ -136,7 +190,7 @@ fn chain(dir: &Path, kes: KesScheme) {
     );
 }
 
-fn mainnet(dir: &Path) {
+fn mainnet(json_out: &mut Out) {
     let p = Params::cardano_mainnet_like();
     let (periods, spp, spe) = (p.max_kes_periods, p.slots_per_kes_period, p.slots_per_epoch);
     let seed: Hash = [7; 32];
@@ -198,7 +252,7 @@ fn mainnet(dir: &Path) {
         hex(&cold.vk),
         hex(&oc_b),
     );
-    std::fs::write(dir.join("mainnet.json"), json).unwrap();
+    write_out(json_out, json.as_bytes());
 
     // Native verification times, to set beside the WebAssembly ones.
     let time = |n: u32, f: &dyn Fn() -> bool| {
@@ -241,9 +295,17 @@ fn main() {
         std::process::exit(2);
     }
     let out = Path::new(out);
-    chain(&out.join("anchored"), KesScheme::HashAnchored);
-    chain(&out.join("wots"), KesScheme::HashWots);
-    if rest.iter().any(|a| a == "--mainnet") {
-        mainnet(out);
+    // Pre-open every output this run will write before any simulation
+    // or key generation (issue #455), mainnet.json included.
+    let mut anchored = chain_outs(&out.join("anchored"));
+    let mut wots = chain_outs(&out.join("wots"));
+    let mut mainnet_out = rest
+        .iter()
+        .any(|a| a == "--mainnet")
+        .then(|| preopen(out.join("mainnet.json")));
+    chain(&mut anchored, KesScheme::HashAnchored);
+    chain(&mut wots, KesScheme::HashWots);
+    if let Some(mainnet_out) = &mut mainnet_out {
+        mainnet(mainnet_out);
     }
 }

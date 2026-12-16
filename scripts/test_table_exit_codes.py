@@ -179,13 +179,21 @@ class TableExitCodes(unittest.TestCase):
         # math.isfinite, and corrupt bytes / parser-limit lines crashed
         # the reader -- malformed input is a named exit 2, no traceback.
         self.failed(mutated(lambda r: r.update(secs=10 ** 400)), "secs", name)
+        # The deep line may hit the parser limit or parse and fail the
+        # record shape, by interpreter; either is a named exit 2 at :1:.
         for label, data in (("invalid UTF-8", b"\xff\fe\n"),
-                            ("invalid JSON", b"[" * 10000 + b"]" * 10000 + b"\n"),
+                            (":1:", b"[" * 10000 + b"]" * 10000 + b"\n"),
                             ("invalid JSON", b'{"tag": "x", "rc": '
                              + b"1" * 5000 + b', "metrics": {}}\n')):
             q = self.tmp / f"corrupt{len(data)}.jsonl"
             q.write_bytes(data)
             self.failed(run(S134, q), label)
+        # The named byte is file-absolute, not decoder-chunk-relative:
+        # an invalid byte after a whole committed file names its place.
+        data = (ROOT / F134).read_bytes()
+        q = self.tmp / "corrupt-end.jsonl"
+        q.write_bytes(data + b"\xff")
+        self.failed(run(S134, q), f"invalid UTF-8 at byte {len(data)}")
         # Latest wins both ways: a corrected re-run appended after a
         # wrong record passes with the committed tables; a wrong
         # re-run cannot hide behind the stale success before it.

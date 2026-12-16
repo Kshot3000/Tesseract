@@ -139,8 +139,11 @@ def read_records(path, prog, missing_ok=False):
     a runner re-runs a tag whose identity is wrong instead of dying.
     """
     try:
-        with open(path, encoding="utf-8") as f:
-            lines = f.readlines()
+        # Bytes decoded once, not text readlines: an incremental
+        # decoder reports a bad byte relative to its current chunk,
+        # so the named offset was wrong on every real evidence file.
+        with open(path, "rb") as f:
+            lines = f.read().decode("utf-8").split("\n")
     except FileNotFoundError as e:
         if missing_ok:
             return []

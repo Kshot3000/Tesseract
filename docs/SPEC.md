@@ -703,9 +703,14 @@ Praos puts the OC (with its cold signature) in every header. With an ML-DSA cold
 costs 2,464 bytes per header and an extra signature check per block. Tesseract
 registers the OC on chain instead:
 
-- `register_opcert(P, OC)` is accepted iff `σ_cold` verifies under `cvk_P` and
-  `OC.counter` is strictly greater than the counter of `P`'s current OC **and**
-  of any OC already pending for `P` (counters never go backwards on a branch).
+- `register_opcert(P, OC)` is accepted only if the scheme id is registered,
+  the classical key is present exactly when that scheme requires it and, when
+  present, decompresses as a non-weak Ed25519 point (issue #427: an
+  undecodable or small-order key can never pass rule 7's strict verification,
+  so it is refused before its counter or an activation slot is consumed),
+  `σ_cold` verifies under `cvk_P`, and `OC.counter` is strictly greater than
+  the counter of `P`'s current OC **and** of any OC already pending for `P`
+  (counters never go backwards on a branch).
   Registering a newer OC replaces a pending one that never took effect;
   a pending one whose activation slot the registration has reached is
   current first, and the newer one queues behind it (issue #286: promotion

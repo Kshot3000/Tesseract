@@ -28,7 +28,7 @@ const REGISTERED: &[(u8, bool)] = &[
 #[test]
 fn opcert_issue_refuses_unregistrable_scheme_and_credential_pairs() {
     let seed = [0xa5u8; 32];
-    let hot = [0x5au8; 32];
+    let hot = [3u8; 32]; // decompresses as a non-weak Ed25519 point
     let kes = [0xc3u8; 32];
     let mut key = ptr::null_mut();
     assert_eq!(

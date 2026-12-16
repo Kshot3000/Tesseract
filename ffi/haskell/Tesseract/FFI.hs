@@ -474,8 +474,9 @@ poolId vk = unsafePerformIO $ withFixed coldVkLen vk $ \v -> outBytes 32 (c_pool
 
 -- | Issue an operational certificate. The scheme id must be registered,
 -- with @Just@ the classical key for 0x01\/0x02\/0x04\/0x06 and @Nothing@
--- for the post-quantum-only 0x03\/0x05\/0x07; any other pair is refused
--- before signing.
+-- for the post-quantum-only 0x03\/0x05\/0x07; any other pair, or a
+-- present key that does not decompress as a non-weak Ed25519 point, is
+-- refused before signing.
 opCertIssue :: ColdKey -> Word8 -> Maybe BS.ByteString -> BS.ByteString -> Word64 -> Word32
             -> IO (Either TessError BS.ByteString)
 opCertIssue (ColdKey fp) sid classical kesPk counter start =

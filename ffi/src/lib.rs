@@ -1001,7 +1001,10 @@ pub unsafe extern "C" fn tess_pool_id(cold_vk: *const u8, id_out: *mut u8) -> i3
 /// be present exactly when that scheme requires it (0x01/0x02/0x04/0x06)
 /// and null for the post-quantum-only schemes (0x03/0x05/0x07); any other
 /// pair is `TESS_ERR_PARAM`, refused before signing, because the ledger
-/// would refuse the certificate at registration (issue #413).
+/// would refuse the certificate at registration (issue #413). A present
+/// key must also decompress as a non-weak Ed25519 point: an undecodable
+/// or small-order key can never pass strict header verification, so it
+/// is `TESS_ERR_PARAM` before signing too (issue #427).
 /// SLH-DSA-128s signing takes a fraction of a second.
 #[no_mangle]
 pub unsafe extern "C" fn tess_opcert_issue(
@@ -1027,6 +1030,14 @@ pub unsafe extern "C" fn tess_opcert_issue(
             return TESS_ERR_PARAM;
         };
         if def.classical != classical.is_some() {
+            return TESS_ERR_PARAM;
+        }
+        // Issue #427: the ledger's key predicate as well as its pair
+        // predicates, still before the buffer check and signing.
+        if classical
+            .as_ref()
+            .is_some_and(|vk| !block::classical_vk_decodes_nonweak(vk))
+        {
             return TESS_ERR_PARAM;
         }
         if out_cap < tess_opcert_len(u8::from(classical.is_some())) {

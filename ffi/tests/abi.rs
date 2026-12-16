@@ -51,13 +51,14 @@ fn hash_kes_matches_the_crate() {
         direct
             .sign(offset, msg.as_bytes())
             .unwrap()
-            .encode(&mut want);
+            .encode(&mut want)
+            .unwrap();
         assert_eq!(&sig[..n], &want[..], "period {period} offset {offset}");
         assert_eq!(st, direct.checkpoint().encode());
         // the wire decoder reads back exactly what was written
         let back = wire::decode_hash_kes_signature(&sig[..n], mp, spp).unwrap();
         let mut again = Vec::new();
-        back.encode(&mut again);
+        back.encode(&mut again).unwrap();
         assert_eq!(again, want);
     }
     unsafe { tess_hkes_free(k) };
@@ -96,7 +97,7 @@ fn ivrf_and_leader_match_the_crate() {
         assert_eq!(rc, TESS_OK);
         let (o, p) = direct.eval(i, &nonce);
         assert_eq!((lo, no), (o.leader, o.nonce));
-        assert_eq!(&proof[..n], &wire::encode_ivrf_proof(&p)[..]);
+        assert_eq!(&proof[..n], &wire::encode_ivrf_proof(&p).unwrap()[..]);
         assert_eq!(wire::decode_ivrf_proof(&proof[..n], slots).unwrap(), p);
         for (stake, total) in [(1u64, 1u64), (1, 3), (7, 1000)] {
             let mut is = 9u8;
@@ -305,7 +306,7 @@ fn anchors_match_the_crate() {
                 TESS_OK
             );
             let mut want = Vec::new();
-            direct.anchor_at(period).unwrap().encode(&mut want);
+            direct.anchor_at(period).unwrap().encode(&mut want).unwrap();
             assert_eq!(&buf[..n], &want[..]);
             assert_eq!(
                 wire::decode_period_anchor(&buf[..n], mp).unwrap(),
@@ -319,7 +320,7 @@ fn anchors_match_the_crate() {
                 TESS_OK
             );
             let mut now = Vec::new();
-            direct.anchor().encode(&mut now);
+            direct.anchor().encode(&mut now).unwrap();
             assert_eq!(&buf[..n], &now[..]);
             assert_eq!(now, want);
             // the slot half from the ABI is the crate's slot half
@@ -354,7 +355,8 @@ fn anchors_match_the_crate() {
                 .sign(9, msg)
                 .unwrap()
                 .slot_part()
-                .encode(&mut want_slot);
+                .encode(&mut want_slot)
+                .unwrap();
             assert_eq!(&slot[..ln], &want_slot[..]);
             assert_eq!(
                 wire::decode_slot_sig(&slot[..ln], spp)

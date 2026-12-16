@@ -254,13 +254,17 @@ impl KesSig {
                 out.push(0);
                 s.encode(out)
             }
+            // Header bytes are hash inputs, so this path stays total
+            // (and truncating for hand-built values) until that
+            // hash-semantics decision is taken; issue #435 names it
+            // open. The standalone encoders refuse.
             KesSig::Hash(s) => {
                 out.push(1);
-                s.encode(out)
+                s.encode_unchecked(out)
             }
             KesSig::Slot(s) => {
                 out.push(2);
-                s.encode(out)
+                s.encode_unchecked(out)
             }
         }
     }

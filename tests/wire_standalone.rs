@@ -37,7 +37,7 @@ fn hash_kes_signature_round_trips() {
     let mut k = HashKesSecret::generate(&[3; 32], MP, SPP);
     k.evolve_to(5);
     let sig = k.sign(SPP - 1, b"msg").unwrap();
-    let bytes = enc(|v| sig.encode(v));
+    let bytes = enc(|v| sig.encode(v).unwrap());
     let back = wire::decode_hash_kes_signature(&bytes, MP, SPP).unwrap();
     assert_eq!(back, sig);
     refuses_prefixes_and_trailing(&bytes, |b| wire::decode_hash_kes_signature(b, MP, SPP));
@@ -66,14 +66,14 @@ fn period_anchor_and_slot_half_round_trip() {
     let mut k = HashKesSecret::generate(&[4; 32], MP, SPP);
     k.evolve_to(2);
     let a = k.anchor();
-    let bytes = enc(|v| a.encode(v));
+    let bytes = enc(|v| a.encode(v).unwrap());
     assert_eq!(wire::decode_period_anchor(&bytes, MP).unwrap(), a);
     refuses_prefixes_and_trailing(&bytes, |b| wire::decode_period_anchor(b, MP));
     assert!(wire::decode_period_anchor(&bytes, 2).is_err());
     assert!(wire::decode_period_anchor(&bytes, 4 * MP).is_err());
 
     let slot = k.sign(7, b"m").unwrap().slot_part();
-    let sb = enc(|v| slot.encode(v));
+    let sb = enc(|v| slot.encode(v).unwrap());
     assert_eq!(wire::decode_slot_sig(&sb, SPP).unwrap(), slot);
     refuses_prefixes_and_trailing(&sb, |b| wire::decode_slot_sig(b, SPP));
     assert!(wire::decode_slot_sig(&sb, 4 * SPP).is_err());
@@ -84,7 +84,7 @@ fn ivrf_proof_round_trips() {
     let slots = 300;
     let k = IvrfKey::generate(&[5; 32], 1, slots);
     let (_, p) = k.eval(123, &[6; 32]);
-    let bytes = wire::encode_ivrf_proof(&p);
+    let bytes = wire::encode_ivrf_proof(&p).unwrap();
     assert_eq!(bytes.len(), 33 + 32 * 9);
     assert_eq!(wire::decode_ivrf_proof(&bytes, slots).unwrap(), p);
     refuses_prefixes_and_trailing(&bytes, |b| wire::decode_ivrf_proof(b, slots));

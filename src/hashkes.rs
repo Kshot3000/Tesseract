@@ -194,17 +194,48 @@ pub struct HashKesSignature {
     pub top_path: Vec<Node>,
 }
 
+/// Whether every node count fits its one-byte field (issue #435).
+fn counts_fit(parts: &[&Vec<Node>]) -> bool {
+    parts.iter().all(|p| u8::try_from(p.len()).is_ok())
+}
+
+fn parts_len(parts: &[&Vec<Node>]) -> usize {
+    parts.iter().map(|p| 1 + N * p.len()).sum()
+}
+
 impl HashKesSignature {
-    pub fn encode(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&self.period.to_le_bytes());
-        out.extend_from_slice(&(self.offset as u32).to_le_bytes());
-        out.extend_from_slice(&self.pub_seed);
-        for part in [
+    /// Append the wire form. `None`, appending nothing, when the
+    /// offset is past its 4-byte field or a node count past one byte
+    /// (issue #435: offset `1 << 32` used to encode byte-identically
+    /// to offset 0, and 256 nodes wrote a count byte of 0).
+    pub fn encode(&self, out: &mut Vec<u8>) -> Option<()> {
+        u32::try_from(self.offset).ok()?;
+        counts_fit(&self.parts()).then(|| self.encode_unchecked(out))
+    }
+
+    fn parts(&self) -> [&Vec<Node>; 4] {
+        [
             &self.wots,
             &self.bottom_path,
             &self.top_wots,
             &self.top_path,
-        ] {
+        ]
+    }
+
+    pub(crate) fn encoded_len(&self) -> usize {
+        4 + 4 + N + parts_len(&self.parts())
+    }
+
+    /// The total, truncating form, kept only for the paths whose
+    /// bytes are hash inputs (`KesSig` through `Header::encode` and
+    /// `Header::hash`, blocks and the justification envelope).
+    /// Refusing there is a hash-semantics decision of its own
+    /// (issue #435 names it open); this keeps those bytes identical.
+    pub(crate) fn encode_unchecked(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.period.to_le_bytes());
+        out.extend_from_slice(&(self.offset as u32).to_le_bytes());
+        out.extend_from_slice(&self.pub_seed);
+        for part in self.parts() {
             out.push(part.len() as u8);
             for n in part.iter() {
                 out.extend_from_slice(n);
@@ -584,7 +615,18 @@ pub struct PeriodAnchor {
 }
 
 impl PeriodAnchor {
-    pub fn encode(&self, out: &mut Vec<u8>) {
+    /// Append the wire form. `None`, appending nothing, when a node
+    /// count is past its one-byte field (issue #435).
+    pub fn encode(&self, out: &mut Vec<u8>) -> Option<()> {
+        counts_fit(&[&self.top_wots, &self.top_path]).then(|| self.encode_unchecked(out))
+    }
+
+    /// The total, truncating form, kept only for an anchor inside
+    /// `Registration::encode` / `encode_body`, whose bytes are a
+    /// body-hash input (and genesis registrations, documented as
+    /// not checked). Issue #435 names that path open; this keeps
+    /// its bytes identical.
+    pub(crate) fn encode_unchecked(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.period.to_le_bytes());
         out.extend_from_slice(&self.pub_seed);
         out.extend_from_slice(&self.bottom_root);
@@ -597,9 +639,7 @@ impl PeriodAnchor {
     }
 
     pub fn encoded_len(&self) -> usize {
-        let mut v = Vec::new();
-        self.encode(&mut v);
-        v.len()
+        4 + N + N + parts_len(&[&self.top_wots, &self.top_path])
     }
 }
 
@@ -613,7 +653,15 @@ pub struct SlotSig {
 }
 
 impl SlotSig {
-    pub fn encode(&self, out: &mut Vec<u8>) {
+    /// Append the wire form. `None`, appending nothing, when a node
+    /// count is past its one-byte field (issue #435).
+    pub fn encode(&self, out: &mut Vec<u8>) -> Option<()> {
+        counts_fit(&[&self.wots, &self.bottom_path]).then(|| self.encode_unchecked(out))
+    }
+
+    /// The total, truncating form for the header hash path; see
+    /// [`HashKesSignature::encode_unchecked`].
+    pub(crate) fn encode_unchecked(&self, out: &mut Vec<u8>) {
         for part in [&self.wots, &self.bottom_path] {
             out.push(part.len() as u8);
             for n in part.iter() {
@@ -623,9 +671,7 @@ impl SlotSig {
     }
 
     pub fn encoded_len(&self) -> usize {
-        let mut v = Vec::new();
-        self.encode(&mut v);
-        v.len()
+        parts_len(&[&self.wots, &self.bottom_path])
     }
 }
 
@@ -756,7 +802,7 @@ mod tests {
         );
         let digest = |s: HashKesSignature| {
             let mut v = Vec::new();
-            s.encode(&mut v);
+            s.encode(&mut v).unwrap();
             assert_eq!(v.len(), 1244);
             hex(&h("pin", &[&v]))
         };

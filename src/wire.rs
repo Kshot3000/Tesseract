@@ -333,14 +333,18 @@ pub fn decode_header(bytes: &[u8], p: &Params) -> R<Header> {
 
 /// Wire form of an iVRF proof, as headers carry it: the revealed value,
 /// a one-byte path length, then the path.
-pub fn encode_ivrf_proof(p: &IvrfProof) -> Vec<u8> {
+pub fn encode_ivrf_proof(p: &IvrfProof) -> Option<Vec<u8>> {
+    // `None` past the one-byte path count (issue #435). The count
+    // inside `HeaderBody::encode` is a signed/hash input and stays
+    // total there; that path is named open, not fixed here.
+    let count = u8::try_from(p.path.len()).ok()?;
     let mut b = Vec::with_capacity(33 + 32 * p.path.len());
     b.extend_from_slice(&p.value);
-    b.push(p.path.len() as u8);
+    b.push(count);
     for n in &p.path {
         b.extend_from_slice(n);
     }
-    b
+    Some(b)
 }
 
 /// Decode a standalone iVRF proof for an epoch of `slots_per_epoch` slots.

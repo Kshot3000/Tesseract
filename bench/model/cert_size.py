@@ -36,6 +36,30 @@ def kes_sig_bytes(sig, pk, depth, hb):
     return sig + pk + depth * hb
 
 
+def signature_bytes(row):
+    """Model signature size: Falcon typical, otherwise the raw size."""
+    return TYPICAL_SIG.get(row["scheme"], row["sig_bytes"])
+
+
+def vote_certificate(row, committee):
+    """Unrounded (bytes, verify ms) for one unaggregated certificate.
+
+    scripts/check_evidence.py calls this directly (issue #416), so the
+    published KiB/MiB and ms are rounded once from these values instead
+    of being converted again from the KiB/ms printed below.
+    """
+    quorum = math.ceil(ASSUME["quorum"] * committee)
+    size = (quorum * (signature_bytes(row) + ASSUME["voter_id_bytes"])
+            + math.ceil(committee / 8))
+    # par_verify_per_s is already all-core on the bench host.
+    return size, 1000 * quorum / row["par_verify_per_s"]
+
+
+def registry_bytes(row):
+    """Unrounded key-registry bytes: one public key per registered pool."""
+    return ASSUME["registered_pools"] * row["pk_bytes"]
+
+
 def main(path):
     rows = json.load(open(path))
     a = ASSUME
@@ -46,7 +70,7 @@ def main(path):
     print("| Scheme | Sig (B) | KES sig (B) | + VRF proof (B) | Header crypto total (B) | Share of 88 KB block |")
     print("|---|---|---|---|---|---|")
     for r in sigs:
-        s = TYPICAL_SIG.get(r["scheme"], r["sig_bytes"])
+        s = signature_bytes(r)
         if r["scheme"].startswith("Ed25519"):
             kes, v = 448, 80  # Sum6KES-Ed25519 and ECVRF (today's Praos)
         else:
@@ -60,13 +84,9 @@ def main(path):
     print(hdr)
     print("|---|" + "---|---|" * len(a["committees"]))
     for r in sigs:
-        s = TYPICAL_SIG.get(r["scheme"], r["sig_bytes"])
         cells = []
         for n in a["committees"]:
-            q = math.ceil(a["quorum"] * n)
-            size = q * (s + a["voter_id_bytes"]) + math.ceil(n / 8)
-            per_core = r["par_verify_per_s"]  # already all-core on bench host
-            t_ms = 1000 * q / per_core
+            size, t_ms = vote_certificate(r, n)
             cells += [f"{size/1024:.0f} KiB", f"{t_ms:.0f} ms"]
         print(f"| {r['scheme']} | " + " | ".join(cells) + " |")
 
@@ -74,7 +94,7 @@ def main(path):
     print("| Scheme | Registry size |")
     print("|---|---|")
     for r in sigs:
-        print(f"| {r['scheme']} | {a['registered_pools']*r['pk_bytes']/1024:.0f} KiB |")
+        print(f"| {r['scheme']} | {registry_bytes(r)/1024:.0f} KiB |")
 
 
 if __name__ == "__main__":

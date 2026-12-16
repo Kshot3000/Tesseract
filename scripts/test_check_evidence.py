@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415).
+"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416).
 
 The gate's measured-table check used to count rows instead of naming
 them: a duplicated scheme masked a deleted one, and a row for a scheme
@@ -398,6 +398,203 @@ class DerivedHeaderCrypto(unittest.TestCase):
                          model=model.replace(line, "| ML-DSA-44 | 2420 | x | 640 | 4564 |", 1))
         self.assertFails(None, "malformed header-crypto row",
                          model=model.replace(line, "| ML-DSA-44 | 2420 |", 1))
+
+
+MLDSA_VOTE = "| ML-DSA-44 | 887 KiB, 4 ms | 1.7 MiB, 8 ms | 5.0 MiB, 22 ms |"
+SLH_VOTE = "| SLH-DSA-128s | 2.8 MiB, 35 ms | 5.6 MiB, 70 ms | 16 MiB, 201 ms |"
+
+
+def check_vote(mutate=None):
+    """check_vote_certificate_and_registry over a temp copy of the inputs.
+
+    No cert-model.md is copied: expected values must come from the
+    unrounded model functions and raw JSON, not printed KiB (#416).
+    """
+    ce.FAILS.clear()
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        for f in DERIVED_FILES:
+            (root / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / f, root / f)
+        if mutate:
+            mutate(root)
+        checked = ce.check_vote_certificate_and_registry(root)
+    return checked, list(ce.FAILS)
+
+
+class VoteCertificateAndRegistry(unittest.TestCase):
+    def assertFails(self, mutate, *needles):
+        _, fails = check_vote(mutate)
+        for needle in needles:
+            self.assertTrue(any(needle in f for f in fails), (needle, fails))
+
+    def test_unmutated_inputs_pass(self):
+        self.assertEqual(check_vote(), (4, []))
+
+    def test_publication_size_rounds_once_at_the_stated_precision(self):
+        self.assertEqual(ce.published_size(2560), "2 KiB")  # exact tie, half-even
+        self.assertEqual(ce.published_size(1024 ** 2 - 1), "1024 KiB")
+        self.assertEqual(ce.published_size(1024 ** 2), "1.0 MiB")
+        self.assertEqual(ce.published_size(10 * 1024 ** 2), "10 MiB")
+        # One byte below 1.75 MiB is 1.7 MiB directly; rounding to
+        # 1792 KiB first and converting again would publish 1.8 MiB.
+        nbytes = 1792 * 1024 - 1
+        self.assertEqual(f"{nbytes / 1024:.0f}", "1792")
+        self.assertEqual(ce.published_size(nbytes), "1.7 MiB")
+
+    def test_wrong_size_time_and_malformed_cells_fail(self):
+        for old, new, needle in [
+                (MLDSA_VOTE, MLDSA_VOTE.replace("5.0 MiB", "1.0 MiB"),
+                 "recomputed '5.0 MiB, 22 ms'"),
+                (SLH_VOTE, SLH_VOTE.replace("201 ms", "1 ms"),
+                 "recomputed '16 MiB, 201 ms'"),
+                (MLDSA_VOTE, MLDSA_VOTE.replace("887 KiB", "887 KiB approx"),
+                 "ML-DSA-44 N=500"),
+                (MLDSA_VOTE, MLDSA_VOTE.replace("1.7 MiB", "1774 KiB"),
+                 "ML-DSA-44 N=1000")]:
+            with self.subTest(needle=needle):
+                self.assertFails(edited("docs/signature-choice.md", old, new), needle)
+        self.assertFails(edited("docs/signature-choice.md", MLDSA_VOTE,
+                                "| ML-DSA-44 | 887 KiB, 4 ms |"), "expected 4")
+        self.assertFails(edited("docs/signature-choice.md", MLDSA_VOTE,
+                                MLDSA_VOTE + " extra |"), "expected 4")
+
+    def test_rows_and_headings_are_accounted_for_by_identity(self):
+        self.assertFails(edited("docs/signature-choice.md", SLH_VOTE + "\n", ""),
+                         "SLH-DSA-128s", "missing")
+        self.assertFails(edited(
+            "docs/signature-choice.md", SLH_VOTE,
+            SLH_VOTE + "\n| Invented-9000 | 1 KiB, 1 ms | 1 KiB, 1 ms | 1 KiB, 1 ms |"),
+            "Invented-9000", "pinned subset")
+        self.assertFails(edited("docs/signature-choice.md", SLH_VOTE, MLDSA_VOTE),
+                         "duplicate", "SLH-DSA-128s")
+        head = "| Scheme | N = 500 | N = 1,000 | N = 2,880 (every pool) |"
+        for bad in (head.replace("N = 500", "N = 600"),
+                    "| Scheme | N = 1,000 | N = 500 | N = 2,880 (every pool) |",
+                    head.replace(" (every pool)", ""),
+                    head + " Extra |"):
+            with self.subTest(bad=bad):
+                self.assertFails(edited("docs/signature-choice.md", head, bad),
+                                 "vote-certificate columns")
+
+    def test_registry_and_assumption_claims_are_checked(self):
+        for old, new, needle in [
+                ("take 3.6 MiB", "take 9.9 MiB", "ML-DSA-44 registry"),
+                ("Falcon 2.5 MiB", "Falcon 9.9 MiB", "Falcon registry"),
+                ("SLH-DSA 90 KiB", "SLH-DSA 999 KiB", "SLH-DSA registry"),
+                ("public keys for 2,880 pools", "public keys for 9,999 pools",
+                 "registry pools"),
+                ("2,880 registered pools", "9,999 registered pools",
+                 "registered pools"),
+                ("75% quorum", "10% quorum", "quorum"),
+                ("2-byte voter index", "9-byte voter index", "voter index"),
+                ("depth-6 sum-composition", "depth-9 sum-composition", "KES depth"),
+                ("verify time on 4 x86 cores", "verify time on 64 x86 cores",
+                 "verify cores"),
+                ("depth-6 sum-composition KES, no aggregation",
+                 "depth-6 sum-composition KES, aggregation", "no aggregation")]:
+            with self.subTest(needle=needle):
+                self.assertFails(edited("docs/signature-choice.md", old, new), needle)
+        self.assertFails(edited("docs/signature-choice.md", "**Key registry**:",
+                                "**Registry**:"), "key registry line found 0")
+        self.assertFails(edited("docs/signature-choice.md", "Falcon 2.5 MiB",
+                                "Falcon 2.5 MB"), "Falcon registry claim found 0")
+        for invented in ("Invented 1 KiB.", "Ed25519 999 MB.",
+                         "Ed25519 9 GiB / 999 bytes.", "Invented 999MB.",
+                         "Ed25519 1,024 KiB.", "Ed25519 999,000 bytes.",
+                         "Ed25519 1,024,000 B.", "Ed25519 999 kibibytes.",
+                         "Ed25519 999  MB.", "Ed25519 -999 MB.",
+                         "Foo 999 octets.", "Foo 1_024 KiB."):
+            with self.subTest(invented=invented):
+                self.assertFails(edited("docs/signature-choice.md",
+                                        "Manageable for all.",
+                                        invented + " Manageable for all."),
+                                 "exactly the pinned claims")
+        # A malformed number must not be read as its valid-looking suffix.
+        for old, new, needle in [
+                ("2,880 registered pools", "2,88 registered pools",
+                 "registered pools claim found 0"),
+                ("75% quorum", "1,75% quorum", "quorum claim found 0"),
+                ("2-byte voter index", "1,2-byte voter index",
+                 "voter index claim found 0")]:
+            with self.subTest(new=new):
+                self.assertFails(edited("docs/signature-choice.md", old, new), needle)
+
+    def test_raw_model_and_formula_drift_fail_without_printed_model(self):
+        def raw(field, value):
+            def mutate(root):
+                p = root / "bench/results/xeon-4core.json"
+                rows = json.loads(p.read_text())
+                next(r for r in rows if r["scheme"] == "ML-DSA-44")[field] = value
+                p.write_text(json.dumps(rows))
+            return mutate
+        self.assertFails(raw("sig_bytes", 2520), "ML-DSA-44 N=2880")
+        self.assertFails(raw("pk_bytes", 2312), "ML-DSA-44 registry")
+        self.assertFails(raw("par_verify_per_s", 1000), "ML-DSA-44 N=2880")
+        for old, new, needle in [
+                ('"quorum": 0.75', '"quorum": 0.5', "quorum"),
+                ('"voter_id_bytes": 2', '"voter_id_bytes": 200', "voter index"),
+                ('"FN-DSA-512 (Falcon)": 666', '"FN-DSA-512 (Falcon)": 766',
+                 "FN-DSA-512 N=2880"),
+                ("math.ceil(committee / 8)", "committee", "Ed25519")]:
+            with self.subTest(needle=needle):
+                self.assertFails(edited("bench/model/cert_size.py", old, new), needle)
+
+    def test_malformed_model_and_raw_inputs_are_named(self):
+        self.assertFails(edited("bench/model/cert_size.py",
+                                '"committees": [500, 1000, 2880]',
+                                '"committees": [500, 500, 2880]'),
+                         "ASSUME or unrounded model functions are malformed")
+
+        def missing(root):
+            p = root / "bench/results/xeon-4core.json"
+            rows = [r for r in json.loads(p.read_text())
+                    if r["scheme"] != "ML-DSA-44"]
+            p.write_text(json.dumps(rows))
+        self.assertFails(missing, "ML-DSA-44: mapped vote-certificate scheme missing")
+
+        def zero_rate(root):
+            p = root / "bench/results/xeon-4core.json"
+            rows = json.loads(p.read_text())
+            next(r for r in rows if r["scheme"] == "ML-DSA-44")["par_verify_per_s"] = 0
+            p.write_text(json.dumps(rows))
+        self.assertFails(zero_rate, "malformed size or verify rate")
+
+        def huge(root):
+            p = root / "bench/results/xeon-4core.json"
+            rows = json.loads(p.read_text())
+            next(r for r in rows if r["scheme"] == "ML-DSA-44")["sig_bytes"] = 10 ** 400
+            p.write_text(json.dumps(rows))
+        self.assertFails(huge, "malformed size or verify rate")
+
+    def test_model_system_exit_fails_closed(self):
+        # In-process model execution must not let sys.exit(0) turn a wrong
+        # published cell into silent CI success (independent review).
+        for old, new, needle in [
+                ("ASSUME = {", "sys.exit(0)\n\nASSUME = {",
+                 "cannot load the unrounded model"),
+                ('    return size, 1000 * quorum / row["par_verify_per_s"]',
+                 "    raise SystemExit(0)", "unrounded vote certificate failed"),
+                ('    return ASSUME["registered_pools"] * row["pk_bytes"]',
+                 "    raise SystemExit(0)", "unrounded registry failed")]:
+            with self.subTest(needle=needle):
+                self.assertFails(edited("bench/model/cert_size.py", old, new), needle)
+
+    def test_main_wiring_refuses_a_wrong_vote_cell(self):
+        files = DERIVED_FILES + HEADER_FILES + [
+            "scripts/check_evidence.py", "bench/results/cert-model.md",
+            "bench/results/xeon-4core.md"]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for f in set(files):
+                (root / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / f, root / f)
+            edited("docs/signature-choice.md", MLDSA_VOTE,
+                   MLDSA_VOTE.replace("5.0 MiB", "1.0 MiB"))(root)
+            run = subprocess.run([sys.executable, str(root / "scripts/check_evidence.py")],
+                                 capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("recomputed '5.0 MiB, 22 ms'", run.stdout)
 
 
 class Num(unittest.TestCase):

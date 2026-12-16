@@ -19,14 +19,23 @@ Checks:
   5. The derived Header crypto table in docs/signature-choice.md matches
      a fresh bench/model/cert_size.py recomputation from the raw JSON
      (issue #415), not the printed cert-model.md numbers.
+  6. The vote-certificate table, key-registry sizes and model assumptions
+     in docs/signature-choice.md match cert_size.py's unrounded bytes and
+     milliseconds, rounded once at publication precision (issue #416).
+     Qualitative comparisons around the tables and the external
+     other-hardware table remain review material rather than brittle
+     prose pins.
 
 Run from the repository root:  python3 scripts/check_evidence.py
 """
 import ast
+import importlib.util
 import json
+import math
 import re
 import subprocess
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -202,6 +211,268 @@ def check_derived_header_crypto(root=None, model=None):
                      f"{cell!r}, recomputed {want}")
     for label in sorted(HEADER_CRYPTO_ROWS.keys() - seen):
         fail(f"docs/signature-choice.md: {label}: header-crypto row missing")
+    return len(seen)
+
+
+VOTE_CERTIFICATE_ROWS = {
+    "Ed25519 (today, not PQ)": "Ed25519 (classical baseline)",
+    "ML-DSA-44": "ML-DSA-44",
+    "FN-DSA-512": "FN-DSA-512 (Falcon)",
+    "SLH-DSA-128s": "SLH-DSA-SHA2-128s",
+}
+
+
+def published_size(nbytes):
+    """Issue #416's one-rounding publication format for model sizes.
+
+    The input is unrounded bytes, never cert-model.md's already-rounded
+    KiB. Below 1 MiB the doc shows nearest KiB; from 1 MiB it shows MiB
+    to one decimal below 10 MiB and nearest MiB at or above 10 MiB.
+    Python's format rounding (half-even at an exact tie) is the same
+    rounding cert_size.py already uses for its printed KiB and ms.
+    """
+    if nbytes < 1024 ** 2:
+        return f"{nbytes / 1024:.0f} KiB"
+    mib = nbytes / 1024 ** 2
+    return f"{mib:.1f} MiB" if mib < 10 else f"{mib:.0f} MiB"
+
+
+def _load_cert_size(root):
+    path = root / "bench/model/cert_size.py"
+    spec = importlib.util.spec_from_file_location("tesseract_cert_size_gate", path)
+    if spec is None or spec.loader is None:
+        fail("bench/model/cert_size.py: cannot load the unrounded model")
+        return None
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except (Exception, SystemExit) as e:  # broken model: named failure
+        fail(f"bench/model/cert_size.py: cannot load the unrounded model ({e})")
+        return None
+    return module
+
+
+def check_vote_certificate_and_registry(root=None):
+    """Vote table, registry and assumptions vs the unrounded model (#416).
+
+    cert_size.py owns the formulas and ASSUME; this gate calls its
+    vote_certificate()/registry_bytes() on the raw JSON and rounds each
+    result once. It therefore follows a formula, typical-size, raw-data
+    or assumption change instead of certifying a copied formula or
+    converting cert-model.md's rounded KiB a second time. Falcon's
+    typical size remains consistency with the model, not provenance.
+    Rows and prose claims are accounted for by identity, and malformed
+    model/raw/doc input reaching this gate is a named failure.
+    """
+    root = ROOT if root is None else root
+    model = _load_cert_size(root)
+    if model is None:
+        return 0
+    assumptions = getattr(model, "ASSUME", None)
+
+    def positive_int(value):
+        return (isinstance(value, int) and not isinstance(value, bool)
+                and 0 < value <= 2 ** 63 - 1)
+
+    if not isinstance(assumptions, dict):
+        fail("bench/model/cert_size.py: ASSUME is not a dict")
+        return 0
+    committees = assumptions.get("committees")
+    quorum = assumptions.get("quorum")
+    valid = (
+        positive_int(assumptions.get("registered_pools"))
+        and isinstance(committees, list) and bool(committees)
+        and all(positive_int(n) for n in committees)
+        and len(set(committees)) == len(committees)
+        and isinstance(quorum, (int, float)) and not isinstance(quorum, bool)
+        and math.isfinite(quorum) and 0 < quorum <= 1
+        and positive_int(assumptions.get("voter_id_bytes"))
+        and positive_int(assumptions.get("kes_depth"))
+        and positive_int(assumptions.get("verify_cores"))
+        and callable(getattr(model, "vote_certificate", None))
+        and callable(getattr(model, "registry_bytes", None)))
+    if not valid:
+        fail("bench/model/cert_size.py: ASSUME or unrounded model functions "
+             "are malformed for the vote-certificate gate")
+        return 0
+
+    try:
+        raw_rows = json.loads((root / "bench/results/xeon-4core.json").read_text())
+    except (OSError, ValueError) as e:
+        fail(f"bench/results/xeon-4core.json: cannot read raw results ({e})")
+        return 0
+    if not isinstance(raw_rows, list) or not all(
+            isinstance(r, dict) and isinstance(r.get("scheme"), str)
+            for r in raw_rows):
+        fail("bench/results/xeon-4core.json: raw results are not scheme rows")
+        return 0
+    rows = {}
+    for row in raw_rows:
+        if row["scheme"] in rows:
+            fail(f"raw results: duplicate scheme {row['scheme']!r}")
+            continue
+        rows[row["scheme"]] = row
+    for scheme in sorted(set(VOTE_CERTIFICATE_ROWS.values()) - rows.keys()):
+        fail(f"raw results: {scheme}: mapped vote-certificate scheme missing")
+    for scheme in sorted(set(VOTE_CERTIFICATE_ROWS.values()) & rows.keys()):
+        row = rows[scheme]
+        rate = row.get("par_verify_per_s")
+        if not (positive_int(row.get("sig_bytes"))
+                and positive_int(row.get("pk_bytes"))
+                and isinstance(rate, (int, float))
+                and not isinstance(rate, bool)
+                and math.isfinite(rate) and rate > 0):
+            fail(f"raw results: {scheme}: malformed size or verify rate")
+            del rows[scheme]
+
+    try:
+        doc = (root / "docs/signature-choice.md").read_text()
+    except (OSError, ValueError) as e:
+        fail(f"docs/signature-choice.md: cannot read document ({e})")
+        return 0
+    expected_header = ["Scheme"] + [
+        f"N = {n:,}" + (" (every pool)"
+                         if n == assumptions["registered_pools"] else "")
+        for n in committees]
+    seen = set()
+    for found, table in marked_tables(doc, "N = "):
+        if found != expected_header:
+            fail(f"docs/signature-choice.md: vote-certificate columns "
+                 f"{found!r}, expected {expected_header!r}")
+            continue
+        for cells in table:
+            label = cells[0]
+            scheme = VOTE_CERTIFICATE_ROWS.get(label)
+            if scheme is None:
+                fail(f"docs/signature-choice.md: {label}: vote-certificate "
+                     "row not in the pinned subset")
+                continue
+            if label in seen:
+                fail(f"docs/signature-choice.md: {label}: duplicate "
+                     "vote-certificate row")
+                continue
+            seen.add(label)
+            if len(cells) != len(expected_header):
+                fail(f"docs/signature-choice.md: {label}: row has "
+                     f"{len(cells)} cells, expected {len(expected_header)}")
+                continue
+            row = rows.get(scheme)
+            if row is None:
+                continue  # already named above
+            for committee, cell in zip(committees, cells[1:]):
+                try:
+                    nbytes, ms = model.vote_certificate(row, committee)
+                except (Exception, SystemExit) as e:
+                    fail(f"bench/model/cert_size.py: {scheme} N={committee}: "
+                         f"unrounded vote certificate failed ({e})")
+                    continue
+                if not (positive_int(nbytes)
+                        and isinstance(ms, (int, float))
+                        and not isinstance(ms, bool)
+                        and math.isfinite(ms) and ms >= 0):
+                    fail(f"bench/model/cert_size.py: {scheme} N={committee}: "
+                         f"malformed unrounded vote certificate {(nbytes, ms)!r}")
+                    continue
+                want = f"{published_size(nbytes)}, {ms:.0f} ms"
+                if cell != want:
+                    fail(f"docs/signature-choice.md: {label} N={committee}: "
+                         f"doc {cell!r}, recomputed {want!r} "
+                         f"(unrounded {nbytes} B, {ms!r} ms)")
+    for label in sorted(VOTE_CERTIFICATE_ROWS.keys() - seen):
+        fail(f"docs/signature-choice.md: {label}: vote-certificate row missing")
+
+    def one_line(prefix, name):
+        lines = [line for line in doc.splitlines() if line.startswith(prefix)]
+        if len(lines) != 1:
+            fail(f"docs/signature-choice.md: {name} line found "
+                 f"{len(lines)} times, expected 1")
+            return None
+        return lines[0]
+
+    def one_claim(line, pattern, name):
+        if line is None:
+            return None
+        matches = re.findall(pattern, line)
+        if len(matches) != 1:
+            fail(f"docs/signature-choice.md: {name} claim found "
+                 f"{len(matches)} times, expected 1")
+            return None
+        return matches[0]
+
+    integer = r"[0-9]{1,3}(?:,[0-9]{3})*|[0-9]+"
+    size = r"[0-9]+(?:\.[0-9]+)? (?:KiB|MiB)"
+    intro = one_line("From `bench/model/cert_size.py` (assumptions", "assumptions")
+    # The lookbehinds keep a malformed 1,75% or 2,88 from being read as
+    # its valid-looking suffix.
+    claims = [
+        ("registered pools", rf"(?<![0-9,.-])({integer}) registered pools\b",
+         assumptions["registered_pools"]),
+        ("voter index", r"(?<![0-9,.-])([0-9]+)-byte voter index\b",
+         assumptions["voter_id_bytes"]),
+        ("KES depth", r"depth-([0-9]+) sum-composition KES\b",
+         assumptions["kes_depth"]),
+    ]
+    for name, pattern, want in claims:
+        got = one_claim(intro, pattern, name)
+        if got is not None and int(got.replace(",", "")) != want:
+            fail(f"docs/signature-choice.md: {name}: doc {got!r}, "
+                 f"cert_size.py ASSUME {want}")
+    got = one_claim(intro, r"(?<![0-9,.-])([0-9]+(?:\.[0-9]+)?)% quorum\b",
+                    "quorum")
+    if got is not None and Decimal(got) != Decimal(str(quorum)) * 100:
+        fail(f"docs/signature-choice.md: quorum: doc {got!r}%, "
+             f"cert_size.py ASSUME {quorum!r}")
+    if intro is not None and "no aggregation" not in intro:
+        fail("docs/signature-choice.md: assumptions do not say no aggregation")
+
+    vote_intro = one_line("**Vote certificate without aggregation**",
+                          "vote-certificate introduction")
+    got = one_claim(vote_intro, r"verify time on ([0-9]+) x86 cores\b",
+                    "verify cores")
+    if got is not None and int(got) != assumptions["verify_cores"]:
+        fail(f"docs/signature-choice.md: verify cores: doc {got!r}, "
+             f"cert_size.py ASSUME {assumptions['verify_cores']}")
+
+    registry = one_line("**Key registry**:", "key registry")
+    # ML-DSA-44, the pool count, and the three sizes are the line's only
+    # numeric tokens; counting tokens, not units, keeps an invented claim
+    # from escaping by spelling its unit or grouping differently.
+    numeric = r"-?\d+(?:[,_]\d+)*(?:\.\d+)?"
+    if registry is not None and len(re.findall(numeric, registry)) != 5:
+        fail("docs/signature-choice.md: key registry must contain exactly "
+             "the pinned claims")
+    mldsa = one_claim(
+        registry,
+        rf"ML-DSA-44 public keys for ({integer}) pools take ({size})\b",
+        "ML-DSA-44 registry")
+    if (mldsa is not None
+            and int(mldsa[0].replace(",", "")) != assumptions["registered_pools"]):
+        fail(f"docs/signature-choice.md: registry pools: doc {mldsa[0]!r}, "
+             f"cert_size.py ASSUME {assumptions['registered_pools']}")
+    registry_claims = [
+        ("ML-DSA-44", "ML-DSA-44", None if mldsa is None else mldsa[1]),
+        ("Falcon", "FN-DSA-512 (Falcon)",
+         one_claim(registry, rf"\bFalcon ({size})\b", "Falcon registry")),
+        ("SLH-DSA", "SLH-DSA-SHA2-128s",
+         one_claim(registry, rf"\bSLH-DSA ({size})\b", "SLH-DSA registry")),
+    ]
+    for label, scheme, got in registry_claims:
+        row = rows.get(scheme)
+        if got is None or row is None:
+            continue  # already named above
+        try:
+            nbytes = model.registry_bytes(row)
+        except (Exception, SystemExit) as e:
+            fail(f"bench/model/cert_size.py: {scheme}: unrounded registry "
+                 f"failed ({e})")
+            continue
+        if not positive_int(nbytes):
+            fail(f"bench/model/cert_size.py: {scheme}: malformed unrounded "
+                 f"registry {nbytes!r}")
+        elif got != published_size(nbytes):
+            fail(f"docs/signature-choice.md: {label} registry: doc {got!r}, "
+                 f"recomputed {published_size(nbytes)!r} "
+                 f"(unrounded {nbytes} B)")
     return len(seen)
 
 
@@ -448,6 +719,7 @@ def check_header_sizes(root=None):
 def main():
     rows = json.loads(RAW.read_text())
     derived = check_derived_header_crypto(model=check_cert_model())
+    votes = check_vote_certificate_and_registry()
     check_table(ROOT / "bench/results/xeon-4core.md", rows, COLUMNS)
     # signature-choice.md rounds keygen for slow schemes (the precision-
     # aware comparison already covers that) and labels levels and Falcon
@@ -460,7 +732,8 @@ def main():
             print("  " + f)
         sys.exit(1)
     print(f"PASS: {len(rows)} schemes checked in 3 published tables; "
-          f"{derived} derived header-crypto rows; {headers} header sizes in 3 places")
+          f"{derived} derived header-crypto rows; {votes} vote-certificate "
+          f"rows plus registry/assumptions; {headers} header sizes in 3 places")
 
 
 if __name__ == "__main__":

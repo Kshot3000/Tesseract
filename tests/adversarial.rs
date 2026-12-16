@@ -1291,23 +1291,24 @@ fn fuzzed_input_never_panics_and_decodes_canonically() {
     // for a larger certificate to be built from.
     let full_corpus = vec![wire::encode_full_cert(&FullCert {
         votes: [0, 2, 5, 9].iter().map(|&i| v.votes[i].clone()).collect(),
-    })];
+    })
+    .unwrap()];
     decoded += fuzz(
         "full cert",
         0xf011,
         &full_corpus,
         |b| wire::decode_full_cert(b, &v.c),
-        wire::encode_full_cert,
+        |x| wire::encode_full_cert(x).unwrap(),
         |_, x| verify_full(&v.c, ROUND, &BLOCK, 4, x),
     );
     let (alba_p, alba_cert) = alba(&v);
-    let alba_corpus = vec![wire::encode_alba_cert(&alba_cert)];
+    let alba_corpus = vec![wire::encode_alba_cert(&alba_cert).unwrap()];
     decoded += fuzz(
         "alba cert",
         0xa1ba,
         &alba_corpus,
         |b| wire::decode_alba_cert(b, &alba_p, &v.c),
-        wire::encode_alba_cert,
+        |x| wire::encode_alba_cert(x).unwrap(),
         |_, x| verify_alba(&v.c, &alba_p, ROUND, &BLOCK, x),
     );
     // Peras envelopes name their own round and point, so the predicates
@@ -1422,7 +1423,7 @@ fn full_collection_certificates_decode_strictly() {
     let cert = FullCert {
         votes: [0, 2, 5, 9].iter().map(|&i| v.votes[i].clone()).collect(),
     };
-    let bytes = wire::encode_full_cert(&cert);
+    let bytes = wire::encode_full_cert(&cert).unwrap();
     assert_eq!(bytes.len(), cert.encoded_len());
     // The fixed vote size the count-free layout rests on.
     let vote_len = enc_vote(&v.votes[0]).len();
@@ -1463,13 +1464,21 @@ fn full_collection_certificates_decode_strictly() {
     let mut dup = cert.votes.clone();
     dup.push(cert.votes[3].clone());
     assert_eq!(
-        wire::decode_full_cert(&wire::encode_full_cert(&FullCert { votes: dup }), &v.c).err(),
+        wire::decode_full_cert(
+            &wire::encode_full_cert(&FullCert { votes: dup }).unwrap(),
+            &v.c
+        )
+        .err(),
         Some(WireError::NotCanonical("certificate votes"))
     );
     let mut swapped = cert.votes.clone();
     swapped.swap(0, 1);
     assert_eq!(
-        wire::decode_full_cert(&wire::encode_full_cert(&FullCert { votes: swapped }), &v.c).err(),
+        wire::decode_full_cert(
+            &wire::encode_full_cert(&FullCert { votes: swapped }).unwrap(),
+            &v.c
+        )
+        .err(),
         Some(WireError::NotCanonical("certificate votes"))
     );
     let mut seat = bytes;
@@ -1489,7 +1498,7 @@ fn lottery_certificates_decode_strictly() {
     let v = votes();
     let (p, cert) = alba(&v);
     assert!(p.u >= 2);
-    let bytes = wire::encode_alba_cert(&cert);
+    let bytes = wire::encode_alba_cert(&cert).unwrap();
     assert_eq!(bytes.len(), cert.encoded_len());
     assert_eq!(bytes.len(), 4 + p.u * enc_vote(&v.votes[0]).len());
     let back = wire::decode_alba_cert(&bytes, &p, &v.c).unwrap();
@@ -1530,7 +1539,8 @@ fn lottery_certificates_decode_strictly() {
             &wire::encode_alba_cert(&AlbaCert {
                 attempt: cert.attempt,
                 votes: dup
-            }),
+            })
+            .unwrap(),
             &p,
             &v.c
         )
@@ -1544,7 +1554,8 @@ fn lottery_certificates_decode_strictly() {
             &wire::encode_alba_cert(&AlbaCert {
                 attempt: cert.attempt,
                 votes: swapped
-            }),
+            })
+            .unwrap(),
             &p,
             &v.c
         )

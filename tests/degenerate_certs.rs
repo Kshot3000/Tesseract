@@ -41,8 +41,9 @@ impl Ballot for Dummy {
     fn wire_len(&self) -> usize {
         4
     }
-    fn encode_to(&self, out: &mut Vec<u8>) {
+    fn encode_to(&self, out: &mut Vec<u8>) -> Option<()> {
         out.extend_from_slice(&self.0.to_le_bytes());
+        Some(())
     }
 }
 

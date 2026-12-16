@@ -152,11 +152,11 @@ fn mainnet(dir: &Path) {
         t.elapsed().as_secs_f64()
     );
     let mut sig_b = Vec::new();
-    sig.encode(&mut sig_b);
+    sig.encode(&mut sig_b).unwrap();
     let mut anchor_b = Vec::new();
-    kes.anchor().encode(&mut anchor_b);
+    kes.anchor().encode(&mut anchor_b).unwrap();
     let mut slot_b = Vec::new();
-    sig.slot_part().encode(&mut slot_b);
+    sig.slot_part().encode(&mut slot_b).unwrap();
 
     let ivrf_key = IvrfKey::generate(&seed, 0, spe);
     let nonce: Hash = [9; 32];
@@ -192,7 +192,7 @@ fn mainnet(dir: &Path) {
         hex(&slot_b),
         hex(&ivrf_key.commitment()),
         hex(&nonce),
-        hex(&wire::encode_ivrf_proof(&proof)),
+        hex(&wire::encode_ivrf_proof(&proof).unwrap()),
         hex(&out.leader),
         hex(&out.nonce),
         hex(&cold.vk),
@@ -225,7 +225,7 @@ fn mainnet(dir: &Path) {
         sig_b.len(),
         anchor_b.len(),
         slot_b.len(),
-        wire::encode_ivrf_proof(&proof).len(),
+        wire::encode_ivrf_proof(&proof).unwrap().len(),
         oc_b.len()
     );
 }

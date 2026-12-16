@@ -101,16 +101,19 @@ pub struct Vote {
 }
 
 impl Vote {
-    /// Wire form: seat (4 bytes) then the KES signature.
-    pub fn encode(&self, out: &mut Vec<u8>) {
+    /// Wire form: seat (4 bytes) then the KES signature. `None`,
+    /// appending nothing, when the signature is past its fixed
+    /// widths (issue #435).
+    pub fn encode(&self, out: &mut Vec<u8>) -> Option<()> {
+        let mut inner = Vec::new();
+        self.sig.encode(&mut inner)?;
         out.extend_from_slice(&self.seat.to_le_bytes());
-        self.sig.encode(out);
+        out.extend_from_slice(&inner);
+        Some(())
     }
 
     pub fn encoded_len(&self) -> usize {
-        let mut v = Vec::new();
-        self.encode(&mut v);
-        v.len()
+        4 + self.sig.encoded_len()
     }
 }
 
@@ -987,20 +990,8 @@ impl Ballot for Vote {
         self.encoded_len()
     }
     fn encode_to(&self, out: &mut Vec<u8>) -> Option<()> {
-        u32::try_from(self.sig.offset).ok()?;
-        // The four node counts are one byte each: past 255 the count
-        // wraps while every node is still written, so the bytes no
-        // longer name this vote either.
-        for part in [
-            &self.sig.wots,
-            &self.sig.bottom_path,
-            &self.sig.top_wots,
-            &self.sig.top_path,
-        ] {
-            u8::try_from(part.len()).ok()?;
-        }
-        self.encode(out);
-        Some(())
+        // The standalone encoder carries the same refusal (#435).
+        self.encode(out)
     }
 }
 
@@ -1178,9 +1169,14 @@ pub struct ShortVote {
 }
 
 impl ShortVote {
-    pub fn encode(&self, out: &mut Vec<u8>) {
+    /// `None`, appending nothing, when a node count is past one
+    /// byte (issue #435).
+    pub fn encode(&self, out: &mut Vec<u8>) -> Option<()> {
+        let mut inner = Vec::new();
+        self.sig.encode(&mut inner)?;
         out.extend_from_slice(&self.seat.to_le_bytes());
-        self.sig.encode(out);
+        out.extend_from_slice(&inner);
+        Some(())
     }
 
     pub fn encoded_len(&self) -> usize {
@@ -1196,13 +1192,7 @@ impl Ballot for ShortVote {
         self.encoded_len()
     }
     fn encode_to(&self, out: &mut Vec<u8>) -> Option<()> {
-        // No offset is sent; the two node counts are one byte each,
-        // refused past 255 as the full vote's are.
-        for part in [&self.sig.wots, &self.sig.bottom_path] {
-            u8::try_from(part.len()).ok()?;
-        }
-        self.encode(out);
-        Some(())
+        self.encode(out)
     }
 }
 

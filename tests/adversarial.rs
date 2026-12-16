@@ -341,19 +341,19 @@ fn peras64() -> Peras {
 
 fn enc_vote(v: &Vote) -> Vec<u8> {
     let mut b = Vec::new();
-    v.encode(&mut b);
+    v.encode(&mut b).unwrap();
     b
 }
 
 fn enc_short(v: &ShortVote) -> Vec<u8> {
     let mut b = Vec::new();
-    v.encode(&mut b);
+    v.encode(&mut b).unwrap();
     b
 }
 
 fn enc_anchor(a: &PeriodAnchor) -> Vec<u8> {
     let mut b = Vec::new();
-    a.encode(&mut b);
+    a.encode(&mut b).unwrap();
     b
 }
 
@@ -2050,7 +2050,7 @@ fn no_mutated_aura_seal_or_slot_is_accepted() {
             |m| match wire::decode_aura_seal(m, mp, tp) {
                 Err(_) => false,
                 Ok(s) => {
-                    assert_eq!(s.encode(), m, "two encodings of one seal");
+                    assert_eq!(s.encode().unwrap(), m, "two encodings of one seal");
                     aura_accepts(&a, state, h, m)
                 }
             },
@@ -2076,10 +2076,10 @@ fn fuzzed_aura_seals_never_panic_or_verify() {
         0xa07a,
         &corpus,
         |b| wire::decode_aura_seal(b, mp, tp),
-        |s| s.encode(),
+        |s| s.encode().unwrap(),
         |k, s| {
             let (state, h) = &a.headers[k];
-            aura_accepts(&a, state, h, &s.encode())
+            aura_accepts(&a, state, h, &s.encode().unwrap())
         },
     );
     assert!(decoded > 0, "fuzzer never produced a decodable seal");

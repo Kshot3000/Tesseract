@@ -271,7 +271,8 @@ impl Registration {
             Registration::Anchor { pool, anchor } => {
                 out.push(2);
                 out.extend_from_slice(pool);
-                anchor.encode(out);
+                // Body-hash input: total path, issue #435 open neighbour.
+                anchor.encode_unchecked(out);
             }
         }
     }

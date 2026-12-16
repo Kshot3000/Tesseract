@@ -469,7 +469,11 @@ unsafe fn sign_with(
         return TESS_ERR_REUSE;
     };
     let mut bytes = Vec::with_capacity(want);
-    sig.encode(&mut bytes);
+    // Bounded parameters (offset < slots <= 2^20, canonical counts)
+    // make refusal unreachable; propagate it rather than unwrap.
+    if sig.encode(&mut bytes).is_none() {
+        return TESS_ERR_PARAM;
+    }
     debug_assert_eq!(bytes.len(), want);
     write(state_out, &k.key.checkpoint().encode());
     write(sig_out, &bytes);
@@ -628,7 +632,9 @@ pub unsafe extern "C" fn tess_hkes_anchor(
             return TESS_ERR_BUFFER;
         }
         let mut bytes = Vec::new();
-        k.key.anchor().encode(&mut bytes);
+        if k.key.anchor().encode(&mut bytes).is_none() {
+            return TESS_ERR_PARAM;
+        }
         put(&bytes, out, out_cap, out_len)
     })
 }
@@ -655,7 +661,9 @@ pub unsafe extern "C" fn tess_hkes_anchor_at(
             return TESS_ERR_PARAM;
         };
         let mut bytes = Vec::new();
-        a.encode(&mut bytes);
+        if a.encode(&mut bytes).is_none() {
+            return TESS_ERR_PARAM;
+        }
         put(&bytes, out, out_cap, out_len)
     })
 }
@@ -685,7 +693,9 @@ pub unsafe extern "C" fn tess_hkes_slot_part(
             Err(e) => return decode_err(e),
         };
         let mut bytes = Vec::new();
-        s.slot_part().encode(&mut bytes);
+        if s.slot_part().encode(&mut bytes).is_none() {
+            return TESS_ERR_PARAM;
+        }
         put(&bytes, out, out_cap, out_len)
     })
 }
@@ -860,7 +870,9 @@ pub unsafe extern "C" fn tess_ivrf_eval(
             return TESS_ERR_BUFFER;
         }
         let (o, p) = k.key.eval(index, &hash_in(nonce).unwrap());
-        let bytes = wire::encode_ivrf_proof(&p);
+        let Some(bytes) = wire::encode_ivrf_proof(&p) else {
+            return TESS_ERR_PARAM;
+        };
         write(leader_out, &o.leader);
         write(nonce_out, &o.nonce);
         write(proof_out, &bytes);

@@ -123,19 +123,24 @@ pub enum AuraSeal {
 }
 
 impl AuraSeal {
-    pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        match self {
+    /// `None` when the signature is past its fixed widths
+    /// (issue #435: a full seal at offset `1 << 32` used to encode
+    /// as the offset-0 seal).
+    pub fn encode(&self) -> Option<Vec<u8>> {
+        let mut inner = Vec::new();
+        let tag = match self {
             AuraSeal::Full(s) => {
-                out.push(1);
-                s.encode(&mut out);
+                s.encode(&mut inner)?;
+                1
             }
             AuraSeal::Short(s) => {
-                out.push(2);
-                s.encode(&mut out);
+                s.encode(&mut inner)?;
+                2
             }
-        }
-        out
+        };
+        let mut out = vec![tag];
+        out.extend_from_slice(&inner);
+        Some(out)
     }
 }
 
@@ -159,8 +164,9 @@ pub fn slot_of(header: &SubstrateHeader) -> Result<u64, AuraError> {
 /// `None` if the key is not the slot author's key or its tree shape
 /// is not one this session can verify (issue #349, checked before
 /// the forward-only key is touched), if the slot is not inside the
-/// key's lifetime, or if the key already signed this turn or a
-/// later one.
+/// key's lifetime, if a full seal's offset is past its 4-byte field
+/// (issue #435, also before the key is touched), or if the key
+/// already signed this turn or a later one.
 pub fn seal(
     cfg: &AuraConfig,
     mut header: SubstrateHeader,
@@ -169,6 +175,12 @@ pub fn seal(
 ) -> Option<SubstrateHeader> {
     let slot = slot_of(&header).ok()?;
     let (period, offset) = cfg.key_position(slot)?;
+    // A full seal writes the offset in 4 bytes; refuse past that
+    // before the forward-only key is touched, so an unencodable
+    // seal never spends a one-time key (issue #435).
+    if !anchored && u32::try_from(offset).is_err() {
+        return None;
+    }
     let pk = cfg.authorities.get(cfg.author_of(slot)?)?;
     if !key.matches_declared(pk, cfg.max_periods, cfg.turns_per_period, offset) {
         return None;
@@ -185,7 +197,7 @@ pub fn seal(
     };
     header
         .digest
-        .push(DigestItem::Seal(AURA_ENGINE_ID, seal.encode()));
+        .push(DigestItem::Seal(AURA_ENGINE_ID, seal.encode()?));
     Some(header)
 }
 

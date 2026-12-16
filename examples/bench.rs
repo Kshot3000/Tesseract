@@ -112,7 +112,7 @@ fn main() {
         ))
     });
     let mut hkes_bytes = Vec::new();
-    hsig.encode(&mut hkes_bytes);
+    hsig.encode(&mut hkes_bytes).unwrap();
 
     let cold = ColdKey::from_seed(&[4; 32]);
     let oc = time("OpCert: SLH-DSA-128s cold sign (a few/year)", 3, || {

@@ -9,6 +9,8 @@
 //! compute (no BLAKE2b in Compact's standard library), kept so the two can
 //! be compared. Secrets here are fixed test seeds, not keys of any kind.
 use std::fmt::Write as _;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Seek, SeekFrom, Write as IoWrite};
 
 use tesseract::hash::hex;
 use tesseract::wots::{self, Blake2b, DomainHash, Node, Sha256, LEN};
@@ -169,24 +171,51 @@ fn main() {
     }
     let dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/midnight-preview/vectors");
-    std::fs::create_dir_all(&dir).unwrap();
-    for (file, body) in [
-        (
-            "wots-sha256.json",
-            vectors::<Sha256>(
-                "sha256",
-                "Tesseract's WOTS+ construction with SHA-256 in place of BLAKE2b: what Compact's persistentHash computes. Not a Tesseract key format.",
-            ),
+    // Create the directory and pre-open every output before any
+    // generation work (issue #451), without truncating: an unwritable
+    // output is refused up front, exit 2 naming the path, and a
+    // failure on the later file can no longer have already destroyed
+    // the previous set's earlier file. This is not atomicity — a
+    // failure during the final writes themselves can still leave a
+    // partial set.
+    let die = |msg: String| -> ! {
+        eprintln!("wots_vectors: {msg}");
+        std::process::exit(2)
+    };
+    fs::create_dir_all(&dir).unwrap_or_else(|e| die(format!("{}: {e}", dir.display())));
+    let mut outs: Vec<(&str, File)> = ["wots-sha256.json", "wots-blake2b.json"]
+        .iter()
+        .map(|name| {
+            let path = dir.join(name);
+            let file = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&path)
+                .unwrap_or_else(|e| die(format!("{}: {e}", path.display())));
+            (*name, file)
+        })
+        .collect();
+    let bodies = [
+        vectors::<Sha256>(
+            "sha256",
+            "Tesseract's WOTS+ construction with SHA-256 in place of BLAKE2b: what Compact's persistentHash computes. Not a Tesseract key format.",
         ),
-        (
-            "wots-blake2b.json",
-            vectors::<Blake2b>(
-                "blake2b",
-                "Tesseract's WOTS+ as every Tesseract key uses it. Compact has no BLAKE2b, so the contract cannot check these.",
-            ),
+        vectors::<Blake2b>(
+            "blake2b",
+            "Tesseract's WOTS+ as every Tesseract key uses it. Compact has no BLAKE2b, so the contract cannot check these.",
         ),
-    ] {
-        std::fs::write(dir.join(file), body).unwrap();
-        println!("wrote {}", dir.join(file).display());
+    ];
+    for ((name, file), body) in outs.iter_mut().zip(&bodies) {
+        // Replace through the pre-opened handle, so a shorter
+        // regeneration never leaves a tail of a longer previous file.
+        let write = |file: &mut File| -> std::io::Result<()> {
+            file.set_len(0)?;
+            file.seek(SeekFrom::Start(0))?;
+            file.write_all(body.as_bytes())
+        };
+        let path = dir.join(name);
+        write(file).unwrap_or_else(|e| die(format!("{}: {e}", path.display())));
+        println!("wrote {}", path.display());
     }
 }

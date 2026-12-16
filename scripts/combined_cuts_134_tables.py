@@ -59,26 +59,14 @@ if _bad_secs:
     FAILURES.append(f"records with a missing or malformed secs: "
                     f"{', '.join(_bad_secs)}")
 # A record stripped of metrics is incomplete too: None == None would
-# otherwise read as IDENTICAL. Lengths are the runner extractor's group
-# counts; watch is absent only from the fanoutadv-only late invocation
-# (no watch=1), equiv/fanout only where the config carries them.
-_GROUPS = {"watch": 9, "resub": 1, "ownrec": 1, "chain": 1, "rollbacks": 2,
-           "prefix": 2, "prefix_slots": 1, "forged": 2, "equiv": 4,
-           "fanout": 3, "late_land": 15}
+# otherwise read as IDENTICAL. The runner module's shared check
+# (issue #437), not a copy here: the config's exact key set, the
+# extractor's exact group counts and string captures for every key
+# present, and no key the extractor cannot write.
 for _t in EXPECTED:
     if _t not in recs:
         continue
-    _need = ["resub", "ownrec", "chain", "rollbacks", "prefix",
-             "prefix_slots", "forged"]
-    if not _t.startswith("a-late-"):
-        _need.append("watch")
-    if "equiv" in _t:
-        _need.append("equiv")
-    if _t.startswith(("x-", "a-")):
-        _need.append("fanout")
-    _bad = [k for k in _need + [k for k in ("late_land",) if k in recs[_t]]
-            if not isinstance(recs[_t].get(k), list)
-            or len(recs[_t][k]) != _GROUPS[k]]
+    _bad = _runner.metric_problems(_runner.CONFIGS[_t], recs[_t])
     if _bad:
         print(f"combined_cuts_134_tables.py: {path}: record {_t} has missing/malformed "
               f"metrics: {', '.join(_bad)}", file=sys.stderr)

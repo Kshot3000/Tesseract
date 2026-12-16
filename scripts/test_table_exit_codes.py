@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Issues #282/#403: the table generators exit 2 on incomplete,
+"""Issues #282/#403/#437: the table generators exit 2 on incomplete,
 contradicting, or wrong-identity JSONL instead of printing
 MISSING/DIFFERS -- or clean tables for the wrong run -- and exiting 0.
 
@@ -120,6 +120,33 @@ class TableExitCodes(unittest.TestCase):
         del tag(c, "x-honest-rand3-f2-s0")["metrics"]["watch"]
         self.failed(run(S134, self.write(c)), "x-honest-rand3-f2-s0", "watch")
         self.failed(run(S134, self.tmp / "nope.jsonl"), "cannot read")
+        # Issue #437: the shared runner check, not a table copy -- an
+        # invented metric key, a non-string capture, a malformed or
+        # deleted config-mandated topo, and a deleted late path the
+        # old copies never looked at all refuse.
+        for script, path in ((S134, F134), (S144, F144)):
+            for key, value in (("invented", ["1"]), ("chain", [None])):
+                c = records(path)
+                c[0]["metrics"][key] = value
+                self.failed(run(script, self.write(c)),
+                            "missing/malformed metrics", key)
+            for fn in (lambda m: m.update(topo=[1]),
+                       lambda m: m.pop("topo")):
+                c = records(path)
+                fn(next(r for r in c if "topo" in r["metrics"])["metrics"])
+                self.failed(run(script, self.write(c)),
+                            "missing/malformed metrics", "topo")
+        c = records(F134)
+        late = tag(c, "a-late-f2")["metrics"]
+        late.pop("late_land", None)
+        late.pop("late_fail", None)
+        self.failed(run(S134, self.write(c)),
+                    "missing/malformed metrics", "late_land/late_fail")
+        # A mesh record cannot borrow keys its config never emits.
+        c = records(F134)
+        tag(c, "c-honest-mesh")["metrics"]["topo"] = ["mesh"]
+        self.failed(run(S134, self.write(c)),
+                    "missing/malformed metrics", "topo")
 
 
     def test_wrong_identity_and_invented_tags_fail(self):

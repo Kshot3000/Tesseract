@@ -234,7 +234,7 @@ fn ivrf_and_cold_handles_stay_consistent_from_every_thread() {
                     let rc = unsafe {
                         tess_opcert_issue(
                             cold_s.0,
-                            1,
+                            3,
                             ptr::null(),
                             kes_pk.as_ptr(),
                             0,

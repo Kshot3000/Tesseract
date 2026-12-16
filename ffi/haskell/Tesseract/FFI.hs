@@ -472,8 +472,10 @@ coldVerKey (ColdKey fp) = withForeignPtr fp $ \k ->
 poolId :: BS.ByteString -> Either TessError BS.ByteString
 poolId vk = unsafePerformIO $ withFixed coldVkLen vk $ \v -> outBytes 32 (c_pool_id v)
 
--- | Issue an operational certificate. @Nothing@ for the classical key in
--- the post-quantum-only era.
+-- | Issue an operational certificate. The scheme id must be registered,
+-- with @Just@ the classical key for 0x01\/0x02\/0x04\/0x06 and @Nothing@
+-- for the post-quantum-only 0x03\/0x05\/0x07; any other pair is refused
+-- before signing.
 opCertIssue :: ColdKey -> Word8 -> Maybe BS.ByteString -> BS.ByteString -> Word64 -> Word32
             -> IO (Either TessError BS.ByteString)
 opCertIssue (ColdKey fp) sid classical kesPk counter start =

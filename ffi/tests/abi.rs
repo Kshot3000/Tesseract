@@ -121,13 +121,14 @@ fn opcerts_from_the_abi_verify_in_the_crate() {
     assert_eq!(unsafe { tess_cold_vk(k, vk.as_mut_ptr()) }, TESS_OK);
     assert_eq!(&vk[..], &direct.vk[..]);
     let kes = [0x9eu8; 32];
-    let mut out = vec![0u8; tess_opcert_len(0)];
+    let hot = [0x7fu8; 32];
+    let mut out = vec![0u8; tess_opcert_len(1)];
     let mut n = 0usize;
     let rc = unsafe {
         tess_opcert_issue(
             k,
             4,
-            ptr::null(),
+            hot.as_ptr(),
             kes.as_ptr(),
             2,
             11,
@@ -143,7 +144,9 @@ fn opcerts_from_the_abi_verify_in_the_crate() {
         (oc.scheme_id, oc.kes_pk, oc.counter, oc.start_period),
         (4, kes, 2, 11)
     );
-    // and the crate's own certificate verifies through the ABI
+    assert_eq!(oc.classical_vk, Some(hot));
+    // and the crate's own certificate verifies through the ABI, even a
+    // hand-made pair issue now refuses: verify is signature-only
     let mine = direct.issue_opcert(4, None, kes, 3, 12);
     let mut bytes = Vec::new();
     mine.encode(&mut bytes);

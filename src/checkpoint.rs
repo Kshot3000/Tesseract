@@ -233,7 +233,13 @@ impl CheckpointStore {
         let Some(bytes) = self.read()? else {
             return Ok(None);
         };
-        if bytes.starts_with(RECORD_MAGIC) {
+        // Length before magic (issue #459): the bare encoding starts
+        // with the period in little endian, so one period spells the
+        // record magic, and dispatching on the magic first sent that
+        // successfully saved state to the record decoder to be rejected
+        // as corrupt. Valid lengths are disjoint — a bare state is
+        // exactly `ENCODED_LEN` bytes, a record header alone is longer.
+        if bytes.len() != HashKesState::ENCODED_LEN && bytes.starts_with(RECORD_MAGIC) {
             return self.decode_record(&bytes).map(|r| Some(r.state));
         }
         HashKesState::decode(&bytes, self.max_periods, self.slots_per_period)

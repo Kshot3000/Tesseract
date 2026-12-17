@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416, #423).
+"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416, #423, #469).
 
 The gate's measured-table check used to count rows instead of naming
 them: a duplicated scheme masked a deleted one, and a row for a scheme
@@ -632,6 +632,71 @@ class VoteCertificateAndRegistry(unittest.TestCase):
                                  capture_output=True, text=True)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("recomputed '5.0 MiB, 22 ms'", run.stdout)
+
+
+class ModelSubprocessFailure(unittest.TestCase):
+    """Issue #469: a model that cannot run is a named failure, not a
+    CalledProcessError traceback that loses its stderr and every
+    other check."""
+
+    def model_root(self, code):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        root = Path(d.name)
+        (root / "bench/model").mkdir(parents=True)
+        (root / "bench/results").mkdir(parents=True)
+        (root / "bench/results/xeon-4core.json").write_text("[]")
+        if code is not None:
+            (root / "bench/model/cert_size.py").write_text(code)
+        ce.FAILS.clear()
+        return root
+
+    def test_nonzero_model_is_named_with_bounded_stderr(self):
+        root = self.model_root(
+            "import sys; print('x' * 2000 + 'boom-detail', file=sys.stderr);"
+            " sys.exit(3)\n")
+        self.assertIsNone(ce.cert_model_output(root))
+        self.assertEqual(len(ce.FAILS), 1, ce.FAILS)
+        self.assertIn("model exited 3", ce.FAILS[0])
+        self.assertIn("boom-detail", ce.FAILS[0])
+        self.assertLess(len(ce.FAILS[0]), 600, ce.FAILS)
+
+    def test_missing_and_undecodable_model_are_named(self):
+        self.assertIsNone(ce.cert_model_output(self.model_root(None)))
+        self.assertTrue(any("model exited" in f for f in ce.FAILS), ce.FAILS)
+        root = self.model_root("import sys; sys.stdout.buffer.write(b'\\xff\\xfe')\n")
+        self.assertIsNone(ce.cert_model_output(root))
+        self.assertTrue(any("cannot decode model output" in f for f in ce.FAILS),
+                        ce.FAILS)
+
+    def test_derived_check_skips_a_failed_model_once(self):
+        checked, fails = check_derived(
+            lambda r: (r / "bench/model/cert_size.py").write_text(
+                "import sys; sys.exit(3)\n"))
+        self.assertEqual(checked, 0)
+        self.assertEqual(len(fails), 1, fails)
+
+    def test_main_still_runs_the_other_checks(self):
+        files = DERIVED_FILES + HEADER_FILES + [
+            "scripts/check_evidence.py", "bench/results/cert-model.md",
+            "bench/results/xeon-4core.md"]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for f in set(files):
+                (root / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / f, root / f)
+            (root / "bench/model/cert_size.py").write_text(
+                "import sys; print('boom-detail', file=sys.stderr); sys.exit(3)\n")
+            edited("bench/results/xeon-4core.md", "| 2420 |", "| 2421 |")(root)
+            run = subprocess.run([sys.executable, str(root / "scripts/check_evidence.py")],
+                                 capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertNotIn("Traceback", run.stdout + run.stderr)
+        self.assertIn("model exited 3", run.stdout)
+        self.assertIn("boom-detail", run.stdout)
+        self.assertEqual(run.stdout.count("model exited 3"), 1, run.stdout)
+        self.assertNotIn("is stale", run.stdout)
+        self.assertIn("ML-DSA-44 sig_bytes: doc '2421', raw 2420", run.stdout)
 
 
 class Num(unittest.TestCase):

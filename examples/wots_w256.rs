@@ -70,8 +70,11 @@ fn wots_sk(secret: &Hash, addr: &[u64; 3], i: usize) -> Node {
 /// `chain` from hashkes.rs, parameterised; returns the node and the number
 /// of hash invocations performed (the chain steps).
 fn chain(x: Node, start: u32, steps: u32, ps: &Node, addr: &[u64; 3], i: usize) -> (Node, u64) {
+    let end = start
+        .checked_add(steps)
+        .expect("WOTS+ chain range overflows u32");
     let mut x = x;
-    for j in start..start + steps {
+    for j in start..end {
         x = th(
             "tesseract/hkes/f",
             ps,

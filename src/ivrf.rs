@@ -75,8 +75,11 @@ impl ZeroizeOnDrop for IvrfKey {}
 
 impl IvrfKey {
     /// Build the key for `epoch` with `slots` slots. `master_seed` must be a
-    /// uniformly random 32-byte secret kept by the pool.
+    /// uniformly random 32-byte secret kept by the pool. `slots` must be
+    /// positive: a zero-slot epoch has no slot a leader proof can be for,
+    /// and an empty leaf set is not a tree.
     pub fn generate(master_seed: &Hash, epoch: u64, slots: u64) -> Self {
+        assert!(slots > 0, "ivrf slots per epoch must be positive");
         let seed = h(
             "tesseract/ivrf/epoch-seed",
             &[master_seed, &epoch.to_le_bytes()],

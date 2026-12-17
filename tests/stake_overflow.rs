@@ -119,7 +119,7 @@ fn refusals_leave_state_unchanged_and_order_is_enforced() {
         .unwrap();
     assert_eq!(l.stake_for(&a, 1), (u64::MAX - 1, u64::MAX));
     assert_eq!(l.stake_for(&a, 10).1, u64::MAX);
-    // Direct huge epoch: cutoff saturates instead of overflowing.
+    // Direct huge epoch: the u128 cutoff is exact past u64::MAX (#463).
     assert_eq!(l.stake_for(&a, u64::MAX).1, u64::MAX);
 }
 

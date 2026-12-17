@@ -225,6 +225,13 @@ pub fn decode_hash_kes_signature(
 }
 
 fn slot_sig(r: &mut Reader, slots_per_period: u64) -> R<SlotSig> {
+    // No offset is carried for a range check to catch, and
+    // depth(0) == depth(1), so without this the genuine bytes of a
+    // one-slot period decode under a zero-slot period no key can
+    // have (issue #473).
+    if slots_per_period == 0 {
+        return Err(WireError::OutOfRange("kes slots per period"));
+    }
     Ok(SlotSig {
         wots: r.nodes("wots signature", hashkes::LEN)?,
         bottom_path: r.nodes("bottom path", depth(slots_per_period))?,

@@ -352,9 +352,15 @@ impl Ledger {
             return None;
         }
         let commitment = *self.pools.get(&b.pool_id)?.commitments.get(&epoch)?;
-        let depth = ivrf::depth_for(self.params.slots_per_epoch);
         let nonce = self.nonce_at(epoch)?;
-        ivrf::verify(&commitment, depth, index, &nonce, &b.leader_proof).map(|out| out.leader)
+        ivrf::verify(
+            &commitment,
+            self.params.slots_per_epoch,
+            index,
+            &nonce,
+            &b.leader_proof,
+        )
+        .map(|out| out.leader)
     }
 
     pub fn relative_stake(&self, pool: &Hash) -> f64 {
@@ -834,7 +840,7 @@ impl Ledger {
             .get(&b.scheme_id)
             .cloned()
             .ok_or(Error::NoOpCert)?;
-        let depth = ivrf::depth_for(self.params.slots_per_epoch);
+        let slots_per_epoch = self.params.slots_per_epoch;
         let kes_period = self.params.kes_period_of(b.slot);
         let max_kes = self.params.max_kes_periods;
         // An anchored signature is checked against the anchor registered on
@@ -887,7 +893,7 @@ impl Ledger {
             let inputs = CryptoInputs {
                 header,
                 commitment,
-                depth,
+                slots_per_epoch,
                 index,
                 nonce,
                 kes: def.kes,
@@ -900,7 +906,7 @@ impl Ledger {
         });
         let out = match cached {
             Some(v) => v.out,
-            None => ivrf::verify(&commitment, depth, index, &nonce, &b.leader_proof)
+            None => ivrf::verify(&commitment, slots_per_epoch, index, &nonce, &b.leader_proof)
                 .ok_or(Error::BadLeaderProof)?,
         };
         if !self.is_leader(&b.pool_id, epoch, &out.leader) {
@@ -1025,7 +1031,11 @@ impl VerifyCache {
 struct CryptoInputs<'a> {
     header: &'a Header,
     commitment: Hash,
-    depth: usize,
+    /// The declared epoch the leader proof is checked against
+    /// (issue #465), bound into the cache key in place of the bare
+    /// Merkle depth: strictly more identifying, since epochs that
+    /// share a depth no longer share a key.
+    slots_per_epoch: u64,
     index: u64,
     nonce: Hash,
     kes: Option<KesScheme>,
@@ -1134,7 +1144,7 @@ impl CryptoInputs<'_> {
             &[
                 &exact_header(self.header),
                 &self.commitment,
-                &(self.depth as u64).to_le_bytes(),
+                &self.slots_per_epoch.to_le_bytes(),
                 &self.index.to_le_bytes(),
                 &self.nonce,
                 &[kes],
@@ -1154,7 +1164,7 @@ impl CryptoInputs<'_> {
         let b = &self.header.body;
         let out = ivrf::verify(
             &self.commitment,
-            self.depth,
+            self.slots_per_epoch,
             self.index,
             &self.nonce,
             &b.leader_proof,
@@ -1430,7 +1440,7 @@ impl Ledger {
         Some(CryptoInputs {
             header,
             commitment,
-            depth: ivrf::depth_for(p.slots_per_epoch),
+            slots_per_epoch: p.slots_per_epoch,
             index: p.slot_in_epoch(b.slot),
             nonce,
             kes: def.kes,

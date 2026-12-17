@@ -910,7 +910,7 @@ pub unsafe extern "C" fn tess_ivrf_verify(
         };
         let c = hash_in(commitment).unwrap();
         let n = hash_in(nonce).unwrap();
-        match ivrf::verify(&c, ivrf::depth_for(slots), index, &n, &p) {
+        match ivrf::verify(&c, slots, index, &n, &p) {
             Some(o) => {
                 write(leader_out, &o.leader);
                 write(nonce_out, &o.nonce);

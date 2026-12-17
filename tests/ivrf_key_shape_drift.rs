@@ -80,7 +80,7 @@ fn wrong_depth_in_range_refuses_and_keeps_the_kes_key() {
     );
     assert!(ivrf::verify(
         &commitment,
-        ivrf::depth_for(p.slots_per_epoch),
+        p.slots_per_epoch,
         3,
         &[3; 32],
         &header.body.leader_proof,
@@ -152,7 +152,7 @@ fn matching_and_same_depth_keys_still_work() {
     let header = pool.forge(&mut ledger, 3, b"txs").unwrap();
     assert!(ivrf::verify(
         &commitment,
-        ivrf::depth_for(p.slots_per_epoch),
+        p.slots_per_epoch,
         3,
         &[3; 32],
         &header.body.leader_proof,

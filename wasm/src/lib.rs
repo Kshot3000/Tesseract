@@ -480,7 +480,7 @@ pub unsafe extern "C" fn tw_ivrf_verify(
         Ok(p) => p,
         Err(e) => return decode_err(e),
     };
-    match ivrf::verify(&c, ivrf::depth_for(slots), index, &n, &p) {
+    match ivrf::verify(&c, slots, index, &n, &p) {
         Some(o) => {
             write(leader_out, &o.leader);
             write(nonce_out, &o.nonce);

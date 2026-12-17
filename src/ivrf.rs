@@ -158,16 +158,23 @@ impl IvrfKey {
     }
 }
 
-/// Verify a proof against a pool's commitment. `depth` is the Merkle depth the
-/// protocol expects for an epoch, so a proof cannot pick its own tree shape.
+/// Verify a proof against a pool's commitment for an epoch of
+/// `slots_per_epoch` slots (issue #465). The declared epoch, not a
+/// bare Merkle depth: depth alone cannot tell a 10-slot epoch from
+/// a 16-slot one, so a same-depth key's genuine proofs verified at
+/// indices past the end of the epoch (and a 1-leaf key at index 0
+/// of a zero-slot epoch). An index outside the epoch is refused,
+/// and the path must be exactly the depth that epoch demands, so
+/// a proof cannot pick its own tree shape either. The verifier-side
+/// twin of the producer bound in [`IvrfKey::can_eval`] (#453).
 pub fn verify(
     commitment: &Hash,
-    depth: usize,
+    slots_per_epoch: u64,
     index: u64,
     nonce: &Hash,
     proof: &IvrfProof,
 ) -> Option<IvrfOutput> {
-    if proof.path.len() != depth {
+    if index >= slots_per_epoch || proof.path.len() != depth_for(slots_per_epoch) {
         return None;
     }
     if !merkle::verify(commitment, &leaf(&proof.value), index, &proof.path) {
@@ -189,19 +196,18 @@ mod tests {
     fn eval_verifies_and_is_unique() {
         let k = IvrfKey::generate(&[7; 32], 3, 100);
         let nonce = [1u8; 32];
-        let d = depth_for(100);
         for i in [0u64, 1, 42, 99] {
             let (out, proof) = k.eval(i, &nonce);
-            assert_eq!(verify(&k.commitment(), d, i, &nonce, &proof), Some(out));
+            assert_eq!(verify(&k.commitment(), 100, i, &nonce, &proof), Some(out));
             // The same proof cannot be reused at another slot.
             assert_eq!(
-                verify(&k.commitment(), d, (i + 1) % 100, &nonce, &proof),
+                verify(&k.commitment(), 100, (i + 1) % 100, &nonce, &proof),
                 None
             );
             // A different secret value is rejected: one output per slot.
             let mut forged = proof.clone();
             forged.value[0] ^= 1;
-            assert_eq!(verify(&k.commitment(), d, i, &nonce, &forged), None);
+            assert_eq!(verify(&k.commitment(), 100, i, &nonce, &forged), None);
         }
     }
 
@@ -220,9 +226,6 @@ mod tests {
         let k = IvrfKey::generate(&[7; 32], 0, 16);
         let (_, mut p) = k.eval(3, &[0; 32]);
         p.path.pop();
-        assert_eq!(
-            verify(&k.commitment(), depth_for(16), 3, &[0; 32], &p),
-            None
-        );
+        assert_eq!(verify(&k.commitment(), 16, 3, &[0; 32], &p), None);
     }
 }

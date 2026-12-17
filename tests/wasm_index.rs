@@ -39,14 +39,21 @@ fn high_index_proof_verifies_and_low_alias_does_not() {
     let hi = 1u64 << 32;
     let low_root = fold(leaf, 0, &proof.path);
     let hi_root = fold(leaf, hi, &proof.path);
-    assert!(ivrf::verify(&low_root, 33, 0, &nonce, &proof).is_some());
+    // A declared 2^33-slot epoch is depth 33 (issue #465: verify
+    // takes the epoch, not the bare depth).
+    let slots = 1u64 << 33;
+    assert!(ivrf::verify(&low_root, slots, 0, &nonce, &proof).is_some());
     // The wasm32 alias: the low fold presented at 2^32.
-    assert_eq!(ivrf::verify(&low_root, 33, hi, &nonce, &proof), None);
+    assert_eq!(ivrf::verify(&low_root, slots, hi, &nonce, &proof), None);
     // The honest high fold, and not at the truncated index.
-    assert!(ivrf::verify(&hi_root, 33, hi, &nonce, &proof).is_some());
-    assert_eq!(ivrf::verify(&hi_root, 33, 0, &nonce, &proof), None);
-    // Beyond the depth is refused even though 33 >= a 32-bit usize.
-    assert_eq!(ivrf::verify(&hi_root, 33, 1 << 33, &nonce, &proof), None);
+    assert!(ivrf::verify(&hi_root, slots, hi, &nonce, &proof).is_some());
+    assert_eq!(ivrf::verify(&hi_root, slots, 0, &nonce, &proof), None);
+    // Index 2^33 is past the declared epoch, so it now refuses at
+    // the epoch bound before any fold; pin the pure Merkle refusal
+    // of that same beyond-depth index directly, since the epoch
+    // bound masks it above.
+    assert_eq!(ivrf::verify(&hi_root, slots, 1 << 33, &nonce, &proof), None);
+    assert!(!merkle::verify(&hi_root, &leaf, 1 << 33, &proof.path));
 }
 
 #[test]

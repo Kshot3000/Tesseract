@@ -216,14 +216,7 @@ fn mainnet(json_out: &mut Out) {
     let nonce: Hash = [9; 32];
     let index = 123_456;
     let (out, proof) = ivrf_key.eval(index, &nonce);
-    assert!(ivrf::verify(
-        &ivrf_key.commitment(),
-        ivrf::depth_for(spe),
-        index,
-        &nonce,
-        &proof
-    )
-    .is_some());
+    assert!(ivrf::verify(&ivrf_key.commitment(), spe, index, &nonce, &proof).is_some());
 
     let cold = ColdKey::from_seed(&seed);
     let id = scheme::id_for(Era::PqOnly, KesScheme::HashAnchored);
@@ -265,13 +258,13 @@ fn mainnet(json_out: &mut Out) {
     };
     let anchor = kes.anchor();
     let slot = sig.slot_part();
-    let (c, d) = (ivrf_key.commitment(), ivrf::depth_for(spe));
+    let c = ivrf_key.commitment();
     println!(
         "native verify, µs each: hkes full {:.0}, anchor {:.0}, slot half {:.0}, iVRF {:.0}, opcert {:.0}",
         time(200, &|| tesseract::hashkes::verify(&pk, periods, spp, 0, offset, msg, &sig)),
         time(200, &|| tesseract::hashkes::verify_anchor(&pk, periods, &anchor)),
         time(200, &|| tesseract::hashkes::verify_slot(&anchor, spp, 0, offset, msg, &slot)),
-        time(200, &|| ivrf::verify(&c, d, index, &nonce, &proof).is_some()),
+        time(200, &|| ivrf::verify(&c, spe, index, &nonce, &proof).is_some()),
         time(20, &|| oc.verify(&cold.vk)),
     );
     println!(

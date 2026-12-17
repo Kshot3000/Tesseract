@@ -69,9 +69,8 @@ fn main() {
         IvrfKey::generate(&[1; 32], 0, p.slots_per_epoch)
     });
     let (_, proof) = time("iVRF: evaluate one slot", 1000, || key.eval(12_345, &nonce));
-    let depth = ivrf::depth_for(p.slots_per_epoch);
     time("iVRF: verify one slot", 1000, || {
-        ivrf::verify(&key.commitment(), depth, 12_345, &nonce, &proof).unwrap()
+        ivrf::verify(&key.commitment(), p.slots_per_epoch, 12_345, &nonce, &proof).unwrap()
     });
 
     let kes_key = time("KES: keygen, 64 ML-DSA-44 keys (once/90 days)", 1, || {

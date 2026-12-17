@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::block::{
     classical_vk_decodes_nonweak, pool_id, Block, Header, HeaderBody, OpCert, Registration,
+    COLD_VK_LEN,
 };
 use crate::hash::{h, Hash};
 use crate::hashkes::{self, PeriodAnchor};
@@ -32,6 +33,12 @@ pub enum Error {
     StakeOverflow,
     /// A pool id that is already registered (issue #292).
     DuplicatePool,
+    /// A cold verification key that is not `COLD_VK_LEN` bytes
+    /// (issue #457): no operational certificate can ever verify
+    /// under it and the genesis wire form cannot carry it, so
+    /// registering it would land a dead pool whose nonzero stake
+    /// still counted in later snapshots' denominators.
+    BadColdKeyLength,
     /// A stake change dated before the last logged one, or a genesis
     /// (`None`) entry after a slotted one (issue #292): the stake log is
     /// in order, so every snapshot is a prefix whose total was checked.
@@ -250,8 +257,12 @@ impl Ledger {
         stake: u64,
         now: Option<u64>,
     ) -> Result<Hash, Error> {
+        // Shape first (issue #457), then all checks before any
+        // mutation (issue #292).
+        if cold_vk.len() != COLD_VK_LEN {
+            return Err(Error::BadColdKeyLength);
+        }
         let id = pool_id(&cold_vk);
-        // All checks before any mutation (issue #292).
         if self.pools.contains_key(&id) {
             return Err(Error::DuplicatePool);
         }

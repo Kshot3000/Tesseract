@@ -311,12 +311,15 @@ impl Ledger {
     /// randomness changes nothing until a later epoch, so stake can't be used
     /// to grind. Epochs 0 and 1 use the genesis distribution.
     pub fn stake_for(&self, pool: &Hash, epoch: u64) -> (u64, u64) {
-        let cutoff = epoch
-            .saturating_sub(1)
-            .saturating_mul(self.params.slots_per_epoch);
+        // `u128`, not saturating `u64` (issue #463): saturation
+        // collapsed a cutoff past `u64::MAX` into exactly `u64::MAX`,
+        // so an entry dated at the last representable slot was
+        // dropped from every snapshot. A product of two `u64`s
+        // always fits in `u128`.
+        let cutoff = u128::from(epoch.saturating_sub(1)) * u128::from(self.params.slots_per_epoch);
         let mut dist: BTreeMap<Hash, u64> = BTreeMap::new();
         for (slot, p, s) in &self.stake_log {
-            if slot.is_none_or(|t| t < cutoff) {
+            if slot.is_none_or(|t| u128::from(t) < cutoff) {
                 dist.insert(*p, *s);
             }
         }

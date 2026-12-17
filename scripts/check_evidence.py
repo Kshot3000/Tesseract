@@ -227,6 +227,10 @@ def check_derived_header_crypto(root=None, model=None):
     448/80 constants still flow through cert_size.py: consistency with
     the model, not provenance. Rows are accounted for by identity and
     malformed input is a named failure, not a traceback (#240/#243/#278).
+    An unreadable document is one named failure and returns 0 before
+    the row accounting, so the missing-row loop cannot name the same
+    cause four more times (issue #497); the vote-certificate check
+    guards the same file the same way.
     """
     root = ROOT if root is None else root
     model = cert_model_output(root) if model is None else model
@@ -242,8 +246,13 @@ def check_derived_header_crypto(root=None, model=None):
         expected[cells[0]] = cells
     for scheme in sorted(set(HEADER_CRYPTO_ROWS.values()) - expected.keys()):
         fail(f"cert_size.py output: {scheme}: mapped scheme missing")
+    try:
+        doc = (root / "docs/signature-choice.md").read_text()
+    except (OSError, ValueError) as e:
+        fail(f"docs/signature-choice.md: cannot read document ({e})")
+        return 0
     seen = set()
-    for cells in pinned_rows((root / "docs/signature-choice.md").read_text(),
+    for cells in pinned_rows(doc,
                              "Scheme for KES leaves", HEADER_CRYPTO_DOC_HEADER,
                              "docs/signature-choice.md", "header-crypto"):
         label = cells[0]

@@ -200,6 +200,23 @@ class SignatureChoiceAnnotations(unittest.TestCase):
                 self.assertEqual(ce.typical_sig(p), {})
                 self.assertTrue(any("unmutated" in f for f in ce.FAILS), ce.FAILS)
 
+    def test_typical_sig_unreadable_source_is_named_once(self):
+        # Issue #501: the read was guarded by (OSError, SyntaxError),
+        # so undecodable bytes tracebacked with UnicodeDecodeError --
+        # a ValueError -- instead of the one named failure a missing
+        # file already produced.
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            bad = d / "cert_size.py"
+            bad.write_bytes(b'TYPICAL_SIG = {"a": 1}\n\xff\xfe\x00bad')
+            for source in [d / "missing.py", bad]:
+                with self.subTest(source=source.name):
+                    ce.FAILS.clear()
+                    self.assertEqual(ce.typical_sig(source), {})
+                    fails = list(ce.FAILS)
+                    self.assertEqual(len(fails), 1, fails)
+                    self.assertIn("cannot read TYPICAL_SIG", fails[0])
+
     def test_measured_column_headings_are_pinned(self):
         # Issue #423, annotated publication: its final Verify/s wording
         # differs from xeon-4core.md and is pinned as written here.

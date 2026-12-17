@@ -317,14 +317,25 @@ fn header(r: &mut Reader, p: &Params) -> R<Header> {
 }
 
 /// Encoded length of the one canonical header shape `scheme_id` requires
-/// under `p`, or `None` for an unregistered id (issue #321). Every field
-/// is fixed-size once the parameters fix the Merkle depths, so this is
-/// exact, not an upper bound: it is what lets `genesis::params_sane`
-/// refuse parameters whose headers the cap above would refuse unread,
-/// without a blanket epoch bound on schemes whose headers fit.
+/// under `p`, or `None` for an unregistered id (issue #321) or for
+/// structural parameters under which no canonical header exists
+/// (issue #481): every header carries an iVRF proof, so a zero-slot
+/// epoch has none under any scheme, and a scheme with a KES signature
+/// needs a period a slot can fall in and a period the key covers. A
+/// classical header carries no KES signature, so the KES parameters
+/// do not change its length. Every field is fixed-size once the
+/// parameters fix the Merkle depths, so this is exact, not an upper
+/// bound: it is what lets `genesis::params_sane` refuse parameters
+/// whose headers the cap above would refuse unread, without a blanket
+/// epoch bound on schemes whose headers fit.
 pub fn canonical_header_len(p: &Params, scheme_id: u8) -> Option<usize> {
     use crate::kes::KesScheme;
     let def = crate::scheme::lookup(scheme_id)?;
+    if p.slots_per_epoch == 0
+        || (def.kes.is_some() && (p.slots_per_kes_period == 0 || p.max_kes_periods == 0))
+    {
+        return None;
+    }
     // Scheme, block number, slot, prev/body/pool hashes, iVRF value,
     // path count and path, opcert counter.
     let body = 1 + 8 + 8 + 32 * 4 + 1 + 32 * ivrf::depth_for(p.slots_per_epoch) + 8;

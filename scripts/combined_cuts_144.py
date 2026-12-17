@@ -11,7 +11,7 @@ Results: bench/results/combined-144-rand3-f1.jsonl by default
 (RUN144_OUT / NETSIM_BIN / NETSIM_CWD override the defaults, same as the
 #134 runner). Every record carries rc, secs and the parsed metrics.
 """
-import json, os, subprocess, sys, time
+import json, os, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,17 +51,10 @@ TAGS = CONTROLS + NEW
 def run_one(tag):
     cfg = base.CONFIGS[tag]
     t0 = time.time()
-    try:
-        p = subprocess.run(
-            [base.BIN] + cfg["args"],
-            capture_output=True,
-            text=True,
-            timeout=900,
-            cwd=base.CWD,
-        )
-        rc, out, err = p.returncode, p.stdout, p.stderr
-    except subprocess.TimeoutExpired:
-        rc, out, err = -1, "", "timeout after 900s"
+    # Shared with the #134 runner (#467): a timeout, a spawn failure
+    # or undecodable output is a failed record, not an exception out
+    # of the thread pool.
+    rc, out, err = base.run_netsim(cfg["args"], 900)
     dt = time.time() - t0
     rec = {
         "tag": tag,

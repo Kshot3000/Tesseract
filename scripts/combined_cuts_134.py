@@ -300,17 +300,35 @@ def write_output(f, path, prog, text, rewrite=False):
         _refuse(prog, f"cannot write {path}: {e.strerror or e}")
 
 
+def run_netsim(args, timeout):
+    """(rc, stdout, stderr) for one netsim invocation, shared by both
+    runners so they cannot drift (issue #467).
+
+    A run that never produced a report is a failed record, never a
+    traceback that loses the rest of the matrix: a timeout (#266), a
+    spawn failure -- a missing or non-executable NETSIM_BIN, a
+    missing NETSIM_CWD -- and output that does not decode alike are
+    rc=-1 with the reason where the record's stderr_tail goes, so
+    resume, the tables and the exit-2 judgment need no new cases.
+    Undecodable output is refused, never errors="replace": metrics
+    extracted from corrupt bytes are not evidence.
+    """
+    try:
+        p = subprocess.run([BIN] + args, capture_output=True, text=True,
+                           timeout=timeout, cwd=CWD)
+        return p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired:
+        return -1, "", f"timeout after {timeout}s"
+    except OSError as e:
+        return -1, "", f"cannot run netsim: {e}"
+    except UnicodeDecodeError as e:
+        return -1, "", f"cannot decode netsim output: {e}"
+
+
 def run_one(tag, out_f):
     cfg = CONFIGS[tag]
     t0 = time.time()
-    try:
-        p = subprocess.run([BIN] + cfg["args"], capture_output=True, text=True,
-                           timeout=600, cwd=CWD)
-        rc, out, err = p.returncode, p.stdout, p.stderr
-    except subprocess.TimeoutExpired:
-        # Issue #266: a timeout is a failed record (as in the #144
-        # runner), not a traceback that loses the rest of the matrix.
-        rc, out, err = -1, "", "timeout after 600s"
+    rc, out, err = run_netsim(cfg["args"], 600)
     dt = time.time() - t0
     rec = {"tag": tag, "scen": cfg["scen"], "args": cfg["args"],
            "rc": rc, "secs": round(dt, 1), "metrics": extract(out)}

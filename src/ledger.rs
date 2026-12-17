@@ -363,7 +363,15 @@ impl Ledger {
         .map(|out| out.leader)
     }
 
+    /// A pool's live stake share, for reports only — consensus uses
+    /// `is_leader_exact`. An unknown pool, and any pool while the
+    /// live total is zero (issue #479: zero stake is registrable and
+    /// `set_stake` can drain the total), reports 0.0, never NaN
+    /// from 0.0 / 0.0.
     pub fn relative_stake(&self, pool: &Hash) -> f64 {
+        if self.total_stake == 0 {
+            return 0.0;
+        }
         self.pools
             .get(pool)
             .map_or(0.0, |p| p.stake as f64 / self.total_stake as f64)

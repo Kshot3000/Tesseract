@@ -134,7 +134,7 @@ def scheme_key(name):
     return name.split(" (")[0].strip()
 
 
-def cert_model_output(root=None):
+def cert_model_output(root=None, timeout=60):
     """Fresh cert_size.py recomputation from the raw JSON (issue #415).
 
     A model that cannot run is one named failure, never a traceback
@@ -142,16 +142,22 @@ def cert_model_output(root=None):
     captured stderr explaining the failure and skipped every other
     check. Nonzero exit keeps a bounded stderr tail; undecodable
     output is refused, never errors="replace" -- numbers parsed from
-    corrupt bytes are not evidence (#467). Returns None on failure,
-    and callers skip only the model-dependent checks.
+    corrupt bytes are not evidence (#467). The run is bounded too
+    (issue #471): the real model takes well under a second, so a
+    hanging one is a named failure here, not a gate that waits for
+    an outer CI timeout. Returns None on failure, and callers skip
+    only the model-dependent checks.
     """
     root = ROOT if root is None else root
     try:
         run = subprocess.run(
             [sys.executable, "-I", str(root / "bench/model/cert_size.py"),
              str(root / "bench/results/xeon-4core.json")],
-            capture_output=True, text=True,
+            capture_output=True, text=True, timeout=timeout,
         )
+    except subprocess.TimeoutExpired:
+        fail(f"bench/model/cert_size.py: model timed out after {timeout}s")
+        return None
     except OSError as e:
         fail(f"bench/model/cert_size.py: cannot run the model ({e})")
         return None
@@ -773,8 +779,11 @@ def main():
     model = check_cert_model()
     # None means the model already failed by name; passing it on would
     # re-run the model and name the same failure twice (issue #469).
+    # The vote check loads cert_size.py in-process, so it is
+    # model-dependent too: running it after a subprocess timeout
+    # would hang the gate itself on the same model (issue #471).
     derived = check_derived_header_crypto(model=model) if model is not None else 0
-    votes = check_vote_certificate_and_registry()
+    votes = check_vote_certificate_and_registry() if model is not None else 0
     check_table(ROOT / "bench/results/xeon-4core.md", rows, COLUMNS,
                 XEON_MEASURED_HEADER)
     # signature-choice.md rounds keygen for slow schemes (the precision-

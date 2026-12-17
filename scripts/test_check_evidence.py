@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416, #423, #469).
+"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416, #423, #469, #471).
 
 The gate's measured-table check used to count rows instead of naming
 them: a duplicated scheme masked a deleted one, and a row for a scheme
@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -669,6 +670,16 @@ class ModelSubprocessFailure(unittest.TestCase):
         self.assertTrue(any("cannot decode model output" in f for f in ce.FAILS),
                         ce.FAILS)
 
+    def test_hanging_model_is_named_promptly(self):
+        # Issue #471: no timeout meant a hanging model hung the gate
+        # until an outer CI timeout, with no named failure.
+        root = self.model_root("import time; time.sleep(30); print('late')\n")
+        start = time.monotonic()
+        self.assertIsNone(ce.cert_model_output(root, timeout=0.2))
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertEqual(len(ce.FAILS), 1, ce.FAILS)
+        self.assertIn("model timed out after 0.2s", ce.FAILS[0])
+
     def test_derived_check_skips_a_failed_model_once(self):
         checked, fails = check_derived(
             lambda r: (r / "bench/model/cert_size.py").write_text(
@@ -696,6 +707,33 @@ class ModelSubprocessFailure(unittest.TestCase):
         self.assertIn("boom-detail", run.stdout)
         self.assertEqual(run.stdout.count("model exited 3"), 1, run.stdout)
         self.assertNotIn("is stale", run.stdout)
+        self.assertIn("ML-DSA-44 sig_bytes: doc '2421', raw 2420", run.stdout)
+
+
+    def test_main_does_not_reload_a_hanging_model(self):
+        # Issue #471: the vote check loads cert_size.py in-process, so
+        # main() must skip it after a subprocess timeout or the gate
+        # hangs on the same model and never prints the named failure.
+        files = DERIVED_FILES + HEADER_FILES + [
+            "scripts/check_evidence.py", "bench/results/cert-model.md",
+            "bench/results/xeon-4core.md"]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for f in set(files):
+                (root / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / f, root / f)
+            gate = root / "scripts/check_evidence.py"
+            gate.write_text(gate.read_text().replace("timeout=60", "timeout=0.2", 1))
+            (root / "bench/model/cert_size.py").write_text(
+                "import time; time.sleep(30); print('late')\n")
+            edited("bench/results/xeon-4core.md", "| 2420 |", "| 2421 |")(root)
+            start = time.monotonic()
+            run = subprocess.run([sys.executable, str(gate)],
+                                 capture_output=True, text=True, timeout=20)
+            self.assertLess(time.monotonic() - start, 10)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertNotIn("Traceback", run.stdout + run.stderr)
+        self.assertIn("model timed out after 0.2s", run.stdout)
         self.assertIn("ML-DSA-44 sig_bytes: doc '2421', raw 2420", run.stdout)
 
 

@@ -701,7 +701,16 @@ def check_table(path, rows, columns, header, annotated=False):
         fail(f"bench/model/cert_size.py: TYPICAL_SIG scheme {scheme!r} "
              "not in the raw results")
     seen = set()
-    for cells in pinned_rows(path.read_text(), "NIST level", header,
+    # An unreadable table is named once, never a traceback (issue
+    # #499): return before the row loop and before the trailing
+    # missing-scheme accounting, which would otherwise re-name the
+    # same cause once per raw scheme (the #497 lesson).
+    try:
+        text = path.read_text()
+    except (OSError, ValueError) as e:
+        fail(f"{where(path)}: cannot read document ({e})")
+        return
+    for cells in pinned_rows(text, "NIST level", header,
                              where(path), "measured-table"):
         key = scheme_key(cells[0])
         r = by_key.get(key)

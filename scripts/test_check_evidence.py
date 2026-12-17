@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416, #423, #469, #471, #489, #493, #495).
+"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416, #423, #469, #471, #489, #493, #495, #497, #499).
 
 The gate's measured-table check used to count rows instead of naming
 them: a duplicated scheme masked a deleted one, and a row for a scheme
@@ -42,6 +42,28 @@ def check(lines, rows=ROWS):
 class RowAccounting(unittest.TestCase):
     def test_unmutated_table_passes(self):
         self.assertEqual(check(TABLE), [])
+
+    def test_unreadable_table_is_named_once(self):
+        # Issue #499: the table was read bare, so a missing or
+        # undecodable measured table tracebacked; the trailing
+        # missing-scheme accounting must not re-name the same cause
+        # once per raw scheme.
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            bad = d / "bad.md"
+            bad.write_bytes(b"\xff\xfe\x00bad")
+            for path, header, annotated in [
+                    (d / "missing.md", ce.XEON_MEASURED_HEADER, False),
+                    (bad, ce.XEON_MEASURED_HEADER, False),
+                    (d / "missing.md", ce.SIGNATURE_CHOICE_MEASURED_HEADER,
+                     True)]:
+                with self.subTest(path=path.name, annotated=annotated):
+                    ce.FAILS.clear()
+                    ce.check_table(path, ROWS, COLUMNS, header,
+                                   annotated=annotated)
+                    fails = list(ce.FAILS)
+                    self.assertEqual(len(fails), 1, fails)
+                    self.assertIn("cannot read document", fails[0])
 
     def test_duplicate_cannot_mask_a_missing_scheme(self):
         lines = [l for l in TABLE if not l.startswith("| ML-DSA-87")]

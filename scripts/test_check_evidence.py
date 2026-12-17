@@ -399,6 +399,21 @@ class DerivedHeaderCrypto(unittest.TestCase):
     def test_unmutated_inputs_pass(self):
         self.assertEqual(check_derived(), (4, []))
 
+    def test_unreadable_document_is_named_once(self):
+        # Issue #497: the document was read bare, so a missing or
+        # undecodable signature-choice.md tracebacked; the trailing
+        # missing-row accounting must not re-name the same cause.
+        for mutate in [
+                lambda r: (r / "docs/signature-choice.md").unlink(),
+                lambda r: (r / "docs/signature-choice.md").write_bytes(
+                    b"\xff\xfe\x00bad")]:
+            with self.subTest(mutate=mutate):
+                checked, fails = check_derived(mutate)
+                self.assertEqual(checked, 0)
+                self.assertEqual(len(fails), 1, fails)
+                self.assertIn("docs/signature-choice.md", fails[0])
+                self.assertIn("cannot read document", fails[0])
+
     def test_wrong_cell_in_each_column_fails(self):
         for old, new, needle in [
                 ("| 448 | 80 | 528 |", "| 44 | 80 | 528 |", "KES sig"),

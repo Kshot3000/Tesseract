@@ -171,11 +171,29 @@ def cert_model_output(root=None, timeout=60):
     return run.stdout
 
 
-def check_cert_model():
-    out = cert_model_output()
+def check_cert_model(root=None):
+    """Fresh model output vs the committed cert-model.md (issue #495).
+
+    The committed file used to be read bare, so a missing file
+    (FileNotFoundError) or undecodable bytes (UnicodeDecodeError)
+    tracebacked out of main() and lost every check's failures, the
+    #469/#489/#493 class one function over. An unreadable committed
+    file is one named failure, and the fresh model is still returned:
+    the derived header-crypto and vote-certificate checks recompute
+    from the raw JSON and the model itself, never from the printed
+    cert-model.md (issue #415), so they do not depend on this file --
+    returning None would skip them and lose their failures instead.
+    """
+    root = ROOT if root is None else root
+    out = cert_model_output(root)
     if out is None:
         return None  # already named; not also "stale"
-    committed = (ROOT / "bench/results/cert-model.md").read_text()
+    try:
+        committed = (root / "bench/results/cert-model.md").read_text()
+    except (OSError, ValueError) as e:
+        fail(f"bench/results/cert-model.md: cannot read committed "
+             f"model output ({e})")
+        return out
     if out != committed:
         fail("bench/results/cert-model.md is stale: re-run bench/model/cert_size.py")
     return out

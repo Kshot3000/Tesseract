@@ -907,7 +907,7 @@ impl Ledger {
                 kes: def.kes,
                 oc: &oc,
                 rel,
-                offset: self.params.slot_in_kes_period(b.slot),
+                offset: rel.map(|_| self.params.slot_in_kes_period(b.slot)),
                 anchor: anchor.as_ref(),
             };
             c.entries.get(&inputs.key(&self.params))
@@ -1051,7 +1051,11 @@ struct CryptoInputs<'a> {
     /// Relative KES period, `None` for a scheme that carries no KES
     /// signature (issue #323).
     rel: Option<u32>,
-    offset: u64,
+    /// Slot within that period, `None` exactly when `rel` is: a
+    /// classical header has no KES offset, and computing one anyway
+    /// panicked on modulo by zero at a hand-built zero period length
+    /// where uncached `apply` accepted the header.
+    offset: Option<u64>,
     anchor: Option<&'a PeriodAnchor>,
 }
 
@@ -1143,6 +1147,10 @@ impl CryptoInputs<'_> {
             Some(r) => [&[1u8][..], &r.to_le_bytes()[..]].concat(),
             None => vec![0],
         };
+        let offset = match self.offset {
+            Some(o) => [&[1u8][..], &o.to_le_bytes()[..]].concat(),
+            None => vec![0],
+        };
         let vk = match &self.oc.classical_vk {
             Some(vk) => [&[1u8][..], &vk[..]].concat(),
             None => vec![0],
@@ -1159,7 +1167,7 @@ impl CryptoInputs<'_> {
                 &vk,
                 &self.oc.kes_pk,
                 &rel,
-                &self.offset.to_le_bytes(),
+                &offset,
                 &params.max_kes_periods.to_le_bytes(),
                 &params.slots_per_kes_period.to_le_bytes(),
                 &anchor,
@@ -1190,7 +1198,7 @@ impl CryptoInputs<'_> {
                 &self.oc.kes_pk,
                 self.anchor,
                 self.rel?,
-                self.offset,
+                self.offset?,
                 &signed,
                 sig,
             )?,
@@ -1454,7 +1462,7 @@ impl Ledger {
             kes: def.kes,
             oc,
             rel,
-            offset: p.slot_in_kes_period(b.slot),
+            offset: rel.map(|_| p.slot_in_kes_period(b.slot)),
             anchor,
         })
     }

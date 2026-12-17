@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416, #423, #469, #471, #489, #493).
+"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416, #423, #469, #471, #489, #493, #495).
 
 The gate's measured-table check used to count rows instead of naming
 them: a duplicated scheme masked a deleted one, and a row for a scheme
@@ -784,6 +784,85 @@ class ModelSubprocessFailure(unittest.TestCase):
         self.assertNotIn("Traceback", run.stdout + run.stderr)
         self.assertIn("model timed out after 0.2s", run.stdout)
         self.assertIn("ML-DSA-44 sig_bytes: doc '2421', raw 2420", run.stdout)
+
+
+CERT_MODEL_FILES = ["bench/model/cert_size.py", "bench/results/xeon-4core.json",
+                    "bench/results/cert-model.md"]
+
+
+class CertModelCommittedRead(unittest.TestCase):
+    """Issue #495: check_cert_model read cert-model.md bare, so a
+    missing or undecodable committed file tracebacked out of main()
+    and lost every other check's failures. The fresh model must still
+    be returned: the derived and vote checks recompute from the raw
+    JSON and the model, never from the printed file (#415)."""
+
+    def cert_root(self, mutate=None):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        root = Path(d.name)
+        for f in CERT_MODEL_FILES:
+            (root / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / f, root / f)
+        if mutate is not None:
+            mutate(root)
+        ce.FAILS.clear()
+        return root
+
+    def assertNamedOnceAndModelReturned(self, mutate):
+        out = ce.check_cert_model(self.cert_root(mutate))
+        self.assertIsNotNone(out)
+        self.assertEqual(out, (ROOT / "bench/results/cert-model.md").read_text())
+        self.assertEqual(len(ce.FAILS), 1, ce.FAILS)
+        self.assertIn("bench/results/cert-model.md", ce.FAILS[0])
+        self.assertIn("cannot read committed model output", ce.FAILS[0])
+
+    def test_missing_committed_file_is_named_once(self):
+        self.assertNamedOnceAndModelReturned(
+            lambda r: (r / "bench/results/cert-model.md").unlink())
+
+    def test_undecodable_committed_file_is_named_once(self):
+        self.assertNamedOnceAndModelReturned(
+            lambda r: (r / "bench/results/cert-model.md").write_bytes(
+                b"\xff\xfe\x00bad"))
+
+    def test_unmutated_committed_file_passes(self):
+        out = ce.check_cert_model(self.cert_root())
+        self.assertIsNotNone(out)
+        self.assertEqual(ce.FAILS, [])
+
+    def test_stale_committed_file_keeps_its_own_failure(self):
+        out = ce.check_cert_model(self.cert_root(
+            lambda r: (r / "bench/results/cert-model.md").write_text("stale\n")))
+        self.assertIsNotNone(out)
+        self.assertEqual(len(ce.FAILS), 1, ce.FAILS)
+        self.assertIn("is stale", ce.FAILS[0])
+
+    def test_main_still_reports_other_checks_on_a_missing_file(self):
+        files = DERIVED_FILES + HEADER_FILES + [
+            "scripts/check_evidence.py", "bench/results/cert-model.md",
+            "bench/results/xeon-4core.md"]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for f in set(files):
+                (root / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / f, root / f)
+            (root / "bench/results/cert-model.md").unlink()
+            edited("bench/results/xeon-4core.md", "| 2420 |", "| 2421 |")(root)
+            edited("docs/signature-choice.md", MLDSA_HEADER,
+                   MLDSA_HEADER.replace("4,564", "4,565"))(root)
+            run = subprocess.run(
+                [sys.executable, str(root / "scripts/check_evidence.py")],
+                capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertNotIn("Traceback", run.stdout + run.stderr)
+        needle = "bench/results/cert-model.md: cannot read committed model output"
+        self.assertEqual(run.stdout.count(needle), 1, run.stdout)
+        self.assertNotIn("is stale", run.stdout)
+        # The independent measured-table failure still reports, and the
+        # model-dependent derived check still ran on the fresh model.
+        self.assertIn("ML-DSA-44 sig_bytes: doc '2421', raw 2420", run.stdout)
+        self.assertIn("recomputed 4564", run.stdout)
 
 
 class RawBenchJson(unittest.TestCase):

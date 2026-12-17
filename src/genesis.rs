@@ -173,8 +173,9 @@ impl Genesis {
 
 /// Bounds a decoded genesis's parameters must meet, so that no ledger
 /// arithmetic divides by zero or indexes past a key, and every scheme
-/// the era schedule names has a canonical header inside the wire cap
-/// (issue #321: deep enough iVRF/KES trees put an ML-DSA header past
+/// the era schedule names has even its largest header shape (an
+/// anchored scheme's self-anchoring full form included) inside the
+/// wire cap (issue #321: deep enough iVRF/KES trees put an ML-DSA header past
 /// `wire::MAX_HEADER_BYTES`, so the genesis decoded but no header under
 /// it ever could; hash, anchored and classical headers fit at every
 /// bound here, so the check is per scheduled scheme, not a blanket
@@ -192,7 +193,7 @@ pub fn params_sane(p: &Params) -> bool {
         && p.security_param > 0
         && p.stability_window < p.slots_per_epoch
         && p.era_schedule.ids().all(|id| {
-            crate::wire::canonical_header_len(p, id)
+            crate::wire::largest_header_len(p, id)
                 .is_some_and(|len| len <= crate::wire::MAX_HEADER_BYTES)
         })
 }

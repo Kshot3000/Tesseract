@@ -92,7 +92,10 @@ pub fn sk<H: DomainHash>(secret: &Hash, addr: &[u64; 3], i: usize) -> Node {
         .unwrap()
 }
 
-/// `steps` steps of chain `i` from position `start`.
+/// `steps` steps of chain `i` from position `start`. Panics if
+/// `start + steps` overflows `u32` (issue #487): this form has no
+/// refusal channel, and the unchecked range wrapped empty in
+/// release and returned the input unhashed.
 pub fn chain<H: DomainHash>(
     x: Node,
     start: u32,
@@ -101,8 +104,11 @@ pub fn chain<H: DomainHash>(
     addr: &[u64; 3],
     i: usize,
 ) -> Node {
+    let end = start
+        .checked_add(steps)
+        .expect("WOTS+ chain range overflows u32");
     let mut x = x;
-    for j in start..start + steps {
+    for j in start..end {
         x = th::<H>(
             "tesseract/hkes/f",
             ps,

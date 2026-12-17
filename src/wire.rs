@@ -358,7 +358,10 @@ pub fn canonical_header_len(p: &Params, scheme_id: u8) -> Option<usize> {
 /// carry under `p`: [`canonical_header_len`], except that an anchored
 /// scheme's self-anchoring form carries the full hash-KES signature
 /// (SPEC §7b), so it is exactly as long as the same era's unanchored
-/// hash-WOTS+ header. `None` exactly where `canonical_header_len` is.
+/// hash-WOTS+ header. `None` where `canonical_header_len` is, and also
+/// (fail closed) if an anchored scheme has no same-era hash-WOTS+
+/// registry entry, or that entry has no canonical length under `p`;
+/// today's registry pairs 0x06/0x07 with 0x02/0x03, pinned by test.
 /// This is what lets `genesis::params_sane` refuse parameters whose
 /// headers the cap above would refuse unread, including a
 /// self-anchoring header a pool needs precisely when its anchor is

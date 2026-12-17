@@ -813,9 +813,7 @@ class RawBenchJson(unittest.TestCase):
     def test_main_reports_independent_checks_on_malformed_raw(self):
         for text, needle in [("{", "cannot read raw results"),
                              (None, "cannot read raw results"),
-                             ("{}", "raw results are not scheme rows"),
-                             ("[" * 10000 + "]" * 10000,
-                              "cannot read raw results")]:
+                             ("{}", "raw results are not scheme rows")]:
             with self.subTest(text=text):
 
                 def mutate(raw, text=text):
@@ -831,6 +829,23 @@ class RawBenchJson(unittest.TestCase):
                 self.assertEqual(run.stdout.count(needle), 1, run.stdout)
                 # The independent header-size check still reports.
                 self.assertIn("raw 2280", run.stdout)
+
+    def test_main_names_deeply_nested_raw_instead_of_crashing(self):
+        # How deep the C JSON parser gets before RecursionError depends
+        # on the host stack (observed: this container's Python raises,
+        # the CI runner's parses and the nested list is then refused as
+        # a malformed scheme row). Either naming is the contract; a gate
+        # traceback or a lost independent check is not.
+        run = self.run_gate(lambda raw: raw.write_text("[" * 10000 + "]" * 10000))
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        named = [n for n in ("cannot read raw results", "malformed scheme row")
+                 if n in run.stdout]
+        self.assertEqual(len(named), 1, run.stdout)
+        self.assertEqual(run.stdout.count(named[0]), 1, run.stdout)
+        fails = [l for l in run.stdout.splitlines() if l.startswith("  ")]
+        self.assertEqual(len(fails), 2, run.stdout)  # malformation + header
+        self.assertIn("raw 2280", run.stdout)
 
     def test_main_names_a_malformed_row_or_field_exactly_once(self):
         # Independent review of #489: a malformed list still ran the

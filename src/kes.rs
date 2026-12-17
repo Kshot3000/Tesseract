@@ -399,6 +399,13 @@ pub fn verify_any(
     sig: &KesSig,
 ) -> bool {
     let (max_periods, slots_per_period) = (params.max_kes_periods, params.slots_per_kes_period);
+    // One period domain for every scheme (issue #461): the ML-DSA
+    // branch below has no per-slot key to check the offset against,
+    // so without this bound a genuine signature verified at offsets
+    // no period contains, while the hash branch refused them.
+    if offset >= slots_per_period {
+        return false;
+    }
     match (params.kes_scheme(), sig) {
         (KesScheme::MlDsa44, KesSig::MlDsa(s)) => verify(pk, max_periods, period, msg, s),
         (KesScheme::HashWots, KesSig::Hash(s)) => {

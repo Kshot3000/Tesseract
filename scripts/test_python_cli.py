@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Issues #266/#403/#437/#445: the Python evidence scripts refuse
+"""Issues #266/#403/#437/#445/#467: the Python evidence scripts refuse
 arguments they do not understand, a runner whose runs failed does
 not exit 0, a resume record is the run its tag names, not the tag
 alone, a record without the complete metrics it exists to carry is
-not done, and an unwritable output refuses before simulation work.
+not done, an unwritable output refuses before simulation work, and a
+netsim that cannot be spawned is a failed record, not a traceback.
 
 Refusals must be fast, exit 2, name the argument, and touch no output
 file. Valid paths use a stub netsim and temp outputs only -- no real
@@ -438,6 +439,97 @@ sys.exit(subprocess.run(
         self.assertEqual(snapshot.read_bytes(), before)
         self.assertEqual(len(out.read_text().splitlines()), 24)
         self.assertEqual(len(count.read_text().splitlines()), 23)
+
+    def test_runners_record_a_netsim_that_cannot_spawn(self):
+        # Issue #467: a timeout was a failed record, but a missing or
+        # non-executable NETSIM_BIN (or a missing NETSIM_CWD) raised
+        # OSError out of run_one -- traceback, exit 1, no record, and
+        # in the #144 runner the rest of the matrix lost with it.
+        nonexec = self.tmp / "netsim-nonexec"
+        nonexec.write_text("not a binary\n")
+        nonexec.chmod(0o644)
+        missing = self.tmp / "no-such-netsim"
+        badcwd = self.tmp / "no-such-dir"
+        cases = (
+            # Two tags: the matrix continues past the first failure.
+            ("467-134-missing", ["c-honest-mesh", "c-honest-ring1"],
+             {"NETSIM_BIN": str(missing)}, str(missing)),
+            ("467-134-nonexec", ["c-honest-mesh"],
+             {"NETSIM_BIN": str(nonexec)}, str(nonexec)),
+            ("467-134-badcwd", ["c-honest-mesh"],
+             {"NETSIM_BIN": str(self.stub), "NETSIM_CWD": str(badcwd)},
+             str(badcwd)),
+        )
+        for name, tags, extra, needle in cases:
+            out = self.tmp / f"{name}.jsonl"
+            p = run(["scripts/combined_cuts_134.py"] + tags,
+                    {"RUN134_OUT": str(out), **extra})
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertNotIn("Traceback", p.stderr)
+            recs = [json.loads(l) for l in out.read_text().splitlines()]
+            self.assertEqual([r["tag"] for r in recs], tags, name)
+            for r in recs:
+                self.assertEqual((r["rc"], r["metrics"]), (-1, {}), name)
+                self.assertTrue(
+                    r["stderr_tail"].startswith("cannot run netsim: "), r)
+                self.assertIn(needle, r["stderr_tail"])
+        # A spawn-failure record is not done: with a working netsim
+        # the same tag re-runs and succeeds.
+        out = self.tmp / "467-134-missing.jsonl"
+        p = run(["scripts/combined_cuts_134.py", "c-honest-mesh"],
+                {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(json.loads(out.read_text().splitlines()[-1])["rc"], 0)
+
+        # A netsim that spawns but emits undecodable bytes is the
+        # same failed record (review finding): UnicodeDecodeError is
+        # a ValueError, not an OSError, and text=True decodes with
+        # the locale encoding -- PYTHONUTF8 pins that here. Refused
+        # outright, never decoded with replacement into metrics.
+        bad = {}
+        for name, body in (
+                ("badstdout", "import sys; sys.stdout.buffer.write(b'\\xff\\xfe report\\n')"),
+                ("badstderr", "import sys; sys.stderr.buffer.write(b'\\xff\\xfe\\n'); sys.exit(3)")):
+            stub = self.tmp / f"netsim-{name}"
+            stub.write_text(f"#!{sys.executable}\n{body}\n")
+            stub.chmod(0o755)
+            bad[name] = stub
+            out = self.tmp / f"467-134-{name}.jsonl"
+            p = run(["scripts/combined_cuts_134.py", "c-honest-mesh"],
+                    {"RUN134_OUT": str(out), "NETSIM_BIN": str(stub),
+                     "PYTHONUTF8": "1"})
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertNotIn("Traceback", p.stderr)
+            rec = json.loads(out.read_text())
+            self.assertEqual((rec["rc"], rec["metrics"]), (-1, {}), name)
+            self.assertTrue(rec["stderr_tail"].startswith(
+                "cannot decode netsim output: "), rec)
+
+        # Parallel #144: every tag gets its failed record, none is
+        # lost to an exception out of the thread pool.
+        out = self.tmp / "467-144-missing.jsonl"
+        p = run(["scripts/combined_cuts_144.py", "--jobs", "6"],
+                {"RUN144_OUT": str(out), "NETSIM_BIN": str(missing)})
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        recs = [json.loads(l) for l in out.read_text().splitlines()]
+        self.assertEqual(len({r["tag"] for r in recs}), 24)
+        self.assertEqual(len(recs), 24)
+        for r in recs:
+            self.assertEqual((r["rc"], r["metrics"]), (-1, {}))
+            self.assertIn(str(missing), r["stderr_tail"])
+        out = self.tmp / "467-144-badstdout.jsonl"
+        p = run(["scripts/combined_cuts_144.py", "--jobs", "6"],
+                {"RUN144_OUT": str(out), "NETSIM_BIN": str(bad["badstdout"]),
+                 "PYTHONUTF8": "1"})
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        recs = [json.loads(l) for l in out.read_text().splitlines()]
+        self.assertEqual(len({r["tag"] for r in recs}), 24)
+        for r in recs:
+            self.assertEqual((r["rc"], r["metrics"]), (-1, {}))
+            self.assertTrue(r["stderr_tail"].startswith(
+                "cannot decode netsim output: "), r)
 
 
 if __name__ == "__main__":

@@ -135,17 +135,41 @@ def scheme_key(name):
 
 
 def cert_model_output(root=None):
-    """Fresh cert_size.py recomputation from the raw JSON (issue #415)."""
+    """Fresh cert_size.py recomputation from the raw JSON (issue #415).
+
+    A model that cannot run is one named failure, never a traceback
+    (issue #469): main() calls this first, so check=True lost the
+    captured stderr explaining the failure and skipped every other
+    check. Nonzero exit keeps a bounded stderr tail; undecodable
+    output is refused, never errors="replace" -- numbers parsed from
+    corrupt bytes are not evidence (#467). Returns None on failure,
+    and callers skip only the model-dependent checks.
+    """
     root = ROOT if root is None else root
-    return subprocess.run(
-        [sys.executable, "-I", str(root / "bench/model/cert_size.py"),
-         str(root / "bench/results/xeon-4core.json")],
-        capture_output=True, text=True, check=True,
-    ).stdout
+    try:
+        run = subprocess.run(
+            [sys.executable, "-I", str(root / "bench/model/cert_size.py"),
+             str(root / "bench/results/xeon-4core.json")],
+            capture_output=True, text=True,
+        )
+    except OSError as e:
+        fail(f"bench/model/cert_size.py: cannot run the model ({e})")
+        return None
+    except UnicodeDecodeError as e:
+        fail(f"bench/model/cert_size.py: cannot decode model output ({e})")
+        return None
+    if run.returncode:
+        tail = run.stderr.strip()[-500:]
+        fail(f"bench/model/cert_size.py: model exited {run.returncode}"
+             + (f": {tail}" if tail else ""))
+        return None
+    return run.stdout
 
 
 def check_cert_model():
     out = cert_model_output()
+    if out is None:
+        return None  # already named; not also "stale"
     committed = (ROOT / "bench/results/cert-model.md").read_text()
     if out != committed:
         fail("bench/results/cert-model.md is stale: re-run bench/model/cert_size.py")
@@ -183,6 +207,8 @@ def check_derived_header_crypto(root=None, model=None):
     """
     root = ROOT if root is None else root
     model = cert_model_output(root) if model is None else model
+    if model is None:
+        return 0  # already named by cert_model_output
     expected = {}
     for cells in pinned_rows(model, "Header crypto total (B)",
                              HEADER_CRYPTO_MODEL_HEADER, "cert_size.py output",
@@ -744,7 +770,10 @@ def check_header_sizes(root=None):
 
 def main():
     rows = json.loads(RAW.read_text())
-    derived = check_derived_header_crypto(model=check_cert_model())
+    model = check_cert_model()
+    # None means the model already failed by name; passing it on would
+    # re-run the model and name the same failure twice (issue #469).
+    derived = check_derived_header_crypto(model=model) if model is not None else 0
     votes = check_vote_certificate_and_registry()
     check_table(ROOT / "bench/results/xeon-4core.md", rows, COLUMNS,
                 XEON_MEASURED_HEADER)

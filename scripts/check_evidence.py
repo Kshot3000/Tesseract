@@ -768,7 +768,24 @@ def check_header_sizes(root=None):
     root = ROOT if root is None else root
     raw = {}
     names = {"HashAnchored": "anchored", "HashWots": "hash", "MlDsa44": "mldsa"}
-    headers = (root / "bench/results/header-sizes.md").read_text()
+
+    def read(rel):
+        """One input's text, or None with the failure named once (#493).
+
+        Every read here used to be bare, so a missing or undecodable
+        file tracebacked out of main() -- which runs this check last
+        and prints the accumulated FAILS only after it returns, losing
+        every other check's failures with it (the #469/#489 class).
+        """
+        try:
+            return (root / rel).read_text()
+        except (OSError, ValueError) as e:
+            fail(f"{rel}: cannot read header-size input ({e})")
+            return None
+
+    headers = read("bench/results/header-sizes.md")
+    if headers is None:
+        return 0
     for m in re.finditer(r"(\w+), (\w+)\s+scheme 0x[0-9a-f]{2}\s+(\d+) B", headers):
         name, era = m.group(1), m.group(2)
         if name not in names or era not in ("PqOnly", "Hybrid"):
@@ -806,9 +823,14 @@ def check_header_sizes(root=None):
         elif num(cell) != raw[kind]:
             fail(f"{where}: {kind} header: doc {cell!r}, raw {raw[kind]}")
 
-    for cells in pinned_rows((root / "docs/SPEC.md").read_text(), "| KES | PQ-only |",
-                             SPEC_HEADER_SIZE_HEADER, "docs/SPEC.md",
-                             "header-size"):
+    texts = {}
+    texts["docs/SPEC.md"] = read("docs/SPEC.md")
+    texts["docs/whitepaper.md"] = read("docs/whitepaper.md")
+    texts["site/index.html"] = read("site/index.html")
+    spec_rows = pinned_rows(texts["docs/SPEC.md"], "| KES | PQ-only |",
+                            SPEC_HEADER_SIZE_HEADER, "docs/SPEC.md",
+                            "header-size") if texts["docs/SPEC.md"] is not None else ()
+    for cells in spec_rows:
         if len(cells) != len(SPEC_HEADER_SIZE_HEADER):
             fail(f"docs/SPEC.md: {cells[0]}: row has {len(cells)} cells, "
                  f"expected {len(SPEC_HEADER_SIZE_HEADER)}")
@@ -822,19 +844,21 @@ def check_header_sizes(root=None):
             continue
         check("docs/SPEC.md", cells[0], (kes, "PqOnly"), cells[1])
         check("docs/SPEC.md", cells[0], (kes, "Hybrid"), cells[2])
-    for cells in table_rows((root / "docs/whitepaper.md").read_text(), "Header bytes"):
+    wp_rows = table_rows(texts["docs/whitepaper.md"], "Header bytes") \
+        if texts["docs/whitepaper.md"] is not None else ()
+    for cells in wp_rows:
         if len(cells) < 2:
             fail(f"docs/whitepaper.md: {cells[0]}: row has {len(cells)} cells, too few to check")
             continue
         if not is_reference("docs/whitepaper.md", cells[0]):
             check("docs/whitepaper.md", cells[0], header_kind(cells[0]), cells[1])
-    site = (root / "site/index.html").read_text()
-    chart = re.search(
+    site = texts["site/index.html"]
+    chart = None if site is None else re.search(
         r'<figure[^>]*aria-label="Header size by configuration, in bytes"[^>]*>(.*?)</figure>',
         site, re.S)
-    if chart is None:
+    if site is not None and chart is None:
         fail("site/index.html: header size chart not found")
-    else:
+    elif chart is not None:
         for m in re.finditer(r'<span class="bar-name">([^<]*)</span>(.*?)</div>', chart.group(1), re.S):
             label = m.group(1).strip()
             if is_reference("site/index.html", label):
@@ -842,6 +866,10 @@ def check_header_sizes(root=None):
             val = re.search(r'<span class="bar-val">([^<]*)</span>', m.group(2))
             check("site/index.html", label, header_kind(label), val.group(1) if val else "")
     for where in ("docs/SPEC.md", "docs/whitepaper.md", "site/index.html"):
+        if texts[where] is None:
+            # Already named once by read(); "missing from its table"
+            # for every kind would name the same cause six more times.
+            continue
         for kind in sorted(raw):
             if (where, kind) not in checked:
                 fail(f"{where}: {kind} forged header size missing from its table")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416, #423, #469, #471, #489).
+"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416, #423, #469, #471, #489, #493).
 
 The gate's measured-table check used to count rows instead of naming
 them: a duplicated scheme masked a deleted one, and a row for a scheme
@@ -315,6 +315,55 @@ class HeaderRowAccounting(unittest.TestCase):
         self.assertFails(lambda r: duplicate(r, lambda l: l), "duplicate forged header")
         self.assertFails(lambda r: duplicate(r, lambda l: l.replace("2280", "1")),
                          "duplicate forged header")
+
+
+class HeaderSizeInputReads(unittest.TestCase):
+    """Issue #493: check_header_sizes read all four inputs bare, so a
+    missing or undecodable file tracebacked out of main() and lost
+    every other check's accumulated failures."""
+
+    def assertNamedOnce(self, mutate, victim):
+        fails = check_headers(mutate)
+        self.assertEqual(len(fails), 1, fails)
+        self.assertIn(victim, fails[0])
+        self.assertIn("cannot read header-size input", fails[0])
+
+    def test_each_input_missing_is_named_once(self):
+        for victim in HEADER_FILES:
+            with self.subTest(victim=victim):
+                self.assertNamedOnce(lambda r, v=victim: (r / v).unlink(), victim)
+
+    def test_each_input_undecodable_is_named_once(self):
+        for victim in HEADER_FILES:
+            with self.subTest(victim=victim):
+                self.assertNamedOnce(
+                    lambda r, v=victim: (r / v).write_bytes(b"\xff\xfe\x00bad"),
+                    victim)
+
+    def test_main_still_reports_other_checks_on_a_missing_input(self):
+        files = DERIVED_FILES + HEADER_FILES + [
+            "scripts/check_evidence.py", "bench/results/cert-model.md",
+            "bench/results/xeon-4core.md"]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for f in set(files):
+                (root / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / f, root / f)
+            (root / "site/index.html").unlink()
+            edited("docs/SPEC.md", SPEC_HASH,
+                   SPEC_HASH.replace("2,280", "2,281"))(root)
+            run = subprocess.run(
+                [sys.executable, str(root / "scripts/check_evidence.py")],
+                capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        needle = "site/index.html: cannot read header-size input"
+        self.assertEqual(run.stdout.count(needle), 1, run.stdout)
+        # No cascade namings of the same cause.
+        self.assertNotIn("header size chart not found", run.stdout)
+        self.assertNotIn("site/index.html: (", run.stdout)
+        # The independent SPEC failure still reports.
+        self.assertIn("raw 2280", run.stdout)
 
 
 DERIVED_FILES = ["bench/model/cert_size.py", "bench/results/xeon-4core.json",

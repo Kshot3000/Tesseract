@@ -571,9 +571,13 @@ def typical_sig(source=None):
     annotated Falcon cells then have nothing to agree with and are refused.
     """
     source = ROOT / "bench/model/cert_size.py" if source is None else source
+    # An unreadable source is named once, never a traceback (issue
+    # #501): the decode failure is a ValueError (UnicodeDecodeError),
+    # which the old (OSError, SyntaxError) guard let through; every
+    # other read in this gate already catches (OSError, ValueError).
     try:
         tree = ast.parse(source.read_text())
-    except (OSError, SyntaxError) as e:
+    except (OSError, ValueError, SyntaxError) as e:
         fail(f"bench/model/cert_size.py: cannot read TYPICAL_SIG ({e})")
         return {}
     assigns = [node for node in tree.body

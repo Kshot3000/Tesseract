@@ -238,6 +238,22 @@ fn slot_sig(r: &mut Reader, slots_per_period: u64) -> R<SlotSig> {
     })
 }
 
+/// One iVRF proof, the form headers carry and standalone callers decode
+/// on its own, so the two paths cannot drift apart.
+fn ivrf_proof(r: &mut Reader, slots_per_epoch: u64) -> R<IvrfProof> {
+    // No index is carried for a range check to catch, and
+    // depth_for(0) == depth_for(1), so without this the genuine bytes
+    // of a one-slot epoch decode under a zero-slot epoch no sane
+    // parameters can have (issue #475).
+    if slots_per_epoch == 0 {
+        return Err(WireError::OutOfRange("ivrf slots per epoch"));
+    }
+    Ok(IvrfProof {
+        value: r.hash()?,
+        path: r.hashes("ivrf path", ivrf::depth_for(slots_per_epoch))?,
+    })
+}
+
 // ------------------------------------------------------------ headers
 
 fn header(r: &mut Reader, p: &Params) -> R<Header> {
@@ -247,8 +263,7 @@ fn header(r: &mut Reader, p: &Params) -> R<Header> {
     let prev = r.hash()?;
     let body_hash = r.hash()?;
     let pool_id = r.hash()?;
-    let value = r.hash()?;
-    let path = r.hashes("ivrf path", ivrf::depth_for(p.slots_per_epoch))?;
+    let leader_proof = ivrf_proof(r, p.slots_per_epoch)?;
     let opcert_counter = r.u64()?;
     let kes_sig = match r.u8()? {
         0xff => None,
@@ -293,7 +308,7 @@ fn header(r: &mut Reader, p: &Params) -> R<Header> {
             prev,
             body_hash,
             pool_id,
-            leader_proof: IvrfProof { value, path },
+            leader_proof,
             opcert_counter,
         },
         kes_sig,
@@ -359,10 +374,9 @@ pub fn encode_ivrf_proof(p: &IvrfProof) -> Option<Vec<u8>> {
 /// cannot pick its own tree shape.
 pub fn decode_ivrf_proof(bytes: &[u8], slots_per_epoch: u64) -> R<IvrfProof> {
     let mut r = Reader::new(bytes);
-    let value = r.hash()?;
-    let path = r.hashes("ivrf path", ivrf::depth_for(slots_per_epoch))?;
+    let proof = ivrf_proof(&mut r, slots_per_epoch)?;
     r.finish()?;
-    Ok(IvrfProof { value, path })
+    Ok(proof)
 }
 
 // ------------------------------------------------------------ blocks

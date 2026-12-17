@@ -281,13 +281,26 @@ def open_output(path, prog, append=False):
     runner appends. A path that cannot be written (a missing parent,
     a read-only file) is the same named exit 2 as every other runner
     refusal, before netsim is called at all.
+
+    An appended file that does not end in a newline gets the missing
+    separator here (issue #477): read_records accepts a last record
+    without one, so without this the next record landed on the same
+    line and the whole evidence file stopped parsing.
     """
-    flags = os.O_CREAT | (os.O_WRONLY | os.O_APPEND if append else os.O_RDWR)
+    flags = os.O_CREAT | os.O_RDWR | (os.O_APPEND if append else 0)
     try:
         fd = os.open(path, flags, 0o666)
+        size = os.fstat(fd).st_size if append else 0
+        separator = False
+        if size > 0:
+            os.lseek(fd, size - 1, os.SEEK_SET)
+            separator = os.read(fd, 1) != b"\n"
     except OSError as e:
         _refuse(prog, f"cannot write {path}: {e.strerror or e}")
-    return os.fdopen(fd, "a" if append else "r+", encoding="utf-8")
+    f = os.fdopen(fd, "a" if append else "r+", encoding="utf-8")
+    if separator:
+        write_output(f, path, prog, "\n")
+    return f
 
 def write_output(f, path, prog, text, rewrite=False):
     try:

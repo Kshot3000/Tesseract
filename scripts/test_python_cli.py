@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Issues #266/#403/#437/#445/#467: the Python evidence scripts refuse
-arguments they do not understand, a runner whose runs failed does
-not exit 0, a resume record is the run its tag names, not the tag
-alone, a record without the complete metrics it exists to carry is
-not done, an unwritable output refuses before simulation work, and a
-netsim that cannot be spawned is a failed record, not a traceback.
+"""Issues #266/#403/#437/#445/#467/#477: the Python evidence scripts
+refuse arguments they do not understand, a runner whose runs failed
+does not exit 0, a resume record is the run its tag names, not the
+tag alone, a record without the complete metrics it exists to carry
+is not done, an unwritable output refuses before simulation work, a
+netsim that cannot be spawned is a failed record, not a traceback,
+and an appended resume file missing its final newline is separated,
+not corrupted.
 
 Refusals must be fast, exit 2, name the argument, and touch no output
 file. Valid paths use a stub netsim and temp outputs only -- no real
@@ -530,6 +532,41 @@ sys.exit(subprocess.run(
             self.assertEqual((r["rc"], r["metrics"]), (-1, {}))
             self.assertTrue(r["stderr_tail"].startswith(
                 "cannot decode netsim output: "), r)
+
+    def test_134_append_separates_a_record_without_final_newline(self):
+        # Issue #477: a valid resume file whose last record has no
+        # final newline used to be accepted, then corrupted: the
+        # next record was
+        # appended onto the same line, leaving two JSON objects where
+        # read_records expects one.
+        ok = committed("bench/results/combined-134-post137.jsonl")[0]
+        out = self.tmp / "no-final-newline.jsonl"
+        out.write_text(json.dumps(ok))
+        p = run(["scripts/combined_cuts_134.py", "c-honest-ring1"],
+                {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        lines = out.read_text().splitlines()
+        self.assertEqual(len(lines), 2, out.read_text())
+        self.assertEqual(json.loads(lines[0]), ok)
+        self.assertEqual(json.loads(lines[1])["tag"], "c-honest-ring1")
+        self.assertTrue(out.read_bytes().endswith(b"\n"))
+
+        # A skip-only invocation still writes nothing, separator
+        # included, and a file that already ends in a newline gains
+        # no blank line.
+        out.write_text(json.dumps(ok))
+        before = out.read_bytes()
+        p = run(["scripts/combined_cuts_134.py", ok["tag"]],
+                {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("skip (already done)", p.stdout)
+        self.assertEqual(out.read_bytes(), before)
+        out = self.write("final-newline.jsonl", [ok])
+        p = run(["scripts/combined_cuts_134.py", "c-honest-ring1"],
+                {"RUN134_OUT": str(out), "NETSIM_BIN": str(self.stub)})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertNotIn(b"\n\n", out.read_bytes())
+        self.assertEqual(len(out.read_text().splitlines()), 2)
 
 
 if __name__ == "__main__":

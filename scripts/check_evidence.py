@@ -42,7 +42,6 @@ from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RAW = ROOT / "bench/results/xeon-4core.json"
 FAILS = []
 # Every measured-table column, so tests source the same list main() runs.
 COLUMNS = [(1, "nist_level"), (2, "pk_bytes"), (3, "sig_bytes"),
@@ -580,6 +579,61 @@ def typical_sig(source=None):
     return {}
 
 
+def load_raw_rows(root=None):
+    """Raw bench rows from bench/results/xeon-4core.json (issue #489).
+
+    main() used to json.loads the raw file unguarded, so a missing,
+    undecodable or non-list raw file tracebacked before any check --
+    including the independent header-size check -- could report. A
+    read/parse failure or a non-list top level is one named failure
+    and returns None; main() then skips the measured-table and
+    model-dependent checks (cert_size.py cannot run on unreadable
+    raw data either, so naming it too would double-count one cause,
+    the #469 lesson) and still runs the independent checks. Row and
+    field shapes are validated below, once, for the same reason.
+    """
+    root = ROOT if root is None else root
+    try:
+        rows = json.loads((root / "bench/results/xeon-4core.json").read_text())
+    except (OSError, ValueError, RecursionError) as e:
+        # RecursionError: deeply nested JSON exhausts the parser stack
+        # instead of raising ValueError (independent review, #489).
+        fail(f"bench/results/xeon-4core.json: cannot read raw results ({e})")
+        return None
+    if not isinstance(rows, list):
+        fail("bench/results/xeon-4core.json: raw results are not scheme rows")
+        return None
+    # Validate row/field shapes here, once (independent review, #489):
+    # a list with malformed rows still ran the cert model on the same
+    # bad data, which named the same cause a second time (or, for a
+    # bool the model reads as 1, cascaded spurious stale/recomputed
+    # failures), and check_table then named it twice more, once per
+    # measured table. Any malformation is named exactly once here and
+    # returns None, so main() skips every raw/model-dependent check;
+    # check_table keeps its own per-cell guards for direct callers.
+    valid = True
+    for r in rows:
+        if not isinstance(r, dict) or not isinstance(r.get("scheme"), str):
+            fail(f"raw results: malformed scheme row {r!r}")
+            valid = False
+            continue
+        key = scheme_key(r["scheme"])
+        for _idx, field in COLUMNS:
+            raw = r.get(field)
+            if field == "nist_level":
+                ok = isinstance(raw, int) and not isinstance(raw, bool)
+            else:
+                try:
+                    ok = (isinstance(raw, (int, float))
+                          and not isinstance(raw, bool) and math.isfinite(raw))
+                except OverflowError:
+                    ok = False
+            if not ok:
+                fail(f"raw results: {key} {field}: malformed raw value {raw!r}")
+                valid = False
+    return rows if valid else None
+
+
 def check_table(path, rows, columns, header, annotated=False):
     """columns: list of (column index, JSON field) pairs to compare.
 
@@ -602,13 +656,21 @@ def check_table(path, rows, columns, header, annotated=False):
     are pinned too.
     """
     typical = typical_sig() if annotated else {}
-    by_key = {}
+    # Malformed raw rows are named and skipped, never a KeyError on
+    # r["scheme"] before the doc rows are even read (issue #489).
+    valid_rows = []
     for r in rows:
+        if not isinstance(r, dict) or not isinstance(r.get("scheme"), str):
+            fail(f"raw results: malformed scheme row {r!r}")
+            continue
+        valid_rows.append(r)
+    by_key = {}
+    for r in valid_rows:
         key = scheme_key(r["scheme"])
         if key in by_key:
             fail(f"raw results: duplicate scheme {key!r}")
         by_key[key] = r
-    for scheme in sorted(typical.keys() - {r["scheme"] for r in rows}):
+    for scheme in sorted(typical.keys() - {r["scheme"] for r in valid_rows}):
         fail(f"bench/model/cert_size.py: TYPICAL_SIG scheme {scheme!r} "
              "not in the raw results")
     seen = set()
@@ -629,7 +691,7 @@ def check_table(path, rows, columns, header, annotated=False):
             continue
         for idx, field in columns:
             cell = cells[idx]
-            raw = r[field]
+            raw = r.get(field)
             if field == "nist_level":
                 if not isinstance(raw, int) or isinstance(raw, bool):
                     fail(f"{where(path)}: {cells[0]} {field}: raw level {raw!r} is not an int")
@@ -641,6 +703,18 @@ def check_table(path, rows, columns, header, annotated=False):
                     expected = f"{raw}*"
                 if cell != expected:
                     fail(f"{where(path)}: {cells[0]} {field}: doc {cell!r}, raw {raw}")
+                continue
+            # A missing, non-numeric, boolean, non-finite or overflowing
+            # raw value is a named failure for this cell, not a KeyError,
+            # TypeError or OverflowError in the comparison (issue #489).
+            # math.isfinite itself raises OverflowError on a huge int.
+            try:
+                finite = (isinstance(raw, (int, float))
+                          and not isinstance(raw, bool) and math.isfinite(raw))
+            except OverflowError:
+                finite = False
+            if not finite:
+                fail(f"raw results: {key} {field}: malformed raw value {raw!r}")
                 continue
             if field == "sig_bytes" and annotated and r["scheme"] in typical:
                 m = re.fullmatch(r"(\d[\d,]*) typ\. \((\d[\d,]*) max\)", cell)
@@ -775,8 +849,13 @@ def check_header_sizes(root=None):
 
 
 def main():
-    rows = json.loads(RAW.read_text())
-    model = check_cert_model()
+    rows = load_raw_rows()
+    # None means the raw file already failed by name; the model cannot
+    # run on unreadable raw data, so naming it too would double-count
+    # one cause (issue #489, the #469 lesson). The measured tables are
+    # skipped for the same reason; the header-size check below is
+    # independent of the raw JSON and still runs.
+    model = check_cert_model() if rows is not None else None
     # None means the model already failed by name; passing it on would
     # re-run the model and name the same failure twice (issue #469).
     # The vote check loads cert_size.py in-process, so it is
@@ -784,13 +863,14 @@ def main():
     # would hang the gate itself on the same model (issue #471).
     derived = check_derived_header_crypto(model=model) if model is not None else 0
     votes = check_vote_certificate_and_registry() if model is not None else 0
-    check_table(ROOT / "bench/results/xeon-4core.md", rows, COLUMNS,
-                XEON_MEASURED_HEADER)
-    # signature-choice.md rounds keygen for slow schemes (the precision-
-    # aware comparison already covers that) and labels levels and Falcon
-    # sizes by hand; annotated=True pins those labels exactly (#407).
-    check_table(ROOT / "docs/signature-choice.md", rows, COLUMNS,
-                SIGNATURE_CHOICE_MEASURED_HEADER, annotated=True)
+    if rows is not None:
+        check_table(ROOT / "bench/results/xeon-4core.md", rows, COLUMNS,
+                    XEON_MEASURED_HEADER)
+        # signature-choice.md rounds keygen for slow schemes (the precision-
+        # aware comparison already covers that) and labels levels and Falcon
+        # sizes by hand; annotated=True pins those labels exactly (#407).
+        check_table(ROOT / "docs/signature-choice.md", rows, COLUMNS,
+                    SIGNATURE_CHOICE_MEASURED_HEADER, annotated=True)
     headers = check_header_sizes()
     if FAILS:
         print("FAIL")

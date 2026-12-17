@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416, #423, #469, #471).
+"""Regression tests for check_evidence row accounting (issues #240, #243, #407, #415, #416, #423, #469, #471, #489).
 
 The gate's measured-table check used to count rows instead of naming
 them: a duplicated scheme masked a deleted one, and a row for a scheme
@@ -735,6 +735,146 @@ class ModelSubprocessFailure(unittest.TestCase):
         self.assertNotIn("Traceback", run.stdout + run.stderr)
         self.assertIn("model timed out after 0.2s", run.stdout)
         self.assertIn("ML-DSA-44 sig_bytes: doc '2421', raw 2420", run.stdout)
+
+
+class RawBenchJson(unittest.TestCase):
+    """Issue #489: malformed raw bench JSON tracebacked in main() /
+    check_table before the independent checks could report."""
+
+    def load(self, text):
+        ce.FAILS.clear()
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "bench/results").mkdir(parents=True)
+            if text is not None:
+                (root / "bench/results/xeon-4core.json").write_text(text)
+            rows = ce.load_raw_rows(root)
+        return rows, list(ce.FAILS)
+
+    def test_unmutated_raw_loads(self):
+        rows, fails = self.load((ROOT / "bench/results/xeon-4core.json").read_text())
+        self.assertEqual(len(rows), 10)
+        self.assertEqual(fails, [])
+
+    def test_unreadable_and_non_list_raw_are_named_once(self):
+        for text, needle in [("{", "cannot read raw results"),
+                             (None, "cannot read raw results"),
+                             ("{}", "raw results are not scheme rows"),
+                             ('"just a string"', "raw results are not scheme rows")]:
+            with self.subTest(text=text):
+                rows, fails = self.load(text)
+                self.assertIsNone(rows)
+                self.assertEqual(len(fails), 1, fails)
+                self.assertIn(needle, fails[0])
+
+    def test_malformed_rows_and_fields_are_named_not_crashes(self):
+        def mutated(fn):
+            rows = json.loads(json.dumps(ROWS))
+            fn(rows)
+            return rows
+
+        cases = [
+            (lambda rows: rows[1].pop("sig_bytes"),
+             "ML-DSA-44 sig_bytes: malformed raw value None"),
+            (lambda rows: rows[1].update(sig_bytes="x"),
+             "ML-DSA-44 sig_bytes: malformed raw value 'x'"),
+            (lambda rows: rows[1].update(sig_bytes=True),
+             "ML-DSA-44 sig_bytes: malformed raw value True"),
+            (lambda rows: rows[1].update(sig_bytes=10 ** 400),
+             "ML-DSA-44 sig_bytes: malformed raw value"),
+            (lambda rows: rows[1].update(keygen_us=float("nan")),
+             "ML-DSA-44 keygen_us: malformed raw value nan"),
+            (lambda rows: rows.append("junk"),
+             "malformed scheme row 'junk'"),
+            (lambda rows: rows.append({"scheme": 7}),
+             "malformed scheme row {'scheme': 7}"),
+        ]
+        for fn, needle in cases:
+            with self.subTest(needle=needle):
+                fails = check(TABLE, rows=mutated(fn))
+                self.assertTrue(any(needle in f for f in fails), fails)
+
+    def run_gate(self, mutate_raw):
+        files = DERIVED_FILES + HEADER_FILES + [
+            "scripts/check_evidence.py", "bench/results/cert-model.md",
+            "bench/results/xeon-4core.md"]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for f in set(files):
+                (root / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / f, root / f)
+            mutate_raw(root / "bench/results/xeon-4core.json")
+            edited("docs/SPEC.md", SPEC_HASH,
+                   SPEC_HASH.replace("2,280", "2,281"))(root)
+            return subprocess.run(
+                [sys.executable, str(root / "scripts/check_evidence.py")],
+                capture_output=True, text=True)
+
+    def test_main_reports_independent_checks_on_malformed_raw(self):
+        for text, needle in [("{", "cannot read raw results"),
+                             (None, "cannot read raw results"),
+                             ("{}", "raw results are not scheme rows")]:
+            with self.subTest(text=text):
+
+                def mutate(raw, text=text):
+                    if text is None:
+                        raw.unlink()
+                    else:
+                        raw.write_text(text)
+
+                run = self.run_gate(mutate)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
+                self.assertIn(needle, run.stdout)
+                self.assertEqual(run.stdout.count(needle), 1, run.stdout)
+                # The independent header-size check still reports.
+                self.assertIn("raw 2280", run.stdout)
+
+    def test_main_names_deeply_nested_raw_instead_of_crashing(self):
+        # How deep the C JSON parser gets before RecursionError depends
+        # on the host stack (observed: this container's Python raises,
+        # the CI runner's parses and the nested list is then refused as
+        # a malformed scheme row). Either naming is the contract; a gate
+        # traceback or a lost independent check is not.
+        run = self.run_gate(lambda raw: raw.write_text("[" * 10000 + "]" * 10000))
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        named = [n for n in ("cannot read raw results", "malformed scheme row")
+                 if n in run.stdout]
+        self.assertEqual(len(named), 1, run.stdout)
+        self.assertEqual(run.stdout.count(named[0]), 1, run.stdout)
+        fails = [l for l in run.stdout.splitlines() if l.startswith("  ")]
+        self.assertEqual(len(fails), 2, run.stdout)  # malformation + header
+        self.assertIn("raw 2280", run.stdout)
+
+    def test_main_names_a_malformed_row_or_field_exactly_once(self):
+        # Independent review of #489: a malformed list still ran the
+        # cert model on the same bad data (a second naming, or spurious
+        # cascades for a bool) and check_table named it once per table.
+        def as_json(fn):
+            def mutate(raw):
+                rows = json.loads(raw.read_text())
+                fn(rows)
+                raw.write_text(json.dumps(rows))
+            return mutate
+
+        for mutate, needle in [
+                (as_json(lambda rows: rows.append("junk")),
+                 "malformed scheme row 'junk'"),
+                (as_json(lambda rows: rows[1].update(sig_bytes="x")),
+                 "ML-DSA-44 sig_bytes: malformed raw value 'x'"),
+                (as_json(lambda rows: rows[1].update(sig_bytes=True)),
+                 "ML-DSA-44 sig_bytes: malformed raw value True"),
+                (as_json(lambda rows: rows[1].pop("pk_bytes")),
+                 "ML-DSA-44 pk_bytes: malformed raw value None")]:
+            with self.subTest(needle=needle):
+                run = self.run_gate(mutate)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
+                self.assertEqual(run.stdout.count(needle), 1, run.stdout)
+                self.assertNotIn("model exited", run.stdout)
+                self.assertNotIn("is stale", run.stdout)
+                self.assertIn("raw 2280", run.stdout)
 
 
 class Num(unittest.TestCase):

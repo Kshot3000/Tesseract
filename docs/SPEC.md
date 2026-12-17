@@ -262,8 +262,10 @@ first, so the decoders follow three rules:
    (issue #321): the 4,757-byte biggest header above is mainnet-like
    only, and deep enough iVRF/KES trees put a canonical ML-DSA header
    past 5,000 bytes, so `params_sane` now refuses a schedule any of
-   whose schemes' canonical headers (`wire::canonical_header_len`,
-   exact because the parameters fix every length) exceed the cap —
+   whose schemes' largest header shapes (`wire::largest_header_len`:
+   the ordinary `wire::canonical_header_len`, or an anchored scheme's
+   longer self-anchoring full form, §7b; exact because the parameters
+   fix every length) exceed the cap —
    a genesis that decodes but whose headers never could. Per scheduled
    scheme, not a blanket epoch bound: hash, anchored and classical
    headers fit at every sanity extreme and stay accepted, presets and
@@ -768,7 +770,7 @@ already send the anchor once per period (`vote::AnchorBook`). Schemes 0x06
   signature.
 - **Self-anchoring header.** If the parent's branch has no anchor for that
   key and period, the header may carry the full signature instead (tag `1`,
-  as under 0x05). It is checked with `hashkes::verify`, which also yields
+  as under 0x02/0x03). It is checked with `hashkes::verify`, which also yields
   the anchor the signature proves (`kes::verify_self_anchored`), and that
   anchor is registered on the branch as the header is applied, exactly as
   if a registration had carried it. If the branch already has the anchor

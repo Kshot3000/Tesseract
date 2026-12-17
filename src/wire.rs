@@ -316,18 +316,19 @@ fn header(r: &mut Reader, p: &Params) -> R<Header> {
     })
 }
 
-/// Encoded length of the one canonical header shape `scheme_id` requires
-/// under `p`, or `None` for an unregistered id (issue #321) or for
-/// structural parameters under which no canonical header exists
+/// Encoded length of the ordinary canonical header shape `scheme_id`
+/// requires under `p`, or `None` for an unregistered id (issue #321)
+/// or for structural parameters under which no canonical header exists
 /// (issue #481): every header carries an iVRF proof, so a zero-slot
 /// epoch has none under any scheme, and a scheme with a KES signature
 /// needs a period a slot can fall in and a period the key covers. A
 /// classical header carries no KES signature, so the KES parameters
 /// do not change its length. Every field is fixed-size once the
-/// parameters fix the Merkle depths, so this is exact, not an upper
-/// bound: it is what lets `genesis::params_sane` refuse parameters
-/// whose headers the cap above would refuse unread, without a blanket
-/// epoch bound on schemes whose headers fit.
+/// parameters fix the Merkle depths, so this is exact for that shape.
+/// It is not an upper bound over valid headers: an anchored scheme
+/// (0x06/0x07) also has the longer self-anchoring full-signature form
+/// while the parent branch carries no period anchor (SPEC §7b), which
+/// [`largest_header_len`] accounts for.
 pub fn canonical_header_len(p: &Params, scheme_id: u8) -> Option<usize> {
     use crate::kes::KesScheme;
     let def = crate::scheme::lookup(scheme_id)?;
@@ -351,6 +352,34 @@ pub fn canonical_header_len(p: &Params, scheme_id: u8) -> Option<usize> {
         Some(KesScheme::HashAnchored) => 1 + wots + (1 + N * slots),
     };
     Some(body + kes + 1 + if def.classical { 64 } else { 0 })
+}
+
+/// Encoded length of the largest header shape `scheme_id` can validly
+/// carry under `p`: [`canonical_header_len`], except that an anchored
+/// scheme's self-anchoring form carries the full hash-KES signature
+/// (SPEC §7b), so it is exactly as long as the same era's unanchored
+/// hash-WOTS+ header. `None` where `canonical_header_len` is, and also
+/// (fail closed) if an anchored scheme has no same-era hash-WOTS+
+/// registry entry, or that entry has no canonical length under `p`;
+/// today's registry pairs 0x06/0x07 with 0x02/0x03, pinned by test.
+/// This is what lets `genesis::params_sane` refuse parameters whose
+/// headers the cap above would refuse unread, including a
+/// self-anchoring header a pool needs precisely when its anchor is
+/// missing, without a blanket epoch bound on schemes whose headers
+/// fit. At today's sanity bounds the full form already fits the cap,
+/// so no genesis changes verdict; the check no longer depends on that
+/// arithmetic staying true.
+pub fn largest_header_len(p: &Params, scheme_id: u8) -> Option<usize> {
+    use crate::kes::KesScheme;
+    let def = crate::scheme::lookup(scheme_id)?;
+    let ordinary = canonical_header_len(p, scheme_id)?;
+    if def.kes != Some(KesScheme::HashAnchored) {
+        return Some(ordinary);
+    }
+    let unanchored = crate::scheme::REGISTRY
+        .iter()
+        .find(|d| d.era == def.era && d.kes == Some(KesScheme::HashWots))?;
+    Some(ordinary.max(canonical_header_len(p, unanchored.id)?))
 }
 
 /// Decode a header received from a peer. The inverse of `Header::encode`.

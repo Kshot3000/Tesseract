@@ -21,8 +21,9 @@ fn params(era: Era, kes: KesScheme, slots_per_epoch: u64) -> Params {
     p
 }
 
-/// The one canonical header shape `p`'s slot-0 scheme requires, with
-/// zero credentials.
+/// The ordinary canonical header shape `p`'s slot-0 scheme requires,
+/// with zero credentials (an anchored scheme's longer self-anchoring
+/// form is tests/hashanchored_header_shapes.rs).
 fn canonical_header(p: &Params) -> Header {
     let def = tesseract::scheme::lookup(p.scheme_id_at(0)).unwrap();
     let kes_sig = def.kes.map(|kes| match kes {

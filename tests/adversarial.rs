@@ -13,7 +13,9 @@
 //!   valid header, vote, anchor, short plain and full plain certificate
 //!   (the full-vote form every-byte since issue #213), at
 //!   every byte of each of the four Peras certificate envelopes (plain
-//!   and Telescope, full and short), of the two Telescope envelopes at
+//!   and Telescope, full and short), of the plain envelopes again with
+//!   unequal seat weights above the quorum (issue #205), of the two
+//!   Telescope envelopes at
 //!   the 64-bit parameters of `peras.rs`'s own test (issue #207), at
 //!   every byte of each standalone registration form (issue #190), and
 //!   the low bit at a spread sample
@@ -286,6 +288,51 @@ fn peras_votes(n_seats: usize, n_votes: usize) -> (PerasCommittee, AnchorBook, V
 /// every mutation that decodes, signature by signature.
 fn peras_plain() -> (PerasCommittee, AnchorBook, PerasCert) {
     let (pc, book, votes) = peras_votes(8, 6);
+    let cert = PerasCert::new(PERAS_ROUND, PERAS_POINT, votes).unwrap();
+    assert_eq!(cert.verify(&pc), Ok(()));
+    assert_eq!(cert.to_short().verify_short(&pc, &book), Ok(()));
+    (pc, book, cert)
+}
+
+/// A plain Peras certificate from unequal-weight seats, strictly above
+/// the 3/4 quorum (issue #205): 8 seats weighted 1..=8 (total 36, so the
+/// quorum is weight 27), votes from seats 2..=7 carrying weight
+/// 3+4+5+6+7+8 = 33. Dropping the lightest vote (seat 2, weight 3) still
+/// holds the quorum at 30; dropping the heaviest (seat 7, weight 8)
+/// breaks it at 25 — the margin is weight-driven, not vote-count-driven.
+/// Keys and anchors are built exactly as `peras_votes` builds them; only
+/// the weights and the voting seats differ.
+fn peras_plain_unequal_above_quorum() -> (PerasCommittee, AnchorBook, PerasCert) {
+    let chain = demo_chain("cardano");
+    let weights: Vec<u64> = (1..=8).collect();
+    let mut keys: Vec<HashKesSecret> = (0..8)
+        .map(|i| {
+            let master = [i as u8 + 1; 32];
+            HashKesSecret::generate(
+                &vote_key_seed(&master, &chain, Protocol::CardanoPeras, 0),
+                2,
+                8,
+            )
+        })
+        .collect();
+    let pc = PerasCommittee {
+        chain,
+        committee: Committee {
+            keys: keys.iter().map(|k| k.public_key()).collect(),
+            max_periods: 2,
+            rounds_per_period: 8,
+            scheme_id: 3,
+        },
+        weights,
+    };
+    let mut book = AnchorBook::default();
+    for (i, k) in keys.iter_mut().enumerate() {
+        let a = anchor_for(k, &pc.committee, PERAS_ROUND).unwrap();
+        book.register(&pc.committee, i as u32, a).unwrap();
+    }
+    let votes = (2..=7usize)
+        .map(|i| cast_vote(&mut keys[i], &pc, i as u32, PERAS_ROUND, &PERAS_POINT).unwrap())
+        .collect();
     let cert = PerasCert::new(PERAS_ROUND, PERAS_POINT, votes).unwrap();
     assert_eq!(cert.verify(&pc), Ok(()));
     assert_eq!(cert.to_short().verify_short(&pc, &book), Ok(()));
@@ -1935,7 +1982,8 @@ fn peras_telescope_certificates_decode_strictly() {
 /// at the fixture's loose 16-bit parameters, each certificate carrying
 /// a 17-reference chain over 13 distinct votes. The 64-bit parameters
 /// of `peras.rs`'s own test are swept separately below (issue #207);
-/// unequal weights and above-quorum plain certificates are not swept.
+/// unequal weights and above-quorum plain certificates are swept
+/// separately below (issue #205).
 #[test]
 fn no_mutated_peras_certificate_envelope_is_accepted() {
     // Plain forms: 8 equal-weight seats, 6 votes — exactly the 3/4
@@ -2050,7 +2098,7 @@ fn no_mutated_peras_certificate_envelope_is_accepted() {
 /// byte, asserted below so the claim cannot drift from the fixtures.
 /// Scope: one deterministic fixture per form and three XOR masks per byte
 /// (not each bit individually). The unequal-weight and above-quorum plain
-/// forms of issue #205 are not swept here.
+/// forms of issue #205 are swept by the plain-form test below, not here.
 #[test]
 fn no_mutated_peras_telescope_envelope_at_64bit_params_is_accepted() {
     // Telescope forms: 40 equal-weight seats, proved from 30 votes at the
@@ -2102,6 +2150,97 @@ fn no_mutated_peras_telescope_envelope_at_64bit_params_is_accepted() {
                     "two encodings of one certificate"
                 );
                 x.verify_short(&f.pc, &f.book, &f.p).is_ok()
+            }
+        },
+    );
+}
+
+/// Bit-sweep of the plain Peras certificate envelopes with unequal seat
+/// weights and an above-quorum vote count (issue #205): masks `0x01`,
+/// `0x80` and `0xff` at every byte of the full and short forms of the
+/// `peras_plain_unequal_above_quorum` fixture — 8 seats weighted 1..=8
+/// (total 36, quorum weight 27), 6 votes from seats 2..=7 carrying
+/// weight 33 — through `decode_peras_cert` / `decode_peras_cert_short`
+/// into `PerasCert::verify` / `verify_short` for the decoded round and
+/// point. Everything that decodes must re-encode to its own bytes.
+///
+/// The prediction (issue #205, step 1, checkpointed before the sweep was
+/// written): zero accepted mutations, and no legitimately-accepted class
+/// exists for same-length bit flips of this envelope. The weights are
+/// the verifier's, never on the wire, so no flip can change the quorum
+/// arithmetic; round/slot/hash flips change the point every vote signs;
+/// a count flip cannot drop a vote and still decode (the decoder
+/// requires exact consumption, so a smaller count leaves trailing bytes
+/// and a larger one runs out or past the seat bound) — the
+/// above-quorum drop-a-vote case SPEC §6a names for the fuzzer's
+/// length-field rewrites needs a length change, not a bit flip; seat
+/// flips are refused at decode (order/bound) or name a different key
+/// whose signature check fails; signature flips fail the hash-KES check.
+/// The fixture's above-quorum margin itself is pinned in memory below:
+/// the certificate minus its lightest vote still verifies, minus its
+/// heaviest it is below quorum — so the sweep runs on a certificate
+/// whose acceptance genuinely has weight to spare.
+/// Observed (issue #205, 2026-12-18, release, this host): the
+/// prediction held — zero accepted mutations in both forms
+/// (7,346 B full and 3,734 B short, 33,240 mutations in all);
+/// everything that decoded re-encoded to its own bytes. Encoded
+/// sizes swept at every byte, asserted below so the claim cannot
+/// drift from the fixture. Scope: one deterministic fixture per form
+/// and three XOR masks per byte (not each bit individually).
+#[test]
+fn no_mutated_peras_plain_unequal_above_quorum_is_accepted() {
+    let (pc, book, cert) = peras_plain_unequal_above_quorum();
+    // The weighted quorum arithmetic the fixture claims, pinned:
+    // total 36, quorum at weight 27, the certificate carries 33.
+    assert_eq!(pc.total_weight(), 36);
+    assert!(pc.has_quorum(33));
+    assert!(pc.has_quorum(27));
+    assert!(!pc.has_quorum(26));
+    let without_lightest: Vec<Vote> = cert.votes.iter().filter(|v| v.seat != 2).cloned().collect();
+    let dropped_light = PerasCert::new(PERAS_ROUND, PERAS_POINT, without_lightest).unwrap();
+    assert_eq!(dropped_light.verify(&pc), Ok(()));
+    let without_heaviest: Vec<Vote> = cert.votes.iter().filter(|v| v.seat != 7).cloned().collect();
+    let dropped_heavy = PerasCert::new(PERAS_ROUND, PERAS_POINT, without_heaviest).unwrap();
+    assert!(matches!(
+        dropped_heavy.verify(&pc),
+        Err(tesseract::peras::PerasError::BelowQuorum { .. })
+    ));
+
+    let c = &pc.committee;
+    let full = wire::encode_peras_cert(&cert).unwrap();
+    assert_eq!(full.len(), 7_346);
+    sweep(
+        &full,
+        &MASKS,
+        usize::MAX,
+        |m| match wire::decode_peras_cert(m, c) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_cert(&x).unwrap(),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify(&pc).is_ok()
+            }
+        },
+    );
+    let short = cert.to_short();
+    let short_bytes = wire::encode_peras_cert(&short).unwrap();
+    assert_eq!(short_bytes.len(), 3_734);
+    sweep(
+        &short_bytes,
+        &MASKS,
+        usize::MAX,
+        |m| match wire::decode_peras_cert_short(m, c) {
+            Err(_) => false,
+            Ok(x) => {
+                assert_eq!(
+                    wire::encode_peras_cert(&x).unwrap(),
+                    m,
+                    "two encodings of one certificate"
+                );
+                x.verify_short(&pc, &book).is_ok()
             }
         },
     );

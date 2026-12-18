@@ -214,10 +214,16 @@ forged slots (1-195, inclusive endpoint: `density_after` counts
 than 20 — so this pins the rule's branches and boundaries, not its effect
 at stability-window scale or against an adversary optimising density.
 Unmeasured branches (Gap): a non-genesis fork, pruned-tip and unknown
-candidates, Peras boosts (online weight vs density's plain length), and
-finality — `adopt_genesis` checks preference, pruned state and `k` only,
-with no finalized-block check of the kind the online rule makes
-(src/chain.rs:475), so composition with a finality gadget is unpinned.
+candidates, and Peras boosts (online weight vs density's plain length).
+Finality composition was unpinned when this was written — `adopt_genesis`
+checked preference, pruned state and `k` only, with no finalized-block
+check of the kind the online rule makes. Issue #197, addressed:
+`adopt_genesis` now refuses a candidate that does not descend from the
+finalized block, matching `add`'s `ConflictsWithFinal` and
+`adopt_heaviest`'s filter, pinned by unit tests in `tests/chain.rs`
+(a denser non-descendant refused after finalizing, a descendant and
+the bootstrap case still adopted) — a ChainStore-scale pin, still not
+a simulator measurement of the composition.
 Not measured: how a fresh node obtains candidate
 chains (the bootstrapping protocol, out of scope for the prototype per
 SPEC §8a), any security claim, and any network-level effect — the network

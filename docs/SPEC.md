@@ -966,9 +966,15 @@ compared from their fork point over the `s` slots that follow it (`s` =
 the stability window, 3k/f), the chain with more blocks in that window
 wins, and a density tie goes to the longer chain; a full tie keeps the
 current chain, and adoption still refuses a rollback deeper than `k`.
-Unit tests pin the three behaviours (a shorter-but-denser chain is
-adopted over a longer sparse one, a density tie falls back to length,
-and adoption respects `k`). The rule's effect is additionally measured
+Adoption also never switches away from the finalized block (issue
+#197): the candidate must descend from it, as `add` and
+`adopt_heaviest` already require — vacuous at bootstrap, where the
+finalized block is genesis, and binding only on a store that has
+already finalized a block. Unit tests pin the behaviours (a
+shorter-but-denser chain is adopted over a longer sparse one, a
+density tie falls back to length, adoption respects `k`, and a
+denser chain that would leave the finalized block is refused while a
+descendant of it is still adopted). The rule's effect is additionally measured
 directly, at ChainStore scale, in `bench/results/genesis-density.md`
 (issue #174): deterministic bootstrap scenarios under two ledger seeds
 compare the online rule's choice against `adopt_genesis` on real forged

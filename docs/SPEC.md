@@ -470,8 +470,20 @@ individually: the
 plain forms carry 6 votes from 8 equal-weight seats, exactly the 3/4
 quorum, and the 16-bit Telescope forms are proved from 30 votes of 40
 equal-weight seats, each certificate carrying a 17-reference chain over
-13 distinct votes; unequal weights and above-quorum plain certificates
-are not swept (issue #205). Their fixtures also
+13 distinct votes. The plain forms are swept again with unequal
+weights above the quorum (issue #205, Measured): 8 seats weighted
+1..=8 (total 36, so the quorum is weight 27) and 6 votes from seats
+2..=7 carrying weight 33 — exactly the 3/4 quorum by vote count,
+above it by weight; the fixture pins that dropping its lightest vote
+still verifies (weight 30) and dropping its heaviest is below quorum
+(weight 25). Every byte of both forms (7,346 B full, 3,734 B short;
+33,240 mutations) under the same three masks against the same
+verifiers: no mutation accepted, and everything that decoded
+re-encoded to its own bytes. The weights are the verifier's and never
+on the wire, so no flip can change the quorum arithmetic, and a count
+flip cannot drop a vote and still decode (exact consumption is
+required) — the above-quorum drop-a-vote case the fuzzer paragraph
+below names needs a length change, not a bit flip. Their fixtures also
 pin a count one past and one short of the votes present, a
 count past the committee's seats, duplicate and out-of-order seats, a
 seat at the committee bound, the inner Telescope start and chain bounds,

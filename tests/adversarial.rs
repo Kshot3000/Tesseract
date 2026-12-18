@@ -52,9 +52,10 @@
 //! * **Midnight AURA seals** get a byte sweep with those masks, truncation
 //!   and padding, and fuzzing against Substrate's header checks
 //!   (`src/aura.rs`), as does the AURA slot digest under the same masks.
-//!   Substrate headers are not bit-swept; real full- and short-seal AURA
-//!   headers go from bytes through the decoder into those checks, and the
-//!   header corpus is fuzzed against them.
+//!   Real full- and short-seal AURA Substrate headers go from bytes
+//!   through the decoder into those checks, are bit-swept under the same
+//!   masks at every byte (issue #187), and the header corpus is fuzzed
+//!   against them.
 //!
 //! The fuzz loop runs `TESSERACT_FUZZ_ITERS` cases per target (default
 //! 3,000); set it higher for a long run.
@@ -2526,6 +2527,110 @@ fn aura_headers_decode_from_bytes_and_fuzzed_headers_never_verify() {
         },
     );
     assert!(decoded > 0, "fuzzer never produced a decodable header");
+}
+
+/// Bit-sweep of valid Substrate headers (issue #187): masks `0x01`,
+/// `0x80` and `0xff` at every byte of the full-seal (`headers[0]`) and
+/// short-seal (`headers[4]`) AURA headers of `aura_chain()`, through
+/// `decode_substrate_header` into `AuraChainState::check_header` from
+/// each header's own parent state — the header fuzzer's predicate.
+/// Everything that decodes must re-encode to its own bytes.
+///
+/// The prediction (issue #187, step 1, checkpointed before the sweep was
+/// written): zero accepted, and no unbound field. Every byte before the
+/// seal item is in the pre-hash the seal signs (`seal_point`), and the
+/// strict decoder means a flip that still decodes is a different
+/// pre-header, so a different signed point. `parent_hash` is bound only
+/// that way: `check_header` keeps no parent linkage. Seal tag and engine
+/// id flips leave no AURA seal last (`NoSeal`) or an unmodelled tag
+/// (decoder refusal); its length prefix and the digest count fail
+/// exact consumption; seal payload flips are the seal sweep above,
+/// re-checked in place.
+///
+/// Observed (issue #187, 2026-12-18, release, this host): the
+/// prediction held — zero accepted in both forms. Full seal: 1,348 B,
+/// 4,044 mutations, 4,025 decoded (19 refused by the decoder). Short
+/// seal: 730 B, 2,190 mutations, 2,171 decoded (19 refused). Every
+/// decoded mutation was rejected by `check_header`, overwhelmingly as
+/// `BadSignature`; the per-error split is asserted below.
+/// Scope: one deterministic header per seal form and three XOR masks
+/// per byte (not each bit individually).
+#[test]
+fn no_mutated_aura_substrate_header_is_accepted() {
+    let a = aura_chain();
+    // (header index, encoded bytes, mutations, decoded) per seal form.
+    let mut observed = Vec::new();
+    for k in [0usize, 4] {
+        let (state, h) = &a.headers[k];
+        let now = slot_of(h) + a.cfg.allowed_drift;
+        let bytes = h.encode();
+        let (mut mutations, mut decoded) = (0usize, 0usize);
+        let mut accepted = Vec::new();
+        let mut rejections = std::collections::BTreeMap::new();
+        let mut m = bytes.clone();
+        for i in 0..bytes.len() {
+            for &mask in &MASKS {
+                m[i] ^= mask;
+                mutations += 1;
+                if let Ok(x) = wire::decode_substrate_header(&m, SUBSTRATE_TEST_CAP) {
+                    decoded += 1;
+                    assert_eq!(x.encode(), m, "two encodings of one header");
+                    match state.clone().check_header(&a.cfg, &x, now) {
+                        Ok(_) => accepted.push((i, mask)),
+                        Err(e) => {
+                            let kind = format!("{e:?}");
+                            let kind = kind.split([' ', '(', '{']).next().unwrap().to_string();
+                            *rejections.entry(kind).or_insert(0usize) += 1;
+                        }
+                    }
+                }
+                m[i] ^= mask;
+            }
+        }
+        assert!(
+            accepted.is_empty(),
+            "header {k}: mutations accepted at (byte, mask): {accepted:?}"
+        );
+        let rejections: Vec<(String, usize)> = rejections.into_iter().collect();
+        observed.push((k, bytes.len(), mutations, decoded, rejections));
+    }
+    // Pinned so the claim in SPEC §6a cannot drift from the fixture: per
+    // form, encoded bytes, byte x mask mutations, how many decoded (the
+    // rest were refused by the decoder), and how `check_header` rejected
+    // every decoded one.
+    assert_eq!(
+        observed,
+        vec![
+            (
+                0,
+                1_348,
+                4_044,
+                4_025,
+                vec![
+                    ("BadSeal".to_string(), 37),
+                    ("BadSignature".to_string(), 3_940),
+                    ("NoSeal".to_string(), 13),
+                    ("NoSlot".to_string(), 12),
+                    ("OutOfKeyRange".to_string(), 3),
+                    ("SlotInFuture".to_string(), 20),
+                ]
+            ),
+            (
+                4,
+                730,
+                2_190,
+                2_171,
+                vec![
+                    ("BadSeal".to_string(), 9),
+                    ("BadSignature".to_string(), 2_114),
+                    ("NoSeal".to_string(), 13),
+                    ("NoSlot".to_string(), 12),
+                    ("SlotInFuture".to_string(), 20),
+                    ("SlotNotIncreasing".to_string(), 3),
+                ]
+            ),
+        ]
+    );
 }
 
 #[test]

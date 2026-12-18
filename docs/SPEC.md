@@ -603,11 +603,23 @@ bench/results/fuzz-extended-209.md) — registrations canonical-only as
 above, and no per-target decoded counts are printed; no extended debug run
 over the current targets is recorded yet (issue #218). AURA seals get the same bit sweep,
 truncation and fuzzing, and so does every bit of the AURA slot digest.
-Substrate headers are not bit-swept: their fixture pins every compact-mode
-edge of the block number, non-minimal compact forms, an unmodelled digest
-tag, counts and lengths the remaining bytes cannot hold, and the caller's
-cap, and real full- and short-seal AURA headers go from bytes through the
-decoder into `check_header`, with the header corpus fuzzed against it.
+Substrate headers' fixture pins every compact-mode edge of the block
+number, non-minimal compact forms, an unmodelled digest tag, counts and
+lengths the remaining bytes cannot hold, and the caller's cap, and real
+full- and short-seal AURA headers go from bytes through the decoder into
+`check_header`, with the header corpus fuzzed against it. Those two
+headers are also bit-swept (issue #187, Measured): masks `0x01`, `0x80`
+and `0xff` at every byte of the full-seal header (1,348 B, 4,044
+mutations, 4,025 decoded) and the short-seal header (730 B, 2,190
+mutations, 2,171 decoded), each decoded mutation re-encoding to its own
+bytes and run through `check_header` from that header's own parent
+state: no mutation was accepted, and every decoded one was rejected
+(mostly `BadSignature`; the per-error split is pinned in
+`tests/adversarial.rs`). No field is unbound, but `parent_hash` is bound
+only by the seal signature over the pre-hash: `check_header` keeps no
+parent linkage, so a header's parent is not checked there. One
+deterministic header per seal form and three masks per byte, not each
+bit individually.
 
 Running the verifier on fuzzed input found one bug, a remote stall, now
 fixed. A header's epoch nonce is folded forward one epoch at a time, and

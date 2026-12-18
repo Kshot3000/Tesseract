@@ -716,6 +716,17 @@ impl ChainStore {
         if !self.genesis_prefers(candidate, s) {
             return false;
         }
+        // Never switch away from the finalized block (issue #197):
+        // `add` refuses such a chain with `ConflictsWithFinal` and
+        // `adopt_heaviest` filters candidates by the same ancestry
+        // test. At bootstrap the finalized block is genesis, which
+        // `is_ancestor` counts as every stored block's ancestor, so
+        // this check is vacuous exactly where the decision is meant
+        // to be used and binds only a store that has already
+        // finalized a block.
+        if !self.is_ancestor(&self.finalized, candidate) {
+            return false;
+        }
         // Never adopt a chain whose tip state was pruned as settled.
         if self.state(candidate).is_none() {
             return false;

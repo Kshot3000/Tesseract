@@ -296,6 +296,88 @@ fn genesis_adoption_respects_k() {
     assert_eq!(store.tip_hash(), b3.hash());
 }
 
+/// Shared shape for the two `adopt_genesis` finality tests (issue
+/// #197): a common first block `c1`, branch A (pool 0) dense in the
+/// slots right after it, branch B (pool 1) longer but forged only
+/// after A's window closes. The online rule follows B; the Genesis
+/// density rule prefers A over the window ending at a3's slot.
+/// Returns the store (tip on B), the window `s`, and the hashes of
+/// a3, b2 and b5.
+fn genesis_finality_shape() -> (
+    ChainStore,
+    u64,
+    tesseract::hash::Hash,
+    tesseract::hash::Hash,
+    tesseract::hash::Hash,
+) {
+    let (genesis, mut pools) = setup(2);
+    let mut store = ChainStore::new(genesis.clone(), 10);
+
+    let c1 = forge_on(&genesis, &mut pools, 0, 0);
+    let sc1 = after(&genesis, &c1);
+
+    // Branch A: pool 0's next two blocks, in the early slots.
+    let a2 = forge_on(&sc1, &mut pools, 0, c1.body.slot + 1);
+    let a3 = forge_on(&after(&sc1, &a2), &mut pools, 0, a2.body.slot + 1);
+
+    // Branch B: pool 1 forges four blocks on c1, all after a3's slot.
+    let b2 = forge_on(&sc1, &mut pools, 1, a3.body.slot + 1);
+    let sb = after(&sc1, &b2);
+    let b3 = forge_on(&sb, &mut pools, 1, b2.body.slot + 1);
+    let sb = after(&sb, &b3);
+    let b4 = forge_on(&sb, &mut pools, 1, b3.body.slot + 1);
+    let b5 = forge_on(&after(&sb, &b4), &mut pools, 1, b4.body.slot + 1);
+
+    for b in [&c1, &b2, &b3, &b4, &b5] {
+        store.add(b).unwrap();
+    }
+    for a in [&a2, &a3] {
+        store.add(a).unwrap();
+    }
+    assert_eq!(store.tip_hash(), b5.hash());
+    // Window from the fork point c1 to a3's slot: A has density 2,
+    // B has 0, so the density rule genuinely prefers A — any refusal
+    // below is the finality check's doing, not the comparison's.
+    let s = a3.body.slot - c1.body.slot;
+    assert_eq!(store.density_after(&a3.hash(), &c1.hash(), s), Some(2));
+    assert_eq!(store.density_after(&b5.hash(), &c1.hash(), s), Some(0));
+    assert!(store.genesis_prefers(&a3.hash(), s));
+    (store, s, a3.hash(), b2.hash(), b5.hash())
+}
+
+#[test]
+fn genesis_adoption_refuses_a_chain_that_leaves_the_finalized_block() {
+    let (mut store, s, a3, b2, b5) = genesis_finality_shape();
+
+    // Finalize b2 on the current chain: the tip already descends from
+    // it, so finality moves without a switch. Branch A does not
+    // descend from b2 — adopting it would abandon a finalized block,
+    // which `add` refuses (ConflictsWithFinal) and `adopt_heaviest`
+    // filters out. `adopt_genesis` must refuse too (issue #197).
+    assert_eq!(store.finalize(&b2), Ok(0));
+    assert_eq!(store.finalized(), b2);
+    assert!(!store.adopt_genesis(&a3, s));
+    assert_eq!(store.tip_hash(), b5);
+    assert_eq!(store.finalized(), b2);
+}
+
+#[test]
+fn genesis_adoption_still_adopts_a_descendant_of_the_finalized_block() {
+    // Control 1: nothing finalized (finalized = genesis) — the
+    // bootstrap case — adoption proceeds exactly as before.
+    let (mut store, s, a3, _b2, _b5) = genesis_finality_shape();
+    assert!(store.adopt_genesis(&a3, s));
+    assert_eq!(store.tip_hash(), a3);
+
+    // Control 2: the finalized block is the shared prefix c1, an
+    // ancestor of the candidate — adoption still proceeds.
+    let (mut store, s, a3, _b2, _b5) = genesis_finality_shape();
+    let c1 = store.chain()[0];
+    assert_eq!(store.finalize(&c1), Ok(0));
+    assert!(store.adopt_genesis(&a3, s));
+    assert_eq!(store.tip_hash(), a3);
+}
+
 fn genesis_hash() -> tesseract::hash::Hash {
     [0; 32]
 }

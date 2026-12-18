@@ -356,25 +356,43 @@ pruning refusals: 0 blocks rejected on a pruned parent; 0 finality refusals on a
 
 ## Gaps (stay Gaps)
 
-- `FinalizeError::PrunedTarget` (src/chain.rs:291) has no test pinning
-  it anywhere in the repo (issue #204), and review reading suggests it
-  may be unreachable as written (argued from the code, not
-  machine-checked): it fires only if the longest stored chain through
-  the target is stateless, but a state is dropped only for an ancestor
-  more than k behind the then-tip, and that tip is a higher stored
-  descendant of the same target — so the longest chain through the
-  target is never the pruned block. #204 should pin or retire it; the
-  naive "prune, then finalize the pruned block" test would return
-  `Ok(0)` (ancestor of the tip). The silent `adopt_genesis` /
-  `adopt_heaviest` stateless refusals are likewise unpinned.
+- `FinalizeError::PrunedTarget` had no test pinning it anywhere in
+  the repo (issue #204), and review reading suggested it may be
+  unreachable as written: it fires only if the longest stored chain
+  through the target is stateless, but a state is dropped only for an
+  ancestor more than k behind the then-tip, and that tip is a higher
+  stored descendant of the same target — so the longest chain through
+  the target is never the pruned block. Addressed (issue #204): the
+  argument is now pinned and stress-checked (not proved) —
+  `tests/chain_pruned_target.rs` pins the naive case directly
+  (prune, then finalize the pruned block returns `Ok(0)`, ancestor
+  of the tip) and sweeps randomized finalize/prune/boost/adopt
+  sequences over forked stores asserting the refusal never fires
+  (observed sweep: 132 blocks built, 70 states pruned, 753 finalize
+  calls of which 369 targeted a block whose state was pruned, zero
+  `PrunedTarget`). The sweep also classifies every pruned-target
+  outcome as observed data: 11 resolved in place (`Ok(0)`), 358
+  were refused `Conflict`, none switched in the sampled region.
+  The switch branch itself is reachable with a pruned target — a
+  directed pin in the same file constructs one (boost-driven tip
+  shrink, then a second capped switch drops the pruned block from
+  the tip's ancestry) and it finalizes `Ok(1)` onto its live-state
+  descendant, never `PrunedTarget`: the destination argument above
+  is the one that carries the guard. The variant stays as a
+  fail-closed guard. The silent `adopt_genesis` / `adopt_heaviest`
+  stateless refusals are likewise unpinned.
 - Neither counted refusal path fired in any run reported here
   (Measured: zero PrunedParent in all cells; zero PrunedTarget in the
   two `fin=1` pruning cells, vacuous elsewhere). `PrunedParent` is
   pinned by a unit test (tests/chain.rs:350-365); `PrunedTarget` is
-  pinned nowhere (above).
-- Unmeasured: a private-chain release or finality-forced switch landing
-  on pruned territory, Peras `adopt_heaviest` under pruning, certificate
+  covered by the invariant sweep above (it never fired there either).
+- Unmeasured in the simulator runs reported in this file: a
+  private-chain release or finality-forced switch landing on pruned
+  territory, Peras `adopt_heaviest` under pruning, certificate
   finalize sites, retained-state decomposition, and any seed but 0.
+  (The #204 unit-test sweep above does exercise plain
+  `adopt_heaviest` and finalize switches under pruning, in the test
+  suite rather than the simulator.)
 - The tip-state invariant remains argued, not machine-checked.
 
 ## Labels

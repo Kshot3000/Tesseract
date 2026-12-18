@@ -997,7 +997,14 @@ still become the tip through the finality gadget or the density rule
 `adopt_heaviest` refuse a stateless candidate with a silent `false`,
 and `finalize` checks its switch destination
 (`FinalizeError::PrunedTarget`; a pruned ancestor of the tip still
-finalizes, and whether the error is reachable at all is issue #204). The
+finalizes. Issue #204, addressed: the error is argued unreachable
+under the store's current invariants — blocks are never removed, and
+a state is dropped only for an ancestor more than `k` behind the
+then-tip, which stays stored as a deeper descendant, so the longest
+chain through any target ends at a live-state block. The argument is
+pinned and stress-checked (not proved) by the direct pin and
+randomized sweep in `tests/chain_pruned_target.rs`; the check
+stays as a fail-closed guard). The
 header/parent skeleton is kept, so ancestry, heights, rollback
 accounting and the density rule above still resolve for pruned
 blocks, and the genesis state is kept (one state, not per-block
@@ -1020,8 +1027,9 @@ held, none forcing a rollback), tip states intact at run end, and zero
 counted `PrunedParent`/`PrunedTarget` refusals
 (`bench/results/settled-pruning.md`; Measured, not a storage proof).
 The tip-state invariant it relies on is argued in the `chain.rs` docs,
-not machine-checked, and `FinalizeError::PrunedTarget` has no test
-pinning it (a Gap, issue #204).
+not machine-checked (still a Gap); the `PrunedTarget` reachability
+question is addressed above (issue #204) — argued from the same
+invariants and stress-checked, not proved either.
 
 **Peras certificates (`src/peras.rs`).** A Peras certificate with
 post-quantum votes: hash-KES votes for one block point in one round, bound

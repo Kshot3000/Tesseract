@@ -421,15 +421,25 @@ GRANDPA justifications round-trip in their own fixture
 forms re-encode byte-identically and verify from bytes through
 `verify` and `verify_short`, every proper prefix and a trailing byte
 are refused, and a padded ancestry decodes and is refused by the
-verifier as an unused header. GRANDPA justifications are not
-bit-swept and are not in the adversarial fuzz corpus; no sweep is
-claimed for them.
+verifier as an unused header. GRANDPA justifications are bit-swept
+(issue #511, Measured): every byte of both forms of the #195 fixture
+(6,881 B full, 3,871 B short) under masks `0x01`, `0x80` and `0xff` —
+32,256 mutations in all, 31,700 of them decoded (the ballot bytes
+are opaque to the decoder, so most mutations reach the verifier) —
+against the real verifiers (`verify` and `verify_short`, called
+with the wire's decoded set id and the caller's expected target):
+no mutation was accepted, and everything that decoded re-encoded
+to its own bytes. One deterministic fixture per form and three
+masks per byte, not each bit individually. GRANDPA justifications
+are not in the adversarial fuzz corpus; no fuzz claim is made for
+them.
 Flipping bits (masks `0x01`, `0x80`, `0xff`) at every byte of a valid
 header, vote, anchor, short-vote and full-vote certificate, at every
 byte of each of the four Peras certificate envelopes (plain and
 Telescope, full and short), of the two Telescope envelopes at the
 64-bit parameters of
-`peras.rs`'s own test (issue #207), and the low bit at 1,500 spread
+`peras.rs`'s own test (issue #207), at every byte of both GRANDPA
+justification forms (issue #511), and the low bit at 1,500 spread
 positions of a block body,
 never yields an input the node accepts: the decoder refuses it, or it
 decodes to a different value that the ledger or vote verifier

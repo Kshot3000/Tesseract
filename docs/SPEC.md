@@ -225,14 +225,12 @@ registrations, votes, period anchors, Telescope certificates in their plain
 and descendant-support forms, the justification headers shipped with a
 descendant-support certificate, the full-collection and ALBA lottery
 certificate envelopes, the Peras certificate envelopes in their plain and
-Telescope forms, full and short votes, Substrate headers, and Midnight
-AURA seals —
+Telescope forms, full and short votes, Substrate headers, Midnight
+AURA seals, and GRANDPA justifications (issue #195) —
 are decoded by `src/wire.rs` before any validity rule runs. A standalone
 registration goes through the same decoder as a block body's, so the gossip
 and in-block forms cannot drift apart, and a Peras Telescope certificate's
-inner certificate goes through the plain Telescope decoder. Not yet decoded
-there: GRANDPA justifications, which still have an encoded length but no
-wire decoder. Automated, increasingly AI-assisted, bug-hunting goes after this code
+inner certificate goes through the plain Telescope decoder. Automated, increasingly AI-assisted, bug-hunting goes after this code
 first, so the decoders follow three rules:
 
 1. **Total.** Every decoder returns `Result`; no input panics. That now
@@ -301,6 +299,16 @@ first, so the decoders follow three rules:
    Telescope certificate is the plain decoder's bounds past a fixed
    48-byte head. The decoders take the committee alone, not the
    `PerasCommittee`: the chain id and the weights are the verifier's.
+   A GRANDPA justification's total cap is likewise the caller's,
+   refused unread above it — no Midnight limit is claimed — and its
+   bounds are internal: the precommit count is refused past the
+   committee's seats (a seat can appear at most once in anything that
+   verifies) and checked against the bytes left before a precommit is
+   read, the vector growing only as precommits arrive, and each
+   ancestry header is taken from exactly its 4-byte length prefix and
+   decoded by the Substrate header decoder. The wire carries the set
+   id the struct does not: the encoder takes it as an argument and the
+   decoder returns it alongside the value.
 3. **Canonical.** One encoding per value. Flags are 0 or 1, tags are known
    (KES: `0xff` none, `0` ML-DSA, `1` hash, `2` anchored slot signature;
    registration: `0` commitment, `1` opcert, `2` period anchor), KES periods and slot offsets are in range, seats are below the
@@ -312,6 +320,10 @@ first, so the decoders follow three rules:
    justification's headers
    arrive strictly increasing
    in `(block_no, hash)` order with no slack inside a length prefix, a
+   GRANDPA justification's precommit seats are distinct (a repeat can
+   never verify, and its builder refuses to emit one) and its ancestry
+   headers arrive strictly increasing in `(number, hash)`, the order
+   its builder emits, a
    Substrate header's SCALE compact integers are in the encoder's minimal
    form, its block number fits `u32`, and only the digest tags the prototype
    models are accepted (`0` other, `4` consensus, `5` seal, `6` pre-runtime;
@@ -342,7 +354,15 @@ SubstrateHeader = parent 32 | compact number | state root 32
              | extrinsics root 32 | compact count | DigestItem*
 DigestItem = 0 | compact length | bytes
              | 4, 5 or 6 | engine id 4 | compact length | bytes
+GrandpaJustification = round u64 | set id u64 | target hash 32
+             | target number u32 | precommit count u32
+             | (precommit hash 32 | precommit number u32 | Vote or ShortVote)*
+             | ancestry count u32 | (header length u32 | SubstrateHeader)*
 ```
+
+The GRANDPA form likewise carries no in-band tag for its ballot form:
+caller framing chooses the full- or short-vote decoder, as with the
+certificates.
 
 The layouts carry no in-band tag for a certificate's form (Telescope,
 full-collection, lottery or Peras; plain or descendant-support; full or
@@ -396,6 +416,14 @@ lottery and Peras certificates and Substrate headers round-trip in their
 own fixtures, the full-collection and lottery envelopes into
 `verify_full` and `verify_alba` from bytes and the four Peras forms
 (plain and Telescope, full and short) into their real verifiers.
+GRANDPA justifications round-trip in their own fixture
+(`tests/grandpa_wire_decoder.rs`, issue #195): the full and short
+forms re-encode byte-identically and verify from bytes through
+`verify` and `verify_short`, every proper prefix and a trailing byte
+are refused, and a padded ancestry decodes and is refused by the
+verifier as an unused header. GRANDPA justifications are not
+bit-swept and are not in the adversarial fuzz corpus; no sweep is
+claimed for them.
 Flipping bits (masks `0x01`, `0x80`, `0xff`) at every byte of a valid
 header, vote, anchor, short-vote and full-vote certificate, at every
 byte of each of the four Peras certificate envelopes (plain and
@@ -416,7 +444,7 @@ a machine timing, not an invariant. One deterministic fixture, three
 masks per byte, not each bit individually. Truncations and padding fail
 for the messages pinned that way (headers, standalone registrations, votes,
 short votes, anchors, short plain and support certificates, justifications,
-lottery and Peras certificates, Substrate headers and AURA seals); a full
+GRANDPA justifications, lottery and Peras certificates, Substrate headers and AURA seals); a full
 collection's non-boundary prefixes and partial trailing votes fail, its
 vote-boundary prefixes decoding to smaller certificates as above.
 Full-collection and lottery certificates are not bit-swept; their
@@ -1821,7 +1849,12 @@ writing only permissioned validators produce blocks.
   precommit a hash-KES vote bound to the chain id, set id and round. Two
   deliberate differences: a voter appearing twice is rejected (the KES
   one-time key already refuses a second precommit in a round), and the
-  ancestry walk starts at the commit target. Measured
+  ancestry walk starts at the commit target. The wire form
+  `encoded_len` states is now decoded strictly in `src/wire.rs`
+  (issue #195, §6a): round, set id, target, counted precommits and
+  counted length-prefixed ancestry headers, under a caller-supplied
+  cap — the layout is the prototype's own and has not been checked
+  against a running Midnight node. Measured
   (`bench/results/chains.md`): 54 KB (short precommits) or 99 KB (full)
   at 100 authorities, against 255 KB for ML-DSA-44 inside Substrate's
   `SignedPrecommit` and 9 KB for Ed25519 today; 4–7 ms to verify.

@@ -3,8 +3,7 @@
 //! anchors, Telescope certificates, the justification headers shipped
 //! with a descendant-support certificate, the full-collection and ALBA
 //! lottery certificate envelopes, the Peras certificate envelopes,
-//! Substrate headers, and AURA seals. Not yet decoded here: GRANDPA
-//! justifications.
+//! Substrate headers, AURA seals, and GRANDPA justifications.
 //!
 //! The rest of the crate validates in-memory values. A real node first has
 //! to turn untrusted bytes into those values, and that step is where
@@ -34,7 +33,9 @@
 //! through `Ledger::apply`, a vote through `vote::verify_vote`.
 
 use crate::block::{Block, Header, HeaderBody, OpCert, Registration, COLD_SIG_LEN};
-use crate::grandpa::{DigestItem, SubstrateHeader};
+use crate::grandpa::{
+    Commit, DigestItem, GrandpaJustification, Precommit, SignedPrecommit, SubstrateHeader,
+};
 use crate::hash::Hash;
 use crate::hashkes::{self, HashKesSignature, Node, PeriodAnchor, SlotSig, N};
 use crate::ivrf::{self, IvrfProof};
@@ -1322,4 +1323,168 @@ pub fn decode_justification(bytes: &[u8], p: &Params) -> R<Justification> {
     }
     r.finish()?;
     Ok(Justification { headers })
+}
+
+// ------------------------------------------------- GRANDPA justifications
+
+/// Wire form of a GRANDPA justification, the layout
+/// `GrandpaJustification::encoded_len` states: round (8 bytes), set id
+/// (8), the commit target (hash, then a 4-byte number), a 4-byte
+/// precommit count and each precommit (target hash and 4-byte number,
+/// then the ballot), a 4-byte ancestry count and each ancestry header
+/// behind a 4-byte length. The set id is carried on the wire but is not
+/// a field of the value — `verify_with` takes it as a parameter — so it
+/// is an argument here and part of the decoder's return. None when the
+/// value cannot be carried in that layout, or when the decoder would
+/// refuse its framing anyway: a commit or precommit target number past
+/// its 4-byte field, a count past 4 bytes, an ancestry header past
+/// 4 bytes of length, a ballot whose fixed-width fields cannot be
+/// written exactly (issue #433), one seat twice among the precommits,
+/// or ancestry headers not strictly increasing in the `(number, hash)`
+/// order `GrandpaJustification::build` emits.
+pub fn encode_grandpa_justification<V: Ballot>(
+    j: &GrandpaJustification<SubstrateHeader, V>,
+    set_id: u64,
+) -> Option<Vec<u8>> {
+    let mut seen = std::collections::HashSet::new();
+    for sp in &j.commit.precommits {
+        if !seen.insert(sp.vote.seat()) {
+            return None;
+        }
+    }
+    let mut prev = None;
+    for h in &j.votes_ancestries {
+        let key = (h.number, h.hash());
+        if prev.is_some_and(|p| p >= key) {
+            return None;
+        }
+        prev = Some(key);
+    }
+    let mut out = Vec::with_capacity(j.encoded_len());
+    out.extend_from_slice(&j.round.to_le_bytes());
+    out.extend_from_slice(&set_id.to_le_bytes());
+    out.extend_from_slice(&j.commit.target_hash);
+    out.extend_from_slice(&u32::try_from(j.commit.target_number).ok()?.to_le_bytes());
+    out.extend_from_slice(&u32::try_from(j.commit.precommits.len()).ok()?.to_le_bytes());
+    for sp in &j.commit.precommits {
+        out.extend_from_slice(&sp.precommit.target_hash);
+        out.extend_from_slice(
+            &u32::try_from(sp.precommit.target_number)
+                .ok()?
+                .to_le_bytes(),
+        );
+        sp.vote.encode_to(&mut out)?;
+    }
+    out.extend_from_slice(&u32::try_from(j.votes_ancestries.len()).ok()?.to_le_bytes());
+    for h in &j.votes_ancestries {
+        let bytes = h.encode();
+        out.extend_from_slice(&u32::try_from(bytes.len()).ok()?.to_le_bytes());
+        out.extend_from_slice(&bytes);
+    }
+    Some(out)
+}
+
+fn grandpa_justification<V: Ballot>(
+    bytes: &[u8],
+    c: &Committee,
+    max_bytes: usize,
+    ballot: impl Fn(&mut Reader, &Committee) -> R<V>,
+) -> R<(u64, GrandpaJustification<SubstrateHeader, V>)> {
+    if bytes.len() > max_bytes {
+        return Err(WireError::TooLarge);
+    }
+    let mut r = Reader::new(bytes);
+    let round = r.u64()?;
+    let set_id = r.u64()?;
+    let target_hash = r.hash()?;
+    let target_number = u64::from(r.u32()?);
+    let count = r.u32()? as usize;
+    // A seat can appear at most once in anything that verifies
+    // (`verify_with` refuses a second precommit from it), so more
+    // precommits than seats can never verify; and each precommit
+    // carries at least its 36-byte target prefix, checked against the
+    // bytes left before the vector grows. The vector grows only as
+    // precommits arrive.
+    if count > c.seats() {
+        return Err(WireError::OutOfRange("grandpa precommit count"));
+    }
+    if count.saturating_mul(36) > r.remaining() {
+        return Err(WireError::Truncated);
+    }
+    let mut precommits = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..count {
+        let precommit = Precommit {
+            target_hash: r.hash()?,
+            target_number: u64::from(r.u32()?),
+        };
+        let vote = ballot(&mut r, c)?;
+        if !seen.insert(vote.seat()) {
+            return Err(WireError::NotCanonical("grandpa precommit voters"));
+        }
+        precommits.push(SignedPrecommit { precommit, vote });
+    }
+    let n_headers = r.u32()? as usize;
+    // Every entry carries at least its 4-byte length.
+    if n_headers.saturating_mul(4) > r.remaining() {
+        return Err(WireError::Truncated);
+    }
+    let mut votes_ancestries = Vec::new();
+    let mut prev = None;
+    for _ in 0..n_headers {
+        let len = r.u32()? as usize;
+        let h = decode_substrate_header(r.take(len)?, max_bytes)?;
+        let key = (h.number, h.hash());
+        if prev.is_some_and(|p| p >= key) {
+            return Err(WireError::NotCanonical("grandpa ancestry headers"));
+        }
+        prev = Some(key);
+        votes_ancestries.push(h);
+    }
+    r.finish()?;
+    Ok((
+        set_id,
+        GrandpaJustification {
+            round,
+            commit: Commit {
+                target_hash,
+                target_number,
+                precommits,
+            },
+            votes_ancestries,
+        },
+    ))
+}
+
+/// Decode a GRANDPA justification of full hash-KES precommits. The
+/// inverse of [`encode_grandpa_justification`]: the set id the wire
+/// carries is returned alongside the value, a precommit count past the
+/// committee's seats and a repeated precommit seat are refused, and
+/// the ancestry headers must arrive in the strictly increasing
+/// `(number, hash)` order `GrandpaJustification::build` emits, each
+/// decoded from exactly its length-prefixed bytes by the Substrate
+/// header decoder. `max_bytes` is the caller's cap, refused unread
+/// above it: no Midnight limit is claimed, and the layout has not been
+/// checked against a running Midnight node. Decoding is not validity —
+/// the set id, target, signatures, ancestry use and threshold stay
+/// `GrandpaJustification::verify`'s checks, so a structurally sound
+/// justification carrying a header no precommit uses decodes and is
+/// refused there (`UnusedHeaders`).
+pub fn decode_grandpa_justification(
+    bytes: &[u8],
+    c: &Committee,
+    max_bytes: usize,
+) -> R<(u64, GrandpaJustification<SubstrateHeader>)> {
+    grandpa_justification(bytes, c, max_bytes, vote)
+}
+
+/// The short-vote form of [`decode_grandpa_justification`]; the
+/// anchors the short votes hang from are `verify_short`'s book, not
+/// the wire's.
+pub fn decode_grandpa_justification_short(
+    bytes: &[u8],
+    c: &Committee,
+    max_bytes: usize,
+) -> R<(u64, GrandpaJustification<SubstrateHeader, ShortVote>)> {
+    grandpa_justification(bytes, c, max_bytes, short_vote)
 }

@@ -265,6 +265,76 @@ fn padded_ancestry_decodes_and_is_refused_by_the_verifier() {
     );
 }
 
+/// Issue #511: every byte of both wire forms under masks
+/// `0x01`/`0x80`/`0xff`, through the real decoders and verifiers. A
+/// mutation counts as accepted only if it decodes, re-encodes to
+/// exactly its own mutated bytes, and verifies under the wire's set
+/// id against the caller's expected target. The model (every field
+/// bound; predicted accepted = 0) is checkpointed on the issue.
+#[test]
+fn no_mutated_grandpa_justification_is_accepted() {
+    const MASKS: [u8; 3] = [0x01, 0x80, 0xff];
+    let (vs, mut keys, hs, j) = setup();
+    let target = (hs[2].hash(), 2);
+    let full = encode_grandpa_justification(&j, 4).unwrap();
+    let (mut mutations, mut decoded) = (0usize, 0usize);
+    for pos in 0..full.len() {
+        for mask in MASKS {
+            let mut m = full.clone();
+            m[pos] ^= mask;
+            mutations += 1;
+            if let Ok((set_id, back)) = decode_grandpa_justification(&m, &vs.committee, CAP) {
+                decoded += 1;
+                assert_eq!(
+                    encode_grandpa_justification(&back, set_id).unwrap(),
+                    m,
+                    "full form decoded non-canonically at byte {pos} mask {mask:#04x}"
+                );
+                assert!(
+                    back.verify(&vs, set_id, target).is_err(),
+                    "full form mutation accepted at byte {pos} mask {mask:#04x}"
+                );
+            }
+        }
+    }
+    // The fixture and counts SPEC §6a quotes for issue #511, pinned so
+    // a fixture change cannot leave the claim describing a different
+    // sweep. `mutations` counts every byte x mask call, `decoded`
+    // those that reached the verifier.
+    assert_eq!(full.len(), 6_881);
+    assert_eq!((mutations, decoded), (20_643, 20_295));
+    // The short form of the same justification, against the period
+    // anchors registered from the same keys.
+    let mut book = AnchorBook::default();
+    for (i, k) in keys.iter_mut().enumerate() {
+        let a = anchor_for(k, &vs.committee, 3).unwrap();
+        book.register(&vs.committee, i as u32, a).unwrap();
+    }
+    let short = encode_grandpa_justification(&j.to_short(), 4).unwrap();
+    let (mut s_mutations, mut s_decoded) = (0usize, 0usize);
+    for pos in 0..short.len() {
+        for mask in MASKS {
+            let mut m = short.clone();
+            m[pos] ^= mask;
+            s_mutations += 1;
+            if let Ok((set_id, back)) = decode_grandpa_justification_short(&m, &vs.committee, CAP) {
+                s_decoded += 1;
+                assert_eq!(
+                    encode_grandpa_justification(&back, set_id).unwrap(),
+                    m,
+                    "short form decoded non-canonically at byte {pos} mask {mask:#04x}"
+                );
+                assert!(
+                    back.verify_short(&vs, &book, set_id, target).is_err(),
+                    "short form mutation accepted at byte {pos} mask {mask:#04x}"
+                );
+            }
+        }
+    }
+    assert_eq!(short.len(), 3_871);
+    assert_eq!((s_mutations, s_decoded), (11_613, 11_405));
+}
+
 #[test]
 fn encoder_refuses_what_the_layout_cannot_carry() {
     let (_, _, _, j) = setup();

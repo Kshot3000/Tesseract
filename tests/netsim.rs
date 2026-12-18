@@ -597,6 +597,59 @@ fn peras_outcomes_unchanged_by_settled_state_pruning() {
 }
 
 #[test]
+fn even_split_finality_edge_at_one_third() {
+    // Issue #196: with pools=11 the adversary (pool 0) leaves the ten
+    // honest pools split 5/5 by node-index parity, so each half's branch
+    // support is (1 + a)/2 of stake and the finality edge is the GRANDPA
+    // bound a > 1/3, not the uneven pools=10 split's 40% (SPEC §8b).
+    // Observed on this tree at epochs=1, seed 0 before pinning: alpha
+    // 0.33 held with both halves stalled at the same height (finalized
+    // 32/32 against a 91-block longest chain); alpha 0.34 VIOLATED with
+    // both halves finalizing deep (83/87 against 89). The full epochs=3
+    // matrix, including the violation at exactly alpha = 1/3 from
+    // honest-stake truncation, is in bench/results/even-split-edge-196.md.
+    let finalized_min_max = |out: &str| -> (u64, u64) {
+        let line = out
+            .lines()
+            .find(|l| l.contains("finalized height over honest nodes:"))
+            .expect("finalized height line");
+        let mut it = line.split("min ").nth(1).expect("min").split(' ');
+        let min: u64 = it.next().unwrap().parse().unwrap();
+        let max: u64 = it.nth(1).expect("max").parse().unwrap();
+        (min, max)
+    };
+    let cell = |adv: &str| {
+        run(&[
+            "pools=11",
+            "epochs=1",
+            "delay=2",
+            "k=20",
+            "settle=20",
+            "round=20",
+            "vdepth=2",
+            "fin=1",
+            "mode=coordinate",
+            adv,
+            "seed=0",
+        ])
+    };
+    let below = cell("adv=0.33");
+    assert!(below.contains("finality safety: held"), "{below}");
+    let (min, max) = finalized_min_max(&below);
+    assert_eq!(
+        min, max,
+        "below the edge both halves stall at the same height: {below}"
+    );
+    let above = cell("adv=0.34");
+    assert!(above.contains("finality safety: VIOLATED"), "{above}");
+    let (min, _) = finalized_min_max(&above);
+    assert!(
+        min > 50,
+        "above the edge both halves finalize deep, min was {min}: {above}"
+    );
+}
+
+#[test]
 fn finality_settles_blocks_before_depth() {
     // The gadget's claimed regime is the same converging network as
     // Peras's: finalization must actually settle final-chain blocks

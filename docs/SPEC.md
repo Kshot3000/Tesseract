@@ -1590,8 +1590,28 @@ What the numbers show:
   safety.
 - **Against the theory.** GRANDPA's bound is 1/3 of stake for an adversary
   that splits the honest stake evenly. This network's uneven split is why the
-  break comes at 40% here and not at 1/3, so these runs do not test the 1/3
-  edge itself.
+  break comes at 40% here and not at 1/3. The even split itself is measured
+  below (issue #196).
+
+Even split, 11 pools, 3 epochs (the adversary is pool 0, so the ten honest
+pools split 5 against 5 by node-index parity; full table in
+bench/results/even-split-edge-196.md):
+
+| Run | Finality safety | Finalized height, honest nodes (min / max) | Longest honest chain |
+|---|---|---|---|
+| coordinate, 30% and 33%, seeds 0 and 1 | held | 5–32 / 5–32 | 234–265 |
+| coordinate, 1/3 and above (to 40%), seeds 0 and 1 | **VIOLATED** | 226–258 / 228–266 | 232–268 |
+
+- **The even-split break lands at the 1/3 bound.** Each half finalizes its
+  own branch once `(1 + a)/2 > 2/3`, i.e. `a > 1/3`, and the runs flip
+  between 33% (held) and 1/3 (violated) on both seeds. At exactly 1/3 the
+  simulator still violates: honest-stake truncation leaves per-half support
+  3 stake units above 2/3 of the actual total, so the simulator's edge sits
+  a hair below the real-arithmetic bound, by exactly the computed margin.
+- **Below the even-split edge, both halves stall together** (min finalized
+  height equals max in every run: the shared prefix finalizes, then neither
+  half reaches 2/3) — a symmetric liveness loss, unlike the uneven split
+  above, where the larger half keeps finalizing.
 - **Without an adversary**, finality trails the tip by about 5 blocks (vote
   depth 2 plus the round and gossip delay).
 

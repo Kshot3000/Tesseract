@@ -388,16 +388,158 @@ pruning refusals: 0 blocks rejected on a pruned parent; 0 finality refusals on a
   covered by the invariant sweep above (it never fired there either).
 - Unmeasured in the simulator runs reported in this file: a
   private-chain release or finality-forced switch landing on pruned
-  territory, Peras `adopt_heaviest` under pruning, certificate
+  territory, certificate
   finalize sites, retained-state decomposition, and any seed but 0.
+  Peras `adopt_heaviest` under pruning is measured in the issue #208
+  section below — outcome-identical in every cell, with the
+  certification-time boost switch itself vacuous (0 switches in every
+  cell, control and prune alike), so a boost-driven switch onto or
+  refused by pruned territory remains unmeasured in the simulator.
   (The #204 unit-test sweep above does exercise plain
   `adopt_heaviest` and finalize switches under pruning, in the test
   suite rather than the simulator.)
 - The tip-state invariant remains argued, not machine-checked.
+
+## Peras `adopt_heaviest` under pruning (issue #208)
+
+Tree: written against origin/main 29c25c2, branch
+`fix/peras-pruning-208-20261218T0034CST`. Simulator measurement only;
+no switch-rule change.
+
+Step 1 — model checkpoint (issue #208 comment 7833022134, posted
+before any run): `peras` and `prune` parse independently and compose
+with no code change (`peras = !fin && peras_flag`; the prune block has
+no peras condition and the Peras certification block has no prune
+condition). `record_boost` needs only block existence, so pruning
+cannot block certification. The one channel pruning can affect Peras
+through is `adopt_heaviest` eligibility: candidates are filtered by
+`state(b).is_some()` (eligibility-before-max, issue #335), so a
+boosted candidate whose state was pruned is silently ineligible —
+`adopt_heaviest` returns `false` with no counter distinguishing that
+from "no heavier chain". Secondary channel: counted `PrunedParent`
+delivery rejections. Predictions frozen there: Q1 outcome identity
+(stripping the two prune-gated lines from a `peras=1 prune=` run
+leaves the matched `peras=1` control byte-equal, peras lines
+included); Q2 the honest cell non-vacuous for certification, the
+coordinate cell near-vacuous (quorum fails under partition); Q3
+counted refusals 0.
+
+Step 2 — PR #203 control reproduced first: `pools=10 epochs=3
+prune=300` on this tree dropped 2,830 states, retained 771 of 3,601,
+tip states intact, 0 counted refusals — exactly the honest prune=300
+cell above, and byte-identical to the no-flag honest control after
+stripping the prune lines.
+
+Step 3 — matched cells (verbatim commands, release binary, seed 0):
+
+```
+target/release/netsim pools=10 epochs=3 peras=1
+target/release/netsim pools=10 epochs=3 peras=1 prune=300
+target/release/netsim pools=10 epochs=3 peras=1 prune=1200
+target/release/netsim pools=10 epochs=3 peras=1 mode=equivocate adv=0.3
+target/release/netsim pools=10 epochs=3 peras=1 mode=equivocate adv=0.3 prune=300
+target/release/netsim pools=10 epochs=3 peras=1 mode=coordinate adv=0.3
+target/release/netsim pools=10 epochs=3 peras=1 mode=coordinate adv=0.3 prune=300
+```
+
+| scenario | cadence | states dropped | retained / stored | certs (honest) | weight switches | counted refusals | outcomes vs control |
+|---|---|---|---|---|---|---|---|
+| honest peras | off (control) | — | — | 1460 | 0 | — | — |
+| honest peras | prune=300 | 2830 | 771 / 3601 | 1460 | 0 | 0 / 0 | identical |
+| honest peras | prune=1200 | 2440 | 1161 / 3601 | 1460 | 0 | 0 / 0 | identical |
+| equivocate 30% peras | off (control) | — | — | 1233 | 0 | — | — |
+| equivocate 30% peras | prune=300 | 2870 | 1830 / 4700 | 1233 | 0 | 0 / 0 | identical |
+| coordinate 30% peras | off (control) | — | — | 4 | 0 | — | — |
+| coordinate 30% peras | prune=300 | 2090 | 2581 / 4671 | 4 | 0 | 0 / 0 | identical |
+
+"Identical" was checked programmatically in every pair: stripping
+the two prune-gated lines from each prune-on run leaves text
+byte-equal to its control (all outcome lines — blocks forged, chain
+length, rollbacks, common-prefix status, depth and peras settlement
+latencies, adversary share — match). The honest Peras control also
+reproduces the previously published Peras numbers exactly (1,460
+certificates, tip weight 2,513 vs length 323, cert-settled mean
+272.6 vs depth-only 450.2), and the coordinate control reproduces
+the SPEC §8a Peras verdict (4 certificates, CP at depth 20 violated
+with 6,400 disagreeing slots, adversary 47.3%). The dropped/retained
+counts in the honest Peras cells equal the non-Peras #200 cells
+(2,830 / 771 of 3,601 at prune=300; 2,440 / 1,161 at prune=1200):
+Peras recording boosts does not change what pruning drops, because
+boosts live outside the ledger states pruning drops.
+
+**Fired / vacuous, stated plainly.** Certification fired in the
+honest (1,460) and equivocate (1,233) cells and barely in the
+coordinate cell (4, as predicted — the partition keeps each branch
+under the 3/4 quorum). But **tip switches by weight at certification
+fired zero times in every cell, control and prune alike** (also 0 in
+exploratory `mode=withhold adv=0.3` (612 certs), `cross=50` and
+`cross=20` coordinate runs, not tabulated). The reason follows from
+the code: votes target the block `vdepth` behind each voter's own
+tip, so the certified block sits on the certifying node's own tip
+chain and boosting it raises the tip chain's own weight — there is
+no heavier rival for `adopt_heaviest` to switch to at certification
+time. So for the switch path these cells are **vacuous**: they show
+pruning did not change any Peras outcome in runs where the
+certification-time switch never fires; they do **not** measure a
+boost-driven switch landing on, or being refused because of, pruned
+territory in the simulator. (The unit-suite sweep in
+`tests/chain_pruned_target.rs` does exercise plain `adopt_heaviest`
+under pruning, outside the simulator.) The counted pruning refusals
+were 0 in every cell; the silent `adopt_heaviest` pruned-candidate
+refusal has no counter, and since Q1 identity held in every cell, no
+such refusal changed an outcome here — that is an inference from
+outcome identity, not a counted zero. A regression pin
+(`peras_outcomes_unchanged_by_settled_state_pruning`, epochs=1)
+asserts the honest identity, the non-zero drop count, and the
+observed 0 switch count in CI.
+
+Honest peras control, verbatim:
+
+```
+Tesseract network simulation
+  10 pools, 3 epochs (7200 slots), f = 1/20, delay = 2 slots, k = 20, seed = 0
+  no adversary
+  KES: HashWots; mean header 1928 bytes over 361 blocks
+blocks forged: 361; slots with more than one leader: 12
+registrations re-submitted after rollbacks: 0
+re-submissions recovered by the submitting pool's own node: 0
+honest chain length: 323 blocks (0.045 per slot)
+honest rollbacks: 75 total, deepest 1 blocks (during the run)
+common prefix at depth 20: held (slots with honest chains disagreeing: 0)
+peras: boost 15 per certificate, quorum 3/4 of stake, cooldown 3 rounds; certificates recorded by honest nodes: 1460; cooldowns entered by honest nodes: 520; tip switches by weight at certification: 0
+peras: first honest node's tip chain weight 2513 vs length 323
+settlement latency at depth 20: 303 of 323 final-chain blocks settled for every honest node; mean 450.2 slots, median 455, max 602; 20 not settled by run end
+peras settlement latency (depth 20 or certificate): 312 of 323 final-chain blocks settled for every honest node; mean 272.6 slots, median 310, max 602; settled by certificate before depth: 146
+```
+
+Coordinate peras prune=300 run, verbatim (the control is byte-equal
+after stripping the last two lines):
+
+```
+Tesseract network simulation
+  10 pools, 3 epochs (7200 slots), f = 1/20, delay = 2 slots, k = 20, seed = 0
+  adversary: pool 0 with 30% of stake, coordinating equivocation (per-half branches, timed cross-release)
+  KES: HashWots; mean header 1928 bytes over 496 blocks
+blocks forged: 496; slots with more than one leader: 9
+registrations re-submitted after rollbacks: 0
+re-submissions recovered by the submitting pool's own node: 0
+honest chain length: 245 blocks (0.034 per slot)
+honest rollbacks: 27 total, deepest 1 blocks (during the run)
+common prefix at depth 20: VIOLATED (slots with honest chains disagreeing: 6400)
+peras: boost 15 per certificate, quorum 3/4 of stake, cooldown 3 rounds; certificates recorded by honest nodes: 4; cooldowns entered by honest nodes: 792; tip switches by weight at certification: 0
+peras: first honest node's tip chain weight 245 vs length 245
+settlement latency at depth 20: 3 of 245 final-chain blocks settled for every honest node; mean 666.3 slots, median 649, max 722; 242 not settled by run end
+peras settlement latency (depth 20 or certificate): 3 of 245 final-chain blocks settled for every honest node; mean 663.0 slots, median 649, max 712; settled by certificate before depth: 1
+equivocations: 91; adversary blocks in the honest chain: 116 of 245 (47.3%, stake 30%)
+settled-state pruning (issue #200): prune=300 slots; 2090 states dropped; 2581 of 4671 stored blocks retain state across 10 nodes; tip states intact: true
+pruning refusals: 0 blocks rejected on a pruned parent; 0 finality refusals on a pruned target
+```
 
 ## Labels
 
 All counts above: Measured (netsim release binary, this tree, seeds 0,
 commands verbatim above). Predictions P1-P5: frozen before coding in the
 issue comment. Schedule reading of the period difference: follows from
-the code. Gaps section: observed absences.
+the code. Gaps section: observed absences. The issue #208 section's
+predictions Q1-Q3 were frozen in issue comment 7833022134 before its
+runs; its switch-vacuity reading follows from the vote-target code.

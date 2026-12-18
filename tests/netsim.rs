@@ -556,6 +556,47 @@ fn peras_certificates_settle_blocks_before_depth() {
 }
 
 #[test]
+fn peras_outcomes_unchanged_by_settled_state_pruning() {
+    // Issue #208: `peras=1` and `prune=<slots>` compose, and in the
+    // honest cell pruning must not change any Peras outcome — stripping
+    // the two prune-gated report lines leaves the control output
+    // byte-identical, peras line included. The pin also asserts the
+    // cell is not vacuous on the pruning side (states were actually
+    // dropped) and records, as observed behaviour, that certification
+    // itself fired while the certification-time `adopt_heaviest`
+    // switch count stayed 0 (the certified block sits on each
+    // certifying node's own tip chain, so there is nothing to switch
+    // to — see bench/results/settled-pruning.md, issue #208 section).
+    let control = run(&["epochs=1", "peras=1"]);
+    let pruned = run(&["epochs=1", "peras=1", "prune=300"]);
+    assert!(
+        !control.contains("certificates recorded by honest nodes: 0;"),
+        "control must certify blocks: {control}"
+    );
+    assert!(
+        pruned.contains("tip switches by weight at certification: 0"),
+        "observed switch count must be reported, not hidden: {pruned}"
+    );
+    let stripped: Vec<&str> = pruned
+        .lines()
+        .filter(|l| !l.contains("settled-state pruning") && !l.contains("pruning refusals"))
+        .collect();
+    assert_eq!(stripped, control.lines().collect::<Vec<_>>());
+    let prune_line = pruned
+        .lines()
+        .find(|l| l.contains("settled-state pruning"))
+        .expect("prune line");
+    assert!(
+        !prune_line.contains("prune=300 slots; 0 states dropped"),
+        "pruning must actually drop states in this cell: {prune_line}"
+    );
+    assert!(
+        pruned.contains("pruning refusals: 0 blocks rejected"),
+        "{pruned}"
+    );
+}
+
+#[test]
 fn finality_settles_blocks_before_depth() {
     // The gadget's claimed regime is the same converging network as
     // Peras's: finalization must actually settle final-chain blocks

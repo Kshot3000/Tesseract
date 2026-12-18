@@ -1032,6 +1032,15 @@ control, including `fin=1` cells (2,270 / 1,638 finalizations, safety
 held, none forcing a rollback), tip states intact at run end, and zero
 counted `PrunedParent`/`PrunedTarget` refusals
 (`bench/results/settled-pruning.md`; Measured, not a storage proof).
+Peras under pruning is now measured too (issue #208, same file):
+matched `peras=1` cells (honest, 30% equivocate, 30% coordinate) are
+outcome-identical with `prune=300`/`prune=1200` after stripping the
+prune-gated lines, with the same counted-refusal zeros — but the
+certification-time boost switch fired 0 times in every cell, control
+included, because votes target a block behind each voter's own tip,
+so a boost-driven `adopt_heaviest` switch onto or refused by pruned
+territory remains unmeasured in the simulator (the unit-suite sweep
+exercises plain `adopt_heaviest` under pruning).
 The tip-state invariant it relies on is argued in the `chain.rs` docs,
 not machine-checked (still a Gap); the `PrunedTarget` reachability
 question is addressed above (issue #204) — argued from the same

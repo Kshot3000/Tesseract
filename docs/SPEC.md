@@ -475,8 +475,22 @@ are not swept (issue #205). Their fixtures also
 pin a count one past and one short of the votes present, a
 count past the committee's seats, duplicate and out-of-order seats, a
 seat at the committee bound, the inner Telescope start and chain bounds,
-and a moved point decoding to votes that sign a different block. Standalone registrations are not
-bit-swept; their fixture also pins an unknown tag, trailing bytes, a
+and a moved point decoding to votes that sign a different block. Standalone registrations are
+bit-swept (issue #190, Measured): every byte of the commitment (73 B),
+of opcerts with and without a classical key (7,967 and 7,935 B) and of
+the anchor (727 B) under the same three masks — 50,106 mutations in
+all, against the checks the ledger runs next. The credentialed forms
+hold: 47,694 opcert mutations decoded and none verified under the
+fixture pool's cold key (only the tag and classical-key flag bytes
+failed to decode), and 2,161 anchor mutations decoded and none passed
+`verify_anchor` under the pool's KES key (the rest refused at the tag
+byte, the period bound and the WOTS+ count fields). The commitment is
+the stated exception: 216 of its 219 mutations decode to a different
+commitment, because the form is unauthenticated (§12 Gap) and no
+predicate could honestly reject a changed one; the tag byte's three
+mutations are refused. One deterministic fixture per form and three
+masks per byte, not each bit individually, is not a proof. Their
+fixture also pins an unknown tag, trailing bytes, a
 non-canonical classical-key flag, an anchor period at the parameter bound
 and a WOTS+ count the parameters do not fix. Blocks got
 only the prefixes shorter than the header plus the complete payload-length

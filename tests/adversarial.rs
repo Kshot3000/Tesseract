@@ -14,14 +14,16 @@
 //!   (the full-vote form every-byte since issue #213), at
 //!   every byte of each of the four Peras certificate envelopes (plain
 //!   and Telescope, full and short), of the two Telescope envelopes at
-//!   the 64-bit parameters of `peras.rs`'s own test (issue #207), and
+//!   the 64-bit parameters of `peras.rs`'s own test (issue #207), at
+//!   every byte of each standalone registration form (issue #190), and
 //!   the low bit at a spread sample
 //!   (limit 1,500) of an encoded block, never yield something the node
 //!   accepts: the decoder refuses it, or it decodes to a *different*
-//!   value that validation rejects.
-//!   Descendant-support certificates, justifications, standalone
-//!   registrations and full-collection and lottery certificates
-//!   are not bit-swept.
+//!   value that validation rejects. A standalone commitment is the
+//!   stated exception: unauthenticated by design (SPEC §12 Gap), its
+//!   changed decodes are pinned as legitimate, not rejected.
+//!   Descendant-support certificates, justifications and
+//!   full-collection and lottery certificates are not bit-swept.
 //! * **Truncation and padding**, for the messages pinned that way: headers,
 //!   standalone registrations, votes, short votes, anchors, short plain
 //!   and support certificates,
@@ -58,7 +60,7 @@
 use tesseract::block::{Block, Header, Registration};
 use tesseract::forge::Forger;
 use tesseract::grandpa::{DigestItem, SubstrateHeader};
-use tesseract::hashkes::{HashKesSecret, PeriodAnchor};
+use tesseract::hashkes::{verify_anchor, HashKesSecret, PeriodAnchor};
 use tesseract::justification::Justification;
 use tesseract::ledger::{Error, Ledger};
 use tesseract::params::{Era, EraSchedule, KesScheme, Params};
@@ -1112,6 +1114,158 @@ fn standalone_registrations_decode_strictly() {
         wire::decode_registration(&count, p),
         Err(WireError::BadLength { .. })
     ));
+}
+
+/// Bit sweep of the standalone registrations (issue #190, SPEC §6a):
+/// masks `0x01`, `0x80` and `0xff` at every byte of each of the three
+/// forms, against the checks the ledger runs next (`register_opcert`'s
+/// cold-key verification, `register_anchor`'s `verify_anchor`). The
+/// credentialed forms must never verify mutated. The commitment is the
+/// honest exception: it carries no credential at all (SPEC §12 Gap), so
+/// a changed one decodes to a different commitment and no predicate
+/// could reject it — the sweep pins exactly that, and claims no more.
+#[test]
+fn no_mutated_standalone_registration_is_accepted() {
+    let blocks = era_blocks(KesScheme::HashAnchored);
+    let (state, b) = &blocks[1]; // hybrid: commitment, opcert, anchor
+    let p = &state.params;
+    let (_, pool) = setup(KesScheme::HashAnchored);
+    let fixture_pool = pool.pool_id();
+    let cold_vk = &pool.cold.vk;
+    let Registration::OpCert {
+        opcert: fixture_oc, ..
+    } = &b.registrations[1]
+    else {
+        panic!("hybrid fixture's second registration is the opcert");
+    };
+    // The anchor certifies under the pool's KES key — the key
+    // `register_anchor` finds among the pool's registered opcerts. (The
+    // opcert this block happens to carry was issued with a placeholder
+    // KES key, so its `kes_pk` field is not that key.)
+    let kes_pk = pool.kes_public_key();
+    // Controls: the unmutated credentialed forms pass the very checks
+    // the sweep holds their mutations to, under this pool's keys.
+    assert!(fixture_oc.verify(cold_vk));
+    let Registration::Anchor {
+        anchor: fixture_a, ..
+    } = &b.registrations[2]
+    else {
+        panic!("hybrid fixture's third registration is the anchor");
+    };
+    assert!(verify_anchor(&kes_pk, p.max_kes_periods, fixture_a));
+
+    // Commitment (73 B): every mutation of the pool, epoch or commitment
+    // bytes decodes to a different commitment — legitimate, because the
+    // form is unauthenticated (§12 Gap) — and re-encodes to its own
+    // bytes. Only the tag byte is refused: as an opcert tag the 73 bytes
+    // are truncated, as anything else a bad tag.
+    let reg = &b.registrations[0];
+    let bytes = enc_reg(reg);
+    assert_eq!(bytes.len(), 73);
+    let (mut refused, mut changed) = (0usize, 0usize);
+    let mut m = bytes.clone();
+    for i in 0..bytes.len() {
+        for &mask in &MASKS {
+            m[i] ^= mask;
+            match wire::decode_registration(&m, p) {
+                Err(_) => refused += 1,
+                Ok(x) => {
+                    assert_ne!(&x, reg, "byte {i} mask {mask:#04x} decoded unchanged");
+                    assert!(matches!(x, Registration::Commitment { .. }));
+                    assert_eq!(enc_reg(&x), m, "changed commitment not canonical");
+                    changed += 1;
+                }
+            }
+            m[i] ^= mask;
+        }
+    }
+    println!(
+        "Obs commitment sweep: {} mutations, {refused} refused, {changed} decoded to a different (unauthenticated) commitment",
+        bytes.len() * MASKS.len()
+    );
+    assert_eq!((refused, changed), (3, 216));
+
+    // OpCert, with and without a classical key: the cold signature
+    // covers every field the decoder reads, so anything that decodes
+    // must fail verification under the fixture pool's cold key, and a
+    // mutated pool byte names a different pool besides.
+    let bare = Registration::OpCert {
+        pool: fixture_pool,
+        opcert: pool
+            .cold
+            .issue_opcert(p.scheme_id_at(2 * S), None, [6; 32], 1, 0),
+    };
+    // Decoded counts pinned, as for the full-vote sweep above: of each
+    // opcert's mutations only 6 fail to decode (the tag byte's three and
+    // the classical-key flag's three), so a decoder or fixture change
+    // cannot silently change what this sweep covered.
+    for (reg, want_decoded) in [(&b.registrations[1], 23_895usize), (&bare, 23_799)] {
+        let bytes = enc_reg(reg);
+        let (mut decoded, mut accepted) = (0usize, 0usize);
+        let mut m = bytes.clone();
+        for i in 0..bytes.len() {
+            for &mask in &MASKS {
+                m[i] ^= mask;
+                if let Ok(x) = wire::decode_registration(&m, p) {
+                    decoded += 1;
+                    assert_ne!(&x, reg, "byte {i} mask {mask:#04x} decoded unchanged");
+                    let ok = match &x {
+                        Registration::OpCert { pool: mp, opcert } => {
+                            *mp == fixture_pool && opcert.verify(cold_vk)
+                        }
+                        _ => false,
+                    };
+                    if ok {
+                        accepted += 1;
+                    }
+                }
+                m[i] ^= mask;
+            }
+        }
+        println!(
+            "Obs opcert sweep ({} B): {} mutations, {decoded} decoded, {accepted} accepted",
+            bytes.len(),
+            bytes.len() * MASKS.len()
+        );
+        assert_eq!(decoded, want_decoded);
+        assert_eq!(accepted, 0);
+    }
+
+    // Anchor: `verify_anchor` binds the period, seed, roots, WOTS+
+    // signature and path into the public key it recomputes, so anything
+    // that decodes must fail it under the pool's KES key.
+    let reg = &b.registrations[2];
+    let bytes = enc_reg(reg);
+    let (mut decoded, mut accepted) = (0usize, 0usize);
+    let mut m = bytes.clone();
+    for i in 0..bytes.len() {
+        for &mask in &MASKS {
+            m[i] ^= mask;
+            if let Ok(x) = wire::decode_registration(&m, p) {
+                decoded += 1;
+                assert_ne!(&x, reg, "byte {i} mask {mask:#04x} decoded unchanged");
+                let ok = match &x {
+                    Registration::Anchor { pool: mp, anchor } => {
+                        *mp == fixture_pool && verify_anchor(&kes_pk, p.max_kes_periods, anchor)
+                    }
+                    _ => false,
+                };
+                if ok {
+                    accepted += 1;
+                }
+            }
+            m[i] ^= mask;
+        }
+    }
+    println!(
+        "Obs anchor sweep ({} B): {} mutations, {decoded} decoded, {accepted} accepted",
+        bytes.len(),
+        bytes.len() * MASKS.len()
+    );
+    // 20 refused: the tag byte's three, the rest at the period bound
+    // and the WOTS+ count fields the parameters fix.
+    assert_eq!(decoded, 2_161);
+    assert_eq!(accepted, 0);
 }
 
 #[test]

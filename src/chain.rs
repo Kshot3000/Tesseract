@@ -191,6 +191,16 @@ pub enum FinalizeError {
     Conflict,
     /// Switching to the longest stored chain through the block would
     /// make a block whose ledger state was pruned as settled the tip.
+    ///
+    /// Defensive: unreachable under the store's current invariants
+    /// (issue #204). Blocks are never removed, and a state is dropped
+    /// only for an ancestor more than `k` behind the then-tip, which
+    /// stays stored as a strictly deeper descendant of the pruned
+    /// block — so the longest stored chain through any target ends at
+    /// a block whose state is live. That argument is pinned and
+    /// stress-checked (not proved) by the direct pin and the
+    /// randomized sweep in `tests/chain_pruned_target.rs`;
+    /// kept as a fail-closed guard in case the invariants ever change.
     PrunedTarget,
 }
 

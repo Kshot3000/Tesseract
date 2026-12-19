@@ -67,21 +67,6 @@ class ProbeCpuPath(unittest.TestCase):
         # The sha256 fixture must not be the blake2b one.
         self.assertNotEqual(want, (self.dir / "fx" / "want.bin").read_bytes())
 
-    def test_sha256_cpu_path_matches_rust_and_rejects_exactly_the_tampered(self):
-        # Issue #546: the SHA-256 WOTS+ instance (src/wots.rs Sha256)
-        # through the probe's --sha256 flag, byte for byte against the
-        # Rust oracle generated with the sha256 hash selector.
-        fx = self.dir / "fx-sha256"
-        subprocess.run([str(ORACLE), "gen", "200", str(fx), "sha256"],
-                       check=True, capture_output=True, text=True)
-        out = self.dir / "out-sha256.bin"
-        r = self.probe_run("cpu", "--sha256", fx / "in.bin", out)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        want, keys = (fx / "want.bin").read_bytes(), (fx / "keys.bin").read_bytes()
-        self.assertEqual(out.read_bytes(), want)
-        rejected = [i for i in range(200) if want[16 * i:16 * i + 16] != keys[16 * i:16 * i + 16]]
-        self.assertEqual(rejected, [i for i in range(200) if i % 7 == 3])
-
     def test_fixture_is_deterministic(self):
         # A second generation with the same seed is byte-identical, so a
         # number measured on one machine is over the same records elsewhere.

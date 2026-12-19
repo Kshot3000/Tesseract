@@ -281,7 +281,10 @@ fn main() {
             1
         );
     }
-    println!("period-1: re-touch {n} anchors (cached bottom tree): {:?}", t0.elapsed());
+    println!(
+        "period-1: re-touch {n} anchors (cached bottom tree): {:?}",
+        t0.elapsed()
+    );
 
     println!(
         "done: N_c = {n} — every prove above measured on this machine, single-threaded; all {NPROVE} certificates verified true"

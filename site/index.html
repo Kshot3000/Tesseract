@@ -49,7 +49,7 @@
     <!-- First screen: the paper's title page -->
     <section class="band hero">
       <div class="hero-text">
-        <p class="kicker">White paper draft 0.9, 14 December 2026. A research prototype for Cardano and Midnight.</p>
+        <p class="kicker">White paper draft 0.10, 19 December 2026. A research prototype for Cardano and Midnight.</p>
         <h1>Ouroboros Praos, rebuilt for the quantum era</h1>
         <p class="abstract">
           Praos depends on elliptic curves in three places: the VRF that privately elects slot leaders,
@@ -66,7 +66,7 @@
         </aside>
         <div class="cta">
           <a class="btn btn-primary" href="paper/">Read the white paper</a>
-          <a class="btn" href="paper/tesseract-whitepaper-draft-0.9.pdf">Download PDF</a>
+          <a class="btn" href="paper/tesseract-whitepaper-draft-0.10.pdf">Download PDF</a>
           <a class="btn" href="https://github.com/Kshot3000/Tesseract" rel="noopener">Code on GitHub</a>
         </div>
       </div>
@@ -83,6 +83,19 @@
         <div><dt>Header validation</dt><dd>~0.1 <small>ms</small></dd><p>full check, in the simulator</p></div>
       </dl>
       <p class="figures-note">Measured on a shared 4-vCPU cloud Xeon; numbers under about 20% apart are noise. There is no phone measurement yet.</p>
+    </section>
+
+    <section class="band" id="research-update" aria-labelledby="research-update-title">
+      <div class="sec-head">
+        <h2 id="research-update-title">New in draft 0.10</h2>
+        <p>Component benchmarks merged through <a href="https://github.com/Kshot3000/Tesseract/commit/4b5f2d46f69f211340fea6be3d02728337903f2b"><code>4b5f2d4</code></a>. One CPU test rig; no new proof, upstream adoption, or network deployment.</p>
+      </div>
+      <dl class="figures">
+        <div><dt>Cardano C ABI signing</dt><dd>50.8 <small>µs</small></dd><p>Steady-state median; the first signatures of the two periods took 13.43 and 12.86 seconds.</p></div>
+        <div><dt>Leios prototype verification</dt><dd>1.459 <small>s</small></dd><p>Median for 100 sequential short-vote certificate verifications at 1,500 seats, not network throughput.</p></div>
+        <div><dt>Midnight AURA reference verifier</dt><dd>55–57 <small>µs</small></dd><p>Approximate per-seal time over two CPU runs, not live-chain performance.</p></div>
+      </dl>
+      <p><a href="paper/#87-recent-implementation-benchmarks-measured">Read the measurements and their limits in §8.7</a>.</p>
     </section>
 
     <!-- The short film -->
@@ -496,7 +509,7 @@
         <p>Every number on this page comes from the white paper and the repository. If you work on Ouroboros or post-quantum signatures, review of Conjecture 9 is the most useful help.</p>
         <div class="cta">
           <a class="btn btn-light" href="paper/">Read the white paper</a>
-          <a class="btn btn-ghost" href="paper/tesseract-whitepaper-draft-0.9.pdf">Download PDF</a>
+          <a class="btn btn-ghost" href="paper/tesseract-whitepaper-draft-0.10.pdf">Download PDF</a>
           <a class="btn btn-ghost" href="https://github.com/Kshot3000/Tesseract/issues" rel="noopener">Open an issue</a>
         </div>
       </div>
@@ -504,7 +517,7 @@
   </main>
 
   <footer class="band footer">
-    <p><b>Tesseract</b>, white paper draft 0.9, 14 December 2026. Research prototype, not audited, not for production use.</p>
+    <p><b>Tesseract</b>, white paper draft 0.10, 19 December 2026. Research prototype, not audited, not for production use.</p>
     <p>Code and paper at <a href="https://github.com/Kshot3000/Tesseract" rel="noopener">github.com/Kshot3000/Tesseract</a>. Built by Kyle Cox and team. Licensed under <a href="https://github.com/Kshot3000/Tesseract/blob/main/LICENSE" rel="noopener">Apache 2.0</a>.</p>
   </footer>
 

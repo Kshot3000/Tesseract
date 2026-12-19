@@ -17,6 +17,7 @@ import html
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import markdown
@@ -334,9 +335,9 @@ def main():
 
     desc = (
         f"Draft {version} of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader "
-        "election, block signing, cold keys, 1,598-byte headers and 134 KB vote certificates. New: "
-        "a monotonic-anchor reference model, bindings and a verify-only light client, with the epoch-nonce "
-        "and proof corrections in front. Every claim is labelled, and all four proof gaps remain open."
+        "election, block signing and cold keys. New component benchmarks cover C ABI signing, "
+        "Leios prototype certificates and Midnight AURA seal verification. "
+        "Research only: all four Praos proof gaps remain open."
     )
     short_title = "Tesseract white paper: post-quantum Ouroboros for Cardano and Midnight"
     ld = {
@@ -345,7 +346,7 @@ def main():
         "headline": title,
         "version": version,
         "datePublished": "2026-12-09",
-        "dateModified": "2026-12-14",
+        "dateModified": datetime.strptime(date, "%d %B %Y").date().isoformat(),
         "description": desc,
         "url": SITE + "paper/",
         "image": SITE + "paper/card.png",

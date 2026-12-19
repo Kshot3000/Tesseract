@@ -15,8 +15,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-fn find_example(exe: &Path, name: &str, suffix: &str) -> Option<PathBuf> {
-    let filename = format!("{name}{suffix}");
+fn find_example(exe: &Path, name: &str) -> Option<PathBuf> {
+    let filename = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     exe.ancestors()
         .map(|dir| dir.join("examples").join(&filename))
         .find(|path| path.is_file())
@@ -24,7 +24,7 @@ fn find_example(exe: &Path, name: &str, suffix: &str) -> Option<PathBuf> {
 
 fn example(name: &str) -> PathBuf {
     let exe = std::env::current_exe().expect("test binary path");
-    if let Some(path) = find_example(&exe, name, std::env::consts::EXE_SUFFIX) {
+    if let Some(path) = find_example(&exe, name) {
         return path;
     }
     panic!(
@@ -58,9 +58,9 @@ fn example_lookup_uses_platform_executable_suffix() {
     fs::write(&windows, b"not executed").unwrap();
 
     let runner = profile.join("build/pkg/hash/out/test-runner");
-    assert_eq!(find_example(&runner, "sample", ".exe"), Some(windows));
-    assert_eq!(find_example(&runner, "sample", ""), Some(extensionless));
-    assert_eq!(find_example(&runner, "missing", ".exe"), None);
+    let expected = if cfg!(windows) { windows } else { extensionless };
+    assert_eq!(find_example(&runner, "sample"), Some(expected));
+    assert_eq!(find_example(&runner, "missing"), None);
 }
 
 fn run(name: &str, args: &[&str]) -> Output {

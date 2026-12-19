@@ -146,12 +146,12 @@ struct Frame {
 // One chain step: th("tesseract/hkes/f", ps, [a0, a1, a2, i, j], [x]), 116 bytes.
 // `sha256` selects SHA-256 (issue #546) instead of BLAKE2b-256; the
 // framing, tags and address layout are identical either way.
-HD static void step(u8 *x, const u8 *ps, const u64 *a3, u64 i, u64 j, bool sha256) {
+HD static void step(u8 *x, const u8 *ps, const u64 *a3, u64 i, u64 j, bool use_sha256) {
     u8 buf[128];
     Frame f{buf, 0};
     const u64 a[5] = {a3[0], a3[1], a3[2], i, j};
     f.tag("tesseract/hkes/f"); f.part(ps, N); f.addr(a, 5); f.part(x, N);
-    if (sha256) sha256(buf, f.n, x, N); else b2b(buf, f.n, x, N);
+    if (use_sha256) sha256(buf, f.n, x, N); else b2b(buf, f.n, x, N);
 }
 // Digit i of the 35 base-16 digits of a 16-byte digest (wots::digits).
 HD static u32 digit(const u8 *msg, int i) {
@@ -168,33 +168,33 @@ HD static void read_addr(const u8 *rec, u64 *a) {
     }
 }
 // Chain i of record `rec`, from its digit to the end, into `end`.
-HD static void chain_end(const u8 *rec, int i, u8 *end, bool sha256) {
+HD static void chain_end(const u8 *rec, int i, u8 *end, bool use_sha256) {
     u64 a[3];
     read_addr(rec, a);
     const u8 *ps = rec, *msg = rec + N + 24, *sig = rec + 2 * N + 24;
     for (int k = 0; k < N; k++) end[k] = sig[i * N + k];
-    for (u32 j = digit(msg, i); j < W - 1; j++) step(end, ps, a, u64(i), u64(j), sha256);
+    for (u32 j = digit(msg, i); j < W - 1; j++) step(end, ps, a, u64(i), u64(j), use_sha256);
 }
 // th("tesseract/hkes/wots-pk", ps, addr, [35 ends]), 650 bytes.
-HD static void wots_pk(const u8 *rec, const u8 *ends, u8 *out, bool sha256) {
+HD static void wots_pk(const u8 *rec, const u8 *ends, u8 *out, bool use_sha256) {
     u8 buf[768];
     u64 a[3];
     read_addr(rec, a);
     Frame f{buf, 0};
     f.tag("tesseract/hkes/wots-pk"); f.part(rec, N); f.addr(a, 3); f.part(ends, LEN * N);
-    if (sha256) sha256(buf, f.n, out, N); else b2b(buf, f.n, out, N);
+    if (use_sha256) sha256(buf, f.n, out, N); else b2b(buf, f.n, out, N);
 }
 
 #ifdef __CUDACC__
 static void check(cudaError_t e) { if (e != cudaSuccess) throw std::runtime_error(cudaGetErrorString(e)); }
 // One thread per (record, chain): the 35 chains of a signature are independent.
-__global__ void chains(const u8 *in, u8 *ends, size_t n, bool sha256) {
+__global__ void chains(const u8 *in, u8 *ends, size_t n, bool use_sha256) {
     size_t t = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (t < n * LEN) chain_end(in + REC * (t / LEN), int(t % LEN), ends + N * t, sha256);
+    if (t < n * LEN) chain_end(in + REC * (t / LEN), int(t % LEN), ends + N * t, use_sha256);
 }
-__global__ void keys(const u8 *in, const u8 *ends, u8 *out, size_t n, bool sha256) {
+__global__ void keys(const u8 *in, const u8 *ends, u8 *out, size_t n, bool use_sha256) {
     size_t r = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (r < n) wots_pk(in + REC * r, ends + LEN * N * r, out + N * r, sha256);
+    if (r < n) wots_pk(in + REC * r, ends + LEN * N * r, out + N * r, use_sha256);
 }
 static double median(std::vector<double> v) {
     std::sort(v.begin(), v.end());
@@ -218,10 +218,10 @@ int main(int argc, char **argv) try {
     if (mode != "cpu" && mode != "gpu") throw std::runtime_error("unknown mode");
     // --sha256 (issue #546) may appear anywhere after the mode; the
     // remaining positionals are in.bin, out.bin and, for gpu, reps.
-    bool sha256 = false;
+    bool use_sha256 = false;
     std::vector<std::string> pos;
     for (int k = 2; k < argc; k++) {
-        if (std::string(argv[k]) == "--sha256") sha256 = true;
+        if (std::string(argv[k]) == "--sha256") use_sha256 = true;
         else pos.push_back(argv[k]);
     }
     if (pos.size() < 2 || pos.size() > 3)
@@ -247,8 +247,8 @@ int main(int argc, char **argv) try {
         auto t0 = std::chrono::steady_clock::now();
         std::vector<u8> ends(LEN * N);
         for (size_t r = 0; r < n; r++) {
-            for (int i = 0; i < LEN; i++) chain_end(in.data() + REC * r, i, ends.data() + N * i, sha256);
-            wots_pk(in.data() + REC * r, ends.data(), out.data() + N * r, sha256);
+            for (int i = 0; i < LEN; i++) chain_end(in.data() + REC * r, i, ends.data() + N * i, use_sha256);
+            wots_pk(in.data() + REC * r, ends.data(), out.data() + N * r, use_sha256);
         }
         report = secs(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     } else {
@@ -271,9 +271,9 @@ int main(int argc, char **argv) try {
                 DeviceBuffer di(in.size()), de(n * LEN * N), dout(out.size());
                 check(cudaMemcpy(di.p, in.data(), in.size(), cudaMemcpyHostToDevice));
                 check(cudaEventRecord(k0));
-                chains<<<unsigned((n * LEN + 127) / 128), 128>>>(di.p, de.p, n, sha256);
+                chains<<<unsigned((n * LEN + 127) / 128), 128>>>(di.p, de.p, n, use_sha256);
                 check(cudaGetLastError());
-                keys<<<unsigned((n + 127) / 128), 128>>>(di.p, de.p, dout.p, n, sha256);
+                keys<<<unsigned((n + 127) / 128), 128>>>(di.p, de.p, dout.p, n, use_sha256);
                 check(cudaGetLastError());
                 check(cudaEventRecord(k1));
                 check(cudaMemcpy(out.data(), dout.p, out.size(), cudaMemcpyDeviceToHost));

@@ -33,7 +33,9 @@ fn parse_hash(s: &str) -> &'static str {
     match s {
         "blake2b" => "blake2b",
         "sha256" => "sha256",
-        _ => die(&format!("unknown hash {s:?} (expected blake2b or sha256)")),
+        _ => die(&format!(
+            "unknown hash {s:?} (expected blake2b or sha256) — usage: gpu_wots gen <count> <dir> [seed] [blake2b|sha256] | bench <dir> [reps] [blake2b|sha256]"
+        )),
     }
 }
 

@@ -187,3 +187,71 @@ Correction source (#541): issue #537, Hermes seat DONE checkpoint
 (PR #539, head b893003). Raw logs (alien): `/root/537-gpu0-run1.log`,
 `/root/537-gpu0-run2.log`, `/root/537-gpu1-run1.log`,
 `/root/537-gpu1-run2.log`.
+
+## SHA-256 path (#546, PR stacked on #543)
+
+Closes the SHA-256 GPU Gap above. The existing bench exercised
+BLAKE2b-256 only; `wots::Sha256` (src/wots.rs) uses the same framing,
+tags and addresses with SHA-256 in place of BLAKE2b-256. The smallest
+change reuses the harness: `examples/gpu_wots.rs` gen/bench take a
+trailing `blake2b|sha256` selector (default blake2b), `probe.cu` gains
+an HD SHA-256 behind `--sha256` threaded through step/chain_end/wots_pk
+and both kernels (BLAKE2b code untouched), and `run.py --hash` counts
+SHA-256 work in 64-byte blocks (2 per 116-byte chain step, 11 for the
+650-byte public-key hash) instead of BLAKE2b compressions.
+
+Measured on alien, 2026-12-19, tree `9c44296` on
+`hermes/gpu-wots-sha256-546` (base `0da0d18`, PR #543), nvcc CUDA 13.0
+sm_86 with all warnings as errors, `run.py --gpu --hash sha256
+--reps 3`, two invocations per card at batch 131,072 plus one at batch
+1,024. All outputs matched the Rust oracle byte for byte; 18,725
+rejected at 131,072 (146 at 1,024), exactly the tampered records.
+Resident model stayed GPU-resident throughout; runs sequential, one
+card at a time, free VRAM only. CPU-path oracle: 8 unittest tests OK
+on alien at the same head.
+
+```
+131072 18725  GPU0 inv1  rust-1 4894.381 ms / 26780    rust-6 1078.066 / 121581
+                               cpp-1 14032.092 / 9341
+                               gpu-e2e 195.196 ms / 671488   gpu-kernels 181.956 ms / 720349
+                               gpu-context-init 250.350 ms   kernel 0.393 Gblocks/s
+131072 18725  GPU0 inv2  rust-1 4936.735 ms / 26550    rust-6 1044.842 / 125447
+                               cpp-1 14160.884 / 9256
+                               gpu-e2e 195.810 ms / 669382   gpu-kernels 181.415 ms / 722499
+                               gpu-context-init 233.776 ms   kernel 0.394 Gblocks/s
+1024    146    GPU0      rust-1 38.037 ms / 26921      rust-6 10.231 / 100087
+                               cpp-1 107.496 / 9526
+                               gpu-e2e 1.994 ms / 513511     gpu-kernels 1.153 ms / 888075
+                               gpu-context-init 236.351 ms   kernel 0.486 Gblocks/s
+131072 18725  GPU1 inv1  rust-1 4945.669 ms / 26502    rust-6 1063.631 / 123231
+                               cpp-1 14017.667 / 9350
+                               gpu-e2e 172.506 ms / 759813   gpu-kernels 156.242 ms / 838903
+                               gpu-context-init 240.246 ms   kernel 0.458 Gblocks/s
+131072 18725  GPU1 inv2  rust-1 4888.198 ms / 26814    rust-6 1051.833 / 124613
+                               cpp-1 13999.567 / 9363
+                               gpu-e2e 174.363 ms / 751721   gpu-kernels 156.223 ms / 839004
+                               gpu-context-init 353.240 ms   kernel 0.458 Gblocks/s
+1024    146    GPU1      rust-1 38.079 ms / 26892      rust-6 11.719 / 87381
+                               cpp-1 107.991 / 9482
+                               gpu-e2e 1.750 ms / 585292     gpu-kernels 1.087 ms / 942285
+                               gpu-context-init 233.616 ms   kernel 0.516 Gblocks/s
+```
+
+**Measured:** SHA-256 at batch 131,072 — GPU0 195.196–195.810 ms /
+669,382–671,488 sigs/s end-to-end (181.415–181.956 ms kernels,
+0.393–0.394 Gblocks/s); GPU1 172.506–174.363 ms / 751,721–759,813
+sigs/s (156.223–156.242 ms, 0.458 Gblocks/s). Fresh GPU1/GPU0 ratio
+1.12–1.13x end-to-end, 1.16x kernels — the same transient-asymmetry
+band as #537's BLAKE2b fresh ratio, not a fixed card property.
+Against the landed BLAKE2b fresh figures (#537: GPU0 35.016–35.826 ms,
+GPU1 32.937–33.351 ms), SHA-256 is 5.4–5.6x slower end-to-end on GPU0
+and 5.2–5.3x on GPU1 at the same batch; kernel time is ~10x the
+BLAKE2b kernel time on GPU0. BLAKE2b CPU was not re-run in this session, so no same-session
+cross-hash CPU ratio is claimed. At batch 1,024 SHA-256 GPU is
+still 5.1–6.7x the 6-thread CPU (1.750–1.994 ms vs 10.231–11.719 ms).
+
+Gaps: root cause of any residual GPU0/GPU1 asymmetry stays **Gap**
+(no in-kernel clock sampling, as in #537); BLAKE2b was not re-run in
+this session, so the cross-hash ratio is against #537's fresh figures
+on a different tree, not a same-session A/B. The SHA-256 Gap above is
+closed; the BLAKE2b figures are untouched.

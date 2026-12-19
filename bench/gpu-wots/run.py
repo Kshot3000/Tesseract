@@ -33,16 +33,22 @@ def positive(text, what):
     return vals
 
 
-def compressions(data):
-    """BLAKE2b compressions one verification of each record costs: one per
-    chain step, plus 6 blocks for the 650-byte public-key hash."""
+def hash_units(data, hash_name):
+    """Hash work one verification of each record costs.
+
+    BLAKE2b (original path): one compression per chain step, plus 6 blocks
+    for the 650-byte public-key hash. SHA-256 (issue #546): each framed
+    input is one 116-byte chain step (2 64-byte blocks) or the 650-byte
+    public-key hash (11 blocks), so count blocks, not compressions.
+    """
     total = 0
     for off in range(0, len(data), REC):
         msg = data[off + 40:off + 56]
         d = [x for b in msg for x in (b >> 4, b & 15)]
         cs = sum(15 - x for x in d)
         d += [(cs >> 8) & 15, (cs >> 4) & 15, cs & 15]
-        total += sum(15 - x for x in d) + 6
+        steps = sum(15 - x for x in d)
+        total += 2 * steps + 11 if hash_name == "sha256" else steps + 6
     return total
 
 
@@ -62,6 +68,8 @@ def main():
     p.add_argument("--gpu", action="store_true", help="require CUDA, never fall back")
     p.add_argument("--sizes", nargs="+", type=int, default=[1, 64, 1024, 16384, 131072])
     p.add_argument("--reps", type=int, default=3)
+    p.add_argument("--hash", choices=["blake2b", "sha256"], default="blake2b",
+                   help="WOTS+ hash instance (blake2b is the original path; sha256 is issue #546)")
     p.add_argument("--oracle", type=Path, default=ORACLE,
                    help="the built Rust example (cargo build --release --example gpu_wots)")
     a = p.parse_args()
@@ -73,13 +81,14 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         for size in a.sizes:
             d = Path(tmp) / str(size)
-            call([oracle, "gen", size, d], "fixture")
+            call([oracle, "gen", size, d, a.hash], "fixture")
             data, want, keys = ((d / f).read_bytes() for f in ("in.bin", "want.bin", "keys.bin"))
             out = d / "out.bin"
             cpu = []
             for _ in range(a.reps):
                 out.unlink(missing_ok=True)
-                times = positive(call([probe, "cpu", d / "in.bin", out], "probe cpu"), "probe cpu")
+                probe_args = [probe, "cpu"] + (["--sha256"] if a.hash == "sha256" else []) + [d / "in.bin", out]
+                times = positive(call(probe_args, "probe cpu"), "probe cpu")
                 if len(times) != 1:
                     raise RuntimeError(f"probe cpu: expected 1 time, got {times}")
                 cpu += times
@@ -87,18 +96,19 @@ def main():
             gpu = None
             if a.gpu:
                 out.unlink(missing_ok=True)
-                gpu = positive(call([probe, "gpu", d / "in.bin", out, a.reps], "probe gpu"), "probe gpu")
+                probe_args = [probe, "gpu"] + (["--sha256"] if a.hash == "sha256" else []) + [d / "in.bin", out, a.reps]
+                gpu = positive(call(probe_args, "probe gpu"), "probe gpu")
                 if len(gpu) != 3:
                     raise RuntimeError(f"probe gpu: expected 3 times, got {gpu}")
                 checked(out.read_bytes(), want, keys, "probe gpu")
-            threads, one, alln = call([oracle, "bench", d, a.reps], "rust baseline").split()
+            threads, one, alln = call([oracle, "bench", d, a.reps, a.hash], "rust baseline").split()
             one, alln = positive(f"{one} {alln}", "rust baseline")
-            rows.append((size, rejected, compressions(data), int(threads), one, alln,
-                         statistics.median(cpu), gpu))
+            rows.append((size, rejected, hash_units(data, a.hash), int(threads), one, alln,
+                         statistics.median(cpu), gpu, a.hash))
     print("All outputs matched tesseract::wots::pk_from_sig byte for byte; "
           "tampered records were exactly the rejected ones. Synthetic public inputs only.")
     print("sigs rejected engine median_ms sigs_per_s")
-    for size, rej, comp, threads, one, alln, cpu, gpu in rows:
+    for size, rej, comp, threads, one, alln, cpu, gpu, hash_name in rows:
         line = lambda name, s: print(f"{size} {rej} {name} {s * 1e3:.3f} {size / s:.0f}")
         line("rust-1-thread", one)
         line(f"rust-{threads}-threads", alln)
@@ -108,7 +118,8 @@ def main():
             line("gpu-end-to-end", e2e)
             line("gpu-kernels", kern)
             print(f"{size} {rej} gpu-context-init {init * 1e3:.3f} -")
-            print(f"{size} {rej} gpu-kernel-hash-rate {comp / kern / 1e9:.3f} Gcompressions/s")
+            unit = "Gblocks/s" if hash_name == "sha256" else "Gcompressions/s"
+            print(f"{size} {rej} gpu-kernel-hash-rate {comp / kern / 1e9:.3f} {unit}")
 
 
 if __name__ == "__main__":

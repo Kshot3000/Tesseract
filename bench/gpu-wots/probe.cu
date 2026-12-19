@@ -4,8 +4,8 @@
 // share every hash function below, and run.py compares both, byte for byte,
 // with the Rust oracle before printing any time.
 //
-//   probe cpu in.bin out.bin            -> prints elapsed seconds
-//   probe gpu in.bin out.bin [reps]     -> prints init, e2e median, kernel median (s)
+//   probe cpu [--sha256] in.bin out.bin            -> prints elapsed seconds
+//   probe gpu [--sha256] in.bin out.bin [reps]     -> prints init, e2e median, kernel median (s)
 //
 // Record: ps (16) | addr 3 x u64le (24) | digest (16) | 35 chain values (560).
 // Output: the 16-byte public key each record implies.
@@ -82,6 +82,56 @@ HD static void b2b(u8 *buf, u32 len, u8 *out, int out_len) {
     for (int k = 0; k < out_len; k++) out[k] = u8(h[k / 8] >> (8 * (k % 8)));
 }
 
+// ---------------------------------------------------------------- SHA-256
+// SHA-256 of buf[0..len), truncated to the first `out_len` bytes, with
+// the same framing as b2b(): `buf` must have room to zero-pad its last
+// block (the caller zeroes the tail before calling). Issue #546: the
+// SHA-256 WOTS+ instance (src/wots.rs Sha256), same framing/tags as
+// BLAKE2b-256, only the hash differs.
+HD static u32 rotr32(u32 a, unsigned n) { return (a >> n) | (a << (32 - n)); }
+HD static void sha256(u8 *buf, u32 len, u8 *out, int out_len) {
+    const u32 k[64] = {
+        0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U,
+        0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U, 0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U,
+        0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
+        0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U, 0x06ca6351U, 0x14292967U,
+        0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U, 0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
+        0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
+        0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU, 0x682e6ff3U,
+        0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U, 0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U};
+    u32 h[8] = {0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
+                0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U};
+    const u32 nblocks = (len + 9 + 63) / 64;
+    for (u32 j = len; j < nblocks * 64; j++) buf[j] = 0;
+    buf[len] = 0x80;
+    const u64 bits = u64(len) * 8;
+    for (int j = 0; j < 8; j++) buf[nblocks * 64 - 1 - j] = u8(bits >> (8 * j));
+    for (u32 blk = 0; blk < nblocks; blk++) {
+        u32 w[64];
+        for (int t = 0; t < 16; t++) {
+            const u8 *p = buf + blk * 64 + t * 4;
+            w[t] = (u32(p[0]) << 24) | (u32(p[1]) << 16) | (u32(p[2]) << 8) | u32(p[3]);
+        }
+        for (int t = 16; t < 64; t++) {
+            const u32 s0 = rotr32(w[t - 15], 7) ^ rotr32(w[t - 15], 18) ^ (w[t - 15] >> 3);
+            const u32 s1 = rotr32(w[t - 2], 17) ^ rotr32(w[t - 2], 19) ^ (w[t - 2] >> 10);
+            w[t] = w[t - 16] + s0 + w[t - 7] + s1;
+        }
+        u32 a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+        for (int t = 0; t < 64; t++) {
+            const u32 S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+            const u32 ch = (e & f) ^ (~e & g);
+            const u32 t1 = hh + S1 + ch + k[t] + w[t];
+            const u32 S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+            const u32 maj = (a & b) ^ (a & c) ^ (b & c);
+            const u32 t2 = S0 + maj;
+            hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+    for (int j = 0; j < out_len; j++) out[j] = u8(h[j / 4] >> (8 * (3 - (j % 4))));
+}
+
 // ---------------------------------------------------------------- framing
 // H(u32le(len tag) || tag || for each part: u64le(len) || part), as hash::h.
 struct Frame {
@@ -94,12 +144,14 @@ struct Frame {
 };
 
 // One chain step: th("tesseract/hkes/f", ps, [a0, a1, a2, i, j], [x]), 116 bytes.
-HD static void step(u8 *x, const u8 *ps, const u64 *a3, u64 i, u64 j) {
+// `sha256` selects SHA-256 (issue #546) instead of BLAKE2b-256; the
+// framing, tags and address layout are identical either way.
+HD static void step(u8 *x, const u8 *ps, const u64 *a3, u64 i, u64 j, bool use_sha256) {
     u8 buf[128];
     Frame f{buf, 0};
     const u64 a[5] = {a3[0], a3[1], a3[2], i, j};
     f.tag("tesseract/hkes/f"); f.part(ps, N); f.addr(a, 5); f.part(x, N);
-    b2b(buf, f.n, x, N);
+    if (use_sha256) sha256(buf, f.n, x, N); else b2b(buf, f.n, x, N);
 }
 // Digit i of the 35 base-16 digits of a 16-byte digest (wots::digits).
 HD static u32 digit(const u8 *msg, int i) {
@@ -116,33 +168,33 @@ HD static void read_addr(const u8 *rec, u64 *a) {
     }
 }
 // Chain i of record `rec`, from its digit to the end, into `end`.
-HD static void chain_end(const u8 *rec, int i, u8 *end) {
+HD static void chain_end(const u8 *rec, int i, u8 *end, bool use_sha256) {
     u64 a[3];
     read_addr(rec, a);
     const u8 *ps = rec, *msg = rec + N + 24, *sig = rec + 2 * N + 24;
     for (int k = 0; k < N; k++) end[k] = sig[i * N + k];
-    for (u32 j = digit(msg, i); j < W - 1; j++) step(end, ps, a, u64(i), u64(j));
+    for (u32 j = digit(msg, i); j < W - 1; j++) step(end, ps, a, u64(i), u64(j), use_sha256);
 }
 // th("tesseract/hkes/wots-pk", ps, addr, [35 ends]), 650 bytes.
-HD static void wots_pk(const u8 *rec, const u8 *ends, u8 *out) {
+HD static void wots_pk(const u8 *rec, const u8 *ends, u8 *out, bool use_sha256) {
     u8 buf[768];
     u64 a[3];
     read_addr(rec, a);
     Frame f{buf, 0};
     f.tag("tesseract/hkes/wots-pk"); f.part(rec, N); f.addr(a, 3); f.part(ends, LEN * N);
-    b2b(buf, f.n, out, N);
+    if (use_sha256) sha256(buf, f.n, out, N); else b2b(buf, f.n, out, N);
 }
 
 #ifdef __CUDACC__
 static void check(cudaError_t e) { if (e != cudaSuccess) throw std::runtime_error(cudaGetErrorString(e)); }
 // One thread per (record, chain): the 35 chains of a signature are independent.
-__global__ void chains(const u8 *in, u8 *ends, size_t n) {
+__global__ void chains(const u8 *in, u8 *ends, size_t n, bool use_sha256) {
     size_t t = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (t < n * LEN) chain_end(in + REC * (t / LEN), int(t % LEN), ends + N * t);
+    if (t < n * LEN) chain_end(in + REC * (t / LEN), int(t % LEN), ends + N * t, use_sha256);
 }
-__global__ void keys(const u8 *in, const u8 *ends, u8 *out, size_t n) {
+__global__ void keys(const u8 *in, const u8 *ends, u8 *out, size_t n, bool use_sha256) {
     size_t r = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (r < n) wots_pk(in + REC * r, ends + LEN * N * r, out + N * r);
+    if (r < n) wots_pk(in + REC * r, ends + LEN * N * r, out + N * r, use_sha256);
 }
 static double median(std::vector<double> v) {
     std::sort(v.begin(), v.end());
@@ -161,17 +213,28 @@ struct DeviceBuffer {
 static std::string secs(double x) { char b[32]; std::snprintf(b, sizeof b, "%.9f", x); return b; }
 
 int main(int argc, char **argv) try {
-    if (argc < 4 || argc > 5) throw std::runtime_error("usage: probe cpu|gpu in.bin out.bin [reps]");
+    if (argc < 4) throw std::runtime_error("usage: probe cpu|gpu [--sha256] in.bin out.bin [reps]");
     const std::string mode = argv[1];
     if (mode != "cpu" && mode != "gpu") throw std::runtime_error("unknown mode");
-    int reps = 5;
-    if (argc == 5) {
-        if (mode != "gpu") throw std::runtime_error("reps is for gpu mode");
-        size_t used = 0;
-        reps = std::stoi(argv[4], &used);
-        if (used != std::string(argv[4]).size() || reps < 2 || reps > 20) throw std::runtime_error("reps must be 2..20");
+    // --sha256 (issue #546) may appear anywhere after the mode; the
+    // remaining positionals are in.bin, out.bin and, for gpu, reps.
+    bool use_sha256 = false;
+    std::vector<std::string> pos;
+    for (int k = 2; k < argc; k++) {
+        if (std::string(argv[k]) == "--sha256") use_sha256 = true;
+        else pos.push_back(argv[k]);
     }
-    std::ifstream f(argv[2], std::ios::binary | std::ios::ate);
+    if (pos.size() < 2 || pos.size() > 3)
+        throw std::runtime_error("usage: probe cpu|gpu [--sha256] in.bin out.bin [reps]");
+    int reps = 5;
+    if (pos.size() == 3) {
+        if (mode != "gpu") throw std::runtime_error("reps is for gpu mode");
+        const std::string &rs = pos[2];
+        size_t used = 0;
+        reps = std::stoi(rs, &used);
+        if (used != rs.size() || reps < 2 || reps > 20) throw std::runtime_error("reps must be 2..20");
+    }
+    std::ifstream f(pos[0], std::ios::binary | std::ios::ate);
     const auto bytes = f.tellg();
     if (bytes <= 0 || bytes % REC || size_t(bytes) / REC > MAX_RECS)
         throw std::runtime_error("input must hold 1..262144 records of 616 bytes");
@@ -184,8 +247,8 @@ int main(int argc, char **argv) try {
         auto t0 = std::chrono::steady_clock::now();
         std::vector<u8> ends(LEN * N);
         for (size_t r = 0; r < n; r++) {
-            for (int i = 0; i < LEN; i++) chain_end(in.data() + REC * r, i, ends.data() + N * i);
-            wots_pk(in.data() + REC * r, ends.data(), out.data() + N * r);
+            for (int i = 0; i < LEN; i++) chain_end(in.data() + REC * r, i, ends.data() + N * i, use_sha256);
+            wots_pk(in.data() + REC * r, ends.data(), out.data() + N * r, use_sha256);
         }
         report = secs(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     } else {
@@ -208,9 +271,9 @@ int main(int argc, char **argv) try {
                 DeviceBuffer di(in.size()), de(n * LEN * N), dout(out.size());
                 check(cudaMemcpy(di.p, in.data(), in.size(), cudaMemcpyHostToDevice));
                 check(cudaEventRecord(k0));
-                chains<<<unsigned((n * LEN + 127) / 128), 128>>>(di.p, de.p, n);
+                chains<<<unsigned((n * LEN + 127) / 128), 128>>>(di.p, de.p, n, use_sha256);
                 check(cudaGetLastError());
-                keys<<<unsigned((n + 127) / 128), 128>>>(di.p, de.p, dout.p, n);
+                keys<<<unsigned((n + 127) / 128), 128>>>(di.p, de.p, dout.p, n, use_sha256);
                 check(cudaGetLastError());
                 check(cudaEventRecord(k1));
                 check(cudaMemcpy(out.data(), dout.p, out.size(), cudaMemcpyDeviceToHost));
@@ -231,7 +294,7 @@ int main(int argc, char **argv) try {
         throw std::runtime_error("CUDA not compiled; no GPU result");
 #endif
     }
-    std::ofstream o(argv[3], std::ios::binary | std::ios::trunc);
+    std::ofstream o(pos[1], std::ios::binary | std::ios::trunc);
     o.write(reinterpret_cast<const char *>(out.data()), std::streamsize(out.size()));
     o.close();
     if (!o) throw std::runtime_error("write failed");

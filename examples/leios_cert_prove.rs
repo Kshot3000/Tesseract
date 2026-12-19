@@ -1,0 +1,233 @@
+//! PROVE throughput of the Telescope short-vote Leios certificate at Leios
+//! committee scales (issue #528, workstream 2 of board #514).
+//!
+//!     cargo run --release --example leios_cert_prove -- 900
+//!
+//! One committee scale per invocation (same strict pattern as
+//! `examples/leios_certs.rs` / `examples/leios_cert_verify_batch.rs`).
+//! #515 measured certificate sizes and #524 measured verify; this harness
+//! measures the prove side: how long `prove_telescope` takes to construct
+//! a Telescope short-vote certificate at committee scales 208 / 500 / 900 /
+//! 1,500, at quorum, on the same configuration #515 measured.
+//!
+//! Design decisions:
+//!
+//! - **Distinct certificates, timed individually.** `prove_telescope` is
+//!   deterministic for a given (round, block, vote set) — it scans starts
+//!   in order — so re-proving the same certificate would only re-measure
+//!   one start. The harness therefore proves `NPROVE` distinct
+//!   certificates: rounds 0..NPROVE of the same committee, each round on
+//!   its own target block (round 0 is the exact #515 configuration —
+//!   target `[7u8; 32]`, deterministic seat seeds 0..n-1, exact quorum
+//!   `n_f = 3n/4 - 1`, `choose_telescope` at 2^-128 / 2^-40 / cap 2^16).
+//!   All rounds sit inside KES period 0 (1,024 rounds/period), so one
+//!   period-0 anchor registration per seat covers every certificate.
+//! - **Same certificate class as #515.** Every certificate is proven by
+//!   `prove_telescope` over the full committee's short votes — the
+//!   minimal-support construction #515 measured. The round-0 certificate's
+//!   encoded size and distinct-vote count are asserted against the #515
+//!   Measured table at the four packet scales; a mismatch dies loudly.
+//! - **Every produced certificate is verified true** with
+//!   `verify_telescope_short` — the #524 verify path — before its prove
+//!   time is reported.
+//! - **Timing.** `std::time::Instant` (monotonic), single-threaded
+//!   sequential loop — the crate carries no parallel prove path and this
+//!   example spawns no threads; the process is not CPU-pinned. Only the
+//!   `prove_telescope` call itself is inside the timed region: casting,
+//!   anchor derivation/registration, and verification are setup or
+//!   cross-checks, timed and printed separately. Every observed prove
+//!   time is printed; the median is computed from them, nothing is
+//!   transcribed by hand.
+//! - **No aggregated/shortcut prove path.** `prove_telescope` is the
+//!   crate's sequential start-scan; this harness invents no faster
+//!   construction. If proving is a sequential loop, that is what is
+//!   measured here.
+//!
+//! Research/test only: no fees, no real funds, no mainnet. Every number
+//! this program prints is measured on the machine it runs on.
+use std::time::{Duration, Instant};
+use tesseract::hashkes::HashKesSecret;
+use tesseract::vote::*;
+
+/// KES parameters and security targets of `examples/leios_certs.rs`
+/// (issue #515), kept identical so the certificates are the same class.
+const ROUNDS: u64 = 1024;
+const PERIODS: u32 = 64;
+const SEC_BITS: u32 = 128;
+const REL_BITS: u32 = 40;
+const R_CAP: u32 = 1 << 16;
+/// Distinct certificates proved per invocation (rounds 0..NPROVE, all
+/// inside KES period 0). Packet floor: >= 2 runs per scale.
+const NPROVE: usize = 5;
+
+/// #515 Measured round-0 short-vote table: (committee, size B, distinct
+/// votes). Asserted, not copied into output by hand.
+const EXPECTED_515: &[(usize, usize, usize)] = &[
+    (208, 117_518, 161),
+    (500, 171_976, 236),
+    (900, 196_662, 270),
+    (1500, 209_732, 288),
+];
+
+fn die(msg: &str) -> ! {
+    eprintln!("leios_cert_prove: {msg}");
+    std::process::exit(2)
+}
+
+fn med_dur(v: &[Duration]) -> Duration {
+    let mut s: Vec<Duration> = v.to_vec();
+    s.sort_unstable();
+    let n = s.len();
+    if n % 2 == 1 {
+        s[n / 2]
+    } else {
+        let a = s[n / 2 - 1].as_nanos();
+        let b = s[n / 2].as_nanos();
+        Duration::from_nanos(((a + b) / 2) as u64)
+    }
+}
+
+fn main() {
+    let args = tesseract::cli::args();
+    let n: usize = match args.as_slice() {
+        [a] => match a.parse() {
+            Ok(v) if v >= 8 => v,
+            _ => die(&format!("committee size must be a number >= 8, got {a}")),
+        },
+        _ => die("usage: leios_cert_prove <committee-size>   (one scale per run, e.g. 900)"),
+    };
+
+    // Same quorum mapping as examples/leios_certs.rs: tau = 0.75 head-count
+    // proxy, n_f = quorum - 1 (exact-quorum configuration).
+    let q = n * 3 / 4;
+    let nf = q - 1;
+    println!(
+        "leios_cert_prove: committee N_c = {n}, quorum = {q} (tau = 0.75 head-count proxy), n_p = {n}, n_f = {nf}"
+    );
+    println!(
+        "security targets: soundness <= 2^-{SEC_BITS}, honest failure <= 2^-{REL_BITS}, attempts/starts cap {R_CAP}"
+    );
+    println!(
+        "design: {NPROVE} distinct minimal short-vote certificates (rounds 0..{NPROVE}, one block per round, all inside KES period 0); prove_telescope timed alone; single-threaded sequential; timing std::time::Instant (monotonic)"
+    );
+
+    // The committee: n seats, deterministic seeds (same pattern as
+    // examples/leios_certs.rs — a bench, not a key ceremony).
+    let t0 = Instant::now();
+    let mut keys: Vec<HashKesSecret> = (0..n)
+        .map(|i| {
+            let mut s = [0u8; 32];
+            s[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            HashKesSecret::generate(&s, PERIODS, ROUNDS)
+        })
+        .collect();
+    println!("setup: keygen {n} seats: {:?}", t0.elapsed());
+    let c = Committee {
+        keys: keys.iter().map(|k| k.public_key()).collect(),
+        max_periods: PERIODS,
+        rounds_per_period: ROUNDS,
+        scheme_id: 3,
+    };
+
+    // Period-0 anchors: every certificate's round is inside period 0, so
+    // one registration per seat covers all NPROVE certificates. Deriving
+    // the period-0 anchor is each key's FIRST bottom-tree touch
+    // (ensure_bottom: one WOTS+ leaf set per slot), so this step — not
+    // round 0's cast — carries the first-build cost. Same total work as
+    // examples/leios_certs.rs (which casts first, anchors after); the
+    // round-0 cross-check below proves the certificate bytes are
+    // unaffected by the ordering.
+    let t0 = Instant::now();
+    let anchors: Vec<_> = (0..n)
+        .map(|i| anchor_for(&mut keys[i], &c, 0).unwrap_or_else(|| die("anchor_for failed")))
+        .collect();
+    println!(
+        "setup: derive {n} period-0 anchors (first bottom-tree build each): {:?}",
+        t0.elapsed()
+    );
+    let mut book = AnchorBook::default();
+    let t0 = Instant::now();
+    for (i, a) in anchors.into_iter().enumerate() {
+        book.register(&c, i as u32, a)
+            .unwrap_or_else(|e| die(&format!("anchor register failed: {e:?}")));
+    }
+    println!("setup: register {n} period-0 anchors: {:?}", t0.elapsed());
+
+    let tp = choose_telescope(n, nf, SEC_BITS, REL_BITS, R_CAP)
+        .unwrap_or_else(|| die("telescope params infeasible at this scale"));
+    println!("setup: telescope params u={} starts={}", tp.u, tp.starts);
+
+    // Prove NPROVE distinct short-vote certificates, one per round.
+    // Round 0 is the exact #515 configuration (target [7u8; 32]); rounds
+    // 1..NPROVE put the round index in block byte 31. Only the
+    // prove_telescope call is timed; the cast is setup, the verify is
+    // the #524-path cross-check (asserted true, printed untimed as a
+    // sanity figure).
+    let mut proves: Vec<Duration> = Vec::with_capacity(NPROVE);
+    for round in 0..NPROVE {
+        let mut block = [7u8; 32];
+        if round > 0 {
+            block[31] = round as u8;
+        }
+        let t0 = Instant::now();
+        let votes: Vec<Vote> = (0..n)
+            .map(|i| cast(&mut keys[i], &c, i as u32, round as u64, &block).unwrap())
+            .collect();
+        println!(
+            "round {round}: cast {n} votes on target block[{round}] (setup, not timed): {:?}",
+            t0.elapsed()
+        );
+        let shorts: Vec<ShortVote> = votes.iter().map(ShortVote::from).collect();
+
+        let t0 = Instant::now();
+        let cert = prove_telescope(&tp, round as u64, &block, &shorts)
+            .unwrap_or_else(|| die(&format!("telescope-short prove failed, round {round}")));
+        let pt = t0.elapsed();
+        proves.push(pt);
+
+        let t0 = Instant::now();
+        let ok = verify_telescope_short(&c, &book, &tp, round as u64, &block, &cert);
+        let vt = t0.elapsed();
+        assert!(ok, "verify_telescope_short false, round {round}");
+        println!(
+            "round {round}: prove={pt:?} size={} B distinct votes={} start={} verify=true ({vt:?})",
+            cert.encoded_len(),
+            cert.votes.len(),
+            cert.start
+        );
+
+        if round == 0 {
+            if let Some(&(_, exp_size, exp_distinct)) =
+                EXPECTED_515.iter().find(|(cn, _, _)| *cn == n)
+            {
+                assert_eq!(
+                    cert.encoded_len(),
+                    exp_size,
+                    "round-0 size mismatch vs #515 at N_c={n}"
+                );
+                assert_eq!(
+                    cert.votes.len(),
+                    exp_distinct,
+                    "round-0 distinct-vote mismatch vs #515 at N_c={n}"
+                );
+                println!(
+                    "cross-check: round-0 size={exp_size} B, distinct={exp_distinct} — matches #515 Measured table at N_c={n}"
+                );
+            } else {
+                println!(
+                    "cross-check: N_c={n} not in the four packet scales; #515 table not asserted"
+                );
+            }
+        }
+    }
+
+    println!(
+        "prove median of {NPROVE}: {:?} (min {:?}, max {:?})",
+        med_dur(&proves),
+        proves.iter().min().unwrap(),
+        proves.iter().max().unwrap()
+    );
+    println!(
+        "done: N_c = {n} — every prove above measured on this machine, single-threaded; all {NPROVE} certificates verified true"
+    );
+}

@@ -79,6 +79,12 @@ At Cardano's mainnet KES parameters, on alien real hardware (WSL2, i9-11900KF @ 
 - The four recorded printed timings of the first signature in a period were **15.8–16.0 s** (15.8, 16.0, 15.8, 15.8 s; key generation excluded, the same 129,600-leaf bottom-tree build). A later confirmation suite passed in 15.05 s without its printed first-signature time being recorded, so it is not in that range — see the results file.
 - The suite passed there too: 9/9 Rust ABI tests and 168/168 C checks, 0 failures. The Haskell leg was not run on that machine because GHC is not installed there.
 
+At Cardano's mainnet KES parameters, on alien real hardware (WSL2, i9-11900KF; 2026-12-19, `bench/results/ffi-anchor-overhead.md`):
+
+- 64 matched pairs of plain vs anchored signing through the ABI (one key, one period, adjacent increasing offsets, the crate's in-memory reference anchor as the reserve callback): plain min/median/mean/max **35.8/49.9/51.9/100.3 us**, anchored **36.0/50.2/53.0/104.8 us**, median delta **+0.3 us** — inside the per-call jitter, so this run measures no overhead of the in-memory callback beyond jitter. A production TPM/HSM/witness anchor's cost is not measured (Gap), and the in-memory callback proves no durability or separation.
+- `tess_hkes_anchor` with the bottom tree already built printed **0.000 s** (< 0.5 ms) — the leg the 2026-12-10 record asserted to take under 1.0 s without printing it.
+- The period's first signature (warm-up, 129,600-leaf build) printed **14.89 s** in this run; the 2026-12-10 record's range is 15.8–16.0 s (different runs, both Measured).
+
 ## What a Cardano integration would still need
 
 These bindings are the crypto half of an integration. The rest does not fit `cardano-crypto-class` as it stands:

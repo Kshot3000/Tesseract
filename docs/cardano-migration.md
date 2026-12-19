@@ -197,6 +197,46 @@ none of which is claimed here:
 5. The normal Cardano CIP and governance process. This draft has no CIP
    number and has not been submitted.
 
+## Linear Leios migration review
+
+### Production and endorsement
+
+**Cited** — [Linear Leios](https://github.com/input-output-hk/ouroboros-leios/blob/695a34109b2d517f86d2ee0f9a0afe65d857212a/docs/leios-design/README.md#L52) gives the producer an EB opportunity alongside the RB. [CIP-0164](https://github.com/cardano-foundation/CIPs/blob/69fa4808e71479ba034caa2a29c6444ab558d221/CIP-0164/README.md#L908-L937) seats the top active-stake pools deterministically for an epoch, breaking ties by pool ID. Every member is eligible on every EB. [The vote](https://github.com/cardano-foundation/CIPs/blob/69fa4808e71479ba034caa2a29c6444ab558d221/CIP-0164/README.md#L950-L967) signs the announcing RB header hash. These rules specify no separate IB draw or use of the Praos leader output for voter selection in this version.
+
+**Cited** — Distinguish the benchmark. [vote.rs](https://github.com/input-output-hk/ouroboros-leios/blob/695a34109b2d517f86d2ee0f9a0afe65d857212a/crypto-benchmarks.rs/src/vote.rs#L122-L151) includes persistent voters and tests nonpersistent eligibility using the election-ID signature and stake. [bls_vote.rs](https://github.com/input-output-hk/ouroboros-leios/blob/695a34109b2d517f86d2ee0f9a0afe65d857212a/crypto-benchmarks.rs/src/bls_vote.rs#L56-L69) separates election and message signatures. [vrf.rs](https://github.com/input-output-hk/ouroboros-leios/blob/695a34109b2d517f86d2ee0f9a0afe65d857212a/crypto-benchmarks.rs/src/vrf.rs#L48) supplies a separate primitive. [Vote.lean](https://github.com/input-output-hk/ouroboros-leios/blob/695a34109b2d517f86d2ee0f9a0afe65d857212a/post-cip/formal-crypto/lean/src/Leioscrypto/Vote.lean#L17-L46) and [Certificate.lean](https://github.com/input-output-hk/ouroboros-leios/blob/695a34109b2d517f86d2ee0f9a0afe65d857212a/post-cip/formal-crypto/lean/src/Leioscrypto/Certificate.lean#L17-L49) model that two-class vocabulary. These files do not establish shared-output wiring.
+
+**Gap** — Relative to [Tesseract’s Praos obligations](https://github.com/Kshot3000/Tesseract/blob/b2f0405282115f64ca220b3158853792a74e7eb3/docs/ouroboros-pq.md#L407-L491), “harder” below means extra proof obligations. No quantitative security ordering claimed.
+
+| Obligation | Linear Leios | Hypothetical identical output for production and endorsement |
+|---|---|---|
+| QROM Lemma 2 | Unchanged for production. Membership is public ledger data, with no private per-EB draw to predict. | Harder composition. Specify a joint eligibility law and what is public before each decision. A single-role lemma would not establish independent draws. |
+| Nonce grinding | Same production Gap. Holding PoolDistr fixed, changing a nonce cannot change the deterministic seat map. Still need a chain-level bound covering permitted announcement, vote, certificate and rollback histories and their effect on the nonce inputs. | Harder joint objective. One seed determines both outcomes. Bound the joint event over admissible histories, without counting a second independent seed choice. |
+| 7.0/7.1 snapshot fit | Harder integration. Prove branch-by-branch agreement on active stake, tie order, key eligibility, weight denominator and commitment cutoff through settlement. | Also pin the two role thresholds and stake views to the intended epochs. |
+| Per-epoch rotation | Same iVRF Gap plus a separate voting-key lifecycle. Prove effective online stake through activation, expiry, missing registration and rollback. [Pending announcements retire at rollover](https://github.com/input-output-hk/ouroboros-leios/blob/695a34109b2d517f86d2ee0f9a0afe65d857212a/docs/leios-design/README.md#L1063). | Also show which role uses which root at rollover and that both agree after rollback. |
+
+**Proven** — Conditional arithmetic only. For one uniform U on [0,1) and eligibility tests U < p and U < q with p,q in [0,1], both pass exactly when U < min(p,q), hence joint probability min(p,q). This example assumes a shared scalar and threshold tests. It does not model the CIP committee.
+
+**Gap** — All four stay open. A transfer would need a trace mapping from the selected Leios version to the Praos proof model, including what certification changes in the ledger before the next snapshot. No adoption or protocol change proposed.
+
+### Certificate compatibility and RB capacity
+
+**Cited** — [CIP-0164's example parameters](https://github.com/cardano-foundation/CIPs/blob/69fa4808e71479ba034caa2a29c6444ab558d221/CIP-0164/README.md#L2525-L2526) use 900 seats and 75% of **total active stake**. [The certificate goes in the RB body](https://github.com/cardano-foundation/CIPs/blob/69fa4808e71479ba034caa2a29c6444ab558d221/CIP-0164/README.md#L1160-L1164). This comparison uses [upstream trace configuration](https://github.com/input-output-hk/ouroboros-leios/blob/695a34109b2d517f86d2ee0f9a0afe65d857212a/leios-trace-hs/src/LeiosConfig.hs#L194) as a scenario, not a universal limit or a live committee reading.
+
+**Proven** — The archived 500-seat [fixture](https://github.com/Kshot3000/Tesseract/blob/b2f0405282115f64ca220b3158853792a74e7eb3/bench/results/vote-cert.md#L15-L20) is plain ShortVote. [The example](https://github.com/Kshot3000/Tesseract/blob/b2f0405282115f64ca220b3158853792a74e7eb3/examples/certs.rs#L157-L169) calls verify_telescope_short. [Support](https://github.com/Kshot3000/Tesseract/blob/b2f0405282115f64ca220b3158853792a74e7eb3/src/vote.rs#L1260-L1274) adds a block hash per distinct vote. Using the [slot encoding](https://github.com/Kshot3000/Tesseract/blob/b2f0405282115f64ca220b3158853792a74e7eb3/src/hashkes.rs#L670-L693) with 35 nodes and depth 10, short = 4 + 2 + 16×(35+10) = 726 bytes. For [chain length u and d distinct votes](https://github.com/Kshot3000/Tesseract/blob/b2f0405282115f64ca220b3158853792a74e7eb3/src/vote.rs#L999-L1013), size = 4 + 2u + d×(726 or 758). Recomputing with u=228, d=184 and giving the certificate the entire 90,112-byte body:
+
+| Conditional encoding | Bytes | Excess before other RB data |
+|---|---:|---:|
+| Plain | 134,044 | 43,932 |
+| Support with the same chain shape | 139,932 | 49,820 |
+
+**Proven** — Neither fits this scenario. At u=228 the support limit is floor((90,112−460)/758) = 118 distinct ballots before anchors, ancestry evidence or framing. For the 900-seat CIP example, a full-width [bitmap and signature](https://github.com/cardano-foundation/CIPs/blob/69fa4808e71479ba034caa2a29c6444ab558d221/CIP-0164/README.md#L3465-L3468) with [48-byte signature](https://github.com/cardano-foundation/CIPs/blob/69fa4808e71479ba034caa2a29c6444ab558d221/CIP-0164/README.md#L3523-L3524) take ceil(900/8)+48 = 161 raw bytes, or 166 with minimal definite CBOR (array head + two byte-string heads = 1+2+2). This is field accounting across different fixtures, not an equal-security benchmark.
+
+**Gap — endorsement authenticity.** [Support verification](https://github.com/Kshot3000/Tesseract/blob/b2f0405282115f64ca220b3158853792a74e7eb3/src/vote.rs#L1281-L1310) checks signatures on voted blocks with a caller-supplied ancestry predicate. [CIP validation](https://github.com/cardano-foundation/CIPs/blob/69fa4808e71479ba034caa2a29c6444ab558d221/CIP-0164/README.md#L971-L990) requires the specific announcing RB. Require an exact-message verifier or a proved implication to that endorsement, plus authenticated epoch keys and anchors. Ancestry alone does not establish which closure the voter validated.
+
+**Gap — selection and quorum.** A target-keyed chain does not by itself bound the number of eligible targets across histories. Specify admissible targets, starts and total failure accounting. A count threshold cannot establish a stake threshold without weights. For example, three of four seats at weights (10,10,10,70)% can represent just 30%. Require a weighted proof against the full denominator, plus availability accounting for keyless and offline stake.
+
+**Gap — scale.** No runtime measurements here. [#515](https://github.com/Kshot3000/Tesseract/issues/515) should record actual committee and weights, u and d, serialized bytes with separate anchor/justification costs, remaining RB body after other payload, and vote diffusion separately from verification. No 900-seat Telescope result follows from this fixture. Faster verification cannot shrink the encoded body. Research only.
+
 ## Open Gaps
 
 - **iVRF proof Gaps.** Of nine assumptions in the map in

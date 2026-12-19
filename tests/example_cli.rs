@@ -12,21 +12,55 @@
 //! (`deps/` vs `build/<pkg>/<hash>/out/`), so walk up to the profile
 //! directory that holds `examples/`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+fn find_example(exe: &Path, name: &str, suffix: &str) -> Option<PathBuf> {
+    let filename = format!("{name}{suffix}");
+    exe.ancestors()
+        .map(|dir| dir.join("examples").join(&filename))
+        .find(|path| path.is_file())
+}
 
 fn example(name: &str) -> PathBuf {
     let exe = std::env::current_exe().expect("test binary path");
-    for dir in exe.ancestors() {
-        let p = dir.join("examples").join(name);
-        if p.is_file() {
-            return p;
-        }
+    if let Some(path) = find_example(&exe, name, std::env::consts::EXE_SUFFIX) {
+        return path;
     }
     panic!(
         "example {name} not built under any ancestor of {} — run `cargo build --examples` first",
         exe.display()
     );
+}
+
+#[test]
+fn example_lookup_uses_platform_executable_suffix() {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("tesseract-examples-{}-{stamp}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let root = Scratch(root);
+    let profile = root.0.join("release");
+    let examples = profile.join("examples");
+    fs::create_dir_all(&examples).unwrap();
+    let extensionless = examples.join("sample");
+    let windows = examples.join("sample.exe");
+    fs::write(&extensionless, b"not executed").unwrap();
+    fs::write(&windows, b"not executed").unwrap();
+
+    let runner = profile.join("build/pkg/hash/out/test-runner");
+    assert_eq!(find_example(&runner, "sample", ".exe"), Some(windows));
+    assert_eq!(find_example(&runner, "sample", ""), Some(extensionless));
+    assert_eq!(find_example(&runner, "missing", ".exe"), None);
 }
 
 fn run(name: &str, args: &[&str]) -> Output {

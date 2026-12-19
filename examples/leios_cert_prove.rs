@@ -58,7 +58,11 @@
 //!   exactly as for period 1. The period-0 and period-1 timings above
 //!   are untouched.
 //!
-// - **Period-3 and period-8 anchor derivation (issue #545).** A
+//! - **Lazy-first-touch anchor derivation (issue #548).** Fresh keys
+//!   evolved directly to period 3 and period 8 with `evolve_to` and no
+//!   intermediate `anchor_for`, then a single first touch, registration
+//!   and re-touch each. The sequential phases above are untouched.
+//! - **Period-3 and period-8 anchor derivation (issue #545).** A
 //   third `evolve()` and the first period-3 derivation
 //   (`anchor_for` at round `3 * ROUNDS`), then five further
 //   evolves (periods 4-8, no derivation in between) and the first
@@ -108,6 +112,77 @@ fn med_dur(v: &[Duration]) -> Duration {
         let b = s[n / 2].as_nanos();
         Duration::from_nanos(((a + b) / 2) as u64)
     }
+}
+
+/// Lazy-first-touch anchor derivation (issue #548): fresh keys with the
+/// same deterministic seed pattern, evolved directly to `period` with
+/// `evolve_to` and no intermediate `anchor_for`, then a single first
+/// touch at `period * ROUNDS`. Timed separately: keygen, evolve_to,
+/// first derivation, registration, re-touch. A fresh AnchorBook is used
+/// so the lazy registrations never collide with the sequential book.
+fn lazy_first_touch(n: usize, c: &Committee, period: u32) {
+    let t0 = Instant::now();
+    let mut keys: Vec<HashKesSecret> = (0..n)
+        .map(|i| {
+            let mut s = [0u8; 32];
+            s[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            HashKesSecret::generate(&s, PERIODS, ROUNDS)
+        })
+        .collect();
+    println!(
+        "lazy-period-{period}: keygen {n} fresh seats: {:?}",
+        t0.elapsed()
+    );
+    let t0 = Instant::now();
+    for key in keys.iter_mut() {
+        assert!(
+            key.evolve_to(period),
+            "lazy evolve_to period {period} failed"
+        );
+    }
+    println!(
+        "lazy-period-{period}: evolve_to {n} seats (no derivation in between): {:?}",
+        t0.elapsed()
+    );
+    let t0 = Instant::now();
+    let anchors: Vec<_> = (0..n)
+        .map(|i| {
+            let a = anchor_for(&mut keys[i], c, (period as u64) * ROUNDS)
+                .unwrap_or_else(|| die(&format!("lazy-period-{period} anchor_for failed")));
+            assert_eq!(a.period, period, "lazy anchor has wrong period");
+            a
+        })
+        .collect();
+    println!(
+        "lazy-period-{period}: derive {n} anchors (first touch, after evolve_to): {:?}",
+        t0.elapsed()
+    );
+    let mut book = AnchorBook::default();
+    let t0 = Instant::now();
+    for (i, a) in anchors.into_iter().enumerate() {
+        book.register(c, i as u32, a).unwrap_or_else(|e| {
+            die(&format!(
+                "lazy-period-{period} anchor register failed: {e:?}"
+            ))
+        });
+    }
+    println!(
+        "lazy-period-{period}: register {n} anchors: {:?}",
+        t0.elapsed()
+    );
+    let t0 = Instant::now();
+    for key in keys.iter_mut() {
+        assert_eq!(
+            anchor_for(key, c, (period as u64) * ROUNDS)
+                .unwrap_or_else(|| die(&format!("lazy-period-{period} re-touch anchor_for failed")))
+                .period,
+            period
+        );
+    }
+    println!(
+        "lazy-period-{period}: re-touch {n} anchors (cached bottom tree): {:?}",
+        t0.elapsed()
+    );
 }
 
 fn main() {
@@ -454,6 +529,12 @@ fn main() {
         "period-8: re-touch {n} anchors (cached bottom tree): {:?}",
         t0.elapsed()
     );
+
+    // Lazy-first-touch anchor derivation (issue #548): fresh keys
+    // evolved directly to periods 3 and 8, first touch only. The
+    // sequential keys above are untouched and already at period 8.
+    lazy_first_touch(n, &c, 3);
+    lazy_first_touch(n, &c, 8);
 
     println!(
         "done: N_c = {n} — every prove above measured on this machine, single-threaded; all {NPROVE} certificates verified true"

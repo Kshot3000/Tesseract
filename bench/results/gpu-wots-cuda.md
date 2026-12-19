@@ -248,7 +248,7 @@ GPU1 32.937–33.351 ms), SHA-256 is 5.4–5.6x slower end-to-end on GPU0
 and 5.2–5.3x on GPU1 at the same batch; kernel time is ~10x the
 BLAKE2b kernel time on GPU0. BLAKE2b CPU was not re-run in this session, so no same-session
 cross-hash CPU ratio is claimed. At batch 1,024 SHA-256 GPU is
-still 5.1–5.9x the 6-thread CPU (1.750–1.994 ms vs 10.231–11.719 ms).
+still 5.1–6.7x the 6-thread CPU (1.750–1.994 ms vs 10.231–11.719 ms).
 
 Gaps: root cause of any residual GPU0/GPU1 asymmetry stays **Gap**
 (no in-kernel clock sampling, as in #537); BLAKE2b was not re-run in

@@ -20,3 +20,11 @@ register 500 anchors: 27.426049ms (694 B each, 347000 B for the committee per pe
 telescope, short votes: distinct votes=184 size=134044 B prove=8.915219ms verify=10.235406ms
 saved per certificate: 125488 B; anchors pay for themselves after 2.8 certificates per period seen by the same verifier
 full cert (375 votes): size=528000 B verify=40.61439ms
+
+---
+
+Cross-reference (2026-12-18, issue #515): this file is left unmodified as the historical
+500-seat record (earlier tree and machine). The same certificate machinery, re-measured on
+alien at the committee scales the Leios design reports (CIP-164 Table 7 N_c = 900 at
+tau = 0.75; the 500-seat technical-report floor; simulation-observed 448/208; the 1500
+everyone-votes bracket), is in bench/results/leios-cert-scales.md.

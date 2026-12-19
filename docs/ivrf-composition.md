@@ -15,6 +15,11 @@ early secrecy lemma for its section 3. It does not require treating a
 public Merkle root as independent of its leaves.
 
 Fix one honest pool, contributing epoch a and index i in advance.
+**Gap — setup boundary.** The following independent-master experiment
+excludes the shared seed in Forger::new. No numerical charge derived
+here transfers to that setup without accounting for joint derivation
+and its accessible oracle inputs.
+
 Consider a prefix ending when the private early accumulator list has
 been computed, before the tree extraction at the later cut. The pool
 has a uniform independent N-valued master M used only in the tagged
@@ -94,6 +99,8 @@ genesis included, fixes last assignments and totals. The first valid
 root per pool through Dline fixes registration, including absence if
 that slot range is closed. These are different deadlines. A sufficient
 cut has common immutable prefixes for both inputs and forbids backfill.
+For registrations require authenticated block inclusion at the actual
+slot in chain order. Direct caller-supplied dates are outside the lemma.
 With genesis-only stake the first condition is immediate. With dynamic
 stake it requires a dated authenticated transition or externally frozen
 log. See the [snapshot lemma](ivrf-chain-obligations.md) for the sibling
@@ -126,7 +133,8 @@ within that cut suffice for its product-row test. Across epochs no
 claim of independence is needed for the union in section 4. Replayed
 nonces or known future rows are charged by early prediction, not silently
 declared fresh. The ideal array equivalence in the chain note applies
-only under identical leakage and availability.
+only under identical leakage and availability, with the full input
+(including candidate nonce) retained in the table and exposure model.
 
 **Proven obstruction.** The same root and opening can be used by two
 controlled identities at the same index. Equal positive nontrivial
@@ -286,15 +294,19 @@ the block and its payload are otherwise valid, and the pool can choose
 its payload before signing. This is a schedule counterexample, not a
 claim about its likelihood under any stake distribution.
 
-On ec9ac3f the producer can compute the final accumulator before
-choosing that payload. Its own contribution uses the epoch-0 root,
+**Proven — conditional continuation only.** On ec9ac3f the producer
+can compute a possible final accumulator before choosing that payload.
+Finality of the contribution is a retrospective assumption. The
+producer need not know whether the empty continuation will occur. Its own contribution uses the epoch-0 root,
 value, nonce and index, not the epoch-2 registration inside the body.
 If outside cutoff it contributes nothing. With no further contributions
-eta2 is now computable. After the intended epoch-0 fix an empty
+the conditional eta2 is computable. After the intended epoch-0 fix an empty
 epoch-1 window makes this even simpler: the initial accumulator is zero.
 The producer can evaluate multiple candidate epoch-2 roots against
 this same eta2 and include just one. For n distinct fresh leader cells
-at one target index, bias p, independent of the fixed history, the
+at one target index, assume the stake and threshold are already fixed,
+each cell has bias p, and all cells are mutually independent and
+independent of the fixed history. Under these assumptions the
 chance of at least one win is 1-(1-p)^n by multiplying the miss
 probabilities. This calculation is for the fixed opportunity experiment,
 not conditional on a later chain winning a fork race. The first-wins

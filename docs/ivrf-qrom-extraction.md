@@ -5,6 +5,14 @@ For independent review. This is a single classical cut, single fresh
 nonce statement. It does not model a selected beacon or prove Praos.
 Read the [slice switch](ivrf-proof-supplement.md) first.
 
+**Gap — application to the adaptive game.** [Review item 9](https://github.com/Kshot3000/Tesseract/pull/392#issuecomment-7750994814)
+remains open. A model of the remaining test does not establish equality
+of the full acceptance effects. Specify the retained record for
+selection, rejection, the test and the monitor, including dummy
+records. Show that each omitted dependency is redundant. Supply the
+actual call inventory, raw-call accounting, per-slot bounds and
+transport to the same interrupted experiments before using the claim.
+
 ## Game and conclusion
 
 Use N = 2^256. Model the tagged hash as an ideal XOR random oracle on

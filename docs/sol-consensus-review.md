@@ -96,6 +96,10 @@ lemma. A weight boost constrained by that same guard cannot heal this
 state. Earlier intervention may prevent it. This argument excludes
 unrestricted recovery or switches lowering heights.
 
+**Gap.** The boosted selection path can prefer a shorter chain.
+The induction above does not cover that path without a proof of
+height monotonicity or a replacement persistence invariant.
+
 **Cited / Gap.** SPEC §8a's coordinate runs concern delayed twins and
 ordinary honest gossip. The reported failures are historical under #285.
 No universal stake or cross-delay threshold follows. For a deterministic

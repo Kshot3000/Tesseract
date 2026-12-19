@@ -17,6 +17,12 @@ cut freeze up to P distinct (root,index) addresses, their thresholds and
 a test. They can depend on the entire early computation. The test for
 each possible nonce is an upward-closed family of reported win vectors,
 specified at the cut without subsequent oracle access by the test itself.
+**Gap — admissibility interface.** Fix the description class in advance.
+Every experiment must compute a budgeted total admission flag. A
+rejected or malformed cut loses, including in interrupted experiments.
+Never condition on admission. The following guarantee is a uniform
+hypothesis on admitted descriptions, not a run-time probability test.
+
 For every allowed cut and nonce its probability under independent coins
 at the cut biases is <= p. Use actual accepting fractions of uniform
 words if the implementation differs from an ideal real-valued threshold.
@@ -39,7 +45,9 @@ law. Per-pool independent biases are then generally wrong.
 define g_j for each early leader call j as follows. Measure just its
 nonce coordinate z before the call, keep a private copy, and resume
 the same circuit including that call. Count success if the final valid
-selected nonce equals z. Allow a larger event containing this one.
+selected nonce equals z. Use this exact event throughout section 3.
+The checked witness must certify that same selected history and nonce
+in both switch experiments. An enlargement requires a separate proof.
 Replace row z of the leader table by a fresh independent row either
 immediately before or immediately after that call, permanently. Take
 g_j to be the larger of these two probabilities. All other rows stay
@@ -176,6 +184,8 @@ selection, and neither supplies an honest contribution theorem.
 **Gap. The bound is vacuous for live consensus.** There is no established
 upper bound below one for the missing-contributor term u or the real
 exceptional-trace term beta. Neither preset specifies query budgets.
+The table assumes an independent master. Its hidden-leaf charge does
+not cover the shared-seed setup used by the forger.
 Even granting an ideal monitor, the conjectured expression can saturate
 before any schedule probability is added. The following is sensitivity
 analysis of a submitted formula, not measured security or a stake limit.

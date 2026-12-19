@@ -30,7 +30,8 @@ distinct eligible roots there (same nonce and index). Without uniqueness
 it is bounded by the number of distinct (root,value) pairs, at most
 2^512, and trivially by 2^256 outputs. For a finite trace with at most
 A slots containing a possible contribution and at most M such pairs per
-slot per class, B(1+M)^A suffices. One eligible root per such slot gives
+slot per class, B(1+M)^A suffices. One possible opened (root,value) pair
+per such slot and prefix gives
 at most B times 2^A even with arbitrarily many payload twins. Counting
 only adversarial slots fails whenever an optional honest contribution
 produces a different result. To propagate across epochs retain registry,
@@ -66,7 +67,10 @@ ordered transition is needed for dynamic stake.
 For first-wins roots let D=S-window with no underflow. Assume before
 any relevant beacon exposure all candidate chains extend one immutable
 prefix through the deadline (no later extension may fill a slot <=D),
-and share the same genesis. Then every admissible registration is
+and share the same genesis. Require every registration to be carried
+by an authenticated block and applied at that block's actual slot
+in chain order. Exclude backdated direct ledger calls. Under these
+hypotheses every admissible registration is
 already determined by that prefix since later slots fail rule 7.1.
 This includes absence. A sufficient local persistence condition for a
 particular included block is depth >= k **descendants** at the cut,
@@ -92,14 +96,17 @@ chronology alone. See #285 for the additional live exception.
 ## §4.6(9) · Proven conditional rotation reduction
 
 Consider a finite horizon of E epochs in an ideal functionality with
-one random table per persistent pool identity indexed by (epoch,slot,role).
+one random table per persistent pool identity indexed by (epoch,slot,role,input),
+where input includes the candidate nonce and all other varying inputs.
 Compare allocating fresh independent tables per epoch. Assume identical
 public registration transcripts or a perfect simulator for them, immutable
 pre-exposure active sets and weights per epoch, distinct addresses across
 all applicable identities and epochs, identical missed-registration
 semantics, no other key-dependent observations, and identical corruption
 interfaces (including access to future and past rows). Sample one array
-indexed by all four coordinates. Both games read the same entries. Given
+indexed by identity and these four coordinates. Repeated requests
+for the same tuple read the same cell. Include the input coordinate
+in every corruption response and in each epoch hybrid. Both games read the same entries. Given
 equal histories and shared environment coins the next request and response
 agree, including adaptive requests, so induction gives identical histories.
 If each successive epoch hybrid instead differs by at most a_j against

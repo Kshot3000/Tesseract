@@ -42,6 +42,15 @@
 //!   crate's sequential start-scan; this harness invents no faster
 //!   construction. If proving is a sequential loop, that is what is
 //!   measured here.
+//! - **Period-1 anchor derivation (issue #538).** After the period-0
+//!   certificate loop, each key is evolved once and its first
+//!   period-1 anchor is derived (`anchor_for` at round `ROUNDS`).
+//!   `evolve()` drops the cached bottom tree, so this first touch
+//!   re-pays the `ensure_bottom` build exactly as the period-0
+//!   derivation did. Evolve, first period-1 derivation, period-1
+//!   registration, and a second period-1 touch (the once-per-period
+//!   re-check) are each timed separately; the period-0 prove,
+//!   register and cast timings above are untouched.
 //!
 //! Research/test only: no fees, no real funds, no mainnet. Every number
 //! this program prints is measured on the machine it runs on.
@@ -227,6 +236,56 @@ fn main() {
         proves.iter().min().unwrap(),
         proves.iter().max().unwrap()
     );
+
+    // Period-1 anchor derivation (issue #538): the first period-1
+    // touch after evolve(). `evolve()` sets `bottom = None`, so the
+    // first `anchor_for` at round ROUNDS (period 1, the key's new
+    // current period) re-runs `ensure_bottom` — the same build the
+    // period-0 derivation paid. Evolve, first derivation, period-1
+    // registration and a second touch are timed separately; the
+    // period-0 timings above are untouched.
+    let t0 = Instant::now();
+    for key in keys.iter_mut() {
+        assert!(key.evolve(), "evolve into period 1 failed");
+    }
+    println!("period-1: evolve {n} seats: {:?}", t0.elapsed());
+
+    let t0 = Instant::now();
+    let anchors1: Vec<_> = (0..n)
+        .map(|i| {
+            let a = anchor_for(&mut keys[i], &c, ROUNDS)
+                .unwrap_or_else(|| die("period-1 anchor_for failed"));
+            assert_eq!(a.period, 1, "period-1 anchor has wrong period");
+            a
+        })
+        .collect();
+    println!(
+        "period-1: derive {n} anchors (first bottom-tree build each, after evolve): {:?}",
+        t0.elapsed()
+    );
+    let t0 = Instant::now();
+    for (i, a) in anchors1.into_iter().enumerate() {
+        book.register(&c, i as u32, a)
+            .unwrap_or_else(|e| die(&format!("period-1 anchor register failed: {e:?}")));
+    }
+    println!("period-1: register {n} anchors: {:?}", t0.elapsed());
+
+    // Once-per-period re-check: a second touch of the same period
+    // must hit the cached bottom tree and cost no build.
+    let t0 = Instant::now();
+    for key in keys.iter_mut() {
+        assert_eq!(
+            anchor_for(key, &c, ROUNDS)
+                .unwrap_or_else(|| die("period-1 re-touch anchor_for failed"))
+                .period,
+            1
+        );
+    }
+    println!(
+        "period-1: re-touch {n} anchors (cached bottom tree): {:?}",
+        t0.elapsed()
+    );
+
     println!(
         "done: N_c = {n} — every prove above measured on this machine, single-threaded; all {NPROVE} certificates verified true"
     );

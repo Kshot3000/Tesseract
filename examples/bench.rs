@@ -3,6 +3,7 @@
 //!     cargo run --release --example bench
 //!     cargo run --release --example bench -- wots-verify   # issue #57: verify throughput
 //!     cargo run --release --example bench -- wots-verify-w256  # issue #117: same protocol at w=256
+//!     cargo run --release --example bench -- aura-verify   # issue #115: PQ AURA seal verify throughput
 
 use std::time::Instant;
 
@@ -50,9 +51,13 @@ fn main() {
             wots_verify_w256();
             return;
         }
+        ["aura-verify"] => {
+            aura_verify();
+            return;
+        }
         _ => {
             eprintln!(
-                "unknown argument(s) {} — usage: bench [wots-verify | wots-verify-w256]",
+                "unknown argument(s) {} — usage: bench [wots-verify | wots-verify-w256 | aura-verify]",
                 args.join(" ")
             );
             std::process::exit(2);
@@ -403,4 +408,140 @@ fn wots_verify_w256() {
 
     assert_eq!(ok_a, n_a);
     assert_eq!(ok_c, n_c);
+}
+
+/// PQ AURA block-seal verification throughput (issue #115, SPEC §9).
+///
+/// Single-threaded, release build. Times `AuraChainState::check_header` —
+/// the full `sc-consensus-aura` check path with the hash-KES seal (SPEC
+/// §9, `src/aura.rs`) — over a pre-built chain of sealed headers: single
+/// verifies at state N = 10,000 and a sequential batch of 1,000. The seal
+/// parameters mirror `examples/aura.rs` (Midnight profile, 4 authorities,
+/// 1,024 turns/period x 64 periods, turn-indexed keys, full+short seal
+/// forms). Every measured verify is asserted to succeed, so a silently-
+/// failing check cannot produce a fast number. Chain build (keygen, tree
+/// builds, signing) is setup and not timed. New strict-dispatch mode: the
+/// default bench output is unchanged.
+fn aura_verify() {
+    use tesseract::aura::{self, AuraChainState, AuraConfig, AURA_ENGINE_ID};
+    use tesseract::grandpa::{DigestItem, SubstrateHeader};
+    use tesseract::hashkes::HashKesSecret;
+    use tesseract::profile::{demo_chain, vote_key_seed, Protocol};
+
+    const AUTHORITIES: usize = 4;
+    const TURNS: u64 = 1024;
+    const PERIODS: u32 = 64;
+    const N_TOTAL: u64 = 10_000;
+    const N_BATCH: u64 = 1_000;
+
+    println!(
+        "PQ AURA seal verification throughput (issue #115)\n\
+         parameters: Midnight profile, {AUTHORITIES} authorities, {TURNS} turns/period x \
+         {PERIODS} periods, turn-indexed hash-KES keys, full+short seal forms\n\
+         single-threaded, release build"
+    );
+
+    let chain = demo_chain("midnight");
+    let mut keys: Vec<HashKesSecret> = (0..AUTHORITIES)
+        .map(|i| {
+            HashKesSecret::generate(
+                &vote_key_seed(&[i as u8 + 1; 32], &chain, Protocol::MidnightAura, 0),
+                PERIODS,
+                TURNS,
+            )
+        })
+        .collect();
+    let cfg = AuraConfig {
+        chain,
+        authorities: keys.iter().map(HashKesSecret::public_key).collect(),
+        first_slot: 0,
+        turns_per_period: TURNS,
+        max_periods: PERIODS,
+        allowed_drift: 0,
+    };
+
+    // Pre-build the chain: one sealed header per slot, slots 0..N_TOTAL,
+    // each sealed by its author under the branch state at that point (an
+    // author's first block of a period is the full form, the rest short).
+    // Tree builds and signing happen here — setup, not timed.
+    let mut tip = SubstrateHeader {
+        parent_hash: [0; 32],
+        number: 1_000_000,
+        state_root: [1; 32],
+        extrinsics_root: [2; 32],
+        digest: vec![],
+    };
+    let mut probe = AuraChainState::default();
+    let mut headers: Vec<SubstrateHeader> = Vec::with_capacity(N_TOTAL as usize);
+    let (mut n_full, mut n_short) = (0u64, 0u64);
+    for slot in 0..N_TOTAL {
+        let a = cfg
+            .author_of(slot)
+            .expect("4 authorities: slot % 4 is always defined");
+        let anchored = probe.anchored_for(&cfg, slot);
+        let h = aura::seal(
+            &cfg,
+            SubstrateHeader {
+                parent_hash: tip.hash(),
+                number: tip.number + 1,
+                state_root: [slot as u8; 32],
+                extrinsics_root: [7; 32],
+                digest: vec![DigestItem::PreRuntime(
+                    AURA_ENGINE_ID,
+                    slot.to_le_bytes().to_vec(),
+                )],
+            },
+            &mut keys[a],
+            anchored,
+        )
+        .expect("seal builds");
+        if anchored {
+            n_short += 1;
+        } else {
+            n_full += 1;
+        }
+        probe.check_header(&cfg, &h, slot).expect("probe check");
+        tip = h.clone();
+        headers.push(h);
+    }
+    println!(
+        "chain: {N_TOTAL} sealed headers, slots 0..{}, {n_full} full seals / {n_short} short seals",
+        N_TOTAL - 1
+    );
+
+    // (a) single seal verify: N_TOTAL back-to-back check_header calls over
+    // the chain with one fresh branch state, per-op timing.
+    let t = Instant::now();
+    let mut ok_a = 0u64;
+    let mut st = AuraChainState::default();
+    for (i, h) in headers.iter().enumerate() {
+        if st.check_header(&cfg, h, i as u64).is_ok() {
+            ok_a += 1;
+        }
+    }
+    let us_a = t.elapsed().as_secs_f64() * 1e6 / N_TOTAL as f64;
+    println!(
+        "(a) single seal verify (check_header)          {us_a:>9.1} µs/op  {:>10.0} ops/s  (N={N_TOTAL}, ok={ok_a})",
+        1e6 / us_a
+    );
+
+    // (b) sequential batch of N_BATCH seal verifies: fresh branch state,
+    // the first 1,000 headers of the chain, reported as total time — the
+    // sequential import loop a syncing node would run.
+    let t = Instant::now();
+    let mut ok_b = 0u64;
+    let mut st = AuraChainState::default();
+    for (i, h) in headers.iter().take(N_BATCH as usize).enumerate() {
+        if st.check_header(&cfg, h, i as u64).is_ok() {
+            ok_b += 1;
+        }
+    }
+    let total_b = t.elapsed().as_secs_f64() * 1e3;
+    println!(
+        "(b) batch of {N_BATCH} sequential seal verifies      {total_b:>9.1} ms total  {:>10.0} ops/s  (ok={ok_b})",
+        N_BATCH as f64 / (total_b / 1e3)
+    );
+
+    assert_eq!(ok_a, N_TOTAL);
+    assert_eq!(ok_b, N_BATCH);
 }

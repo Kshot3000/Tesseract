@@ -2,11 +2,22 @@
 
 Record of the first-ever GPU run of `bench/gpu-wots`, originally reported
 as a comment on issue #517 (Hermes seat, 2026-12-19T05:45:10Z) and landed
-here as a citable repo record by packet #530. Every number below is
-**Measured** on alien and transcribed verbatim from that report; nothing
-was re-run for this record. This file covers the WOTS+ chain-hashing
+here as a citable repo record by packet #530. The original figures below
+are **Measured** on alien and transcribed verbatim from that report;
+nothing was re-run for this record. This file covers the WOTS+ chain-hashing
 verify kernel only — it makes no end-to-end certificate-verify claim.
 Research/test only: no fees, no real funds, no mainnet.
+
+Correction (#541, from the #537 confirm verdict, PR #539): the headline
+GPU0 figure at batch 131,072 is superseded. The 06:37:53Z re-report
+reproduces; the 05:45:10Z GPU0 idle-window figure (143.508 ms /
+913,344 sigs/s) does not. The corrected headline is the #537 fresh
+**Measured** pair — GPU0 35.016–35.826 ms / 3,658,550–3,743,193 sigs/s
+and GPU1 32.937–33.351 ms / 3,930,109–3,979,475 sigs/s, fresh
+GPU0/GPU1 ratio 1.06–1.07×, not 3–9× — in the confirm section below.
+The original figures are kept visible and marked superseded, not deleted.
+Root cause of the depressed 05:45 GPU0 state stays **Gap**; the SHA-256
+GPU path stays **Gap**.
 
 ## Recorded environment
 
@@ -50,7 +61,13 @@ Single-thread ≈ 20.5–20.9k sigs/s (≈ 48 µs/verify), consistent with
 84.3k sigs/s in this table; 89.8k sigs/s (1,460.188 ms) at batch
 131,072 in the crossover comparison run below.
 
-## GPU results, idle window (re-run; both cards, oracle-verified)
+## GPU results, idle window (re-run; both cards, oracle-verified) — SUPERSEDED for the GPU0 headline by #537
+
+The tables below are the original 2026-12-19T05:45:10Z report, kept
+verbatim. The GPU0 batch-131,072 figure in them (143.508 ms /
+913,344 sigs/s) is superseded by the #537 confirm verdict in the
+next section; the GPU1 figure (30.689 ms / 4,270,991 sigs/s) is
+consistent with the fresh #537 runs within ~8%.
 
 ```
 GPU1 (compute-only card)          e2e ms    sigs/s    kernel Gcomp/s
@@ -69,7 +86,34 @@ GPU0 (display card)               e2e ms    sigs/s    kernel Gcomp/s
 ```
 
 GPU1 reaches **4,270,991 sigs/s** at batch 131,072 (30.689 ms e2e,
-kernel 2.306 Gcomp/s); GPU0 reaches 913,344 sigs/s at the same batch.
+kernel 2.306 Gcomp/s); GPU0 reaches 913,344 sigs/s at the same batch
+— GPU0 figure **superseded** by #537 below.
+
+## Confirm re-run (#537, PR #539) — corrected headline
+
+Fresh runs on alien, 2026-12-19T17:58:26Z–18:03:28Z, batch 131,072,
+two invocations per card, `bench/gpu-wots` harness unmodified, all
+oracle-checked (18,725 rejected each). Full verbatim run output is in
+`bench/results/gpu-wots-confirm.md` (PR #539); this section carries
+the verdict into the landed record.
+
+| Card / figure | 05:45:10Z report (Cited, superseded for GPU0) | 06:37:53Z re-report (Cited) | Fresh #537 (Measured) |
+|---|---|---|---|
+| GPU0 end-to-end | 143.508 ms / 913,344 sigs/s (idle re-run); first run 356.216 ms / 368k | run 1 201.7 ms / 649,904; confirm 33.4 ms / 3,919,581 | 35.016–35.826 ms / 3,658,550–3,743,193 |
+| GPU0 kernels | 0.260 Gcomp/s | run 1 197.7 ms / 0.181; confirm 17.8 ms / 2.011 | 17.303–18.107 ms / 1.978–2.070 Gcomp/s |
+| GPU1 end-to-end | 30.689 ms / 4,270,991 sigs/s | run 1 33.5 ms / 3,914,335; confirm 30.9 ms / 4,242,192 | 32.937–33.351 ms / 3,930,109–3,979,475 |
+| GPU1 kernels | 2.306 Gcomp/s | run 1 15.0 ms / 2.393; confirm 15.5 ms / 2.306 | 15.535–15.542 ms / 2.305–2.306 Gcomp/s |
+| GPU0/GPU1 ratio | 3–9× (attributed to display-card contention) | ~6× run 1 to confirm (attributed to clock/thermal state) | **1.06–1.07×** end-to-end (kernel-rate ratio 1.11–1.17×) |
+
+Verdict (**Measured**): the 06:37:53Z re-report reproduces on both
+cards; the 05:45:10Z GPU0 idle-window figure does not (fresh GPU0 is
+4.05× faster end-to-end than 143.508 ms). The asymmetry is not a
+fixed property of the display card — GPU0 read ~35 ms here with the
+desktop processes still resident on its UUID. Why GPU0 was depressed
+in the 05:45 and 06:37 run-1 passes is **Gap**: before/after idle
+`nvidia-smi` samples do not capture in-kernel clocks. Only batch
+131,072 was re-run for #537; no other batch size is re-stated here.
+SHA-256 GPU path stays **Gap**.
 
 ## First run (model-serving window)
 
@@ -77,9 +121,19 @@ Preflight showed 47–50% util on both cards. GPU1 similar to the re-run
 (131,072: 37.041 ms e2e, 3.54M sigs/s, 1.638 Gcomp/s); GPU0 markedly
 slower (131,072: 356.216 ms e2e, 368k sigs/s, 0.096 Gcomp/s).
 GPU0's slowness reproduced in the idle re-run (0.260 vs 2.306 Gcomp/s),
-so it is not a one-off.
+so it is not a one-off — in the 05:45 report. The #537 confirm runs
+(above) do not reproduce it: fresh GPU0 is 1.978–2.070 Gcomp/s, close
+to GPU1's 2.305–2.306. The 05:45 first-run figure is likewise
+superseded as a headline.
 
-## The GPU0/GPU1 asymmetry finding
+## The GPU0/GPU1 asymmetry finding — SUPERSEDED by #537
+
+The following was the 05:45 report's conclusion. It is kept for the
+record, but the fresh #537 runs refute the fixed-asymmetry reading:
+GPU0/GPU1 is 1.06–1.07× end-to-end at batch 131,072, not 3–9×, with
+desktop processes still resident on GPU0's UUID. The mechanism behind
+the depressed 05:45 GPU0 state is **Gap** (see confirm section above);
+prefer-compute-only-cards remains a caution, not a measured 3–9× rule.
 
 GPU0 is the **display card** — the Windows-side process list shows
 explorer/DWM composition, NVIDIA overlay, the Hermes desktop app, and
@@ -97,19 +151,29 @@ GPU1 wins from batch 64 up (0.640 vs 1.415 ms) and is **47.6× the
 sigs/s); GPU0 also wins from batch 64 up (0.751 vs 1.617 ms; 11× the
 6-thread CPU at 131,072) but loses at batch 1, where GPU
 context/launch overhead dominates and the CPU wins everywhere.
+The GPU0 11× figure rests on the superseded 05:45 GPU0 e2e time and
+is not carried forward as a headline; the #537 fresh GPU0 e2e time
+(35.016–35.826 ms) is in the same range as fresh GPU1. The batch-64
+and batch-1 statements are from the original single run and were
+not re-run by #537.
 
 ## Limits and Gaps
 
 - **SHA-256: Gap.** The repo has no GPU SHA-256 bench path (the crate
   hashes with BLAKE2b throughout). Only BLAKE2b was measured.
 - Single-shot medians (3 timed reps) on a shared host with a resident
-  model on both cards; GPU0 numbers are contention-depressed and
-  reproducible-but-environmental. No exclusive-access window was
-  available (model stays resident per directive).
-- Kernel rates vary with batch and card (0.002–2.31 Gcomp/s observed);
-  the peak (2.31) is at batch 16k–131k on the compute-only card. The
-  rate *drop* at large batches on GPU0 (0.56 → 0.26) was not
-  root-caused beyond the display-card contention evidence above.
+  model on both cards. The original GPU0 numbers were
+  contention-depressed; #537's fresh GPU0 numbers (35.016–35.826 ms)
+  are not, so the depressed state is transient, not a fixed GPU0
+  property. No exclusive-access window was available (model stays
+  resident per directive).
+- Kernel rates vary with batch and card (0.002–2.31 Gcomp/s observed
+  in the original report, peak 2.31 at batch 16k–131k on the
+  compute-only card; fresh #537 batch-131,072 rates 1.978–2.070
+  on GPU0 and 2.305–2.306 on GPU1). The rate *drop* at large batches
+  on GPU0 (0.56 → 0.26) in the 05:45 report was not root-caused and
+  does not reproduce in #537 — root cause of the depressed 05:45
+  GPU0 state stays **Gap**.
 - Scope: this record is the WOTS+ chain-hashing verify kernel only.
   No end-to-end certificate-verify claim is made here.
 
@@ -117,3 +181,9 @@ Source report: issue #517, Hermes seat report comment
 2026-12-19T05:45:10Z (Part 2.1). Raw logs (alien): `/root/517-wots-cpu.log`,
 `/root/517-wots-gpu0.log`, `/root/517-wots-gpu1.log`,
 `/root/517-wots-gpu0-rerun.log`, `/root/517-wots-gpu1-rerun.log`.
+
+Correction source (#541): issue #537, Hermes seat DONE checkpoint
+2026-12-19T18:18:57Z; confirm record `bench/results/gpu-wots-confirm.md`
+(PR #539, head b893003). Raw logs (alien): `/root/537-gpu0-run1.log`,
+`/root/537-gpu0-run2.log`, `/root/537-gpu1-run1.log`,
+`/root/537-gpu1-run2.log`.

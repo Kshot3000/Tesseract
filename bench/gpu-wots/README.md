@@ -84,4 +84,6 @@ verified about 17,000 signatures/s on one thread and about 64,000/s on four,
 and the C++ host path was about 15% slower than Rust per core. The CPU-path
 parity itself is re-run in CI (`gpu-wots-cpu`). Both CUDA probes compile for
 sm_86 under nvcc 13.5 with every warning
-an error, in CI (`cuda-compile`). GPU execution is unverified.
+an error, in CI (`cuda-compile`). GPU execution has been run on Alien
+(2x RTX 3090); the first hardware record is
+`bench/results/gpu-wots-cuda.md` (issue #530, source report #517).

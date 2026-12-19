@@ -85,6 +85,11 @@ At Cardano's mainnet KES parameters, on alien real hardware (WSL2, i9-11900KF; 2
 - `tess_hkes_anchor` with the bottom tree already built printed **0.000 s** (< 0.5 ms) — the leg the 2026-12-10 record asserted to take under 1.0 s without printing it.
 - The period's first signature (warm-up, 129,600-leaf build) printed **14.89 s** in this run; the 2026-12-10 record's range is 15.8–16.0 s (different runs, both Measured).
 
+At Cardano's mainnet KES parameters, on alien real hardware (WSL2, i9-11900KF; 2026-12-19, `bench/results/ffi-steady-state.md`):
+
+- After the period's first signature (13.43 s build in that run), each subsequent plain `tess_hkes_sign` call is **36.3/50.8/53.3/98.8 us min/median/mean/max** over 128 calls (offsets 1..128) — ~50 us median on this machine: the steady-state figure PR #229's review left unmeasured. The bottom tree is cached per period in the key handle (`src/hashkes.rs` `ensure_bottom`); each steady call is a derivation + one WOTS+ signature + a merkle path — no rebuild.
+- Crossing a period: `tess_hkes_evolve_to` took **284.0 us** and drops the cached tree; the next period's first signature rebuilds it (**12.86 s**), and steady state is re-established (8 calls: 41.1/41.7/44.4/51.7 us). A deployment also pays checkpoint persistence and any production anchor's work — not measured here (Gap).
+
 ## What a Cardano integration would still need
 
 These bindings are the crypto half of an integration. The rest does not fit `cardano-crypto-class` as it stands:

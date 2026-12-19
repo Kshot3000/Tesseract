@@ -1,15 +1,13 @@
 
 # Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight
 
-White paper, draft 0.9, 14 December 2026. Research prototype, not audited.
+White paper, draft 0.10, 19 December 2026. Research prototype, not audited.
 
-Draft 0.9 records the merged progress since draft 0.8 and corrects what later review found:
-- **Rollback protection for the block forger, in a reference model.** An external monotonic anchor reserves each hash-KES position before signing and carries signer-scoped key history; simulated same- and cross-period local rollbacks reopened nothing (PRs #222, #230, #262, section 4.4). A production adapter and vote, AURA and GRANDPA wiring remain gaps.
-- **Bindings and a verify-only light client.** A C ABI with Haskell bindings exposes the primitives (PR #225), and a WebAssembly client validates a chain from public genesis in Node and Chromium (PR #235, section 9). No Cardano or Midnight node uses either yet.
-- **Implementation hardening.** A recorded 69,000,000-case decoder fuzz run (PR #217), atomic ledger application, parameter-bound hash-KES derivation, exact chain-record duplicate handling (not duplicate iVRF roots) and forward-only-key preflight across signing paths (section 9). This is not an external audit.
-- **GPU parity, not GPU speed.** CUDA Merkle outputs matched the BLAKE2b-256 oracle, while the GPU was slower end to end at the largest measured size (PR #316, section 9).
-- **Cardano migration preparation.** A CIP-style draft now sits in the repository (PR #393). It has not been submitted, has no CIP number, and adds no Cardano ledger, hard-fork, wallet or node work.
-- **Two corrections stay in front.** Seeded simulator numbers spanning three or more epochs predate the open epoch-nonce defect in issue #285 and may move. Open proof research also found a hole in section 4.3's printed `Late` step, duplicate-root correlation and an empty-window beacon counterexample; PRs #392, #394 and #395 are unmerged, and all four proof gaps remain gaps (sections 6.3 and 10).
+Draft 0.10 records implementation measurements merged through [`4b5f2d4`](https://github.com/Kshot3000/Tesseract/commit/4b5f2d46f69f211340fea6be3d02728337903f2b) (19 December 2026). These are benchmark results and integration research, not new security proofs or deployment evidence:
+- **Cardano signing through the C ABI.** The bench measured 50.8 µs median after the first signature in a period; first signatures in the two measured periods took 13.43 s and 12.86 s. A separate matched run measured a 0.3 µs median difference for an in-memory anchor callback, within timing jitter. Production anchor and durable checkpoint costs remain unmeasured (PRs #523 and #525; section 8.7).
+- **Cardano Leios research.** Merged certificate measurements report sizes at multiple committee scales and single-threaded verification of sequential batches. They do not establish network capacity, a Leios integration, or a change to Cardano (PRs #516, #518, #522 and #526; section 8.7).
+- **Midnight AURA seal verification.** The local CPU benchmark reports 55.3–57.4 µs per seal across two runs. It times the reference verifier, not a running Midnight network (PR #527; section 8.7).
+- **What did not change.** All four Praos proof gaps remain open. The epoch-nonce caveat for older simulation results still applies. No audit, upstream adoption, or production deployment is claimed (sections 6.3 and 10).
 
 ## Abstract
 
@@ -1157,6 +1155,19 @@ certificate figure in section 8.5: each node now has
 its own mempool, with registrations gossiped and re-broadcast only by nodes that saw the rollback
 (PR #78, `bench/results/per-node-mempools.md`); and QUASI, a recent quorum-attestation scheme, was
 compared and is not a finality certificate (PR #77, `docs/vote-aggregation.md`).
+
+### 8.7 Recent implementation benchmarks [Measured]
+
+These are component measurements from the repository's Alien workstation
+(Intel Core i9-11900KF, WSL2, CPU only). They supplement the preceding
+sections; they are not end-to-end node benchmarks.
+
+| Component | Observed result | Scope and evidence |
+|---|---|---|
+| Cardano hash-KES signing through the C ABI | **50.8 µs** median over 128 steady-state calls. First signature of period 0: **13.43 s**; first signature of period 1: **12.86 s**. | One key at Cardano mainnet KES parameters; key generation not timed. Neither checkpoint persistence nor a production anchor was measured. [Raw record](https://github.com/Kshot3000/Tesseract/blob/4b5f2d46f69f211340fea6be3d02728337903f2b/bench/results/ffi-steady-state.md). |
+| C ABI in-memory anchor callback | **49.9 µs** median plain, **50.2 µs** median with the callback (64 matched pairs). | Difference is within call-to-call jitter. No TPM, HSM or remote witness was measured. [Raw record](https://github.com/Kshot3000/Tesseract/blob/4b5f2d46f69f211340fea6be3d02728337903f2b/bench/results/ffi-anchor-overhead.md). |
+| Leios short-vote certificate prototype | **117,518 B** at 208 seats and **209,732 B** at 1,500 seats in the size run. In a separate run, median wall time for 100 sequential verifications was **0.866 s** and **1.459 s** at those two scales. | Two local experiments with different scopes; batches are sequential, not a parallel verifier. No network latency or throughput, node integration, or timing under load is established. [Size record](https://github.com/Kshot3000/Tesseract/blob/4b5f2d46f69f211340fea6be3d02728337903f2b/bench/results/leios-cert-scales.md) and [verification record](https://github.com/Kshot3000/Tesseract/blob/4b5f2d46f69f211340fea6be3d02728337903f2b/bench/results/leios-cert-verify-batch.md). |
+| Midnight AURA reference seal verifier | **55.3–57.4 µs** per seal across two 10,000-operation runs; **52.6–55.2 ms** total for 1,000 sequential verifications. | Single-threaded measurements of the reference `check_header` path, not chain sync or finality. [Raw record](https://github.com/Kshot3000/Tesseract/blob/4b5f2d46f69f211340fea6be3d02728337903f2b/bench/results/aura-verify.md). |
 
 ## 9. Hardware and "AI attacks"
 

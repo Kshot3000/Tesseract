@@ -2,15 +2,16 @@
 //! (`bench/gpu-wots/`). Research only: synthetic, public test keys; nothing
 //! here touches a real key, the chain or consensus.
 //!
-//! cargo run --release --example gpu_wots -- gen <count> <dir> [seed]
+//! cargo run --release --example gpu_wots -- gen <count> <dir> [seed] [blake2b|sha256]
 //!   Writes <dir>/in.bin (records), <dir>/want.bin (what Tesseract's own
-//!   `wots::pk_from_sig::<Blake2b>` returns for each record, the oracle) and
+//!   `wots::pk_from_sig` returns for each record under the selected hash,
+//!   the oracle; default blake2b, issue #546 adds sha256) and
 //!   <dir>/keys.bin (each signer's public key). Every 7th record is tampered
 //!   (one bit of the signature or of the digest), so its implied key must
 //!   differ from the signer's. Every 97th record from the 5th on is an edge
 //!   case: an all-zero digest, an all-ones digest, or all-ones addresses.
 //!
-//! cargo run --release --example gpu_wots -- bench <dir> [reps]
+//! cargo run --release --example gpu_wots -- bench <dir> [reps] [blake2b|sha256]
 //!   Times `pk_from_sig` over the same records on one thread and on every
 //!   core, the baseline any GPU number must be read against.
 //!
@@ -20,10 +21,21 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::Instant;
 use tesseract::hash::h;
-use tesseract::wots::{self, Blake2b, Node, LEN, N};
+use tesseract::wots::{self, Blake2b, DomainHash, Node, Sha256, LEN, N};
 
 const REC: usize = N + 24 + N + LEN * N;
 const MAX: usize = 1 << 18;
+
+/// Parse a trailing hash selector: "blake2b" (the original path) or
+/// "sha256" (issue #546). Anything else dies, so a typo never silently
+/// measures the wrong hash.
+fn parse_hash(s: &str) -> &'static str {
+    match s {
+        "blake2b" => "blake2b",
+        "sha256" => "sha256",
+        _ => die(&format!("unknown hash {s:?} (expected blake2b or sha256)")),
+    }
+}
 
 fn die(msg: &str) -> ! {
     eprintln!("gpu_wots: {msg}");
@@ -64,13 +76,13 @@ fn parse(bytes: &[u8]) -> Vec<Rec> {
         .collect()
 }
 
-fn verify_all(recs: &[Rec]) -> Vec<Node> {
+fn verify_all<H: DomainHash>(recs: &[Rec]) -> Vec<Node> {
     recs.iter()
-        .map(|r| wots::pk_from_sig::<Blake2b>(&r.sig, &r.ps, &r.addr, &r.msg).unwrap())
+        .map(|r| wots::pk_from_sig::<H>(&r.sig, &r.ps, &r.addr, &r.msg).unwrap())
         .collect()
 }
 
-fn gen(count: usize, dir: &Path, seed: u64) {
+fn gen<H: DomainHash>(count: usize, dir: &Path, seed: u64) {
     if count == 0 || count > MAX {
         die("count must be 1..262144");
     }
@@ -125,8 +137,8 @@ fn gen(count: usize, dir: &Path, seed: u64) {
                             6 => [0xffu8; N],
                             _ => node("bench/gpu-wots/msg", seed, i),
                         };
-                        let mut sig = wots::sign::<Blake2b>(&secret, &ps, &addr, &msg);
-                        let key = wots::pk_from_sig::<Blake2b>(&sig, &ps, &addr, &msg).unwrap();
+                        let mut sig = wots::sign::<H>(&secret, &ps, &addr, &msg);
+                        let key = wots::pk_from_sig::<H>(&sig, &ps, &addr, &msg).unwrap();
                         if i % 7 == 3 {
                             let b = (i as usize * 31) % (LEN * N + N);
                             if b < N {
@@ -144,7 +156,7 @@ fn gen(count: usize, dir: &Path, seed: u64) {
                             inp.extend_from_slice(c);
                         }
                         want.extend_from_slice(
-                            &wots::pk_from_sig::<Blake2b>(&sig, &ps, &addr, &msg).unwrap(),
+                            &wots::pk_from_sig::<H>(&sig, &ps, &addr, &msg).unwrap(),
                         );
                         keys.extend_from_slice(&key);
                     }
@@ -204,7 +216,7 @@ fn read_capped(path: &Path, max: u64, what: &str) -> Vec<u8> {
     fs::read(path).unwrap_or_else(|e| die(&format!("{what}: {e}")))
 }
 
-fn bench(dir: &Path, reps: usize) {
+fn bench<H: DomainHash>(dir: &Path, reps: usize) {
     if !(1..=20).contains(&reps) {
         die("reps must be 1..20");
     }
@@ -222,7 +234,7 @@ fn bench(dir: &Path, reps: usize) {
     let mut all = vec![];
     for _ in 0..reps {
         let t = Instant::now();
-        let out = verify_all(&recs);
+        let out = verify_all::<H>(&recs);
         one.push(t.elapsed().as_secs_f64());
         if out.concat() != want {
             die("single-thread output differs from want.bin");
@@ -231,7 +243,7 @@ fn bench(dir: &Path, reps: usize) {
         let out: Vec<Node> = std::thread::scope(|s| {
             let hs: Vec<_> = recs
                 .chunks(per)
-                .map(|c| s.spawn(move || verify_all(c)))
+                .map(|c| s.spawn(move || verify_all::<H>(c)))
                 .collect();
             hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
         });
@@ -251,10 +263,47 @@ fn main() {
             .unwrap_or_else(|_| die(&format!("not a number: {s}")))
     };
     match a.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["gen", n, d] => gen(num(n) as usize, Path::new(d), 20261211),
-        ["gen", n, d, s] => gen(num(n) as usize, Path::new(d), num(s)),
-        ["bench", d] => bench(Path::new(d), 5),
-        ["bench", d, r] => bench(Path::new(d), num(r) as usize),
-        _ => die("usage: gpu_wots gen <count> <dir> [seed] | bench <dir> [reps]"),
+        ["gen", n, d] => gen::<Blake2b>(num(n) as usize, Path::new(d), 20261211),
+        ["gen", n, d, s] => match parse_hash_or_seed(s) {
+            Parsed::Hash("sha256") => gen::<Sha256>(num(n) as usize, Path::new(d), 20261211),
+            Parsed::Hash(_) => gen::<Blake2b>(num(n) as usize, Path::new(d), 20261211),
+            Parsed::Seed(seed) => gen::<Blake2b>(num(n) as usize, Path::new(d), seed),
+        },
+        ["gen", n, d, s, h] => match parse_hash(h) {
+            "sha256" => gen::<Sha256>(num(n) as usize, Path::new(d), num(s)),
+            _ => gen::<Blake2b>(num(n) as usize, Path::new(d), num(s)),
+        },
+        ["bench", d] => bench::<Blake2b>(Path::new(d), 5),
+        ["bench", d, r] => match parse_hash_or_seed(r) {
+            Parsed::Hash("sha256") => bench::<Sha256>(Path::new(d), 5),
+            Parsed::Hash(_) => bench::<Blake2b>(Path::new(d), 5),
+            Parsed::Seed(reps) => bench::<Blake2b>(Path::new(d), reps as usize),
+        },
+        ["bench", d, r, h] => match parse_hash(h) {
+            "sha256" => bench::<Sha256>(Path::new(d), num(r) as usize),
+            _ => bench::<Blake2b>(Path::new(d), num(r) as usize),
+        },
+        _ => die(
+            "usage: gpu_wots gen <count> <dir> [seed] [blake2b|sha256] | bench <dir> [reps] [blake2b|sha256]",
+        ),
+    }
+}
+
+enum Parsed {
+    Hash(&'static str),
+    Seed(u64),
+}
+
+/// A trailing argument is either a hash name or a number (seed / reps);
+/// a hash name wins only when it is exactly "blake2b" or "sha256".
+fn parse_hash_or_seed(s: &str) -> Parsed {
+    if s == "blake2b" || s == "sha256" {
+        Parsed::Hash(parse_hash(s))
+    } else {
+        Parsed::Seed(
+            s.parse::<u64>().unwrap_or_else(|_| {
+                die(&format!("expected a number or blake2b/sha256, got {s:?}"))
+            }),
+        )
     }
 }

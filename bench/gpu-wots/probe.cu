@@ -247,12 +247,19 @@ struct DeviceBuffer {
         using FnTemp = int (*)(void *, int, unsigned *);
         using FnUtil = int (*)(void *, void *);
         using FnByPci = int (*)(const char *, void **);
+        using FnUInt = int (*)(void *, unsigned *);
         FnInit p_init = nullptr;
         FnClock p_clock = nullptr;
         FnPower p_power = nullptr;
         FnTemp p_temp = nullptr;
         FnUtil p_util = nullptr;
         FnByPci p_by_pci = nullptr;
+        // Issue #569: PCIe link width/generation, same dynamic-load pattern.
+        FnUInt p_max_width = nullptr;
+        FnUInt p_curr_width = nullptr;
+        FnUInt p_max_gen = nullptr;
+        FnUInt p_curr_gen = nullptr;
+        std::string pci_line;  // filled by load_for_pci(); one '# pci' header line
         struct UtilRates { uint32_t gpu; uint32_t mem; };
         void load() {
         #if defined(__linux__)
@@ -278,6 +285,10 @@ struct DeviceBuffer {
             p_temp = reinterpret_cast<FnTemp>(sym("nvmlDeviceGetTemperature"));
             p_util = reinterpret_cast<FnUtil>(sym("nvmlDeviceGetUtilizationRates"));
             p_by_pci = reinterpret_cast<FnByPci>(sym("nvmlDeviceGetHandleByPciBusId_v2"));
+            p_max_width = reinterpret_cast<FnUInt>(sym("nvmlDeviceGetMaxPcieLinkWidth"));
+            p_curr_width = reinterpret_cast<FnUInt>(sym("nvmlDeviceGetCurrPcieLinkWidth"));
+            p_max_gen = reinterpret_cast<FnUInt>(sym("nvmlDeviceGetMaxPcieLinkGeneration"));
+            p_curr_gen = reinterpret_cast<FnUInt>(sym("nvmlDeviceGetCurrPcieLinkGeneration"));
         if (p_init() != 0) throw std::runtime_error("gpu-capture: nvmlInit failed");
     }
     // Resolve the NVML handle from the CUDA device's PCI bus id. On this
@@ -287,6 +298,16 @@ struct DeviceBuffer {
     void load_for_pci(const char *pci_bus_id) {
         if (p_by_pci(pci_bus_id, &dev) != 0)
             throw std::runtime_error(std::string("gpu-capture: nvmlDeviceGetHandleByPciBusId_v2 failed for ") + pci_bus_id);
+        // Issue #569: record each PCIe query's RC; a failed query reports
+        // its RC and no value, never a guessed width/generation.
+        auto query = [&](FnUInt fn, const char *name) {
+            unsigned v = 0;
+            int rc = fn ? fn(dev, &v) : -1;
+            return std::string(name) + "=" + (rc == 0 ? std::to_string(v) : "rc" + std::to_string(rc));
+        };
+        pci_line = "# pci bus_id=" + std::string(pci_bus_id) + " " + query(p_max_width, "max_width")
+                   + " " + query(p_curr_width, "curr_width") + " " + query(p_max_gen, "max_gen")
+                   + " " + query(p_curr_gen, "curr_gen");
     }
         void poll_loop(std::chrono::steady_clock::time_point t0) {
             while (!stop.load()) {
@@ -436,13 +457,21 @@ int main(int argc, char **argv) try {
             if (!tr) throw std::runtime_error("cannot open trace file");
             tr << "# issue #562 gpu-capture; t seconds since capture start; power in W; "
                   "in_kernel=1 iff t inside a rep host bracket (kernel launches + sync)\n"
-               << "# mem_mhz read from nvmlDeviceGetClockInfo type 2: on this driver build type 1 (MEM) returns the SM clock\n"
-               << "t\tsm_mhz\tmem_mhz\tpower_w\ttemp_c\tutil_pct\tin_kernel\n";
+               << "# mem_mhz read from nvmlDeviceGetClockInfo type 2: on this driver build type 1 (MEM) returns the SM clock\n";
+            if (!no_poller && !cap.pci_line.empty()) tr << cap.pci_line << '\n';
+            tr << "t\tsm_mhz\tmem_mhz\tpower_w\ttemp_c\tutil_pct\tin_kernel\n";
             for (const auto &sm : cap.samples) {
                 int inside = 0;
                 for (const auto &w : cap.windows) if (sm.t >= w.first && sm.t <= w.second) { inside = 1; break; }
                 tr << secs(sm.t) << '\t' << sm.sm_mhz << '\t' << sm.mem_mhz << '\t'
                    << (sm.power_mw / 1000.0) << '\t' << sm.temp_c << '\t' << sm.util_pct << '\t' << inside << '\n';
+            }
+            // Issue #569: one summary line per timed rep (rep 1..reps;
+            // windows[0] is the warm-up). kern/e2e are seconds here.
+            for (size_t i = 0; i < kern.size() && i + 1 < cap.windows.size(); i++) {
+                tr << "# rep " << (i + 1) << " kern_ms=" << secs(kern[i] * 1e3)
+                   << " e2e_s=" << secs(e2e[i]) << " win_start=" << secs(cap.windows[i + 1].first)
+                   << " win_end=" << secs(cap.windows[i + 1].second) << '\n';
             }
             if (!no_poller) tr << "# samples=" << cap.samples.size() << " windows=" << cap.windows.size() << '\n';
             else tr << "# no-poller control; samples=0 windows=" << cap.windows.size() << '\n';

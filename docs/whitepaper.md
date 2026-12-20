@@ -1,13 +1,13 @@
 
 # Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight
 
-White paper, draft 0.10, 19 December 2026. Research prototype, not audited.
+White paper, draft 0.11, 20 December 2026. Research prototype, not audited.
 
-Draft 0.10 records implementation measurements merged through [`4b5f2d4`](https://github.com/Kshot3000/Tesseract/commit/4b5f2d46f69f211340fea6be3d02728337903f2b) (19 December 2026). These are benchmark results and integration research, not new security proofs or deployment evidence:
-- **Cardano signing through the C ABI.** The bench measured 50.8 µs median after the first signature in a period; first signatures in the two measured periods took 13.43 s and 12.86 s. A separate matched run measured a 0.3 µs median difference for an in-memory anchor callback, within timing jitter. Production anchor and durable checkpoint costs remain unmeasured (PRs #523 and #525; section 8.7).
-- **Cardano Leios research.** Merged certificate measurements report sizes at multiple committee scales and single-threaded verification of sequential batches. They do not establish network capacity, a Leios integration, or a change to Cardano (PRs #516, #518, #522 and #526; section 8.7).
-- **Midnight AURA seal verification.** The local CPU benchmark reports 55.3–57.4 µs per seal across two runs. It times the reference verifier, not a running Midnight network (PR #527; section 8.7).
-- **What did not change.** All four Praos proof gaps remain open. The epoch-nonce caveat for older simulation results still applies. No audit, upstream adoption, or production deployment is claimed (sections 6.3 and 10).
+Draft 0.11 explains how the timing of a signature depends on its position in a signing period and how Leios certificate costs vary with committee size. Section 8.7 and claims 41–44 use the [measurements available on 19 December](https://github.com/Kshot3000/Tesseract/commit/4b5f2d46f69f211340fea6be3d02728337903f2b).
+- **Cardano.** Preparing a signing tree took seconds on the first call of each measured period. Later calls took microseconds. A pool operator needs both timings to plan for a period boundary.
+- **Leios.** The comparison now covers 208, 500, 900 and 1,500 seats. It separates the size of a typical certificate from the time to verify one or a sequence of 100.
+- **Midnight.** The AURA result measures a reference seal check. It excludes network delivery and finality.
+- **Evidence limits.** The four Praos proof gaps and the caveat for older simulations spanning three or more epochs remain open. This revision adds no new proof or deployment claim.
 
 ## Abstract
 
@@ -34,10 +34,11 @@ schedule, gains a few points of chain share without breaking settlement. Registr
 eclipsed, bounded, adversarially routed or confined to a sparse graph changed no recorded chain
 outcome there, and blocks confined to a sparse graph cost rollbacks but not settlement.
 
-Since draft 0.8, the block forger has gained a tested external monotonic-anchor reference model
-against local rollback, the primitives have C and Haskell bindings, and a verify-only WebAssembly
-client validates chains from public genesis. None of that is node integration or a production
-anchor adapter.
+The reference implementation includes C and Haskell bindings, a verify-only WebAssembly
+client and an in-memory model of rollback protection. In a local C benchmark, the first
+signature of each of two periods took about 13 seconds. The next 128 signatures of the first
+period took a median of 50.8 µs each. This difference makes preparation at a period boundary
+a separate integration requirement. The prototype has no production anchor adapter.
 
 This paper says exactly how much of that is proven. The central claim, that Praos keeps its
 guarantees when its VRF is replaced by the iVRF under Tesseract's commitment-timing rules, is
@@ -1169,6 +1170,35 @@ sections; they are not end-to-end node benchmarks.
 | Leios short-vote certificate prototype | **117,518 B** at 208 seats and **209,732 B** at 1,500 seats in the size run. In a separate run, median wall time for 100 sequential verifications was **0.866 s** and **1.459 s** at those two scales. | Two local experiments with different scopes; batches are sequential, not a parallel verifier. No network latency or throughput, node integration, or timing under load is established. [Size record](https://github.com/Kshot3000/Tesseract/blob/4b5f2d46f69f211340fea6be3d02728337903f2b/bench/results/leios-cert-scales.md) and [verification record](https://github.com/Kshot3000/Tesseract/blob/4b5f2d46f69f211340fea6be3d02728337903f2b/bench/results/leios-cert-verify-batch.md). |
 | Midnight AURA reference seal verifier | **55.3–57.4 µs** per seal across two 10,000-operation runs; **52.6–55.2 ms** total for 1,000 sequential verifications. | Single-threaded measurements of the reference `check_header` path, not chain sync or finality. [Raw record](https://github.com/Kshot3000/Tesseract/blob/4b5f2d46f69f211340fea6be3d02728337903f2b/bench/results/aura-verify.md). |
 
+**Signing at a period boundary.** The first call builds the bottom tree for that
+period. In period 0, the benchmark timed that work at offset 0, then timed 128
+signatures at offsets 1–128. Those later calls ranged from 36.3 to 98.8 µs.
+The first call in period 1 incurred the build cost again. A steady-state median
+therefore cannot answer whether a pool will meet its first signing deadline.
+An integration test should time the first eligible signature across a period
+change with durable state and the intended anchor attached.
+
+**Leios committee sizes.** The following table uses the
+[sequential verification experiment](https://github.com/Kshot3000/Tesseract/blob/4b5f2d46f69f211340fea6be3d02728337903f2b/bench/results/leios-cert-verify-batch.md).
+At each size, the experiment generated 100 distinct short-vote certificates.
+The size columns describe those 100 certificates. The two timing columns give
+medians of five runs on one thread. Each run of the last column verified all
+100 certificates in sequence.
+
+| Seats | Median bytes | Size range (bytes) | One check (ms) | 100 checks (s) |
+|---:|---:|---:|---:|---:|
+| 208 | 118,607 | 110,984–126,230 | 8.643 | 0.866 |
+| 500 | 171,976 | 161,812–182,140 | 11.644 | 1.179 |
+| 900 | 195,936 | 187,224–207,552 | 13.809 | 1.386 |
+| 1,500 | 210,458 | 201,746–217,718 | 14.513 | 1.459 |
+
+At 208 seats the first certificate occupied 117,518 bytes, matching the
+earlier size experiment. The median across all 100 was 118,607 bytes.
+The distinction matters when budgeting for relay traffic. Even the largest
+observed certificate is only a sample maximum. A network capacity estimate
+also needs the certificate arrival rate, propagation delays and competing
+node work.
+
 ## 9. Hardware and "AI attacks"
 
 **Hardware adds no cryptographic security [Proven, by definition].** The theorems and
@@ -1482,6 +1512,10 @@ In order:
 | 38 | C and Haskell bindings expose the primitives, and a verify-only WebAssembly client validates a chain from public genesis in Node and Chromium | Measured (prototype; no node integration, fork choice, networking or phone result) |
 | 39 | A recorded decoder fuzz run covered 69,000,000 cases with zero decoder panics or canonical re-encoding violations in its stated scope | Measured (PR #217; not an audit) |
 | 40 | CUDA Merkle outputs matched the BLAKE2b-256 oracle, while GPU end-to-end medians were slower than the CPU baseline at 524,288 pairs | Measured (synthetic public inputs; parity, not speed or security) |
+| 41 | The first C ABI signature took 13.43 s in period 0 and 12.86 s in period 1. The next 128 calls in period 0 had a 50.8 µs median | Measured (§8.7, one key, CPU only) |
+| 42 | The in-memory anchor callback changed the median from 49.9 to 50.2 µs across 64 matched pairs | Measured (§8.7, within timing jitter, durable storage excluded) |
+| 43 | Across four Leios committee sizes, median time for 100 sequential certificate checks ranged from 0.866 to 1.459 s | Measured (§8.7, single thread, 208 to 1,500 seats) |
+| 44 | The Midnight AURA reference verifier took 55.3–57.4 µs per seal across two runs | Measured (§8.7, 10,000 checks per run, finality excluded) |
 
 ## References
 

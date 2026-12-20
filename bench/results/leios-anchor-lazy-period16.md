@@ -5,7 +5,7 @@ Research record for issue #553, the lazy-first-touch period-16 counterpart of PR
 ## Recorded commit and environment
 
 - Tree: `hermes/lazy-first-touch-period16-553` @ `2a9b70428867ed5448014a555183adbe6e32b95a`, stacked on `hermes/lazy-first-touch-548` @ `75f1762` (head of PR #552, OPEN/unmerged). The packet offered PR #547 head `f1499ff`, but `lazy_first_touch` only exists on #548's head, so this PR stacks on #552 and retargets to main when the stack merges.
-- Runs: 2026-12-20T05:14:17Z to 2026-12-20T05:17:57Z (alien), Hermes seat. 2 invocations per scale x 4 scales (208 / 500 / 900 / 1,500 seats), 40 period-0 certificates, each asserted `verify=true`, and 8 round-0 cross-checks vs #515; 8 lazy period-16 first touches, all rc 0.
+- Runs: 2026-12-20T05:14:17Z to 2026-12-20T06:57:38Z (alien), Hermes seat. 2 invocations per scale x 4 scales (208 / 500 / 900 / 1,500 seats), 40 period-0 certificates, each asserted `verify=true`, and 8 round-0 cross-checks vs #515; 8 lazy period-16 first touches, all rc 0.
 - Alien: WSL2 distro `octanode`, i9-11900KF, 6 visible CPUs / 31 GiB RAM, rustc 1.100.1 (20ddd0171 2026-11-25). Dedicated clone `/root/tesseract-553h` cloned from GitHub on the branch, head verified before the build. The resident GPU model stayed GPU-resident throughout; the bench is CPU-only and did not touch it.
 - Command per invocation: `./target/release/examples/leios_cert_prove <N_c>` (built once with `cargo build --release --example leios_cert_prove`, rc 0).
 - Timing: `std::time::Instant` (monotonic), single-threaded sequential loop, no CPU pinning.

@@ -328,3 +328,82 @@ and card binning are neither supported nor ruled out — the sampler
 did not capture during-kernel state on GPU0, and PCIe link width was
 not observable. A decisive experiment needs in-kernel or
 higher-frequency clock/power sampling on both cards.
+
+## GPU card-asymmetry during-kernel capture (issue #562)
+
+Follow-up to #551, on the same harness. Baseline re-run on alien
+(WSL2 `octanode`, dedicated clone `/root/tesseract-562` @ 760f2c1,
+`run.py --gpu --sizes 131072 --reps 3`, BLAKE2b, oracle byte-for-byte
+checked in every run; log `/root/562-runs.log`), then during-kernel
+capture on the Windows host with the new `probe gpu-capture` mode
+(`bench/gpu-wots/probe.cu` + `capture.py`, head e47cc82). Capture runs
+on the host because WSL's `libnvidia-ml.so.1` is a stub (handle lookup
+returns a NULL handle and zero clocks), while the Windows `nvml.dll`
+reports live values. The resident model stayed GPU-resident throughout
+(`curl 127.0.0.1:18434/health` returned `{"status":"ok"}` before and
+after); runs were sequential, one card at a time, in free VRAM.
+
+Capture method: an in-process NVML poller thread (dynamically loaded,
+handle resolved by PCI bus id) timestamped SM clock, memory clock,
+power, temperature and utilization at a median interval of ~15.4 ms
+(the NVML call cost, not a sleep). Each rep recorded a host bracket
+around the two kernel launches plus synchronization; samples inside a
+bracket are reported as during-kernel. 60 timed reps per card (warm-up
+unreported, same per-rep alloc/copy/kernel structure as `gpu` mode),
+plus a no-poller control at the same rep count. Poller vs control
+medians were within run-to-run noise (GPU0 e2e 38.773 vs 41.700 ms,
+kernels 21.310 vs 23.834; GPU1 e2e 32.395 vs 31.915, kernels 15.297
+vs 15.358), so the poller is not credited with the gap. Traces:
+`562-capture-win/<0|1>/capture-poller.tsv` (Windows host scratch);
+output byte-identical to the Rust oracle in every capture run. Driver
+quirk recorded: on this build `nvmlDeviceGetClockInfo` type 1 (MEM)
+returns the SM clock, so `mem_mhz` was read from type 2, verified
+against `nvidia-smi --query-gpu=clocks.mem`.
+
+| Run | Card | gpu-end-to-end (ms) | sigs/s | gpu-kernels (ms) | context-init (ms) |
+|---|---|---:|---:|---:|---:|
+| alien baseline (order 1) | GPU0 | 35.048 | 3,739,803 | 19.230 | 390.871 |
+| alien baseline (order 1) | GPU1 | 31.807 | 4,120,845 | 15.729 | 242.495 |
+| alien baseline (swap) | GPU1 | 33.921 | 3,864,030 | 16.541 | 200.750 |
+| alien baseline (swap) | GPU0 | 35.315 | 3,711,501 | 18.949 | 220.028 |
+| Windows baseline (order 1) | GPU0 | 36.762 | 3,565,401 | 18.794 | 187.665 |
+| Windows baseline (order 1) | GPU1 | 33.560 | 3,905,602 | 16.524 | 178.181 |
+| Windows baseline (swap) | GPU1 | 34.041 | 3,850,393 | 16.544 | 234.065 |
+| Windows baseline (swap) | GPU0 | 35.501 | 3,692,086 | 18.974 | 160.867 |
+
+Alien medians: GPU0 35.182 ms vs GPU1 32.864 ms end-to-end (1.071x),
+kernels 19.090 vs 16.135 ms (1.183x). Windows medians: 36.132 vs
+33.801 ms (1.069x), kernels 18.884 vs 16.534 ms (1.142x). The gap
+reproduces on both hosts and in both orders.
+
+During-kernel medians (poller runs, samples inside kernel brackets):
+
+| Card | n (in-kernel) | SM clock | mem clock | power | temp | util |
+|---|---:|---:|---:|---:|---:|---:|
+| GPU0 (display card) | 87 | 1,545 MHz | 9,501 MHz | 202.0 W | 78 C | 86% |
+| GPU1 (compute-only) | 66 | 1,778 MHz | 9,501 MHz | 221.2 W | 67 C | 88% |
+
+The during-kernel SM-clock ratio is 1.151x (GPU1/GPU0), the same order
+as the kernel-time ratio (1.14-1.18x), while the memory clock is
+identical on both cards and GPU0 runs hotter and draws less power
+during the kernel. Capture runs themselves: GPU0 poller e2e 38.773 ms /
+kernels 21.310 ms; GPU1 poller e2e 32.395 ms / kernels 15.297 ms
+(Windows host, 60 reps).
+
+Locked clocks: attempted on both cards with
+`nvidia-smi -i <N> --lock-gpu-clocks=1500`; both returned RC 4 with
+"The current user does not have permission to change clocks". No
+workaround was attempted and no locked run is reported. PCIe link
+generation/width: still **Gap** — `nvidia-smi -q -d PCI` fails to parse
+its flags in this build and `nvidia-smi --help-query-gpu` lists no
+`pci.link.*` fields.
+
+**Measured:** during-kernel SM clocks differ (1,545 vs 1,778 MHz
+median) in the same direction and proportion as the kernel-time gap,
+with identical memory clocks. **Supported:** a clock-rate difference
+during the kernel accompanies the asymmetry. **Still Gap:** whether the
+lower GPU0 clock is caused by thermal/power management under its
+desktop load, by a fixed card binning difference, or by something
+else — the locked-clocks experiment that would decide it was blocked
+by driver permissions, and PCIe link width remains unobservable.
+Credit: kshot.

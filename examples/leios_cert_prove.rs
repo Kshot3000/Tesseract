@@ -79,7 +79,7 @@ use tesseract::vote::*;
 /// KES parameters and security targets of `examples/leios_certs.rs`
 /// (issue #515), kept identical so the certificates are the same class.
 const ROUNDS: u64 = 1024;
-const PERIODS: u32 = 64;
+const PERIODS: u32 = 65;
 const SEC_BITS: u32 = 128;
 const REL_BITS: u32 = 40;
 const R_CAP: u32 = 1 << 16;
@@ -541,6 +541,9 @@ fn main() {
     // Lazy-first-touch at period 32 (issue #556): same lazy path,
     // fresh keys evolved directly to period 32, first touch only.
     lazy_first_touch(n, &c, 32);
+    // Lazy-first-touch at period 64 (issue #566): same lazy path,
+    // fresh keys evolved directly to period 64, first touch only.
+    lazy_first_touch(n, &c, 64);
 
     println!(
         "done: N_c = {n} — every prove above measured on this machine, single-threaded; all {NPROVE} certificates verified true"

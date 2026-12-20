@@ -516,6 +516,60 @@ fn main() {
         t0.elapsed()
     );
 
+    // Period-32 anchor derivation (issue #555): sixteen further
+    // evolves take the keys from period 16 to period 32, with no
+    // anchor derivation in between. The whole evolve sequence is
+    // timed as one total; the first `anchor_for` at round
+    // 32 * ROUNDS is the timed subject, with its own registration
+    // and re-touch. Tests whether derive cost depends on period
+    // index at the next doubling beyond period 16.
+    let t0 = Instant::now();
+    for key in keys.iter_mut() {
+        for _ in 0..16 {
+            assert!(key.evolve(), "evolve toward period 32 failed");
+        }
+    }
+    println!(
+        "period-32: evolve {n} seats sixteen times (periods 17-32, no derivation in between): {:?}",
+        t0.elapsed()
+    );
+
+    let t0 = Instant::now();
+    let anchors32: Vec<_> = (0..n)
+        .map(|i| {
+            let a = anchor_for(&mut keys[i], &c, 32 * ROUNDS)
+                .unwrap_or_else(|| die("period-32 anchor_for failed"));
+            assert_eq!(a.period, 32, "period-32 anchor has wrong period");
+            a
+        })
+        .collect();
+    println!(
+        "period-32: derive {n} anchors (first bottom-tree build each, after sixteen evolves): {:?}",
+        t0.elapsed()
+    );
+    let t0 = Instant::now();
+    for (i, a) in anchors32.into_iter().enumerate() {
+        book.register(&c, i as u32, a)
+            .unwrap_or_else(|e| die(&format!("period-32 anchor register failed: {e:?}")));
+    }
+    println!("period-32: register {n} anchors: {:?}", t0.elapsed());
+
+    // Once-per-period re-check for period 32: a second touch of the
+    // same period must hit the cached bottom tree and cost no build.
+    let t0 = Instant::now();
+    for key in keys.iter_mut() {
+        assert_eq!(
+            anchor_for(key, &c, 32 * ROUNDS)
+                .unwrap_or_else(|| die("period-32 re-touch anchor_for failed"))
+                .period,
+            32
+        );
+    }
+    println!(
+        "period-32: re-touch {n} anchors (cached bottom tree): {:?}",
+        t0.elapsed()
+    );
+
     println!(
         "done: N_c = {n} — every prove above measured on this machine, single-threaded; all {NPROVE} certificates verified true"
     );

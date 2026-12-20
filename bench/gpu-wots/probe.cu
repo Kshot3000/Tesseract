@@ -8,9 +8,10 @@
 //   probe gpu [--sha256] in.bin out.bin [reps]     -> prints init, e2e median, kernel median (s)
 //   probe gpu-capture [--sha256] in.bin out.bin reps trace.tsv [--no-poller]
 //        issue #562: same per-rep work as gpu, plus an in-process NVML poller
-//        thread (dlopen, Linux only) timestamping SM/memory clocks, power,
-//        temperature and utilization; trace samples inside a rep's kernel
-//        bracket are marked in_kernel. Prints the same 3 numbers as gpu.
+//        thread (dynamically loaded, Linux or Windows) timestamping SM/memory
+//        clocks, power, temperature and utilization; trace samples inside a
+//        rep's kernel bracket are marked in_kernel. Prints the same 3 numbers
+//        as gpu. Run on the Windows host: WSL's libnvidia-ml is a stub.
 //
 // Record: ps (16) | addr 3 x u64le (24) | digest (16) | 35 chain values (560).
 // Output: the 16-byte public key each record implies.
@@ -216,13 +217,19 @@ struct DeviceBuffer {
     DeviceBuffer(const DeviceBuffer &) = delete;
         DeviceBuffer &operator=(const DeviceBuffer &) = delete;
     };
+    #if defined(__linux__) || defined(_WIN32)
     #if defined(__linux__)
     #include <dlfcn.h>
-    // Issue #562 capture: NVML is loaded with dlopen so the CI nvcc build needs
-    // no NVML link. The driver is always run with CUDA_VISIBLE_DEVICES set to
-    // exactly one physical card, so NVML handle 0 is that card. The poller
-    // thread only queries NVML; it never touches the CUDA context, and its
-    // polling is concurrent with (not serialized into) the timed reps.
+    #else
+    #include <windows.h>
+    #endif
+    // Issue #562 capture: NVML is loaded dynamically (dlopen / LoadLibrary)
+    // so the CI nvcc build needs no NVML link. The driver is always run
+    // with CUDA_VISIBLE_DEVICES set to exactly one physical card, so NVML
+    // handle 0 is that card. The poller thread only queries NVML; it never
+    // touches the CUDA context, and its polling is concurrent with (not
+    // serialized into) the timed reps. Note: WSL's libnvidia-ml.so.1 is a
+    // stub (device lookup fails), so capture runs on the Windows host.
     struct CaptureSample {
         double t;
         uint32_t sm_mhz, mem_mhz, power_mw, temp_c, util_pct;
@@ -248,6 +255,7 @@ struct DeviceBuffer {
         FnUtil p_util = nullptr;
         struct UtilRates { uint32_t gpu; uint32_t mem; };
         void load() {
+        #if defined(__linux__)
             lib = dlopen("libnvidia-ml.so.1", RTLD_NOW);
             if (!lib) throw std::runtime_error("gpu-capture: cannot dlopen libnvidia-ml.so.1");
             auto sym = [&](const char *n) -> void * {
@@ -255,6 +263,15 @@ struct DeviceBuffer {
                 if (!p) throw std::runtime_error(std::string("gpu-capture: missing NVML symbol ") + n);
                 return p;
             };
+        #else
+            lib = LoadLibraryA("nvml.dll");
+            if (!lib) throw std::runtime_error("gpu-capture: cannot LoadLibrary nvml.dll");
+            auto sym = [&](const char *n) -> void * {
+                void *p = reinterpret_cast<void *>(GetProcAddress(static_cast<HMODULE>(lib), n));
+                if (!p) throw std::runtime_error(std::string("gpu-capture: missing NVML symbol ") + n);
+                return p;
+            };
+        #endif
             p_init = reinterpret_cast<FnInit>(sym("nvmlInit"));
             p_handle = reinterpret_cast<FnHandle>(sym("nvmlDeviceGetHandleByIndex"));
             p_clock = reinterpret_cast<FnClock>(sym("nvmlDeviceGetClockInfo"));
@@ -342,12 +359,12 @@ int main(int argc, char **argv) try {
         report = secs(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     } else {
 #ifdef __CUDACC__
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
         Capture cap;
         const auto cap_t0 = std::chrono::steady_clock::now();
         if (capture && !no_poller) { cap.load(); cap.start(cap_t0); }
 #endif
-#ifndef __linux__
+#if !defined(__linux__) && !defined(_WIN32)
         if (capture) throw std::runtime_error("gpu-capture requires Linux NVML");
 #endif
         // Context creation, timed apart from the work so it is not hidden in it.
@@ -368,7 +385,7 @@ int main(int argc, char **argv) try {
                 DeviceBuffer di(in.size()), de(n * LEN * N), dout(out.size());
                 check(cudaMemcpy(di.p, in.data(), in.size(), cudaMemcpyHostToDevice));
                 check(cudaEventRecord(k0));
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
                 const auto bracket_start = capture ? std::chrono::steady_clock::now() : s;
 #endif
                 chains<<<unsigned((n * LEN + 127) / 128), 128>>>(di.p, de.p, n, use_sha256);
@@ -378,7 +395,7 @@ int main(int argc, char **argv) try {
                 check(cudaEventRecord(k1));
                 check(cudaMemcpy(out.data(), dout.p, out.size(), cudaMemcpyDeviceToHost));
                 check(cudaEventSynchronize(k1));
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
                 if (capture)
                     cap.windows.emplace_back(std::chrono::duration<double>(bracket_start - cap_t0).count(),
                                              std::chrono::duration<double>(std::chrono::steady_clock::now() - cap_t0).count());
@@ -393,7 +410,7 @@ int main(int argc, char **argv) try {
             else if (out != first) throw std::runtime_error("GPU output changed between repetitions");
         }
         cudaEventDestroy(k0); cudaEventDestroy(k1);
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
         if (capture && !no_poller) cap.finish();
         if (capture) {
             std::ofstream tr(pos[3], std::ios::trunc);

@@ -449,3 +449,81 @@ thermal state can produce a much larger transient gap.
 **Gap (unchanged):** the residual's root cause (PCIe, binning,
 or other unmeasured factors) and any locked-clock result.
 Credit: kshot.
+
+## GPU card-asymmetry residual at matched clocks + PCIe link width (issue #569)
+
+Follow-up to #562, on alien (WSL2 `octanode`, dedicated clone
+`/root/tesseract-569h` @ 23ebcf0, base `hermes/gpu-asymmetry-capture-562`
+@ a06e95d). The probe was rebuilt from this head
+(`nvcc -O3 -std=c++17 -arch=sm_86 bench/gpu-wots/probe.cu`, RC 0) and
+extended only as the packet specified: NVML PCIe width/generation queries
+reported as a `# pci` trace header line, per-rep `# rep` summary lines, and
+`capture.py --matched-with` reporting the rep-index-paired subset with
+|SM-median difference| <= 50 MHz. Runs: `capture.py`, 60 reps, poller +
+no-poller, both card orders, `CUDA_VISIBLE_DEVICES` one card at a time,
+oracle byte-check per run (all passed). The resident model stayed
+GPU-resident throughout (`curl 127.0.0.1:18434/health` returned
+`{"status":"ok"}` before and after). Traces:
+`/root/569-runs/{orderA,orderB}/{0,1}/capture-poller.tsv` (first window)
+and `/root/569-runs2/{orderC,orderD}/{0,1}/capture-poller.tsv` (second
+window, after a 120 s wait; GPU0 still 78.9 C, SW Thermal Slowdown
+transiently Not Active). Matched-subset medians were recomputed
+independently from the raw traces and match `capture.py` exactly.
+
+PCIe link width/generation — **Measured, Gap closed.** Every source agrees
+on both cards: generation current 4, max 4; width current 8, max 16.
+
+| Source | Card | bus id | gen current | gen max | width current | width max |
+|---|---|---|---|---:|---:|---:|
+| Windows host `nvidia-smi --query-gpu` (`pcie.link.*`) | GPU0 | 00000000:02:00.0 | 4 | 4 | 8 | 16 |
+| Windows host `nvidia-smi --query-gpu` (`pcie.link.*`) | GPU1 | 00000000:03:00.0 | 4 | 4 | 8 | 16 |
+| WSL `nvidia-smi --query-gpu` (`pcie.link.*`) | GPU0 | 00000000:02:00.0 | 4 | 4 | 8 | 16 |
+| WSL `nvidia-smi --query-gpu` (`pcie.link.*`) | GPU1 | 00000000:03:00.0 | 4 | 4 | 8 | 16 |
+| NVML probe `# pci` header (all 8 poller runs) | GPU0 | 0000:02:00.0 | 4 | 4 | 8 | 16 |
+| NVML probe `# pci` header (all 8 poller runs) | GPU1 | 0000:03:00.0 | 4 | 4 | 8 | 16 |
+
+`nvidia-smi -q -d PCI` still fails on this build ("Failed to parse
+--display/-d flags"), and the dotted `pci.link.*` names are invalid —
+the working fields are `pcie.link.*`. The two cards report identical
+link state, so PCIe width/generation does not explain the asymmetry.
+
+Locked clocks: attempted once per card at 1800 MHz on the Windows host;
+both returned RC 4 ("The current user does not have permission to change
+clocks"). No privilege escalation, no driver changes. **Gap:** any
+locked-clock result.
+
+Matched-clock subset (per-rep during-kernel SM medians, <=50 MHz,
+rep-index paired):
+
+| Window / order | matched n | matched reps | GPU0 SM (MHz) | GPU1 SM (MHz) | GPU0 kern (ms) | GPU1 kern (ms) | ratio GPU0/GPU1 |
+|---|---|---|---:|---:|---:|---:|---:|
+| orderA (GPU0 first) | 1 | [17] | 1740 | 1725 | 18.475 | 15.121 | 1.2218x |
+| orderC (GPU0 first) | 3 | [1, 3, 4] | 1695 | 1695 | 17.547 | 16.530 | 1.0616x |
+| orderB (GPU1 first) | 0 | [] | - | - | - | - | - |
+| orderD (GPU1 first) | 0 | [] | - | - | - | - | - |
+
+All-rep poller kern medians (context only; GPU0 throttled in most
+windows): orderA GPU0 111.846 ms vs GPU1 15.229 ms (7.3445x); orderB
+GPU0 108.052 ms vs GPU1 23.866 ms (4.5274x); orderC GPU0 22.853 ms
+vs GPU1 15.374 ms (1.4864x); orderD GPU0 94.898 ms vs GPU1 37.184 ms
+(2.5521x). GPU0 during-kernel SM medians were 705, 675, 480 and
+735 MHz respectively, at 78.0 C, with `SW Thermal Slowdown: Active`
+observed on GPU0 during this period; GPU1 during-kernel SM medians
+were 1830, 1755, 1800 and 1665 MHz at 69-72 C. Memory clock was
+9501 MHz on both cards in every poller run. No-poller controls did
+not systematically track poller runs (e.g. orderA GPU0 kernels
+111.846 poller vs 97.786 no-poller; orderC GPU0 22.853 vs 85.873),
+reflecting GPU0's thermal drift between runs rather than a poller
+effect; the matched subset uses poller traces only.
+
+**Measured:** PCIe link state is identical on both cards (gen 4,
+x8 current / x16 max) and is not the source of the asymmetry.
+At matched SM clocks the residual GPU0-slower kernel gap is 1.0616x
+(orderC, n=3, both 1695 MHz) and 1.2218x (orderA, n=1) — consistent
+with, but smaller-n than, the #562 addendum's 1.16-1.22x. In every
+window the all-rep gap is dominated by GPU0's thermal/clock collapse
+(78 C, ~480-735 MHz during-kernel), a transient card state, not a
+fixed card property.
+**Gap:** the residual's root cause at matched clocks (binning, other
+unmeasured factors) and any locked-clock result; the matched subsets
+here are n=1 and n=3, too small for a stronger claim. Credit: kshot.

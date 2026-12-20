@@ -407,3 +407,45 @@ desktop load, by a fixed card binning difference, or by something
 else — the locked-clocks experiment that would decide it was blocked
 by driver permissions, and PCIe link width remains unobservable.
 Credit: kshot.
+
+Addendum — alien (WSL) capture re-run, same head ec7346a.
+Contrary to the stub expectation above, after the PCI-bus-id
+handle fix the WSL `libnvidia-ml.so.1` returned live values, so
+`capture.py` (60 reps, poller + no-poller control) was re-run on
+alien in both card orders; traces `/root/562-capture2/{0,1}/`
+and `/root/562-capture3/{0,1}/` (dedicated clone
+`/root/tesseract-562`). During-kernel medians (poller runs):
+
+| Pair / order | Card | poller e2e (ms) | poller kernels (ms) | no-poller e2e (ms) | no-poller kernels (ms) | during: SM (MHz) | during: mem (MHz) | during: power (W) | during: temp (C) | during: util (%) | during n |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| capture2, GPU0 first | GPU0 | 92.276 | 70.876 | 106.572 | 90.563 | 795 | 9501 | 195.6 | 78.0 | 98 | 788 |
+| capture2, GPU0 first | GPU1 | 53.204 | 23.002 | 43.932 | 22.536 | 1740 | 9501 | 261.4 | 70.0 | 85 | 182 |
+| capture3, GPU1 first | GPU1 | 32.835 | 15.453 | 32.265 | 15.489 | 1770 | 9501 | 209.1 | 68.0 | 78 | 158 |
+| capture3, GPU1 first | GPU0 | 44.349 | 18.871 | 37.375 | 19.874 | 1725 | 9501 | 205.1 | 75.0 | 72 | 134 |
+
+Poller overhead: capture3 kernels differ by -0.036 ms (GPU1)
+and -1.003 ms (GPU0), poller vs no-poller; capture2 poller was
+also faster than no-poller on both cards — the poller does not
+inflate kernel medians. Capture2 GPU0 ran in a collapsed-clock
+state (SM median 795 MHz, range 210-1260 MHz, 78.0 C); capture3
+ran with clocks matched (1725 vs 1770 MHz), power matched
+(205.1 vs 209.1 W) and memory clocks matched (9501 MHz), yet
+GPU0 kernels were still 1.22x slower (18.871 vs 15.453 ms
+poller; 19.874 vs 15.489 ms no-poller) and no-poller end-to-end
+1.16x slower (37.375 vs 32.265 ms). A later idle probe found
+GPU0 with `SW Thermal Slowdown: Active` at 77.9 C and SM clock
+285 MHz. Locked clocks were re-attempted at 1800 MHz and again
+refused, RC 4, both cards; PCIe `nvidia-smi -q -d PCI` still
+exposed no link generation/width. A baseline re-run at
+e47cc82 during the degraded-clock window (GPU0 end-to-end
+141.164 / 170.673 ms; GPU1 59.098 / 64.395 ms) was discarded
+as state-contaminated.
+
+**Measured (addendum):** at matched clocks and power a
+residual 1.16-1.22x GPU0-slower gap remains on alien, so the
+clock difference that accompanied the Windows-host capture
+does not by itself explain the residual; a collapsed-clock
+thermal state can produce a much larger transient gap.
+**Gap (unchanged):** the residual's root cause (PCIe, binning,
+or other unmeasured factors) and any locked-clock result.
+Credit: kshot.

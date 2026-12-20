@@ -1,49 +1,151 @@
 # Lazy-first-touch anchor derivation at Leios scales (issue #548)
 
-Generated from alien run logs `548h-`/`548r-<scale>-inv<1|2>.log` on tree `459bf79`
-(branch `hermes/lazy-first-touch-548`, stacked on PR #547). Each scale ran
-twice; figures are the mean of the two invocations. All invocations rc 0,
-5/5 period-0 certificates verify=true, round-0 cross-checks asserted by
-the harness against the #515 table. Sequential-path medians are the
-PR #547 values quoted in the #548 packet.
+Measured on alien (WSL2 `octanode`, host i9-11900KF), Hermes seat. Branch `hermes/lazy-first-touch-548` @ 459bf79, stacked on PR #547 (`hermes/leios-anchor-period3plus-545` @ f1499ff). Adds `lazy_first_touch(n, c, period)` to `examples/leios_cert_prove.rs` (additions only; sequential phases untouched): fresh keys with the same deterministic seed pattern, `evolve_to(period)` with no intermediate `anchor_for`, one first-touch `anchor_for` at `period * ROUNDS`, registration in a fresh `AnchorBook`, re-touch. The first bottom-tree touch therefore happens directly at the target period, unlike the sequential path in #545 that derived at every period.
 
-Lazy-first-touch: fresh keys evolved directly to the target period with
-`evolve_to` and no intermediate `anchor_for`, then a single first touch.
-The sequential path derived at every period. Derive cost is the first
-`anchor_for` only (bottom-tree build); registration and re-touch are
-separate timings.
+- Runs: 2 invocations per scale x 4 scales (208 / 500 / 900 / 1,500 seats). Every invocation rc 0, all period-0 certificates verified true, and every run carries round-0 cross-checks vs #515. Raw logs: `/root/548-<N>-run<K>.log`, summary `/root/548-summary.log` (alien; per-run rc and timestamps recorded there).
+- Command per invocation: `./target/release/examples/leios_cert_prove <N_c>` (built once with `cargo build --release --example leios_cert_prove`).
+- Per-scale medians are the median of the two invocation times (even count: mean of the two), computed from the verbatim runs below. Per-seat cost is the derive median divided by committee size. Delta is lazy median vs the PR #547 sequential median at the same period and scale (period-3: 23.520008979 / 56.660254939 / 106.108792663 / 174.489793888 s; period-8: 22.997928041 / 56.921365606 / 101.887595975 / 170.029452303 s for 208 / 500 / 900 / 1,500).
 
-## Period 3 — lazy-first-touch derive
+## Derive medians
 
-| Scale | keygen (s) | evolve_to (s) | derive (s) | ms/seat | register (s) | re-touch (s) | sequential #547 (s) | delta vs sequential |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 208 | 1.512270 | 0.000089 | 23.656384 | 113.733 | 0.012251 | 0.000152 | 23.520 | +0.58% |
-| 500 | 3.638023 | 0.000235 | 55.068187 | 110.136 | 0.024887 | 0.000298 | 56.660 | -2.81% |
-| 900 | 6.660584 | 0.000453 | 102.479126 | 113.866 | 0.051323 | 0.000704 | 106.109 | -3.42% |
-| 1500 | 11.096500 | 0.000616 | 167.813243 | 111.875 | 0.077114 | 0.001122 | 174.490 | -3.83% |
+| N_c | P3 run 1 | P3 run 2 | P3 median | P3 ms/seat | P3 evolve_to (run 1) | P3 register med | P3 re-touch med | P3 delta vs #545 | P8 run 1 | P8 run 2 | P8 median | P8 ms/seat | P8 evolve_to (run 1) | P8 register med | P8 re-touch med | P8 delta vs #545 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 208 | 22.763219612s | 23.282104946s | **23.022662279s** | 110.686 ms | 0.088 ms | 12.762 ms | 0.298 ms | -2.11% | 23.873799474s | 24.527012398s | **24.200405936s** | 116.348 ms | 0.216 ms | 12.130 ms | 0.195 ms | +5.23% |
+| 500 | 56.130285276s | 57.387755394s | **56.759020335s** | 113.518 ms | 0.229 ms | 27.794 ms | 0.439 ms | +0.17% | 60.296468587s | 60.023190721s | **60.159829654s** | 120.320 ms | 0.559 ms | 29.802 ms | 0.329 ms | +5.69% |
+| 900 | 104.152546035s | 103.361722171s | **103.757134103s** | 115.286 ms | 0.360 ms | 58.725 ms | 0.552 ms | -2.22% | 106.992915918s | 107.516840460s | **107.254878189s** | 119.172 ms | 0.972 ms | 57.904 ms | 0.677 ms | +5.27% |
+| 1500 | 169.459982337s | 167.910581433s | **168.685281885s** | 112.457 ms | 0.611 ms | 77.754 ms | 1.518 ms | -3.33% | 183.846660305s | 188.156321356s | **186.001490831s** | 124.001 ms | 1.845 ms | 94.414 ms | 0.948 ms | +9.39% |
 
-## Period 8 — lazy-first-touch derive
+Lazy first-touch derive medians are within -3.33% to +9.39% of the sequential medians at the same period and scale (period 3: -3.33% to +0.17%; period 8: +5.23% to +9.39%). Period 3 is indistinguishable from sequential within run noise at every scale. Period 8 is consistently above the sequential median at every scale (+5.2% to +9.4%); the cause is not isolated here — no controlled change separates key history, thermal drift across the sweep, or the fresh-keygen state — so the period-8 premium is Measured, its mechanism Gap. Re-touch cost (cached bottom tree) stays in the millisecond range at every scale, as in #545. Periods beyond 8 stay Gap.
 
-| Scale | keygen (s) | evolve_to (s) | derive (s) | ms/seat | register (s) | re-touch (s) | sequential #547 (s) | delta vs sequential |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 208 | 1.592672 | 0.000232 | 24.820798 | 119.331 | 0.010263 | 0.000119 | 22.998 | +7.93% |
-| 500 | 3.635995 | 0.000572 | 68.161811 | 136.324 | 0.030352 | 0.000342 | 56.921 | +19.75% |
-| 900 | 6.544014 | 0.001044 | 109.481516 | 121.646 | 0.066652 | 0.000656 | 101.888 | +7.45% |
-| 1500 | 10.798824 | 0.001675 | 182.739139 | 121.826 | 0.094170 | 0.000987 | 170.029 | +7.48% |
+## Phase times extracted from raw logs (units normalized to seconds)
 
-## Caveats
+The raw log lines are `lazy-period-<p>: <phase> <n> <kind>: <duration>`; only the phase, seat count and duration are reproduced here.
 
-- A concurrent Hermes session ran the same harness on the same
-  alien host during part of this sweep (two single-threaded processes
-  on 6 visible CPUs). Derive times are therefore measured under
-  occasional co-runner contention; the period-8 500-seat mean
-  (+19.75% vs sequential) is the most affected row. Period-3 deltas
-  (-3.83% to +0.58%) and period-8 deltas at 208/900/1,500
-  (+7.45% to +7.93%) are the robust reading: lazy first-touch costs
-  the same bottom-tree build as the sequential first touch, within
-  noise. Re-running the 500-seat period-8 cell alone would tighten
-  that one cell; it is left as measured here.
-- evolve_to cost is negligible (<=1.7 ms for 1,500 seats); keygen
-  is setup, not part of the derive cost. Re-touch is sub-millisecond
-  at every scale (cached bottom tree).
-- Periods beyond 8 stay Gap (separate packet #549).
+### N_c = 208, run 1
+
+```
+lazy-period-3: keygen 208 seats: 1.452576781s
+lazy-period-3: evolve_to 208 seats: 0.000087908s
+lazy-period-3: derive 208 seats: 22.763219612s
+lazy-period-3: register 208 seats: 0.013851641s
+lazy-period-3: re-touch 208 seats: 0.000467757s
+lazy-period-8: keygen 208 seats: 1.452570822s
+lazy-period-8: evolve_to 208 seats: 0.000216442s
+lazy-period-8: derive 208 seats: 23.873799474s
+lazy-period-8: register 208 seats: 0.011522787s
+lazy-period-8: re-touch 208 seats: 0.000271972s
+cross-checks vs #515 in this run: 1; done line: 208 — all 5 certificates verified true
+```
+
+### N_c = 208, run 2
+
+```
+lazy-period-3: keygen 208 seats: 1.482156833s
+lazy-period-3: evolve_to 208 seats: 0.000125881s
+lazy-period-3: derive 208 seats: 23.282104946s
+lazy-period-3: register 208 seats: 0.011672282s
+lazy-period-3: re-touch 208 seats: 0.000128022s
+lazy-period-8: keygen 208 seats: 1.502323831s
+lazy-period-8: evolve_to 208 seats: 0.000219917s
+lazy-period-8: derive 208 seats: 24.527012398s
+lazy-period-8: register 208 seats: 0.012736654s
+lazy-period-8: re-touch 208 seats: 0.000117195s
+cross-checks vs #515 in this run: 1; done line: 208 — all 5 certificates verified true
+```
+
+### N_c = 500, run 1
+
+```
+lazy-period-3: keygen 500 seats: 3.575518594s
+lazy-period-3: evolve_to 500 seats: 0.000228577s
+lazy-period-3: derive 500 seats: 56.130285276s
+lazy-period-3: register 500 seats: 0.024942705s
+lazy-period-3: re-touch 500 seats: 0.000405337s
+lazy-period-8: keygen 500 seats: 3.722713527s
+lazy-period-8: evolve_to 500 seats: 0.000559340s
+lazy-period-8: derive 500 seats: 60.296468587s
+lazy-period-8: register 500 seats: 0.031675943s
+lazy-period-8: re-touch 500 seats: 0.000383326s
+cross-checks vs #515 in this run: 1; done line: 500 — all 5 certificates verified true
+```
+
+### N_c = 500, run 2
+
+```
+lazy-period-3: keygen 500 seats: 3.670005939s
+lazy-period-3: evolve_to 500 seats: 0.000367733s
+lazy-period-3: derive 500 seats: 57.387755394s
+lazy-period-3: register 500 seats: 0.030644487s
+lazy-period-3: re-touch 500 seats: 0.000473026s
+lazy-period-8: keygen 500 seats: 3.803333118s
+lazy-period-8: evolve_to 500 seats: 0.000647884s
+lazy-period-8: derive 500 seats: 60.023190721s
+lazy-period-8: register 500 seats: 0.027928768s
+lazy-period-8: re-touch 500 seats: 0.000274746s
+cross-checks vs #515 in this run: 1; done line: 500 — all 5 certificates verified true
+```
+
+### N_c = 900, run 1
+
+```
+lazy-period-3: keygen 900 seats: 7.080772416s
+lazy-period-3: evolve_to 900 seats: 0.000360297s
+lazy-period-3: derive 900 seats: 104.152546035s
+lazy-period-3: register 900 seats: 0.049131088s
+lazy-period-3: re-touch 900 seats: 0.000551694s
+lazy-period-8: keygen 900 seats: 6.769969924s
+lazy-period-8: evolve_to 900 seats: 0.000971733s
+lazy-period-8: derive 900 seats: 106.992915918s
+lazy-period-8: register 900 seats: 0.068467646s
+lazy-period-8: re-touch 900 seats: 0.000820068s
+cross-checks vs #515 in this run: 1; done line: 900 — all 5 certificates verified true
+```
+
+### N_c = 900, run 2
+
+```
+lazy-period-3: keygen 900 seats: 6.367227763s
+lazy-period-3: evolve_to 900 seats: 0.000370033s
+lazy-period-3: derive 900 seats: 103.361722171s
+lazy-period-3: register 900 seats: 0.068319901s
+lazy-period-3: re-touch 900 seats: 0.000552529s
+lazy-period-8: keygen 900 seats: 6.661324349s
+lazy-period-8: evolve_to 900 seats: 0.000997174s
+lazy-period-8: derive 900 seats: 107.516840460s
+lazy-period-8: register 900 seats: 0.047339698s
+lazy-period-8: re-touch 900 seats: 0.000534456s
+cross-checks vs #515 in this run: 1; done line: 900 — all 5 certificates verified true
+```
+
+### N_c = 1500, run 1
+
+```
+lazy-period-3: keygen 1500 seats: 10.840617449s
+lazy-period-3: evolve_to 1500 seats: 0.000611289s
+lazy-period-3: derive 1500 seats: 169.459982337s
+lazy-period-3: register 1500 seats: 0.077774005s
+lazy-period-3: re-touch 1500 seats: 0.001085822s
+lazy-period-8: keygen 1500 seats: 10.788720028s
+lazy-period-8: evolve_to 1500 seats: 0.001844736s
+lazy-period-8: derive 1500 seats: 183.846660305s
+lazy-period-8: register 1500 seats: 0.093259310s
+lazy-period-8: re-touch 1500 seats: 0.000988965s
+cross-checks vs #515 in this run: 1; done line: 1500 — all 5 certificates verified true
+```
+
+### N_c = 1500, run 2
+
+```
+lazy-period-3: keygen 1500 seats: 11.040373862s
+lazy-period-3: evolve_to 1500 seats: 0.000667031s
+lazy-period-3: derive 1500 seats: 167.910581433s
+lazy-period-3: register 1500 seats: 0.077734472s
+lazy-period-3: re-touch 1500 seats: 0.001950051s
+lazy-period-8: keygen 1500 seats: 10.854379057s
+lazy-period-8: evolve_to 1500 seats: 0.001745173s
+lazy-period-8: derive 1500 seats: 188.156321356s
+lazy-period-8: register 1500 seats: 0.095569682s
+lazy-period-8: re-touch 1500 seats: 0.000906634s
+cross-checks vs #515 in this run: 1; done line: 1500 — all 5 certificates verified true
+```
+

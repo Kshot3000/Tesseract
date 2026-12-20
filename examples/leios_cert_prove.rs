@@ -65,6 +65,13 @@
 //   period-8 derivation (`anchor_for` at round `8 * ROUNDS`), each
 //   with its own evolve/derive/register/re-touch timings. The
 //   period-0/1/2 timings above are untouched.
+//
+// - **Period-16 anchor derivation (issue #549).** Eight further
+//   evolves (periods 9-16, no derivation in between), timed as one
+//   total, then the first period-16 derivation
+//   (`anchor_for` at round `16 * ROUNDS`) with its own
+//   registration and re-touch. The period-0..8 timings above are
+//   untouched.
 //!
 //! Research/test only: no fees, no real funds, no mainnet. Every number
 //! this program prints is measured on the machine it runs on.
@@ -452,6 +459,60 @@ fn main() {
     }
     println!(
         "period-8: re-touch {n} anchors (cached bottom tree): {:?}",
+        t0.elapsed()
+    );
+
+    // Period-16 anchor derivation (issue #549): eight further
+    // evolves take the keys from period 8 to period 16, with no
+    // anchor derivation in between. The whole evolve sequence is
+    // timed as one total; the first `anchor_for` at round
+    // 16 * ROUNDS is the timed subject, with its own registration
+    // and re-touch. Tests whether derive cost depends on period
+    // index well beyond period 8.
+    let t0 = Instant::now();
+    for key in keys.iter_mut() {
+        for _ in 0..8 {
+            assert!(key.evolve(), "evolve toward period 16 failed");
+        }
+    }
+    println!(
+        "period-16: evolve {n} seats eight times (periods 9-16, no derivation in between): {:?}",
+        t0.elapsed()
+    );
+
+    let t0 = Instant::now();
+    let anchors16: Vec<_> = (0..n)
+        .map(|i| {
+            let a = anchor_for(&mut keys[i], &c, 16 * ROUNDS)
+                .unwrap_or_else(|| die("period-16 anchor_for failed"));
+            assert_eq!(a.period, 16, "period-16 anchor has wrong period");
+            a
+        })
+        .collect();
+    println!(
+        "period-16: derive {n} anchors (first bottom-tree build each, after eight evolves): {:?}",
+        t0.elapsed()
+    );
+    let t0 = Instant::now();
+    for (i, a) in anchors16.into_iter().enumerate() {
+        book.register(&c, i as u32, a)
+            .unwrap_or_else(|e| die(&format!("period-16 anchor register failed: {e:?}")));
+    }
+    println!("period-16: register {n} anchors: {:?}", t0.elapsed());
+
+    // Once-per-period re-check for period 16: a second touch of the
+    // same period must hit the cached bottom tree and cost no build.
+    let t0 = Instant::now();
+    for key in keys.iter_mut() {
+        assert_eq!(
+            anchor_for(key, &c, 16 * ROUNDS)
+                .unwrap_or_else(|| die("period-16 re-touch anchor_for failed"))
+                .period,
+            16
+        );
+    }
+    println!(
+        "period-16: re-touch {n} anchors (cached bottom tree): {:?}",
         t0.elapsed()
     );
 

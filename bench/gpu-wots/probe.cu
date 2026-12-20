@@ -240,14 +240,13 @@ struct DeviceBuffer {
         std::atomic<bool> stop{false};
         std::thread poller;
         void *lib = nullptr;
-        unsigned int dev = 0;  // nvmlDevice_t is an unsigned int handle, not a pointer
+        void *dev = nullptr;  // nvmlDevice_t is a void* handle
         using FnInit = int (*)();
-        using FnHandle = int (*)(unsigned int *, unsigned);
-        using FnClock = int (*)(unsigned int, int, unsigned *);
-        using FnPower = int (*)(unsigned int, unsigned *);
-        using FnTemp = int (*)(unsigned int, int, unsigned *);
-        using FnUtil = int (*)(unsigned int, void *);
-        using FnByPci = int (*)(const char *, unsigned int *);
+        using FnClock = int (*)(void *, int, unsigned *);
+        using FnPower = int (*)(void *, unsigned *);
+        using FnTemp = int (*)(void *, int, unsigned *);
+        using FnUtil = int (*)(void *, void *);
+        using FnByPci = int (*)(const char *, void **);
         FnInit p_init = nullptr;
         FnClock p_clock = nullptr;
         FnPower p_power = nullptr;

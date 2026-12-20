@@ -294,13 +294,17 @@ struct DeviceBuffer {
                 s.t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
                 s.sm_mhz = s.mem_mhz = s.power_mw = s.temp_c = s.util_pct = 0;
                 p_clock(dev, 0, &s.sm_mhz);   // NVML_CLOCK_SM
-                p_clock(dev, 1, &s.mem_mhz);  // NVML_CLOCK_MEM
+                // NVML_CLOCK_MEM (1) returns the SM clock on this driver build
+                // (verified against nvidia-smi clocks.mem); type 2 reports the
+                // memory clock there, so mem_mhz is read from type 2.
+                p_clock(dev, 2, &s.mem_mhz);
                 p_power(dev, &s.power_mw);
                 p_temp(dev, 0, &s.temp_c);    // NVML_TEMPERATURE_GPU
                 UtilRates u{};
                 if (p_util(dev, &u) == 0) s.util_pct = u.gpu;
                 std::lock_guard<std::mutex> lock(mutex);
                 samples.push_back(s);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         }
         std::mutex mutex;
@@ -432,6 +436,7 @@ int main(int argc, char **argv) try {
             if (!tr) throw std::runtime_error("cannot open trace file");
             tr << "# issue #562 gpu-capture; t seconds since capture start; power in W; "
                   "in_kernel=1 iff t inside a rep host bracket (kernel launches + sync)\n"
+               << "# mem_mhz read from nvmlDeviceGetClockInfo type 2: on this driver build type 1 (MEM) returns the SM clock\n"
                << "t\tsm_mhz\tmem_mhz\tpower_w\ttemp_c\tutil_pct\tin_kernel\n";
             for (const auto &sm : cap.samples) {
                 int inside = 0;

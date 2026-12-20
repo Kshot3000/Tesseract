@@ -6,6 +6,11 @@
 //
 //   probe cpu [--sha256] in.bin out.bin            -> prints elapsed seconds
 //   probe gpu [--sha256] in.bin out.bin [reps]     -> prints init, e2e median, kernel median (s)
+//   probe gpu-capture [--sha256] in.bin out.bin reps trace.tsv [--no-poller]
+//        issue #562: same per-rep work as gpu, plus an in-process NVML poller
+//        thread (dlopen, Linux only) timestamping SM/memory clocks, power,
+//        temperature and utilization; trace samples inside a rep's kernel
+//        bracket are marked in_kernel. Prints the same 3 numbers as gpu.
 //
 // Record: ps (16) | addr 3 x u64le (24) | digest (16) | 35 chain values (560).
 // Output: the 16-byte public key each record implies.
@@ -19,6 +24,9 @@
 #include <stdexcept>
 #include <string>
 #include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <thread>
 #ifdef __CUDACC__
 #include <cuda_runtime.h>
 #define HD __host__ __device__
@@ -206,33 +214,113 @@ struct DeviceBuffer {
     explicit DeviceBuffer(size_t n) { check(cudaMalloc(reinterpret_cast<void **>(&p), n)); }
     ~DeviceBuffer() { if (p) cudaFree(p); }
     DeviceBuffer(const DeviceBuffer &) = delete;
-    DeviceBuffer &operator=(const DeviceBuffer &) = delete;
-};
-#endif
+        DeviceBuffer &operator=(const DeviceBuffer &) = delete;
+    };
+    #if defined(__linux__)
+    #include <dlfcn.h>
+    // Issue #562 capture: NVML is loaded with dlopen so the CI nvcc build needs
+    // no NVML link. The driver is always run with CUDA_VISIBLE_DEVICES set to
+    // exactly one physical card, so NVML handle 0 is that card. The poller
+    // thread only queries NVML; it never touches the CUDA context, and its
+    // polling is concurrent with (not serialized into) the timed reps.
+    struct CaptureSample {
+        double t;
+        uint32_t sm_mhz, mem_mhz, power_mw, temp_c, util_pct;
+    };
+    struct Capture {
+        std::vector<CaptureSample> samples;
+        std::vector<std::pair<double, double>> windows;  // host brackets around kernel launches + sync
+        std::atomic<bool> stop{false};
+        std::thread poller;
+        void *lib = nullptr;
+        void *dev = nullptr;
+        using FnInit = int (*)();
+        using FnHandle = int (*)(void **, unsigned);
+        using FnClock = int (*)(void *, int, unsigned *);
+        using FnPower = int (*)(void *, unsigned *);
+        using FnTemp = int (*)(void *, int, unsigned *);
+        using FnUtil = int (*)(void *, void *);
+        FnInit p_init = nullptr;
+        FnHandle p_handle = nullptr;
+        FnClock p_clock = nullptr;
+        FnPower p_power = nullptr;
+        FnTemp p_temp = nullptr;
+        FnUtil p_util = nullptr;
+        struct UtilRates { uint32_t gpu; uint32_t mem; };
+        void load() {
+            lib = dlopen("libnvidia-ml.so.1", RTLD_NOW);
+            if (!lib) throw std::runtime_error("gpu-capture: cannot dlopen libnvidia-ml.so.1");
+            auto sym = [&](const char *n) -> void * {
+                void *p = dlsym(lib, n);
+                if (!p) throw std::runtime_error(std::string("gpu-capture: missing NVML symbol ") + n);
+                return p;
+            };
+            p_init = reinterpret_cast<FnInit>(sym("nvmlInit"));
+            p_handle = reinterpret_cast<FnHandle>(sym("nvmlDeviceGetHandleByIndex"));
+            p_clock = reinterpret_cast<FnClock>(sym("nvmlDeviceGetClockInfo"));
+            p_power = reinterpret_cast<FnPower>(sym("nvmlDeviceGetPowerUsage"));
+            p_temp = reinterpret_cast<FnTemp>(sym("nvmlDeviceGetTemperature"));
+            p_util = reinterpret_cast<FnUtil>(sym("nvmlDeviceGetUtilizationRates"));
+            if (p_init() != 0) throw std::runtime_error("gpu-capture: nvmlInit failed");
+            if (p_handle(&dev, 0) != 0) throw std::runtime_error("gpu-capture: nvmlDeviceGetHandleByIndex(0) failed");
+        }
+        void poll_loop(std::chrono::steady_clock::time_point t0) {
+            while (!stop.load()) {
+                CaptureSample s{};
+                s.t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                s.sm_mhz = s.mem_mhz = s.power_mw = s.temp_c = s.util_pct = 0;
+                p_clock(dev, 0, &s.sm_mhz);   // NVML_CLOCK_SM
+                p_clock(dev, 1, &s.mem_mhz);  // NVML_CLOCK_MEM
+                p_power(dev, &s.power_mw);
+                p_temp(dev, 0, &s.temp_c);    // NVML_TEMPERATURE_GPU
+                UtilRates u{};
+                if (p_util(dev, &u) == 0) s.util_pct = u.gpu;
+                std::lock_guard<std::mutex> lock(mutex);
+                samples.push_back(s);
+            }
+        }
+        std::mutex mutex;
+        void start(std::chrono::steady_clock::time_point t0) {
+            poller = std::thread([this, t0] { poll_loop(t0); });
+        }
+        void finish() {
+            stop.store(true);
+            if (poller.joinable()) poller.join();
+        }
+    };
+    #endif
+    #endif
 
 static std::string secs(double x) { char b[32]; std::snprintf(b, sizeof b, "%.9f", x); return b; }
 
 int main(int argc, char **argv) try {
-    if (argc < 4) throw std::runtime_error("usage: probe cpu|gpu [--sha256] in.bin out.bin [reps]");
+    if (argc < 4) throw std::runtime_error("usage: probe cpu|gpu|gpu-capture [--sha256] in.bin out.bin [reps|reps trace.tsv [--no-poller]]");
     const std::string mode = argv[1];
-    if (mode != "cpu" && mode != "gpu") throw std::runtime_error("unknown mode");
-    // --sha256 (issue #546) may appear anywhere after the mode; the
-    // remaining positionals are in.bin, out.bin and, for gpu, reps.
-    bool use_sha256 = false;
+    const bool capture = mode == "gpu-capture";
+    if (mode != "cpu" && mode != "gpu" && !capture) throw std::runtime_error("unknown mode");
+    // --sha256 (issue #546) and --no-poller (issue #562) may appear anywhere
+    // after the mode; the remaining positionals are in.bin, out.bin, reps
+    // and, for gpu-capture, the trace path.
+    bool use_sha256 = false, no_poller = false;
     std::vector<std::string> pos;
     for (int k = 2; k < argc; k++) {
         if (std::string(argv[k]) == "--sha256") use_sha256 = true;
+        else if (std::string(argv[k]) == "--no-poller") no_poller = true;
         else pos.push_back(argv[k]);
     }
-    if (pos.size() < 2 || pos.size() > 3)
+    if (capture) {
+        if (pos.size() != 4) throw std::runtime_error("usage: probe gpu-capture [--sha256] in.bin out.bin reps trace.tsv [--no-poller]");
+    } else if (pos.size() < 2 || pos.size() > 3) {
         throw std::runtime_error("usage: probe cpu|gpu [--sha256] in.bin out.bin [reps]");
+    }
     int reps = 5;
-    if (pos.size() == 3) {
-        if (mode != "gpu") throw std::runtime_error("reps is for gpu mode");
+    if (pos.size() >= 3) {
+        if (mode != "gpu" && !capture) throw std::runtime_error("reps is for gpu mode");
         const std::string &rs = pos[2];
         size_t used = 0;
         reps = std::stoi(rs, &used);
-        if (used != rs.size() || reps < 2 || reps > 20) throw std::runtime_error("reps must be 2..20");
+        const int hi = capture ? 200 : 20;
+        if (used != rs.size() || reps < 2 || reps > hi) throw std::runtime_error("reps out of range");
     }
     std::ifstream f(pos[0], std::ios::binary | std::ios::ate);
     const auto bytes = f.tellg();
@@ -253,6 +341,14 @@ int main(int argc, char **argv) try {
         report = secs(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     } else {
 #ifdef __CUDACC__
+#if defined(__linux__)
+        Capture cap;
+        const auto cap_t0 = std::chrono::steady_clock::now();
+        if (capture && !no_poller) { cap.load(); cap.start(cap_t0); }
+#endif
+#ifndef __linux__
+        if (capture) throw std::runtime_error("gpu-capture requires Linux NVML");
+#endif
         // Context creation, timed apart from the work so it is not hidden in it.
         auto t0 = std::chrono::steady_clock::now();
         check(cudaFree(nullptr));
@@ -271,6 +367,9 @@ int main(int argc, char **argv) try {
                 DeviceBuffer di(in.size()), de(n * LEN * N), dout(out.size());
                 check(cudaMemcpy(di.p, in.data(), in.size(), cudaMemcpyHostToDevice));
                 check(cudaEventRecord(k0));
+#if defined(__linux__)
+                const auto bracket_start = capture ? std::chrono::steady_clock::now() : s;
+#endif
                 chains<<<unsigned((n * LEN + 127) / 128), 128>>>(di.p, de.p, n, use_sha256);
                 check(cudaGetLastError());
                 keys<<<unsigned((n + 127) / 128), 128>>>(di.p, de.p, dout.p, n, use_sha256);
@@ -278,6 +377,11 @@ int main(int argc, char **argv) try {
                 check(cudaEventRecord(k1));
                 check(cudaMemcpy(out.data(), dout.p, out.size(), cudaMemcpyDeviceToHost));
                 check(cudaEventSynchronize(k1));
+#if defined(__linux__)
+                if (capture)
+                    cap.windows.emplace_back(std::chrono::duration<double>(bracket_start - cap_t0).count(),
+                                             std::chrono::duration<double>(std::chrono::steady_clock::now() - cap_t0).count());
+#endif
                 float ms = 0;
                 check(cudaEventElapsedTime(&ms, k0, k1));
                 if (rep > 0) kern.push_back(ms / 1e3);
@@ -288,6 +392,24 @@ int main(int argc, char **argv) try {
             else if (out != first) throw std::runtime_error("GPU output changed between repetitions");
         }
         cudaEventDestroy(k0); cudaEventDestroy(k1);
+#if defined(__linux__)
+        if (capture && !no_poller) cap.finish();
+        if (capture) {
+            std::ofstream tr(pos[3], std::ios::trunc);
+            if (!tr) throw std::runtime_error("cannot open trace file");
+            tr << "# issue #562 gpu-capture; t seconds since capture start; power in W; "
+                  "in_kernel=1 iff t inside a rep host bracket (kernel launches + sync)\n"
+               << "t\tsm_mhz\tmem_mhz\tpower_w\ttemp_c\tutil_pct\tin_kernel\n";
+            for (const auto &sm : cap.samples) {
+                int inside = 0;
+                for (const auto &w : cap.windows) if (sm.t >= w.first && sm.t <= w.second) { inside = 1; break; }
+                tr << secs(sm.t) << '\t' << sm.sm_mhz << '\t' << sm.mem_mhz << '\t'
+                   << (sm.power_mw / 1000.0) << '\t' << sm.temp_c << '\t' << sm.util_pct << '\t' << inside << '\n';
+            }
+            if (!no_poller) tr << "# samples=" << cap.samples.size() << " windows=" << cap.windows.size() << '\n';
+            else tr << "# no-poller control; samples=0 windows=" << cap.windows.size() << '\n';
+        }
+#endif
         // Medians are over the timed repetitions only, never the warm-up.
         report = secs(init) + " " + secs(median(e2e)) + " " + secs(median(kern));
 #else

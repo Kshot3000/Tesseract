@@ -41,6 +41,10 @@ isolation have been reviewed, and never on a GPU shared with other work.
 - `run.py`: generates each batch, runs every engine, and refuses to print
   any time unless every output equals the Rust oracle byte for byte and the
   rejected records are exactly the tampered ones.
+- `capture.py` (issue #562): runs `probe gpu-capture` — the same per-rep
+  work as `gpu` — with an in-process NVML poller thread, byte-checks the
+  output, and prints during-kernel medians (samples inside a rep's kernel
+  bracket) alongside a no-poller control at the same rep count.
 
 ## Run
 

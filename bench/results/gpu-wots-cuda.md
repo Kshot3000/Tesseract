@@ -255,3 +255,76 @@ Gaps: root cause of any residual GPU0/GPU1 asymmetry stays **Gap**
 this session, so the cross-hash ratio is against #537's fresh figures
 on a different tree, not a same-session A/B. The SHA-256 Gap above is
 closed; the BLAKE2b figures are untouched.
+
+---
+
+## GPU card-asymmetry root-cause attempt (issue #551)
+
+Measured on alien (WSL2 `octanode`, host i9-11900KF), Hermes seat.
+Branch `hermes/gpu-card-asymmetry-551` @ 90284de, stacked on PR #550
+(`hermes/gpu-wots-sha256-546`). No code changes: the #546 harness
+(`bench/gpu-wots/run.py --gpu --sizes 131072 --reps 3`, BLAKE2b, oracle
+byte-for-byte checked by run.py in every run) was re-run with a
+background `nvidia-smi -i <physical index>` sampler at 0.5 s intervals
+(clocks, temperature, power, utilization) during each invocation.
+Raw logs: `/root/551-<experiment>.log`, sampler traces
+`/root/551-<experiment>-sampler.log`, master log `/root/551-master.log`
+(alien, dedicated clone `/root/tesseract-551`). The resident model
+stayed fully GPU-resident (Muse Glimmer 1.5 30B INT4, ctx 262,144,
+99 GPU layers; `curl 127.0.0.1:18434/health` returned `{"status":"ok"}`
+before and after); runs were sequential, one card at a time, in free
+VRAM. Both cards: RTX 3090, driver 621.47, VBIOS 94.02.42.40.3c,
+power limit 280 W; GPU0 (display card, bus 00000000:02:00.0, UUID GPU-3974465b-930c-19e9-0e17-e1b28422fde2) carried Windows desktop
+processes plus part of llama-server, GPU1 (bus 00000000:03:00.0, UUID
+GPU-7e8a2785-d615-a3d8-231b-a0e91c68ec80) carried llama-server only.
+PCIe link generation/width: **Gap** — no `pci.link.*` query field is
+exposed by this nvidia-smi build.
+
+| Experiment | Card | gpu-end-to-end (ms) | sigs/s | gpu-kernels (ms) | context-init (ms) |
+|---|---|---:|---:|---:|---:|
+| baseline | GPU0 | 35.922 | 3,648,752 | 18.001 | 295.152 |
+| baseline | GPU1 | 32.818 | 3,993,939 | 16.520 | 236.125 |
+| swap (GPU1 first) | GPU1 | 32.785 | 3,997,957 | 16.527 | 250.050 |
+| swap (GPU0 second) | GPU0 | 35.917 | 3,649,269 | 19.170 | 256.578 |
+| persistence 1/3 | GPU0 | 34.718 | 3,775,348 | 17.395 | 227.764 |
+| persistence 2/3 | GPU0 | 35.174 | 3,726,359 | 19.165 | 223.995 |
+| persistence 3/3 | GPU0 | 36.175 | 3,623,266 | 18.606 | 221.680 |
+| persistence 1/3 | GPU1 | 34.131 | 3,840,273 | 15.703 | 232.957 |
+| persistence 2/3 | GPU1 | 33.655 | 3,894,534 | 16.523 | 268.308 |
+| persistence 3/3 (re-run) | GPU1 | 34.580 | 3,790,433 | 15.485 | 342.878 |
+
+GPU1 was faster than GPU0 in every paired comparison: baseline
+end-to-end ratio 1.095x (kernels 1.090x), swap ratio 1.096x (kernels
+1.160x); persistence medians GPU0 35.174 ms vs GPU1 34.131 ms
+(end-to-end, GPU0 range 34.718–36.175 ms, GPU1 range 33.655–34.580 ms);
+across all 10 invocations the medians are GPU0 35.917 ms vs GPU1
+33.655 ms end-to-end (1.067x) and GPU0 18.606 ms vs GPU1 16.520 ms
+kernels (1.126x). The swap (reversed card order) did not move the
+ratio, and three back-to-back invocations per card showed no
+monotonic drift — the gap is attached to the physical card, not to
+run order, warm-up, or thermal soaking within a 3-minute window.
+(The final persistence invocation on GPU1 was killed by the invoking
+terminal's timeout and re-run once, rc 0; the re-run value is the one
+tabulated.)
+
+Sampler evidence is **not** decisive about mechanism. The 0.5 s
+cadence mostly sampled idle/desktop state: GPU0 utilization median
+27% (max 68%), GPU1 utilization median 0% in 8 of 10 traces, with
+utilization >= 90% caught in only two traces (persistence 1/3 and 2/3
+on GPU1: SM clock median 1,500–1,515 MHz, temperature 56.7–65.9 C,
+power median 239–247 W). Sampled SM-clock maxima reached ~1,950–1,965
+MHz on both cards, and GPU1 sampled power maxima reached 270–275 W
+(GPU0 sampled maxima 160–187 W, but GPU0 kernel bursts were largely
+missed by the 0.5 s cadence, so the power comparison is not
+apples-to-apples). GPU0 idled hotter than GPU1 (sampler medians
+59–70 C vs 37–63 C), consistent with its desktop load, but no trace
+captured sustained clock or temperature during a GPU0 kernel burst.
+
+**Measured:** the GPU1-faster-than-GPU0 gap at BLAKE2b batch 131,072
+reproduces in this window (1.07–1.10x end-to-end, 1.09–1.16x kernels)
+and is a card-identity effect, not a run-order or soak effect.
+**Gap (unchanged):** root cause. Clock/thermal/power-cap, PCIe link,
+and card binning are neither supported nor ruled out — the sampler
+did not capture during-kernel state on GPU0, and PCIe link width was
+not observable. A decisive experiment needs in-kernel or
+higher-frequency clock/power sampling on both cards.

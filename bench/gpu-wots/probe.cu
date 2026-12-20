@@ -240,19 +240,20 @@ struct DeviceBuffer {
         std::atomic<bool> stop{false};
         std::thread poller;
         void *lib = nullptr;
-        void *dev = nullptr;
+        unsigned int dev = 0;  // nvmlDevice_t is an unsigned int handle, not a pointer
         using FnInit = int (*)();
-        using FnHandle = int (*)(void **, unsigned);
-        using FnClock = int (*)(void *, int, unsigned *);
-        using FnPower = int (*)(void *, unsigned *);
-        using FnTemp = int (*)(void *, int, unsigned *);
-        using FnUtil = int (*)(void *, void *);
+        using FnHandle = int (*)(unsigned int *, unsigned);
+        using FnClock = int (*)(unsigned int, int, unsigned *);
+        using FnPower = int (*)(unsigned int, unsigned *);
+        using FnTemp = int (*)(unsigned int, int, unsigned *);
+        using FnUtil = int (*)(unsigned int, void *);
+        using FnByPci = int (*)(const char *, unsigned int *);
         FnInit p_init = nullptr;
-        FnHandle p_handle = nullptr;
         FnClock p_clock = nullptr;
         FnPower p_power = nullptr;
         FnTemp p_temp = nullptr;
         FnUtil p_util = nullptr;
+        FnByPci p_by_pci = nullptr;
         struct UtilRates { uint32_t gpu; uint32_t mem; };
         void load() {
         #if defined(__linux__)
@@ -273,14 +274,21 @@ struct DeviceBuffer {
             };
         #endif
             p_init = reinterpret_cast<FnInit>(sym("nvmlInit"));
-            p_handle = reinterpret_cast<FnHandle>(sym("nvmlDeviceGetHandleByIndex"));
             p_clock = reinterpret_cast<FnClock>(sym("nvmlDeviceGetClockInfo"));
             p_power = reinterpret_cast<FnPower>(sym("nvmlDeviceGetPowerUsage"));
             p_temp = reinterpret_cast<FnTemp>(sym("nvmlDeviceGetTemperature"));
             p_util = reinterpret_cast<FnUtil>(sym("nvmlDeviceGetUtilizationRates"));
-            if (p_init() != 0) throw std::runtime_error("gpu-capture: nvmlInit failed");
-            if (p_handle(&dev, 0) != 0) throw std::runtime_error("gpu-capture: nvmlDeviceGetHandleByIndex(0) failed");
-        }
+            p_by_pci = reinterpret_cast<FnByPci>(sym("nvmlDeviceGetHandleByPciBusId_v2"));
+        if (p_init() != 0) throw std::runtime_error("gpu-capture: nvmlInit failed");
+    }
+    // Resolve the NVML handle from the CUDA device's PCI bus id. On this
+    // driver nvmlDeviceGetHandleByIndex returns Invalid Argument, while
+    // the by-bus-id lookup works; the bus id also names the physical card
+    // unambiguously under CUDA_VISIBLE_DEVICES remapping.
+    void load_for_pci(const char *pci_bus_id) {
+        if (p_by_pci(pci_bus_id, &dev) != 0)
+            throw std::runtime_error(std::string("gpu-capture: nvmlDeviceGetHandleByPciBusId_v2 failed for ") + pci_bus_id);
+    }
         void poll_loop(std::chrono::steady_clock::time_point t0) {
             while (!stop.load()) {
                 CaptureSample s{};
@@ -362,15 +370,23 @@ int main(int argc, char **argv) try {
 #if defined(__linux__) || defined(_WIN32)
         Capture cap;
         const auto cap_t0 = std::chrono::steady_clock::now();
-        if (capture && !no_poller) { cap.load(); cap.start(cap_t0); }
+        if (capture && !no_poller) cap.load();
 #endif
 #if !defined(__linux__) && !defined(_WIN32)
-        if (capture) throw std::runtime_error("gpu-capture requires Linux NVML");
+        if (capture) throw std::runtime_error("gpu-capture requires Linux or Windows NVML");
 #endif
         // Context creation, timed apart from the work so it is not hidden in it.
         auto t0 = std::chrono::steady_clock::now();
         check(cudaFree(nullptr));
         const double init = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+#if defined(__linux__) || defined(_WIN32)
+        if (capture && !no_poller) {
+            cudaDeviceProp prop;
+            check(cudaGetDeviceProperties(&prop, 0));
+            cap.load_for_pci(prop.pciBusId);
+            cap.start(cap_t0);
+        }
+#endif
         std::vector<double> e2e, kern;
         std::vector<u8> first;
         cudaEvent_t k0, k1;

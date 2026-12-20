@@ -10,10 +10,10 @@ Measured on alien (WSL2 `octanode`, host i9-11900KF), Hermes seat. Branch `herme
 
 | N_c (seats) | lazy P32 run 1 | lazy P32 run 2 | lazy P32 median | ms/seat | evolve_to med | keygen med | register med | re-touch med | sequential P32 median #555 (Cited) | delta vs sequential |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 208 | 23.377948329s | 24.408574616s | **23.893261473s** | 114.871 ms | 0.883 ms | 1422.122 ms | 12.001 ms | 0.167 ms | +3.49% |
-| 500 | 57.972989392s | 56.589195956s | **57.281092674s** | 114.562 ms | 2.353 ms | 3573.757 ms | 27.575 ms | 0.302 ms | +6.18% |
-| 900 | 102.523918881s | 101.055294027s | **101.789606454s** | 113.100 ms | 3.929 ms | 6344.483 ms | 45.381 ms | 0.625 ms | +4.98% |
-| 1500 | 173.771532276s | 179.109099882s | **176.440316079s** | 117.627 ms | 6.869 ms | 10149.078 ms | 95.110 ms | 0.889 ms | +12.16% |
+| 208 | 23.377948329s | 24.408574616s | **23.893261473s** | 114.871 ms | 0.883 ms | 1422.122 ms | 12.001 ms | 0.167 ms | 23.087407226s | +3.49% |
+| 500 | 57.972989392s | 56.589195956s | **57.281092674s** | 114.562 ms | 2.353 ms | 3573.757 ms | 27.575 ms | 0.302 ms | 53.946401261s | +6.18% |
+| 900 | 102.523918881s | 101.055294027s | **101.789606454s** | 113.100 ms | 3.929 ms | 6344.483 ms | 45.381 ms | 0.625 ms | 96.962733658s | +4.98% |
+| 1500 | 173.771532276s | 179.109099882s | **176.440316079s** | 117.627 ms | 6.869 ms | 10149.078 ms | 95.110 ms | 0.889 ms | 157.314213591s | +12.16% |
 
 Lazy first-touch at period 32 is +3.49% to +12.16% versus the sequential period-32 medians at every scale — above sequential at all four scales, unlike period 16 (#553) where the sign was not uniform. The magnitude varies by scale (3.5% to 12.2%) and no controlled change separates key history, sweep conditions, or fresh-keygen state, so the premium is Measured and its mechanism stays Gap.
 

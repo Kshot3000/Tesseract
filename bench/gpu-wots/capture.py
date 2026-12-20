@@ -50,7 +50,7 @@ def reduce_trace(path):
             return "no samples"
         return (f"n={len(rs)} sm={medians(rs,1):.0f}MHz mem={medians(rs,2):.0f}MHz "
                 f"power={medians(rs,3):.1f}W temp={medians(rs,4):.1f}C util={medians(rs,5):.0f}%")
-    print(f"trace {path}: total {summ(rows)}; interval_median={medians(intervals,0)*1000:.2f}ms" if intervals else f"trace {path}: total {summ(rows)}")
+    print(f"trace {path}: total {summ(rows)}; interval_median={statistics.median(intervals)*1000:.2f}ms" if intervals else f"trace {path}: total {summ(rows)}")
     print(f"  during-kernel: {summ(inside)}")
     print(f"  outside-kernel: {summ(outside)}")
 
@@ -78,7 +78,7 @@ def main():
         if out.read_bytes() != want:
             raise RuntimeError(f"gpu-capture {label}: output differs from the Rust oracle")
         init, e2e, kern = (float(x) for x in report.split())
-        print(f"gpu{label} init={init*1e3:.3f}ms e2e={e2e*1e3:.3f}ms kernels={kern*1e3:.3f}ms sigs_per_s={131072/e2e:.0f}")
+        print(f"gpu-{label} init={init*1e3:.3f}ms e2e={e2e*1e3:.3f}ms kernels={kern*1e3:.3f}ms sigs_per_s={131072/e2e:.0f}")
         if label == "poller":
             reduce_trace(trace)
 

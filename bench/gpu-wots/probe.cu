@@ -323,6 +323,7 @@ int main(int argc, char **argv) try {
         if (used != rs.size() || reps < 2 || reps > hi) throw std::runtime_error("reps out of range");
     }
     std::ifstream f(pos[0], std::ios::binary | std::ios::ate);
+    (void)no_poller;  // only consulted by the CUDA capture path below
     const auto bytes = f.tellg();
     if (bytes <= 0 || bytes % REC || size_t(bytes) / REC > MAX_RECS)
         throw std::runtime_error("input must hold 1..262144 records of 616 bytes");

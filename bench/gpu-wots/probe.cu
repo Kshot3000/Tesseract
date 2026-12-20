@@ -381,9 +381,9 @@ int main(int argc, char **argv) try {
         const double init = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 #if defined(__linux__) || defined(_WIN32)
         if (capture && !no_poller) {
-            cudaDeviceProp prop;
-            check(cudaGetDeviceProperties(&prop, 0));
-            cap.load_for_pci(prop.pciBusId);
+            char pci_bus_id[16];
+            check(cudaDeviceGetPCIBusId(pci_bus_id, sizeof pci_bus_id, 0));
+            cap.load_for_pci(pci_bus_id);
             cap.start(cap_t0);
         }
 #endif

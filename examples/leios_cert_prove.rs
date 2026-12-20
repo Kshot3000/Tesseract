@@ -535,6 +535,9 @@ fn main() {
     // sequential keys above are untouched and already at period 8.
     lazy_first_touch(n, &c, 3);
     lazy_first_touch(n, &c, 8);
+    // Lazy-first-touch at period 16 (issue #553): same lazy path,
+    // fresh keys evolved directly to period 16, first touch only.
+    lazy_first_touch(n, &c, 16);
 
     println!(
         "done: N_c = {n} — every prove above measured on this machine, single-threaded; all {NPROVE} certificates verified true"

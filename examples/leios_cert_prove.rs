@@ -86,6 +86,13 @@
 //   registration and re-touch. The period-0..64 timings above
 //   are untouched. `PERIODS` is 129 here because `evolve()`
 //   refuses `period + 1 >= max_periods`.
+// - **Period-256 anchor derivation (issue #578).** One hundred
+//   twenty-eight further evolves (periods 129-256, no derivation
+//   in between), timed as one total, then the first period-256
+//   derivation (`anchor_for` at round `256 * ROUNDS`) with its
+//   own registration and re-touch. The period-0..128 timings
+//   above are untouched. `PERIODS` is 257 here because `evolve()`
+//   refuses `period + 1 >= max_periods`.
 //!
 //! Research/test only: no fees, no real funds, no mainnet. Every number
 //! this program prints is measured on the machine it runs on.
@@ -96,7 +103,7 @@ use tesseract::vote::*;
 /// KES parameters and security targets of `examples/leios_certs.rs`
 /// (issue #515), kept identical so the certificates are the same class.
 const ROUNDS: u64 = 1024;
-const PERIODS: u32 = 129;
+const PERIODS: u32 = 257;
 const SEC_BITS: u32 = 128;
 const REL_BITS: u32 = 40;
 const R_CAP: u32 = 1 << 16;
@@ -691,6 +698,62 @@ fn main() {
     }
     println!(
         "period-128: re-touch {n} anchors (cached bottom tree): {:?}",
+        t0.elapsed()
+    );
+
+    // Period-256 anchor derivation (issue #578): one hundred
+    // twenty-eight further evolves take the keys from period 128
+    // to period 256, with no anchor derivation in between. The
+    // whole evolve sequence is timed as one total; the first
+    // `anchor_for` at round 256 * ROUNDS is the timed subject,
+    // with its own registration and re-touch. Tests whether
+    // derive cost depends on period index at the next doubling
+    // beyond period 128. (PERIODS is 257 here because `evolve()`
+    // refuses period + 1 >= max_periods.)
+    let t0 = Instant::now();
+    for key in keys.iter_mut() {
+        for _ in 0..128 {
+            assert!(key.evolve(), "evolve toward period 256 failed");
+        }
+    }
+    println!(
+        "period-256: evolve {n} seats one hundred twenty-eight times (periods 129-256, no derivation in between): {:?}",
+        t0.elapsed()
+    );
+
+    let t0 = Instant::now();
+    let anchors256: Vec<_> = (0..n)
+        .map(|i| {
+            let a = anchor_for(&mut keys[i], &c, 256 * ROUNDS)
+                .unwrap_or_else(|| die("period-256 anchor_for failed"));
+            assert_eq!(a.period, 256, "period-256 anchor has wrong period");
+            a
+        })
+        .collect();
+    println!(
+        "period-256: derive {n} anchors (first bottom-tree build each, after one hundred twenty-eight evolves): {:?}",
+        t0.elapsed()
+    );
+    let t0 = Instant::now();
+    for (i, a) in anchors256.into_iter().enumerate() {
+        book.register(&c, i as u32, a)
+            .unwrap_or_else(|e| die(&format!("period-256 anchor register failed: {e:?}")));
+    }
+    println!("period-256: register {n} anchors: {:?}", t0.elapsed());
+
+    // Once-per-period re-check for period 256: a second touch of the
+    // same period must hit the cached bottom tree and cost no build.
+    let t0 = Instant::now();
+    for key in keys.iter_mut() {
+        assert_eq!(
+            anchor_for(key, &c, 256 * ROUNDS)
+                .unwrap_or_else(|| die("period-256 re-touch anchor_for failed"))
+                .period,
+            256
+        );
+    }
+    println!(
+        "period-256: re-touch {n} anchors (cached bottom tree): {:?}",
         t0.elapsed()
     );
 

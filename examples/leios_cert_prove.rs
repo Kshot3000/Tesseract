@@ -107,6 +107,13 @@
 //   own registration and re-touch. The period-0..512 timings
 //   above are untouched. `PERIODS` is 1025 here because `evolve()`
 //   refuses `period + 1 >= max_periods`.
+// - **Period-2048 anchor derivation (issue #591).** One thousand
+//   twenty-four further evolves (periods 1025-2048, no derivation
+//   in between), timed as one total, then the first period-2048
+//   derivation (`anchor_for` at round `2048 * ROUNDS`) with its
+//   own registration and re-touch. The period-0..1024 timings
+//   above are untouched. `PERIODS` is 2049 here because `evolve()`
+//   refuses `period + 1 >= max_periods`.
 //!
 //! Research/test only: no fees, no real funds, no mainnet. Every number
 //! this program prints is measured on the machine it runs on.
@@ -117,7 +124,7 @@ use tesseract::vote::*;
 /// KES parameters and security targets of `examples/leios_certs.rs`
 /// (issue #515), kept identical so the certificates are the same class.
 const ROUNDS: u64 = 1024;
-const PERIODS: u32 = 1025;
+const PERIODS: u32 = 2049;
 const SEC_BITS: u32 = 128;
 const REL_BITS: u32 = 40;
 const R_CAP: u32 = 1 << 16;
@@ -880,6 +887,62 @@ fn main() {
     }
     println!(
         "period-1024: re-touch {n} anchors (cached bottom tree): {:?}",
+        t0.elapsed()
+    );
+
+    // Period-2048 anchor derivation (issue #591): one thousand
+    // twenty-four further evolves take the keys from period 1024
+    // to period 2048, with no anchor derivation in between. The
+    // whole evolve sequence is timed as one total; the first
+    // `anchor_for` at round 2048 * ROUNDS is the timed subject,
+    // with its own registration and re-touch. Tests whether
+    // derive cost depends on period index at the next doubling
+    // beyond period 1024. (PERIODS is 2049 here because `evolve()`
+    // refuses period + 1 >= max_periods.)
+    let t0 = Instant::now();
+    for key in keys.iter_mut() {
+        for _ in 0..1024 {
+            assert!(key.evolve(), "evolve toward period 2048 failed");
+        }
+    }
+    println!(
+        "period-2048: evolve {n} seats one thousand twenty-four times (periods 1025-2048, no derivation in between): {:?}",
+        t0.elapsed()
+    );
+
+    let t0 = Instant::now();
+    let anchors2048: Vec<_> = (0..n)
+        .map(|i| {
+            let a = anchor_for(&mut keys[i], &c, 2048 * ROUNDS)
+                .unwrap_or_else(|| die("period-2048 anchor_for failed"));
+            assert_eq!(a.period, 2048, "period-2048 anchor has wrong period");
+            a
+        })
+        .collect();
+    println!(
+        "period-2048: derive {n} anchors (first bottom-tree build each, after one thousand twenty-four evolves): {:?}",
+        t0.elapsed()
+    );
+    let t0 = Instant::now();
+    for (i, a) in anchors2048.into_iter().enumerate() {
+        book.register(&c, i as u32, a)
+            .unwrap_or_else(|e| die(&format!("period-2048 anchor register failed: {e:?}")));
+    }
+    println!("period-2048: register {n} anchors: {:?}", t0.elapsed());
+
+    // Once-per-period re-check for period 2048: a second touch of the
+    // same period must hit the cached bottom tree and cost no build.
+    let t0 = Instant::now();
+    for key in keys.iter_mut() {
+        assert_eq!(
+            anchor_for(key, &c, 2048 * ROUNDS)
+                .unwrap_or_else(|| die("period-2048 re-touch anchor_for failed"))
+                .period,
+            2048
+        );
+    }
+    println!(
+        "period-2048: re-touch {n} anchors (cached bottom tree): {:?}",
         t0.elapsed()
     );
 

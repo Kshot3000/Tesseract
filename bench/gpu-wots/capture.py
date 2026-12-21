@@ -47,6 +47,7 @@ def parse_trace(path):
                 "win_end": float(fields["win_end"]),
                 "start_sm_mhz": int(fields["start_sm_mhz"]) if "start_sm_mhz" in fields else None,
                 "start_temp_c": int(fields["start_temp_c"]) if "start_temp_c" in fields else None,
+                "cool_s": float(fields["cool_s"]) if "cool_s" in fields else 0.0,
             }
             reps[int(line.split()[2])] = entry
         elif not line or line.startswith("#") or line.startswith("t\t"):
@@ -102,7 +103,7 @@ def reduce_trace(path):
     print(f"  outside-kernel: {summ(outside)}")
 
 
-def run_one_poller(probe, gpu_index, reps, workdir, oracle, label):
+def run_one_poller(probe, gpu_index, reps, workdir, oracle, label, cooldown_temp=None):
     """One poller-only gpu-capture block; oracle byte-check; returns (trace, report)."""
     env = dict(os.environ)
     env["CUDA_VISIBLE_DEVICES"] = str(gpu_index)
@@ -112,7 +113,8 @@ def run_one_poller(probe, gpu_index, reps, workdir, oracle, label):
     want = (d / "want.bin").read_bytes()
     trace = d / "capture-poller.tsv"
     out = d / "out-poller.bin"
-    report = call([probe, "gpu-capture", d / "in.bin", out, reps, trace], env, f"gpu-capture {label}")
+    extra = ["--cooldown", str(cooldown_temp)] if cooldown_temp is not None else []
+    report = call([probe, "gpu-capture", d / "in.bin", out, reps, trace] + extra, env, f"gpu-capture {label}")
     if out.read_bytes() != want:
         raise RuntimeError(f"gpu-capture {label}: output differs from the Rust oracle")
     return trace, report
@@ -143,7 +145,8 @@ def interleave_analysis(blocks):
         print(f"  matched kern medians: GPU0={m0:.3f}ms GPU1={m1:.3f}ms ratio GPU0/GPU1={m0/m1:.4f}x")
     for gpu in (0, 1):
         all_kern = [kern_at(gpu, b, i) for b, (reps, _) in enumerate(per_card[gpu]) for i in reps]
-        print(f"  GPU{gpu} all-block kern median={statistics.median(all_kern):.3f}ms (blocks={len(per_card[gpu])}, reps={len(all_kern)})")
+        cool = sum(r.get("cool_s", 0.0) for (reps, _) in per_card[gpu] for r in reps.values())
+        print(f"  GPU{gpu} all-block kern median={statistics.median(all_kern):.3f}ms (blocks={len(per_card[gpu])}, reps={len(all_kern)}, total cool_s={cool:.1f})")
     # Rep-start state: temp range over which GPU0 starts reps at >=1650 MHz.
     starts = [(r["start_temp_c"], r["start_sm_mhz"]) for (reps, _) in per_card[0] for r in reps.values()
               if r.get("start_sm_mhz") is not None and r.get("start_temp_c") is not None]
@@ -160,7 +163,7 @@ def run_interleaved(a):
     blocks = []
     for b in range(a.blocks):
         gpu = a.start_gpu if b % 2 == 0 else 1 - a.start_gpu
-        trace, report = run_one_poller(a.probe, gpu, a.reps, a.workdir, a.oracle, f"block{b}")
+        trace, report = run_one_poller(a.probe, gpu, a.reps, a.workdir, a.oracle, f"block{b}", cooldown_temp=a.cooldown_temp)
         init, e2e, kern = (float(x) for x in report.split())
         print(f"block {b} GPU{gpu} init={init*1e3:.3f}ms e2e={e2e*1e3:.3f}ms kernels={kern*1e3:.3f}ms sigs_per_s={131072/e2e:.0f}")
         reduce_trace(trace)
@@ -187,7 +190,8 @@ def main():
     p.add_argument("--interleave", action="store_true",
                    help="alternate GPU0/GPU1 blocks (poller only), then paired matched analysis")
     p.add_argument("--blocks", type=int, default=6, help="interleave blocks (even; 3 per card)")
-    p.add_argument("--cooldown", type=float, default=30.0, help="seconds of idle cooldown between interleave blocks")
+    p.add_argument("--cooldown", type=float, default=30.0, help="idle seconds between interleave blocks")
+    p.add_argument("--cooldown-temp", type=int, default=75, help="probe between-rep cooldown threshold in C (interleave blocks, poller only)")
     p.add_argument("--start-gpu", type=int, default=0, help="first card in interleave order (0 or 1)")
     a = p.parse_args()
     if not 2 <= a.reps <= 200:

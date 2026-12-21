@@ -329,6 +329,14 @@ struct DeviceBuffer {
             }
         }
         std::mutex mutex;
+        // Issue #576: latest poller temperature, for the between-rep
+        // cooldown wait. Returns false until the first sample lands.
+        bool latest_temp(unsigned &temp) {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (samples.empty()) return false;
+            temp = samples.back().temp_c;
+            return true;
+        }
         void start(std::chrono::steady_clock::time_point t0) {
             poller = std::thread([this, t0] { poll_loop(t0); });
         }
@@ -351,10 +359,17 @@ int main(int argc, char **argv) try {
     // after the mode; the remaining positionals are in.bin, out.bin, reps
     // and, for gpu-capture, the trace path.
     bool use_sha256 = false, no_poller = false;
+    int cooldown_temp = -1;  // issue #576: between-rep cooldown threshold (C), poller only
     std::vector<std::string> pos;
     for (int k = 2; k < argc; k++) {
         if (std::string(argv[k]) == "--sha256") use_sha256 = true;
         else if (std::string(argv[k]) == "--no-poller") no_poller = true;
+        else if (std::string(argv[k]) == "--cooldown") {
+            if (k + 1 >= argc) throw std::runtime_error("--cooldown needs a temperature");
+            cooldown_temp = std::stoi(argv[++k]);
+            if (cooldown_temp < 40 || cooldown_temp > 90)
+                throw std::runtime_error("--cooldown temperature must be 40..90");
+        }
         else pos.push_back(argv[k]);
     }
     if (capture) {
@@ -412,6 +427,7 @@ int main(int argc, char **argv) try {
         }
 #endif
         std::vector<double> e2e, kern;
+        std::vector<double> cool_waits;  // issue #576: seconds waited before each timed rep (0 for rep 1)
         std::vector<u8> first;
         cudaEvent_t k0, k1;
         check(cudaEventCreate(&k0)); check(cudaEventCreate(&k1));
@@ -448,6 +464,23 @@ int main(int argc, char **argv) try {
                 e2e.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - s).count());
             if (rep == 0) first = out;
             else if (out != first) throw std::runtime_error("GPU output changed between repetitions");
+            // Issue #576 cooldown: before the next timed rep, if the
+            // poller has seen the card at or above the threshold, wait
+            // (200 ms checks, 20 s cap) until it falls below. Rep 1
+            // waits 0. Poller-only; the no-poller control is unchanged.
+#if defined(__linux__) || defined(_WIN32)
+            if (capture && !no_poller && cooldown_temp >= 0 && rep >= 1 && rep < reps) {
+                auto w0 = std::chrono::steady_clock::now();
+                unsigned temp = 0;
+                while (std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count() < 20.0
+                       && cap.latest_temp(temp) && static_cast<int>(temp) >= cooldown_temp) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                }
+                cool_waits.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count());
+            } else if (capture && !no_poller && cooldown_temp >= 0 && rep >= 1) {
+                cool_waits.push_back(0.0);  // last rep: no next rep to cool for
+            }
+#endif
         }
         cudaEventDestroy(k0); cudaEventDestroy(k1);
 #if defined(__linux__) || defined(_WIN32)
@@ -469,9 +502,22 @@ int main(int argc, char **argv) try {
             // Issue #569: one summary line per timed rep (rep 1..reps;
             // windows[0] is the warm-up). kern/e2e are seconds here.
             for (size_t i = 0; i < kern.size() && i + 1 < cap.windows.size(); i++) {
-                tr << "# rep " << (i + 1) << " kern_ms=" << secs(kern[i] * 1e3)
-                   << " e2e_s=" << secs(e2e[i]) << " win_start=" << secs(cap.windows[i + 1].first)
-                   << " win_end=" << secs(cap.windows[i + 1].second) << '\n';
+            // Issue #576: rep-start state from the last poller sample at
+            // or before the bracket start (pre-kernel, no new NVML call).
+            const auto wstart = cap.windows[i + 1].first;
+            const CaptureSample *pre = nullptr;
+            for (const auto &sm : cap.samples) if (sm.t <= wstart) pre = &sm; else break;
+            tr << "# rep " << (i + 1) << " kern_ms=" << secs(kern[i] * 1e3)
+               << " e2e_s=" << secs(e2e[i]) << " win_start=" << secs(cap.windows[i + 1].first)
+               << " win_end=" << secs(cap.windows[i + 1].second);
+            if (pre) tr << " start_sm_mhz=" << pre->sm_mhz << " start_temp_c=" << pre->temp_c;
+            // Issue #576 per-rep cooldown wait before this rep (cool_waits[j]
+            // is the wait after timed rep j+1; rep 1 waited 0). 0 when
+            // --cooldown was not used, so old traces stay comparable.
+            double cool = (cooldown_temp >= 0 && !no_poller && i > 0 && i - 1 < cool_waits.size())
+                              ? cool_waits[i - 1] : 0.0;
+            tr << " cool_s=" << secs(cool);
+            tr << '\n';
             }
             if (!no_poller) tr << "# samples=" << cap.samples.size() << " windows=" << cap.windows.size() << '\n';
             else tr << "# no-poller control; samples=0 windows=" << cap.windows.size() << '\n';

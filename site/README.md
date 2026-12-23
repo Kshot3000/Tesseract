@@ -48,6 +48,19 @@ show one still frame. Bump `ASSET_VERSION` in the build script when
 The draft 0.2 PDF stays on the `gh-pages` branch for old links but is no
 longer in this folder.
 
+## The Quantum Leios paper (`quantum-leios/`)
+
+Added 2026-12-23. `quantum-leios/index.html` is generated from `docs/quantum-leios.md`;
+never hand-edit it. After editing the paper:
+
+    python3 scripts/build_quantum_leios.py          # quantum-leios/index.html
+    node scripts/render_quantum_leios_assets.js     # quantum-leios/card.png and the PDF
+
+The page reuses `paper/paper.css` and `paper/paper.js` (so publish `paper/` with it) and adds
+`leios.css` and `leios.js`. Figures 2 to 4 are plain HTML built from the numbers at the top of
+the build script; keep them equal to the tables in the Markdown. Fig. 1 is a canvas on the
+cover. The share card is drawn from `scripts/quantum-leios-card.html`.
+
 ## Hash lab regression tests
 
 Run `node --test site/tests/hash-lab.test.cjs` (Node 22+ and Python 3).

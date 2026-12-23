@@ -283,6 +283,32 @@ fn sync_impossible_shapes_exit_2() {
 }
 
 #[test]
+fn gpu_grind_malformed_arguments_exit_2() {
+    refuses(
+        "gpu_grind",
+        &[
+            (&[], "usage"),
+            (&["gen", "1"], "usage"),
+            (&["gen", "one", "10", "/nonexistent"], "not a number"),
+            (&["gen", "0", "10", "/nonexistent"], "candidates must be"),
+            (&["gen", "1", "0", "/nonexistent"], "slots must be"),
+            (&["gen", "1", "1048577", "/nonexistent"], "slots must be"),
+            (
+                &["gen", "257", "1048576", "/nonexistent"],
+                "candidates must be",
+            ),
+            (
+                &["gen", "18446744073709551615", "1048576", "/nonexistent"],
+                "candidates must be",
+            ),
+            (&["gen", "1", "10", "/nonexistent", "7", "extra"], "usage"),
+            (&["bench", "/nonexistent", "0"], "reps must be"),
+            (&["score", "/nonexistent"], "usage"),
+        ],
+    );
+}
+
+#[test]
 fn gpu_wots_malformed_arguments_exit_2() {
     refuses(
         "gpu_wots",

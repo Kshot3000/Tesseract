@@ -78,6 +78,7 @@ fn examples_refuse_a_non_utf8_argument() {
         "certs",
         "chains",
         "diffusion",
+        "gpu_grind",
         "gpu_wots",
         "sync",
         "wots_vectors",

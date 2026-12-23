@@ -213,6 +213,10 @@ for the attacker. Measure the contest.
   open lookahead gap A7).
 - **Synthetic values only:** the test pool's `v` are generated from a
   public seed, and no real key is involved.
+- **Probe landed, not yet run on a GPU:** `bench/gpu-grind/` with the Rust
+  oracle `examples/gpu_grind.rs`. CI runs its CPU path against
+  `leader::is_leader_exact` and compiles its CUDA path; commands are in
+  `bench/gpu-grind/README.md`.
 
 ## Stage 4: AI-driven attacks, using the resident model
 

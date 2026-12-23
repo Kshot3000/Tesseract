@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quantum Leios: A Post-Quantum Path for Ouroboros Leios Votes and Certificates</title>
+<meta name="description" content="Draft 0.1 of Quantum Leios: a post-quantum path for Ouroboros Leios votes and certificates. A one-byte scheme tag before the hard fork, hash-signed votes checked at the tip with nothing post-quantum stored in a block, and a lattice proof as a second line. Research proposal: unaudited, unreviewed, and not from the Leios team.">
+<link rel="canonical" href="https://kshot3000.github.io/Tesseract/quantum-leios/">
+<meta name="theme-color" content="#1d2bd8">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Tesseract">
+<meta property="og:title" content="Quantum Leios: a post-quantum path for Ouroboros Leios">
+<meta property="og:description" content="Draft 0.1 of Quantum Leios: a post-quantum path for Ouroboros Leios votes and certificates. A one-byte scheme tag before the hard fork, hash-signed votes checked at the tip with nothing post-quantum stored in a block, and a lattice proof as a second line. Research proposal: unaudited, unreviewed, and not from the Leios team.">
+<meta property="og:url" content="https://kshot3000.github.io/Tesseract/quantum-leios/">
+<meta property="og:image" content="https://kshot3000.github.io/Tesseract/quantum-leios/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Quantum Leios white paper, draft 0.1: a ring of committee seats sending votes to a node, beside the title and the paper's key figures.">
+<meta property="article:published_time" content="2026-12-23">
+<meta property="article:modified_time" content="2026-12-23">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Quantum Leios: a post-quantum path for Ouroboros Leios">
+<meta name="twitter:description" content="Draft 0.1 of Quantum Leios: a post-quantum path for Ouroboros Leios votes and certificates. A one-byte scheme tag before the hard fork, hash-signed votes checked at the tip with nothing post-quantum stored in a block, and a lattice proof as a second line. Research proposal: unaudited, unreviewed, and not from the Leios team.">
+<meta name="twitter:image" content="https://kshot3000.github.io/Tesseract/quantum-leios/card.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke='%231d2bd8' stroke-width='2'%3E%3Ccircle cx='16' cy='16' r='12'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%231d2bd8'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Spectral:ital,wght@0,300;0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../paper/paper.css?v=7">
+<link rel="stylesheet" href="leios.css?v=1">
+<script>try{var t=localStorage.getItem('tesseract-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": "Quantum Leios: A Post-Quantum Path for Ouroboros Leios Votes and Certificates", "version": "0.1", "datePublished": "2026-12-23", "dateModified": "2026-12-23", "description": "Draft 0.1 of Quantum Leios: a post-quantum path for Ouroboros Leios votes and certificates. A one-byte scheme tag before the hard fork, hash-signed votes checked at the tip with nothing post-quantum stored in a block, and a lattice proof as a second line. Research proposal: unaudited, unreviewed, and not from the Leios team.", "url": "https://kshot3000.github.io/Tesseract/quantum-leios/", "image": "https://kshot3000.github.io/Tesseract/quantum-leios/card.png", "isPartOf": {"@type": "WebSite", "name": "Tesseract", "url": "https://kshot3000.github.io/Tesseract/"}, "codeRepository": "https://github.com/Kshot3000/Tesseract", "author": {"@type": "Organization", "name": "Tesseract contributors", "url": "https://github.com/Kshot3000/Tesseract"}}</script>
+</head>
+<body class="ql">
+<a class="skip" href="#paper">Skip to the paper</a>
+<div class="progress" aria-hidden="true"><span></span></div>
+<header class="bar">
+  <div class="bar-in">
+    <a class="brand" href="../" aria-label="Tesseract project site">
+      <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="26" height="26" rx="2"/><rect x="10" y="10" width="12" height="12" rx="1" class="bi"/><path d="M3 3l7 7M29 3l-7 7M3 29l7-7M29 29l-7-7" class="bi"/></svg>
+      <span>Tesseract</span>
+    </a>
+    <span class="bar-title" aria-hidden="true">Quantum Leios <em>draft 0.1</em></span>
+    <span class="bar-sec" aria-live="off"></span>
+    <nav class="bar-links" aria-label="Paper">
+      <button type="button" class="toc-btn" aria-expanded="false" aria-controls="toc">Contents</button>
+      <a href="quantum-leios-draft-0.1.pdf">PDF</a>
+      <a href="../paper/" class="nl-x">Tesseract paper</a>
+      <a href="https://github.com/Kshot3000/Tesseract">Code</a>
+      <button type="button" class="theme" aria-label="Switch colour theme" title="Theme"><span aria-hidden="true"></span></button>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+<section class="cover">
+  <figure class="cover-fig"><canvas id="qhero" role="img" aria-label="Animation: a ring of committee seats around one node. In most rounds the seats send hash-signed votes to the node and BLS signatures to a small certificate; the node's meter passes 75 percent and it accepts the block. In every third round a forged certificate arrives with no hash-signed votes, the meter stays empty and the node rejects it."></canvas>
+    <figcaption><b>Fig. 1.</b> The tip check of section 5.2. Every third round shows a forged certificate.</figcaption></figure>
+  <div class="cover-text">
+    <p class="kicker"><span>White paper</span><span>Draft 0.1</span><span>23 December 2026</span></p>
+    <h1>Quantum Leios:<br>a post&#8209;quantum path for Ouroboros Leios</h1>
+    <p class="dek">Leios certifies large blocks with a signature a quantum computer breaks, and no quantum-safe certificate fits in a block. This paper proposes a way around the size limit instead of through it.</p>
+    <p class="status"><b>Research proposal, not audited. Not written, reviewed or endorsed by the Leios team.</b> The central idea, hash-signed votes checked at the tip, is a conjecture with no proof and no review.</p>
+    <div class="cover-cta">
+      <a class="btn primary" href="#abstract">Read the paper <span aria-hidden="true">&darr;</span></a>
+      <a class="btn" href="quantum-leios-draft-0.1.pdf">Download PDF</a>
+      <a class="btn ghost" href="../paper/">Tesseract paper</a>
+    </div>
+    <p class="meta">About 19 minutes to read &middot; <a href="https://github.com/Kshot3000/Tesseract/blob/main/docs/quantum-leios.md">Source</a> &middot; <a href="#cite">Cite</a></p>
+  </div>
+  <div class="stats"><a class="stat" href="#2-leios-in-one-page"><b>161 B</b><span>today&#x27;s BLS certificate, breakable by a quantum computer</span></a><a class="stat" href="#4-why-the-direct-fix-does-not-fit"><b>196,662 B</b><span>smallest hash-based certificate measured at 900 seats</span></a><a class="stat" href="#51-step-one-a-scheme-tag-before-the-hard-fork"><b>1 byte</b><span>the scheme tag that keeps every option open</span></a><a class="stat" href="#10-claim-register"><b>24</b><span>claims, each with its evidence label</span></a></div>
+</section>
+
+<div class="layout">
+  <aside class="toc" id="toc" aria-label="Contents">
+    <p class="toc-h">Contents</p>
+    <nav><ol><li><a href="#1-how-to-read-this-paper"><span class="toc-n">1</span>How to read this paper</a></li><li><a href="#2-leios-in-one-page"><span class="toc-n">2</span>Leios in one page</a></li><li><a href="#3-the-threat"><span class="toc-n">3</span>The threat</a><ol><li><a href="#31-a-quantum-computer-breaks-the-vote-signature-cited">3.1 A quantum computer breaks the vote signature</a></li><li><a href="#32-advances-that-do-not-need-a-quantum-computer-cited">3.2 Advances that do not need a quantum computer</a></li><li><a href="#33-what-a-forged-certificate-could-do-conjectured">3.3 What a forged certificate could do</a></li><li><a href="#34-what-the-specification-fixes-today-cited">3.4 What the specification fixes today</a></li></ol></li><li><a href="#4-why-the-direct-fix-does-not-fit"><span class="toc-n">4</span>Why the direct fix does not fit</a></li><li><a href="#5-the-design"><span class="toc-n">5</span>The design</a><ol><li><a href="#51-step-one-a-scheme-tag-before-the-hard-fork">5.1 Step one: a scheme tag before the hard fork</a></li><li><a href="#52-step-two-hash-signed-votes-checked-at-the-tip">5.2 Step two: hash-signed votes checked at the tip</a></li><li><a href="#53-step-three-a-carried-lattice-proof-as-a-second-bet">5.3 Step three: a carried lattice proof as a second bet</a></li><li><a href="#54-if-bls-fails-before-any-of-this-ships-conjectured">5.4 If BLS fails before any of this ships</a></li></ol></li><li><a href="#6-what-each-step-defends-against-conjectured"><span class="toc-n">6</span>What each step defends against</a></li><li><a href="#7-measurements"><span class="toc-n">7</span>Measurements</a><ol><li><a href="#71-certificate-sizes-at-leios-scales-measured">7.1 Certificate sizes at Leios scales</a></li><li><a href="#72-the-leios-simulator-with-larger-votes-measured">7.2 The Leios simulator with larger votes</a></li><li><a href="#73-aerie-against-the-block-budget-measured">7.3 Aerie against the block budget</a></li><li><a href="#74-bulk-signature-checking-on-a-gpu-measured">7.4 Bulk signature checking on a GPU</a></li></ol></li><li><a href="#8-limits"><span class="toc-n">8</span>Limits</a></li><li><a href="#9-path-to-review"><span class="toc-n">9</span>Path to review</a></li><li><a href="#10-claim-register"><span class="toc-n">10</span>Claim register</a></li><li><a href="#11-references"><span class="toc-n">11</span>References</a></li></ol></nav>
+    <p class="toc-foot"><a href="quantum-leios-draft-0.1.pdf">PDF</a> &middot; <a href="../paper/">Tesseract paper</a></p>
+  </aside>
+  <article class="paper" id="paper">
+    <section class="abstract" id="abstract" aria-labelledby="abstract-h">
+      <h2 id="abstract-h">Abstract</h2>
+      <p>Ouroboros Leios, specified in CIP-0164, raises Cardano's throughput by letting a committee of up
+to 900 stake pools vote on large transaction blocks. Each vote is a BLS12-381 signature, and the
+votes are merged into one certificate of about 161 bytes that is placed in a normal block. A
+large quantum computer breaks BLS, and the block format has no field that names the signature
+scheme, so replacing it later means changing the format again. The obvious replacement does not
+fit: the smallest hash-based certificate we have measured at 900 seats is 196,662 bytes, against
+roughly 85,791 bytes of room in a 90,112-byte block body.</p>
+<p>Quantum Leios is a three-step path around that wall. First, add a one-byte scheme tag before the
+hard fork, which costs one byte and keeps every later option open. Second, have pools also sign
+each vote with a hash-based signature of 454 to 726 bytes; nodes at the tip check those votes
+directly and require them before accepting a certified block, while the compact BLS certificate
+stays in the chain as the record. Nothing post-quantum is stored in a block, so the size limit
+never applies. Third, keep a lattice-based proof (Aerie) as a later second line of defence: we
+measured it at 81,356 bytes with a fifth of stake offline, which fits, and 99,296 bytes when
+all 900 seats sign, which does not.</p>
+<p>In Input Output's own Leios simulator, a 100-pool network produced the same results with
+454-byte and 726-byte votes as with today's 94-byte votes. That shows the vote network can
+carry the larger votes at that scale. It does not show that the new acceptance rule is safe.
+The second step is a conjecture, and this paper lists the questions that would confirm or kill
+it.</p>
+    </section>
+    <aside class="news" aria-label="What this draft contains">
+      <p class="news-h">In draft 0.1</p>
+      <p>Draft 0.1 is the first version of this paper. What it contains:</p><ul class="solved"><li><strong>One small change that has a deadline.</strong> A one-byte scheme tag on the Leios voting key and certificate, so the vote signature can be changed later without redesigning the block (section 5.1).</li><li><strong>One design that avoids the size problem.</strong> Hash-signed votes that nodes check at the tip of the chain and never store in a block (section 5.2). This is a conjecture that needs the Leios researchers.</li><li><strong>Measurements.</strong> Certificate sizes at 900 seats, the Leios simulator run with larger votes, a lattice proof measured against the block budget, and bulk signature checking on two RTX 3090s (section 7).</li><li><strong>What is not claimed.</strong> No security proof, no node integration, no audit, and no statement that Leios will adopt any of this (section 8).</li></ul>
+    </aside>
+    <div class="legend" aria-label="Claim labels used in this paper">
+      <p>Every claim carries a label:</p><ul><li><span class="lbl proven">Proven</span></li><li><span class="lbl cited">Cited</span></li><li><span class="lbl measured">Measured</span></li><li><span class="lbl estimate">Estimate</span></li><li><span class="lbl conjectured">Conjectured</span></li><li><span class="lbl gap">Gap</span></li></ul>
+    </div>
+    <h2 id="1-how-to-read-this-paper">1. How to read this paper</h2>
+<p>This paper follows the Tesseract white paper's rule: every claim carries a label that says how
+much stands behind it.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Label</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="claim"><span class="lbl proven">Proven</span></span></td>
+<td>Proved in this paper by arithmetic short enough to check by hand. Not peer reviewed.</td>
+</tr>
+<tr>
+<td><span class="claim"><span class="lbl cited">Cited</span></span></td>
+<td>Stated in a specification, standard or published paper, with the reference.</td>
+</tr>
+<tr>
+<td><span class="claim"><span class="lbl measured">Measured</span></span></td>
+<td>Produced by running code, with the commit and where the raw output is.</td>
+</tr>
+<tr>
+<td><span class="claim"><span class="lbl estimate">Estimate</span></span></td>
+<td>Arithmetic from measured or published figures. Not itself measured.</td>
+</tr>
+<tr>
+<td><span class="claim"><span class="lbl conjectured">Conjectured</span></span></td>
+<td>We believe it and give the argument, but there is no proof and no review.</td>
+</tr>
+<tr>
+<td><span class="claim"><span class="lbl gap">Gap</span></span></td>
+<td>A known missing piece, stated so nobody assumes it is done.</td>
+</tr>
+</tbody>
+</table></div>
+<p>"Tesseract" means the research prototype at github.com/Kshot3000/Tesseract, which supplies the
+hash-based signatures used here. "We" means the Tesseract contributors. Nothing in this paper
+comes from Input Output, the Cardano Foundation or the Leios team, and where we describe Leios
+we are describing our reading of public documents.</p>
+<p><strong>Short answer to "does this make Leios quantum resistant?"</strong> Not yet. Section 5.1 is a format
+change that makes resistance possible later. Section 5.2 would protect nodes at the tip against
+a forged certificate if its safety argument holds, and that argument is unreviewed. Leios also
+inherits Praos's leader election and block signing, which are a separate problem covered by the
+Tesseract white paper.</p>
+<h2 id="2-leios-in-one-page">2. Leios in one page</h2>
+<p><strong>Blocks</strong><span class="claim"><span class="lbl cited">Cited</span></span> Leios keeps Praos's chain of normal blocks, which CIP-0164 calls ranking
+blocks (RBs). A block producer may also announce a much larger endorser block (EB) that
+references transactions. The EB's transactions join the ledger only if a later RB carries a
+certificate for it.</p>
+<p><strong>Votes</strong><span class="claim"><span class="lbl cited">Cited</span></span> Each epoch, the committee is the top pools by active stake, up to a
+protocol parameter that CIP-0164's feasible parameter table sets at 900 seats. Every member may
+vote on every EB, and a vote counts with its pool's stake. A certificate needs votes for 75% of
+stake.</p>
+<p><strong>Certificate</strong><span class="claim"><span class="lbl cited">Cited</span></span> A vote is a BLS12-381 signature of 48 bytes. Because BLS signatures
+add together, the certificate is a 113-byte record of who signed plus one 48-byte signature:
+161 bytes before framing. It goes inside an RB, whose body is limited to 90,112 bytes.</p>
+<p><strong>What a certificate tells a node</strong><span class="claim"><span class="lbl conjectured">Conjectured</span></span> As we read CIP-0164, nodes choose their
+chain from RBs alone, as in Praos, and treat the certificate as proof that the EB is available
+and valid. This reading drives section 3.3, and a Leios researcher should confirm it.</p>
+<h2 id="3-the-threat">3. The threat</h2>
+<h3 id="31-a-quantum-computer-breaks-the-vote-signature-cited">3.1 A quantum computer breaks the vote signature <span class="claim"><span class="lbl cited">Cited</span></span></h3>
+<p>BLS12-381 security rests on the discrete logarithm problem on an elliptic curve. Shor's
+algorithm solves that problem on a large enough quantum computer. With it, an attacker computes
+a pool's voting secret key from its public key, which is registered on chain, and can then sign
+votes in that pool's name. Doing this for pools holding 75% of stake yields a valid certificate
+for anything.</p>
+<p>No such computer exists today. Vote signatures also carry no secrets, so there is nothing to
+record now and decrypt later. The risk begins on the day a capable machine exists, and the
+question is whether the protocol can change in time.</p>
+<h3 id="32-advances-that-do-not-need-a-quantum-computer-cited">3.2 Advances that do not need a quantum computer <span class="claim"><span class="lbl cited">Cited</span></span></h3>
+<p>On 5 December 2026, OpenAI and Anthropic stated that unreleased models had found weaknesses in
+some widely used cryptography. They named no algorithms and said NIST's post-quantum standards
+are unaffected. Separately, researchers have recommended planning to leave pairing-friendly
+curves over the longer term (zkSecurity, section 11). Nothing public says BLS12-381 is broken, and we do not claim it
+is. The point is narrower: the date by which Leios may need a different vote signature is less
+predictable than a quantum hardware timeline suggests, which raises the value of being able to
+switch.</p>
+<h3 id="33-what-a-forged-certificate-could-do-conjectured">3.3 What a forged certificate could do <span class="claim"><span class="lbl conjectured">Conjectured</span></span></h3>
+<p>If a certificate is the node's only evidence that an EB is available, a forged certificate for
+an EB that was never released points honest nodes at data they cannot fetch. We expect this to
+stall nodes at the tip or split them between those that hold the EB and those that do not. A
+forged certificate for an invalid EB is a second case: a node that trusts the certificate
+without executing the transactions would accept an invalid ledger state. How bad each case is
+depends on details of the node's behaviour that we have not verified.</p>
+<h3 id="34-what-the-specification-fixes-today-cited">3.4 What the specification fixes today <span class="claim"><span class="lbl cited">Cited</span></span></h3>
+<p>In the CDDL of CIP-0164 (CIPs repository, commit f5edbd8):</p>
+<ul>
+<li>the certificate carries <code>leios_signature = bytes .size 48</code> with no indication of scheme;</li>
+<li>pool registration carries <code>bls_key</code>, a BLS public key and proof of possession, named and
+  sized for BLS12-381.</li>
+</ul>
+<p>A node cannot tell from the bytes which scheme a key or certificate uses. CIP-0164 says the
+protocol is designed to accommodate any efficient aggregate signature scheme, but the on-chain
+format accommodates one.</p>
+<h2 id="4-why-the-direct-fix-does-not-fit">4. Why the direct fix does not fit</h2>
+<p>The direct fix is to replace the BLS certificate with a post-quantum one. The obstacle is size.</p>
+<p><strong>The budget</strong><span class="claim"><span class="lbl proven">Proven</span><span class="lbl-note">conditional on stated inputs</span></span> Take a 90,112-byte RB body, reserve
+4,096 bytes for everything else in it, and subtract 225 bytes of encoding overhead for a
+certificate envelope that carries a proof and identifies the prover. That leaves 85,791 bytes.
+The reserve is an illustrative choice, and the arithmetic is in Tesseract's
+<code>docs/leios-envelope.md</code>.</p>
+<p><strong>The candidates.</strong> All sizes are for one certificate.</p>
+<figure class="fig hfig" id="fig-wall"><div class="fig-stage wall" role="img" aria-label="Bar chart against a budget line at 85,791 bytes. Aerie lattice proof, 455 signers (20% of stake offline): 81,356 bytes; Aerie lattice proof, 900 signers: 99,296 bytes; Hash-based, compact signatures, 900 seats: 123,222 bytes; Hash-based certificate, 900 seats: 196,662 bytes." style="--line:0.4290"><div class="wall-budget"><span>Room in a block: 85,791 B</span></div><div class="wall-row"><div class="wall-name">Aerie lattice proof, 455 signers (20% of stake offline)<span class="lbl measured">Measured</span></div><div class="wall-track"><span class="wall-bar fits" style="width:40.68%"></span><span class="wall-val" style="left:40.68%">81,356 B</span></div></div><div class="wall-row"><div class="wall-name">Aerie lattice proof, 900 signers<span class="lbl measured">Measured</span></div><div class="wall-track"><span class="wall-bar over" style="width:49.65%"></span><span class="wall-val" style="left:49.65%">99,296 B</span></div></div><div class="wall-row"><div class="wall-name">Hash-based, compact signatures, 900 seats<span class="lbl estimate">Estimate</span></div><div class="wall-track"><span class="wall-bar over" style="width:61.61%"></span><span class="wall-val" style="left:61.61%">123,222 B</span></div></div><div class="wall-row"><div class="wall-name">Hash-based certificate, 900 seats<span class="lbl measured">Measured</span></div><div class="wall-track"><span class="wall-bar over" style="width:98.33%"></span><span class="wall-val" style="left:98.33%">196,662 B</span></div></div><p class="wall-foot">Today&rsquo;s BLS certificate is 161 B, too small to draw on this scale.</p></div><figcaption><b>Fig. 2.</b> <span class="fig-title">The size wall.</span> One certificate against the room left in a 90,112-byte block body. Only the lattice proof built from fewer signers fits.</figcaption></figure>
+
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Certificate</th>
+<th style="text-align: right;">Size</th>
+<th>Fits 85,791 B?</th>
+<th>Label</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>BLS, 900 seats (today)</td>
+<td style="text-align: right;">161 B</td>
+<td>Yes</td>
+<td>Cited</td>
+</tr>
+<tr>
+<td>Every hash-signed vote, 900 seats</td>
+<td style="text-align: right;">950,400 B</td>
+<td>No</td>
+<td>Measured</td>
+</tr>
+<tr>
+<td>Tesseract hash-based certificate, 900 seats</td>
+<td style="text-align: right;">196,662 B</td>
+<td>No</td>
+<td>Measured</td>
+</tr>
+<tr>
+<td>The same with smaller vote signatures, 900 seats</td>
+<td style="text-align: right;">123,222 B</td>
+<td>No</td>
+<td>Estimate</td>
+</tr>
+<tr>
+<td>The same, committee cut to about 187 seats</td>
+<td style="text-align: right;">85,540 B</td>
+<td>Yes, with an open security gap</td>
+<td>Estimate</td>
+</tr>
+<tr>
+<td>Aerie lattice proof, 900 signers</td>
+<td style="text-align: right;">99,296 B</td>
+<td>No</td>
+<td>Measured</td>
+</tr>
+<tr>
+<td>Aerie lattice proof, 512 signers</td>
+<td style="text-align: right;">83,653 B</td>
+<td>Yes, by 2,138 B</td>
+<td>Measured</td>
+</tr>
+<tr>
+<td>Aerie lattice proof, 455 signers (20% of modelled stake offline)</td>
+<td style="text-align: right;">81,356 B</td>
+<td>Yes</td>
+<td>Measured</td>
+</tr>
+<tr>
+<td>General-purpose hash-based proof of all votes</td>
+<td style="text-align: right;">200,000 B or more</td>
+<td>No</td>
+<td>Cited</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Hash-based certificates</strong><span class="claim"><span class="lbl measured">Measured</span></span> Tesseract compresses hash-signed votes with an ALBA
+Telescope proof. At 900 seats and a three-quarters quorum the certificate is 196,662 bytes and
+verifies in 14.18 ms on one CPU thread (Tesseract <code>bench/results/leios-cert-scales.md</code>).
+Switching to a more compact signature setting brings the estimate to 123,222 bytes (Tesseract
+pull request 600, not merged). Both are over budget.</p>
+<p><strong>Smaller committees</strong><span class="claim"><span class="lbl gap">Gap</span></span> Sampling about 187 seats would fit. Forging such a certificate
+stays hard, but an adversary near one third of stake would hold a third of a sampled committee
+about half the time (Tesseract pull request 601, not merged). That is not a drop-in replacement
+for a 900-seat committee.</p>
+<p><strong>Proving instead of carrying</strong><span class="claim"><span class="lbl cited">Cited</span></span> Published general-purpose hash-based proofs of batches
+of post-quantum signatures are 200 kB and up (Tesseract pull request 602, not merged).</p>
+<p>So no post-quantum certificate that rests on hash functions alone fits a Leios block at full
+committee size today. The design below does not wait for one.</p>
+<h2 id="5-the-design">5. The design</h2>
+<figure class="fig hfig" id="fig-steps"><ol class="steps"><li class="step"><span class="step-n">1</span><h4>Scheme tag</h4><p>One byte on the voting key and the certificate, so the signature can be changed later.</p><p class="step-meta"><span class="lbl proven">Proven</span><span>Before the hard fork</span></p><p class="step-cost">Cost: 1 byte</p></li><li class="step"><span class="step-n">2</span><h4>Tip-checked hash votes</h4><p>Pools also sign with a hash-based signature. Nodes at the tip require those votes. Nothing post-quantum is stored in a block.</p><p class="step-meta"><span class="lbl conjectured">Conjectured</span><span>Needs Leios researchers</span></p><p class="step-cost">454 to 726 B per vote</p></li><li class="step"><span class="step-n">3</span><h4>Carried lattice proof</h4><p>A second, unrelated proof beside the BLS certificate, if Aerie survives audit.</p><p class="step-meta"><span class="lbl gap">Gap</span><span>Later, as a hybrid</span></p><p class="step-cost">81,356 B with 20% of stake offline</p></li></ol><figcaption><b>Fig. 3.</b> <span class="fig-title">Three steps.</span> Each stands without the next. The label is the strength of the step&rsquo;s main claim.</figcaption></figure>
+
+<h3 id="51-step-one-a-scheme-tag-before-the-hard-fork">5.1 Step one: a scheme tag before the hard fork</h3>
+<p>Add a one-byte scheme identifier to the voting key and to the certificate. A sketch, not a
+final encoding:</p>
+<pre><code class="language-cddl">leios_voting_key =
+  [ scheme           : uint .size 1      ; 0 = BLS12-381 MinSig
+  , pubkey           : bytes
+  , possession_proof : bytes
+  ]
+
+leios_certificate =
+  [ scheme    : uint .size 1             ; must match the era's active scheme
+  , signers   : bytes .size (0 .. 8192)
+  , signature : bytes
+  ]
+</code></pre>
+<p><strong>Cost</strong><span class="claim"><span class="lbl proven">Proven</span></span> Scheme 0 keeps today's sizes for the key, the proof of possession and the
+signature. The addition is one byte per certificate and one per registered key.</p>
+<p><strong>Benefit</strong><span class="claim"><span class="lbl conjectured">Conjectured</span></span> The active scheme would be fixed per era or by a protocol parameter,
+so validation cost stays bounded and nothing changes in the first Leios release. A later era, or
+an emergency response, could then change scheme without altering the block and pool
+registration formats a second time. The hard fork that introduces Leios is the cheapest moment
+to add the byte, because the format is being changed then anyway.</p>
+<p>This step is independent of everything that follows and is worth doing even if the rest of this
+paper is wrong.</p>
+<h3 id="52-step-two-hash-signed-votes-checked-at-the-tip">5.2 Step two: hash-signed votes checked at the tip</h3>
+<p>The idea is to stop trying to put post-quantum evidence in a block.</p>
+<p><strong>The rule</strong><span class="claim"><span class="lbl conjectured">Conjectured</span></span></p>
+<ol>
+<li>Each committee member signs every vote twice: with BLS as today, and with a Tesseract
+   hash-based one-time signature.</li>
+<li>The hash-signed votes travel over the vote network Leios already has. They are never
+   placed in a block.</li>
+<li>A node following the tip accepts an RB that certifies an EB only if the BLS certificate
+   verifies as today <strong>and</strong> the node either holds valid hash-signed votes for 75% of stake on
+   that EB, or has fetched and validated the EB itself.</li>
+<li>A node that joins later and replays history validates the transactions themselves. For it,
+   an old certificate carries no security weight, so nothing post-quantum needs to have been
+   stored.</li>
+</ol>
+<p><strong>Why this would help</strong><span class="claim"><span class="lbl conjectured">Conjectured</span></span> An attacker who has broken BLS can forge the certificate
+but not the hash-signed votes, so rule 3 fails at every honest node and the forged block is not
+adopted. An attacker who cannot break BLS gains nothing new, because the BLS check is unchanged.
+The post-quantum evidence is checked when it matters, at the tip, and discarded afterwards.</p>
+<p><strong>The vote</strong><span class="claim"><span class="lbl measured">Measured</span></span> A Tesseract short vote is 726 bytes, and it relies on a per-period
+anchor of 694 bytes that a verifier must already hold. A vote that carries its own anchor is
+1,408 bytes. A more compact signature setting would give 454, 422 and 864 bytes, derived from
+measured parts in pull request 600 and not yet run end to end <span class="claim"><span class="lbl estimate">Estimate</span></span>.</p>
+<p><strong>Traffic</strong><span class="claim"><span class="lbl estimate">Estimate</span></span> At 900 seats, one EB's votes come to 408,600 to 653,400 bytes, against
+84,600 bytes for today's 94-byte votes. That is five to eight times more vote traffic, spread
+across the committee.</p>
+<p><strong>Checking speed</strong><span class="claim"><span class="lbl measured">Measured</span></span> A 900-seat hash-based certificate verifies in 14.18 ms on one
+CPU thread, so checking votes is not the limit. Section 7.4 gives the GPU figure.</p>
+<p><strong>Open questions.</strong> Each of these could change or sink the design.</p>
+<ul>
+<li><strong>Different views</strong><span class="claim"><span class="lbl gap">Gap</span></span> Two honest nodes may hold different sets of votes when an RB
+  arrives. One may accept it and the other wait. Whether this only delays a node or can split
+  the network needs analysis by people who know the Leios proofs.</li>
+<li><strong>Syncing nodes</strong><span class="claim"><span class="lbl gap">Gap</span></span> Rule 4 assumes a syncing node validates every transaction in full.
+  If any fast-sync path trusts certificates instead, that path needs its own answer.</li>
+<li><strong>Where anchors live</strong><span class="claim"><span class="lbl gap">Gap</span></span> Short votes need each seat's anchor for the current period. At
+  900 seats that is 624,600 bytes per period in the faster setting. Registering it on chain,
+  gossiping it, or sending self-contained votes are all possible, and we have not chosen.</li>
+<li><strong>Key lifetime</strong><span class="claim"><span class="lbl estimate">Estimate</span></span> A Tesseract vote key in the measured configuration signs 65,536
+  rounds. At one EB per RB and about 21,600 RBs per epoch, a key lasts about three epochs.</li>
+<li><strong>One signature per key</strong><span class="claim"><span class="lbl gap">Gap</span></span> A one-time key that signs two different messages is
+  compromised. The round numbering must guarantee one hash-signed vote per key even when two
+  EBs compete for the same slot, and a pool must never lose track of which keys it has used.</li>
+<li><strong>Two schemes, one voter</strong><span class="claim"><span class="lbl gap">Gap</span></span> A pool that sends one signature and withholds the other
+  must be handled without creating a new way to stall.</li>
+</ul>
+<h3 id="53-step-three-a-carried-lattice-proof-as-a-second-bet">5.3 Step three: a carried lattice proof as a second bet</h3>
+<p>Aerie is a research system released by a16z that compresses many Falcon-512 signatures into one
+lattice-based proof. If it survives audit, an RB could later require both the BLS certificate
+and an Aerie proof.</p>
+<p><strong>Size</strong><span class="claim"><span class="lbl measured">Measured</span></span> On our hardware the proof is 75,239 bytes at 302 signers, 83,653 at 512,
+85,802 at 562, 99,296 at 900 and 104,253 at 1,024 (Aerie commit 49b6c21, CPU, four threads,
+median of seven runs). It fits the 85,791-byte budget up to about 560 signers. Creating a proof
+took about 0.3 seconds and checking one about 9 ms.</p>
+<figure class="fig hfig" id="fig-aerie"><div class="fig-stage cols" role="img" aria-label="Column chart of Aerie proof size by signer count against a budget line at 85,791 bytes. 302 signers: 75,239 bytes; 512 signers: 83,653 bytes; 562 signers: 85,802 bytes; 900 signers: 99,296 bytes; 1,024 signers: 104,253 bytes." style="--line:0.7799"><div class="cols-plot"><div class="cols-budget"><span>85,791 B</span></div><div class="col"><span class="col-val">75,239</span><span class="col-bar fits" style="height:68.40%"></span><span class="col-x">302</span></div><div class="col"><span class="col-val">83,653</span><span class="col-bar fits" style="height:76.05%"></span><span class="col-x">512</span></div><div class="col"><span class="col-val">85,802</span><span class="col-bar over" style="height:78.00%"></span><span class="col-x">562</span></div><div class="col"><span class="col-val">99,296</span><span class="col-bar over" style="height:90.27%"></span><span class="col-x">900</span></div><div class="col"><span class="col-val">104,253</span><span class="col-bar over" style="height:94.78%"></span><span class="col-x">1,024</span></div></div><p class="cols-axis">Signers</p></div><figcaption><b>Fig. 4.</b> <span class="fig-title">Aerie proof size by signer count.</span> Bytes, measured on CPU at Aerie commit 49b6c21. The proof crosses the budget between 512 and 562 signers.</figcaption></figure>
+
+<p><strong>A smaller mode</strong><span class="claim"><span class="lbl measured">Measured</span><span class="lbl-note">with a caveat</span></span> Aerie's common-salt mode stayed near 63,300 bytes
+at every size, including 900 signers. Its own documentation says not to assume a production
+signer for that mode, and it relies on an extra assumption that is not proven.</p>
+<p><strong>With Leios's rules around it</strong><span class="claim"><span class="lbl measured">Measured</span></span> A second test wrapped Aerie in Leios-style
+checks: every voter signs the same block hash, 900 seats carry stake modelled on the figures in
+CIP-0164, and the threshold is 75% of stake. A forged vote, a proof with one bit flipped, a
+certificate reused for another block, a certificate under 75%, a signer counted twice and a key
+from outside the committee were all rejected: 38 checks, all passed. The proof was 75,228 bytes
+with every pool online (302 signers reach 75%), 77,398 with 10% of stake offline (356 signers),
+81,356 with 20% offline (455) and 99,346 at all 900 seats. So a certificate built from the
+fewest large pools that reach the threshold fits with a fifth of stake offline.</p>
+<p><strong>A finding for any real design</strong><span class="claim"><span class="lbl measured">Measured</span></span> Aerie on its own accepted a proof in which one
+signer appeared seven times, which made 73.24% of stake look like 75.11%. The rejection above
+came from our test code, not from Aerie. A Cardano version must itself check for duplicates,
+committee membership and stake.</p>
+<p><strong>Limits</strong><span class="claim"><span class="lbl gap">Gap</span></span> Aerie is unaudited and its authors say it has not met their own criteria for
+production. It rests on lattice assumptions, the family that recent quantum-attack research has
+targeted, although not at a practical level. The stake distribution in our test is a model, not
+mainnet data. The tests measure size, speed and behaviour on the cases we thought of. They do
+not test security.</p>
+<p>We include Aerie because it is a different kind of bet from hash functions. A design that has
+both is not ended by one mathematical surprise.</p>
+<h3 id="54-if-bls-fails-before-any-of-this-ships-conjectured">5.4 If BLS fails before any of this ships <span class="claim"><span class="lbl conjectured">Conjectured</span></span></h3>
+<p>As we read CIP-0164, the committee size is a protocol parameter. Setting it to zero through
+governance would stop EBs being certified, and Cardano would run at Praos throughput until a
+replacement is ready. We have not confirmed that every implementation handles a zero committee
+cleanly, so this should be tested before anyone relies on it.</p>
+<h2 id="6-what-each-step-defends-against-conjectured">6. What each step defends against <span class="claim"><span class="lbl conjectured">Conjectured</span></span></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>If this breaks</th>
+<th>Leios today</th>
+<th>With the tag (5.1)</th>
+<th>With tip-checked votes (5.2)</th>
+<th>With both proofs (5.3)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>BLS12-381, by quantum computer or new mathematics</td>
+<td>Certificates forgeable; format change needed</td>
+<td>Certificates forgeable; scheme can be switched</td>
+<td>Forged certificates rejected at the tip</td>
+<td>Forged certificates rejected in the block</td>
+</tr>
+<tr>
+<td>Lattice assumptions</td>
+<td>No effect</td>
+<td>No effect</td>
+<td>No effect</td>
+<td>Falls back to BLS alone</td>
+</tr>
+<tr>
+<td>The hash function</td>
+<td>Already fatal to Cardano</td>
+<td>Already fatal</td>
+<td>Already fatal</td>
+<td>Already fatal</td>
+</tr>
+</tbody>
+</table></div>
+<p>The last row is the reason to prefer hash-based signatures where they fit. Cardano already
+depends on its hash function for block and transaction identity, so a signature that depends
+only on the same function adds no new assumption.</p>
+<h2 id="7-measurements">7. Measurements</h2>
+<h3 id="71-certificate-sizes-at-leios-scales-measured">7.1 Certificate sizes at Leios scales <span class="claim"><span class="lbl measured">Measured</span></span></h3>
+<p>From Tesseract <code>bench/results/leios-cert-scales.md</code>: one run per committee size on an Intel Core
+i9-11900KF, single-threaded, three-quarters quorum by head count.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align: right;">Seats</th>
+<th style="text-align: right;">Every vote</th>
+<th style="text-align: right;">Telescope certificate</th>
+<th style="text-align: right;">Telescope over short votes</th>
+<th style="text-align: right;">Verify, short votes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">208</td>
+<td style="text-align: right;">219,648 B</td>
+<td style="text-align: right;">227,320 B</td>
+<td style="text-align: right;">117,518 B</td>
+<td style="text-align: right;">7.89 ms</td>
+</tr>
+<tr>
+<td style="text-align: right;">448</td>
+<td style="text-align: right;">473,088 B</td>
+<td style="text-align: right;">321,662 B</td>
+<td style="text-align: right;">166,166 B</td>
+<td style="text-align: right;">11.69 ms</td>
+</tr>
+<tr>
+<td style="text-align: right;">500</td>
+<td style="text-align: right;">528,000 B</td>
+<td style="text-align: right;">332,928 B</td>
+<td style="text-align: right;">171,976 B</td>
+<td style="text-align: right;">11.63 ms</td>
+</tr>
+<tr>
+<td style="text-align: right;">900</td>
+<td style="text-align: right;">950,400 B</td>
+<td style="text-align: right;">380,802 B</td>
+<td style="text-align: right;">196,662 B</td>
+<td style="text-align: right;">14.18 ms</td>
+</tr>
+<tr>
+<td style="text-align: right;">1,500</td>
+<td style="text-align: right;">1,584,000 B</td>
+<td style="text-align: right;">406,148 B</td>
+<td style="text-align: right;">209,732 B</td>
+<td style="text-align: right;">14.72 ms</td>
+</tr>
+</tbody>
+</table></div>
+<p>Limits: head count stands in for stake, which is only exact when every seat has equal weight;
+timings are single runs.</p>
+<h3 id="72-the-leios-simulator-with-larger-votes-measured">7.2 The Leios simulator with larger votes <span class="claim"><span class="lbl measured">Measured</span></span></h3>
+<p>We ran Input Output's Leios simulator (leios-tools, sim-rs, commit d689217) with the vote size
+and the vote checking time changed to Tesseract's figures and everything else left alone.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Run (100 pools, 900 slots, same seed)</th>
+<th style="text-align: right;">Vote size</th>
+<th style="text-align: right;">EBs certified into the chain</th>
+<th style="text-align: right;">Average wait to reach a block</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>BLS votes</td>
+<td style="text-align: right;">94 B</td>
+<td style="text-align: right;">5 of 39</td>
+<td style="text-align: right;">94.5 s</td>
+</tr>
+<tr>
+<td>Hash votes, compact setting</td>
+<td style="text-align: right;">454 B</td>
+<td style="text-align: right;">5 of 39</td>
+<td style="text-align: right;">94.5 s</td>
+</tr>
+<tr>
+<td>Hash votes, faster setting</td>
+<td style="text-align: right;">726 B</td>
+<td style="text-align: right;">5 of 39</td>
+<td style="text-align: right;">94.5 s</td>
+</tr>
+</tbody>
+</table></div>
+<p>On fast links (125 MB/s) the three runs matched to the last digit. On slow links (1 MB/s) vote
+counts moved by under half a percent and the outcome was again the same: 2 of 39 in all three.</p>
+<p>Limits <span class="claim"><span class="lbl gap">Gap</span></span>: this is a 100-pool network with equal stake, not a 900-seat committee, and it
+certifies few EBs even with BLS. The 750-node mainnet-like network did not finish on the
+machine we used. The run models vote size and checking time only. It does not model the
+acceptance rule of section 5.2 or any attack. The raw output is on the project's test machine
+and is not yet in the repository.</p>
+<h3 id="73-aerie-against-the-block-budget-measured">7.3 Aerie against the block budget <span class="claim"><span class="lbl measured">Measured</span></span></h3>
+<p>The figures in section 5.3 come from two sessions on 23 December 2026 at Aerie commit 49b6c21.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Case (75% stake threshold, modelled stake)</th>
+<th style="text-align: right;">Signers</th>
+<th style="text-align: right;">Proof size</th>
+<th>Fits 85,791 B?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Every pool online</td>
+<td style="text-align: right;">302</td>
+<td style="text-align: right;">75,228 B</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>10% of stake offline</td>
+<td style="text-align: right;">356</td>
+<td style="text-align: right;">77,398 B</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>20% of stake offline</td>
+<td style="text-align: right;">455</td>
+<td style="text-align: right;">81,356 B</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>All 900 seats sign</td>
+<td style="text-align: right;">900</td>
+<td style="text-align: right;">99,346 B</td>
+<td>No</td>
+</tr>
+</tbody>
+</table></div>
+<p>The raw output and the test code are on the project's test machine and are not yet in the
+repository, so treat these as reproducible claims that have not been independently reproduced.</p>
+<h3 id="74-bulk-signature-checking-on-a-gpu-measured">7.4 Bulk signature checking on a GPU <span class="claim"><span class="lbl measured">Measured</span></span></h3>
+<p>Each of two RTX 3090 cards checked about 3.5 to 4.3 million Tesseract one-time signatures per
+second, against about 80,000 on six CPU threads: roughly 50 times faster, with every output
+matching the CPU reference byte for byte (Tesseract <code>bench/gpu-wots</code>, commit c95d82a). The
+timing covers the signature step only.</p>
+<p>A GPU adds speed, never security. For Leios it does not solve the size problem, and a
+validating node must not need one. It would matter for a relay that checks very large numbers
+of votes, and for building hash-based proofs if a small enough one is found.</p>
+<h2 id="8-limits">8. Limits</h2>
+<ul>
+<li><strong>No proof</strong><span class="claim"><span class="lbl gap">Gap</span></span> Section 5.2 has no security proof and no model. Leios's published
+  analysis assumes a certificate is the evidence, and this design adds a second condition that
+  analysis has never considered.</li>
+<li><strong>No integration</strong><span class="claim"><span class="lbl gap">Gap</span></span> Nothing here runs in a Leios node. The simulator run changes two
+  numbers in a configuration file.</li>
+<li><strong>No audit</strong><span class="claim"><span class="lbl gap">Gap</span></span> Tesseract's hash-based signatures are hand-written and unaudited. Aerie is
+  unaudited.</li>
+<li><strong>Praos is out of scope.</strong> Leader election, block signing and pool cold keys are also
+  breakable by a quantum computer. The Tesseract white paper covers them and states its own
+  open proofs.</li>
+<li><strong>Readings of the specification.</strong> Sections 2, 3.3 and 5.4 rest on our reading of CIP-0164
+  and may be wrong.</li>
+<li><strong>Not a Leios proposal.</strong> Changing Cardano needs its own governance and a hard fork. This
+  paper offers evidence and questions.</li>
+</ul>
+<h2 id="9-path-to-review">9. Path to review</h2>
+<ol>
+<li><strong>Raise the scheme tag first.</strong> It is small, has a deadline, and stands alone. The Leios team
+   takes feedback through issues on the ouroboros-leios repository and through the CIP process.</li>
+<li><strong>Ask the tip-check question second</strong>, as a question with the simulator numbers attached and
+   the open questions of section 5.2 listed, not as a claim.</li>
+<li><strong>Publish the raw runs.</strong> Move the simulator and Aerie outputs into the repository so others
+   can reproduce them.</li>
+<li><strong>Run the full-size network.</strong> Repeat section 7.2 on the 750-node mainnet-like topology.</li>
+<li><strong>Model the acceptance rule.</strong> Add rule 3 of section 5.2 to the simulator, including nodes
+   that see different votes and an attacker with a forged certificate.</li>
+<li><strong>Watch the size frontier.</strong> A hash-based certificate under 85,791 bytes at 900 seats would
+   make step two unnecessary. We have not found one.</li>
+</ol>
+<h2 id="10-claim-register">10. Claim register</h2>
+<div class="tally" role="img" aria-label="2 proven, 3 cited, 8 measured, 2 estimate, 5 conjectured, 4 gap"><span class="t-proven" style="flex:2" title="Proven: 2"></span><span class="t-cited" style="flex:3" title="Cited: 3"></span><span class="t-measured" style="flex:8" title="Measured: 8"></span><span class="t-estimate" style="flex:2" title="Estimate: 2"></span><span class="t-conjectured" style="flex:5" title="Conjectured: 5"></span><span class="t-gap" style="flex:4" title="Gap: 4"></span></div><div class="filters" role="group" aria-label="Filter claims by label"><button type="button" class="chip on" data-f="all" aria-pressed="true">All <span>24</span></button><button type="button" class="chip" data-f="proven" aria-pressed="false">Proven <span>2</span></button><button type="button" class="chip" data-f="cited" aria-pressed="false">Cited <span>3</span></button><button type="button" class="chip" data-f="measured" aria-pressed="false">Measured <span>8</span></button><button type="button" class="chip" data-f="estimate" aria-pressed="false">Estimate <span>2</span></button><button type="button" class="chip" data-f="conjectured" aria-pressed="false">Conjectured <span>5</span></button><button type="button" class="chip" data-f="gap" aria-pressed="false">Gap <span>4</span></button></div><div class="table-wrap"><table class="register" id="register">
+<thead>
+<tr>
+<th>#</th>
+<th>Claim</th>
+<th>Label</th>
+</tr>
+</thead>
+<tbody>
+<tr data-k="cited"><td class="num">1</td><td>Leios votes are BLS12-381 signatures of 48 bytes, certified at 75% of stake</td><td><span class="lbl cited">Cited</span></td></tr>
+<tr data-k="cited"><td class="num">2</td><td>The Leios certificate and voting key carry no scheme identifier</td><td><span class="lbl cited">Cited</span></td></tr>
+<tr data-k="cited"><td class="num">3</td><td>Shor's algorithm breaks BLS12-381 on a large quantum computer</td><td><span class="lbl cited">Cited</span></td></tr>
+<tr data-k="conjectured"><td class="num">4</td><td>A forged certificate could stall or split nodes at the tip</td><td><span class="lbl conjectured">Conjectured</span></td></tr>
+<tr data-k="proven"><td class="num">5</td><td>The certificate budget is 85,791 bytes under the stated reserve</td><td><span class="lbl proven">Proven</span><span class="lbl-note">(conditional)</span></td></tr>
+<tr data-k="measured"><td class="num">6</td><td>A hash-based certificate at 900 seats is 196,662 bytes</td><td><span class="lbl measured">Measured</span></td></tr>
+<tr data-k="estimate"><td class="num">7</td><td>With compact signatures it is 123,222 bytes</td><td><span class="lbl estimate">Estimate</span></td></tr>
+<tr data-k="gap"><td class="num">8</td><td>A sampled committee of about 187 seats fits, with unresolved security</td><td><span class="lbl gap">Gap</span></td></tr>
+<tr data-k="proven"><td class="num">9</td><td>A scheme tag costs one byte per certificate and per key</td><td><span class="lbl proven">Proven</span></td></tr>
+<tr data-k="conjectured"><td class="num">10</td><td>A scheme tag lets a later era change scheme without a second format change</td><td><span class="lbl conjectured">Conjectured</span></td></tr>
+<tr data-k="conjectured" class="key"><td class="num">11</td><td>Tip-checked hash votes stop a forged certificate being adopted</td><td><span class="lbl conjectured">Conjectured</span><span class="lbl-note">(the open question)</span></td></tr>
+<tr data-k="conjectured"><td class="num">12</td><td>A syncing node needs no stored post-quantum evidence</td><td><span class="lbl conjectured">Conjectured</span></td></tr>
+<tr data-k="measured"><td class="num">13</td><td>A hash-signed vote is 726 bytes, or 454 in the compact setting</td><td><span class="lbl measured">Measured</span><span class="lbl-note">(726), Estimate (454)</span></td></tr>
+<tr data-k="estimate"><td class="num">14</td><td>Vote traffic at 900 seats rises to 408,600 to 653,400 bytes per EB</td><td><span class="lbl estimate">Estimate</span></td></tr>
+<tr data-k="measured"><td class="num">15</td><td>A 100-pool simulated network behaves the same with 454 B and 726 B votes</td><td><span class="lbl measured">Measured</span></td></tr>
+<tr data-k="measured"><td class="num">16</td><td>An Aerie proof is 83,653 bytes at 512 signers and 99,296 at 900</td><td><span class="lbl measured">Measured</span></td></tr>
+<tr data-k="measured"><td class="num">17</td><td>Aerie's common-salt mode is near 63,300 bytes at 900 signers</td><td><span class="lbl measured">Measured</span><span class="lbl-note">(unproven mode)</span></td></tr>
+<tr data-k="measured"><td class="num">18</td><td>With 20% of modelled stake offline, an Aerie certificate is 81,356 bytes</td><td><span class="lbl measured">Measured</span></td></tr>
+<tr data-k="measured"><td class="num">19</td><td>Aerie alone accepts a repeated signer; the protocol must check duplicates and stake</td><td><span class="lbl measured">Measured</span></td></tr>
+<tr data-k="measured"><td class="num">20</td><td>A 3090 checks about 4 million one-time signatures per second</td><td><span class="lbl measured">Measured</span></td></tr>
+<tr data-k="conjectured"><td class="num">21</td><td>Setting the committee size to zero falls back to Praos throughput</td><td><span class="lbl conjectured">Conjectured</span></td></tr>
+<tr data-k="gap"><td class="num">22</td><td>Behaviour when honest nodes hold different vote sets</td><td><span class="lbl gap">Gap</span></td></tr>
+<tr data-k="gap"><td class="num">23</td><td>Anchor registration, key lifetime and one-time key safety in Leios</td><td><span class="lbl gap">Gap</span></td></tr>
+<tr data-k="gap"><td class="num">24</td><td>A security proof or model of the tip-check rule</td><td><span class="lbl gap">Gap</span></td></tr>
+</tbody>
+</table></div>
+<h2 id="11-references">11. References</h2>
+<ul>
+<li>CIP-0164, Ouroboros Linear Leios. Cardano Foundation CIPs repository.
+  <a href="https://github.com/cardano-foundation/CIPs/tree/master/CIP-0164">https://github.com/cardano-foundation/CIPs/tree/master/CIP-0164</a></li>
+<li>Ouroboros Leios research and design repository. <a href="https://github.com/input-output-hk/ouroboros-leios">https://github.com/input-output-hk/ouroboros-leios</a></li>
+<li>Leios simulator, leios-tools. <a href="https://github.com/input-output-hk/leios-tools">https://github.com/input-output-hk/leios-tools</a></li>
+<li>Draft post-quantum migration roadmap for Cardano, CIPs pull request 1371.
+  <a href="https://github.com/cardano-foundation/CIPs/pull/1371">https://github.com/cardano-foundation/CIPs/pull/1371</a></li>
+<li>Aerie. <a href="https://github.com/a16z/aerie">https://github.com/a16z/aerie</a></li>
+<li>Tesseract white paper. <a href="https://kshot3000.github.io/Tesseract/paper/">https://kshot3000.github.io/Tesseract/paper/</a></li>
+<li>Tesseract measurements: <code>bench/results/leios-cert-scales.md</code>, <code>docs/leios-envelope.md</code>,
+  <code>docs/vote-aggregation.md</code>, <code>bench/gpu-wots</code>, and pull requests 600 to 602.
+  <a href="https://github.com/Kshot3000/Tesseract">https://github.com/Kshot3000/Tesseract</a></li>
+<li>Chaidos, Kiayias, Reyzin and Zinovyev. Approximate Lower Bound Arguments. Eurocrypt 2024.</li>
+<li>OpenAI and Anthropic, joint statement on recent advances in cryptography, 5 December 2026.
+  <a href="https://openai.com/index/joint-statement-recent-advances-cryptography/">https://openai.com/index/joint-statement-recent-advances-cryptography/</a></li>
+<li>zkSecurity, on migrating from BN254 and the outlook for pairing-friendly curves.
+  <a href="https://blog.zksecurity.xyz/posts/migrating-from-bn254/">https://blog.zksecurity.xyz/posts/migrating-from-bn254/</a></li>
+</ul>
+    <section class="cite" id="cite" aria-labelledby="cite-h">
+      <h2 id="cite-h">Cite this draft</h2>
+      <pre><code>@misc{quantumleios2026,
+  title  = {Quantum Leios: A Post-Quantum Path for Ouroboros Leios Votes and Certificates},
+  author = {{Tesseract contributors}},
+  note   = {White paper, draft 0.1. Research proposal, not audited},
+  year   = {2026},
+  url    = {https://kshot3000.github.io/Tesseract/quantum-leios/}
+}</code></pre>
+      <button type="button" class="btn copy" data-copy="#cite pre">Copy BibTeX</button>
+    </section>
+  </article>
+</div>
+</main>
+
+<footer class="foot">
+  <div class="foot-in">
+    <p><b>Quantum Leios</b> is a research proposal from the Tesseract project. Not audited, not for production, and not a proposal from Input Output, the Cardano Foundation or the Leios team.</p>
+    <p><a href="../">Project site</a> &middot; <a href="../paper/">Tesseract paper</a> &middot; <a href="https://github.com/Kshot3000/Tesseract">Repository</a> &middot; <a href="quantum-leios-draft-0.1.pdf">PDF</a> &middot; <a href="#top">Back to top</a></p>
+  </div>
+</footer>
+<script src="../paper/paper.js?v=7" defer></script>
+<script src="leios.js?v=1" defer></script>
+</body>
+</html>

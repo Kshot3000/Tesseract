@@ -192,10 +192,10 @@ def style_labels(body):
     return body
 
 
-def style_claim_register(body):
+def style_claim_register(body, heading_id="13-claim-register", key_phrase="open proof"):
     """Label cells of the claim register become pills; returns (body, counts)."""
     counts = {k: 0 for k in LABELS}
-    m = re.search(r'(<h2 id="13-claim-register">.*?</h2>\s*<table>)(.*?)(</table>)', body, re.S)
+    m = re.search(rf'(<h2 id="{heading_id}">.*?</h2>\s*<table>)(.*?)(</table>)', body, re.S)
     if not m:
         sys.exit("claim register not found")
     table = m.group(2)
@@ -212,7 +212,7 @@ def style_claim_register(body):
         counts[first] += 1
         rest = plain.strip()[len(first):].strip(" ,")
         note = f'<span class="lbl-note">{rest}</span>' if rest else ""
-        key = ' class="key"' if "open proof" in plain else ""
+        key = ' class="key"' if key_phrase in plain else ""
         return (
             f'<tr data-k="{first}"{key}><td class="num">{num}</td><td>{claim}</td>'
             f'<td><span class="lbl {first}">{LABELS[first]}</span>{note}</td></tr>'

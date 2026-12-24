@@ -48,6 +48,7 @@ pub type State {
   wd_root: ByteArray,
   wd_count: Int,
   inbox_count: Int,
+  to_midnight: Int,
 }
 
 pub type Record {
@@ -124,7 +125,8 @@ pub fn state_root(s: State) -> ByteArray {
       |> append_bytearray(u64(s.account_count))
       |> append_bytearray(s.wd_root)
       |> append_bytearray(u64(s.wd_count))
-      |> append_bytearray(u64(s.inbox_count)),
+      |> append_bytearray(u64(s.inbox_count))
+      |> append_bytearray(u64(s.to_midnight)),
   )
 }
 
@@ -417,7 +419,12 @@ fn credit(mid: State, r: Record, w: Witness) -> Outcome {
         chain == 1
       }
       let i = mid.wd_count
-      if !dest_ok || amount < min_amount || i >= tree_size {
+      let to_midnight = if chain == 1 {
+        mid.to_midnight + amount
+      } else {
+        mid.to_midnight
+      }
+      if !dest_ok || amount < min_amount || i >= tree_size || to_midnight > max_u64 {
         Invalid
       } else {
         expect fold(empty_leaf, i, w.to_path, tree_depth) == mid.wd_root
@@ -431,6 +438,7 @@ fn credit(mid: State, r: Record, w: Witness) -> Outcome {
               tree_depth,
             ),
             wd_count: i + 1,
+            to_midnight,
           },
         )
       }

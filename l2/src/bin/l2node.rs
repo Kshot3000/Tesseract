@@ -6,7 +6,8 @@
 //! ones whose transactions landed. Users are named; their keys come from the
 //! name and a secret, both of which the driver supplies.
 //!
-//!     init <policy> <sequencer> <window> <response> <stale> <now> <secret>
+//!     init <policy> <sequencer> <attestor> <attestor> <attestor> <quorum>
+//!          <window> <response> <stale> <now> <secret>
 //!     deposit <from> <to> <user> <lovelace>
 //!     queue <user> transfer <user> <lovelace>
 //!     queue <user> withdraw <cardano|midnight> <dest hex> <lovelace>
@@ -18,6 +19,9 @@
 //!     fraud <from> <to>                  against the first wrong pending step
 //!     finalize <from> <to>
 //!     claim <from> <to> <index>
+//!     key <user>                         a new user's layer 2 key
+//!     return <from> <to> <user> <lovelace> <sig> <sig> <sig>
+//!                                        `-` for an attestor who did not sign
 //!     info
 //!
 //! Test networks only.
@@ -69,17 +73,20 @@ fn num(s: &str) -> Res<u64> {
 
 impl Node {
     fn init(a: &[&str]) -> Res<(Node, String)> {
-        let [policy, sequencer, window, response, stale, now, secret] = a else {
-            return Err("init takes 7 arguments".into());
+        let [policy, sequencer, a1, a2, a3, quorum, window, response, stale, now, secret] = a
+        else {
+            return Err("init takes 11 arguments".into());
         };
         let params = Params {
             sequencer: fixed(sequencer)?,
+            attestors: [fixed(a1)?, fixed(a2)?, fixed(a3)?],
+            quorum: num(quorum)?,
             window: num(window)?,
             response: num(response)?,
             stale: num(stale)?,
         };
         if !params.sane() {
-            return Err("parameters let an honest sequencer go stale".into());
+            return Err("unsafe parameters".into());
         }
         let l1 = Settlement::genesis(params, num(now)?);
         let datum = hex(&plutus::settlement(&l1).cbor());
@@ -128,6 +135,26 @@ impl Node {
     fn submit(&mut self, env: &Env, a: Action) -> Res<String> {
         let f = self.r.submit_as(env, &a).map_err(|e| e.0.to_string())?;
         Ok(self.reply(&a, &f))
+    }
+
+    /// The next account's user, before its deposit or return has landed.
+    fn newcomer(&self, name: &str) -> Res<User> {
+        if self.users.contains_key(name) {
+            return Err(format!("{name} has an account"));
+        }
+        let seed: Hash = h(
+            "tesseract/l2/testnet-user",
+            &[self.secret.as_bytes(), name.as_bytes()],
+        );
+        Ok(User {
+            key: AccountKey::from_seed(&seed),
+            index: self.names.len() as u32,
+        })
+    }
+
+    fn admit(&mut self, name: &str, user: User) {
+        self.names.push(name.to_string());
+        self.users.insert(name.to_string(), user);
     }
 
     fn user(&mut self, name: &str) -> Res<&mut User> {
@@ -186,25 +213,32 @@ impl Node {
         match line {
             ["deposit", from, to, name, amount] => {
                 let env = self.env(from, to)?;
-                if self.users.contains_key(*name) {
-                    return Err("a deposit opens a new account".into());
-                }
-                let seed: Hash = h(
-                    "tesseract/l2/testnet-user",
-                    &[self.secret.as_bytes(), name.as_bytes()],
-                );
-                let user = User {
-                    key: AccountKey::from_seed(&seed),
-                    index: self.names.len() as u32,
-                };
+                let user = self.newcomer(name)?;
                 let amount = num(amount)?;
                 let a = self
                     .r
                     .deposit_as(&env, user.key.commitment(), amount)
                     .map_err(|e| e.0.to_string())?;
-                self.names.push(name.to_string());
-                self.users.insert(name.to_string(), user);
+                self.admit(name, user);
                 Ok(self.reply(&a, &Funds::In(amount)))
+            }
+            ["key", name] => Ok(format!(
+                "{{\"key\":\"{}\"}}",
+                hex(&self.newcomer(name)?.key.commitment())
+            )),
+            ["return", from, to, name, amount, sigs @ ..] => {
+                let env = self.env(from, to)?;
+                let user = self.newcomer(name)?;
+                let sigs = sigs
+                    .iter()
+                    .map(|s| if *s == "-" { Ok(vec![]) } else { unhex(s) })
+                    .collect::<Res<_>>()?;
+                let a = self
+                    .r
+                    .return_with(user.key.commitment(), num(amount)?, sigs);
+                self.r.return_as(&env, &a).map_err(|e| e.0.to_string())?;
+                self.admit(name, user);
+                Ok(self.reply(&a, &Funds::None))
             }
             ["queue", name, rest @ ..] => {
                 let (rec, sig) = self.sign(name, rest)?;
@@ -374,9 +408,12 @@ impl Node {
             })
             .collect();
         format!(
-            "{{\"locked\":{},\"owed\":{},\"finalized\":{},\"pending\":{},\"wd_root\":\"{}\",\"accounts\":[{}],\"withdrawals\":[{}]}}",
+            "{{\"locked\":{},\"owed\":{},\"to_midnight\":{},\"returns\":{},\"returned\":{},\"finalized\":{},\"pending\":{},\"wd_root\":\"{}\",\"accounts\":[{}],\"withdrawals\":[{}]}}",
             self.r.locked,
             self.r.owed(),
+            self.r.l1.finalized.to_midnight,
+            self.r.l1.returns,
+            self.r.l1.returned,
             self.r.l1.finalized.number,
             self.r.l1.pending.len(),
             hex(&self.r.l1.finalized.wd_root),

@@ -331,6 +331,56 @@ test mint_with_a_head_start() {
   )
 }
 
+fn mint_params(change: fn(settlement.Params) -> settlement.Params) -> Bool {
+  mint_with(
+    fn(tx) {
+      expect [out] = tx.outputs
+      expect InlineDatum(d) = out.datum
+      expect s: Settlement = d
+      let other: Data = Settlement { ..s, params: change(s.params) }
+      Transaction {
+        ..tx,
+        outputs: [Output { ..out, datum: InlineDatum(other) }],
+      }
+    },
+  )
+}
+
+test mint_three_of_three() {
+  mint_params(fn(p) { settlement.Params { ..p, quorum: 3 } })
+}
+
+test mint_one_attestor_enough() fail {
+  mint_params(fn(p) { settlement.Params { ..p, quorum: 1 } })
+}
+
+test mint_same_attestor_twice() fail {
+  mint_params(
+    fn(p) {
+      expect [a, b, _] = p.attestors
+      settlement.Params { ..p, attestors: [a, b, a] }
+    },
+  )
+}
+
+test mint_two_attestors() fail {
+  mint_params(
+    fn(p) {
+      expect [a, b, _] = p.attestors
+      settlement.Params { ..p, attestors: [a, b] }
+    },
+  )
+}
+
+test return_moves_no_funds() {
+  let case = vectors.return()
+  expect Some((after, _)) = case.after
+  run(case, build(case, after, Still)) && !run(
+    case,
+    build(case, after, In(3000000)),
+  )
+}
+
 test mint_keeping_the_token() fail {
   mint_with(
     fn(tx) {

@@ -231,6 +231,78 @@ test claim_more() fail {
   refuses(vectors.claim_more())
 }
 
+test return_by_all() {
+  accepts(vectors.return_by_all())
+}
+
+test return_all_of_it() {
+  accepts(vectors.return_all_of_it())
+}
+
+test return_more_than_final() fail {
+  refuses(vectors.return_more_than_final())
+}
+
+test return_too_small() fail {
+  refuses(vectors.return_too_small())
+}
+
+test return_one_attestor() fail {
+  refuses(vectors.return_one_attestor())
+}
+
+test return_unsigned() fail {
+  refuses(vectors.return_unsigned())
+}
+
+test return_one_attestor_twice() fail {
+  refuses(vectors.return_one_attestor_twice())
+}
+
+test return_extra_signature() fail {
+  refuses(vectors.return_extra_signature())
+}
+
+test return_missing_blank() fail {
+  refuses(vectors.return_missing_blank())
+}
+
+test return_bent() fail {
+  refuses(vectors.return_bent())
+}
+
+test return_other_amount() fail {
+  refuses(vectors.return_other_amount())
+}
+
+test return_other_key() fail {
+  refuses(vectors.return_other_key())
+}
+
+test return_other_rollup() fail {
+  refuses(vectors.return_other_rollup())
+}
+
+test return() {
+  accepts(vectors.return())
+}
+
+test return_replayed() fail {
+  refuses(vectors.return_replayed())
+}
+
+test return_past_the_cap() fail {
+  refuses(vectors.return_past_the_cap())
+}
+
+test return_up_to_the_cap() {
+  accepts(vectors.return_up_to_the_cap())
+}
+
+test commit_return() {
+  accepts(vectors.commit_return())
+}
+
 test commit_full() {
   accepts(vectors.commit_full())
 }

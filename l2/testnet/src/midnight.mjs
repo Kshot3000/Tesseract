@@ -1,10 +1,11 @@
 // The Midnight side of the testnet run: deploy the exit contract, have two of
-// three attestors state the final withdrawal root, and pay a layer 2
-// withdrawal to someone who holds nothing on Midnight at all.
+// three attestors state the final withdrawal root, pay a layer 2 withdrawal to
+// someone who holds nothing on Midnight at all, and take part of it back.
 //
 //     npm run compile     # the contract with its proving keys (compactc 0.37.0)
 //     npm run prove       # only the proofs, on the shared vectors: no network
 //     npm run preview     # the run on Midnight Preview, after `npm run preprod`
+//                         # stops halfway; `npm run preprod` then finishes
 //
 // Both need Midnight's proof server on 127.0.0.1:6300. After Midnight's "Run
 // a wallet in Node.js" and "Deploy and operate a contract" guides, like
@@ -14,6 +15,7 @@ import { join } from 'node:path';
 import * as RT from '@midnight-ntwrk/compact-runtime';
 import { httpClientProvingProvider } from '@midnightntwrk/midnight-js-http-client-proof-provider';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
+import { signReturn } from './attestors.mjs';
 import { DIR, midnightKeys, secrets } from './wallets.mjs';
 
 const mode = process.argv[2];
@@ -43,7 +45,7 @@ const claimArgs = (w) => [
 if (mode === 'prove') await prove();
 else await preview();
 
-/** Execute attest, attest, claim locally and prove the first and the last. */
+/** Execute the calls of the run locally and prove one of each kind. */
 async function prove() {
   const v = JSON.parse(readFileSync(here('../../midnight/vectors/exit.json'), 'utf8'));
   const w = v.withdrawals.find((x) => x.chain === 1);
@@ -77,12 +79,13 @@ async function prove() {
   const attest = await run(who[0], 'attest', [n, root], 3);
   await run(who[1], 'attest', [n, root], 0);
   const claim = await run({ secret: hex(new Uint8Array(32)) }, 'claim', claimArgs(w), 3);
+  const giveBack = await run({ secret: hex(new Uint8Array(32)) }, 'giveBack', [unhex(v.return.key), BigInt(v.return.amount)], 3);
   const os = await import('node:os');
   write('local-proving.json', {
     note: 'Proofs of the Midnight exit made with Midnight\'s proof server on the shared vectors. Nothing was submitted.',
     proofServer: (await (await fetch(`${PROOF_SERVER}/version`)).text()).trim(),
     machine: { cpus: os.cpus().length, memGiB: Math.round(os.totalmem() / 2 ** 30) },
-    attest, claim,
+    attest, claim, giveBack,
   });
 }
 
@@ -218,6 +221,7 @@ async function preview() {
 
   // 2. Providers, recording what each proof and transaction took.
   let taken = {};
+  let holder; // whose tokens the next transaction takes, if anyone's
   const { coinPublicKey, encryptionPublicKey } = state.shielded;
   const inner = httpClientProofProvider(PROOF_SERVER, zk, { timeout: PROOF_TIMEOUT });
   const node = createLedger9MidnightProvider((tx) => submit(wallet.adoptTransaction(tx.serialize(), 'Finalized')));
@@ -245,8 +249,18 @@ async function preview() {
       getEncryptionPublicKey: () => encryptionPublicKey.toHexString(),
       balanceTx: async (tx, ttl = ttlOneHour()) => {
         await funded();
-        return wallet.finalizeRecipe(
-          await wallet.balanceUnboundTransaction(wallet.adoptTransaction(tx.serialize(), 'Unbound'), { ttl }));
+        if (!holder) {
+          return wallet.finalizeRecipe(
+            await wallet.balanceUnboundTransaction(wallet.adoptTransaction(tx.serialize(), 'Unbound'), { ttl }));
+        }
+        // The holder puts in the tokens and signs for them; the operator adds
+        // only the DUST for the fee.
+        const theirs = await holder.wallet.balanceUnboundTransaction(
+          holder.wallet.adoptTransaction(tx.serialize(), 'Unbound'), { ttl, tokenKindsToBalance: ['unshielded'] });
+        const signed = await holder.wallet.finalizeRecipe(
+          await holder.wallet.signRecipe(theirs, (payload) => holder.keystore.signDataAsync(payload)));
+        return wallet.finalizeRecipe(await wallet.balanceFinalizedTransaction(
+          wallet.adoptTransaction(signed.serialize(), 'Finalized'), { ttl, tokenKindsToBalance: ['dust'] }));
       },
     }),
     midnightProvider: {
@@ -260,10 +274,10 @@ async function preview() {
   };
 
   // 3. The withdrawal, as the layer 2 left it when its batch became final on
-  // Cardano. The attestors here are three keys of this run, not three parties.
+  // Cardano.
   const cardano = JSON.parse(readFileSync(here('../results/preprod-run.json'), 'utf8'));
-  const l2 = cardano.final;
-  if (!l2) throw new Error('the Cardano run has not finished: npm run preprod');
+  const l2 = cardano.toMidnight;
+  if (!l2) throw new Error('nothing has left for Midnight yet: npm run preprod');
   const w = l2.withdrawals.find((x) => x.chain === 1);
   const receiverKeys = midnightKeys(s.midnightReceiver);
   if (w.dest !== receiverKeys.keystore.getAddress()) throw new Error('that withdrawal is not to the receiver');
@@ -272,7 +286,7 @@ async function preview() {
   const RESULTS = here('../results/preview-run.json');
   const results = existsSync(RESULTS) ? JSON.parse(readFileSync(RESULTS, 'utf8')) : {
     note: 'Midnight Preview run of the Tesseract layer 2 exit. Test funds only. The three attestors are keys of one test run, not independent parties.',
-    network: chain, settlement: cardano.address, batch: l2.finalized, wdRoot: l2.wd_root, steps: [],
+    network: chain, rollup: cardano.policy, settlement: cardano.address, batch: l2.finalized, wdRoot: l2.wd_root, steps: [],
   };
   const step = async (what, call) => {
     if (results.steps.some((x) => x.what === what)) return undefined;
@@ -312,27 +326,51 @@ async function preview() {
     results.claimingTwice = 'refused: already claimed';
   }
 
-  // 4. What the chain says now.
-  const now = ledger((await providers.publicDataProvider.queryContractState(results.contract))
+  // 4. What the chain says now, and what the receiver has.
+  const onChain = async () => ledger((await providers.publicDataProvider.queryContractState(results.contract))
     .contractState.deserialize({ v9: ContractState }).data);
+  let now = await onChain();
   if (now.batch !== BigInt(l2.finalized) || hex(now.withdrawalRoot) !== l2.wd_root || !now.claimed.member(BigInt(w.index)))
     throw new Error('the ledger does not show the claim');
-  await save();
-  await wallet.stop();
-
   const receiver = await open('receiver', receiverKeys);
   const token = RT.rawTokenType(Uint8Array.from(Buffer.from('tesseract/l2/ada'.padEnd(32, '\0'))), results.contract);
-  const seen = await Rx.firstValueFrom(receiver.wallet.state().pipe(
-    Rx.filter((x) => x.isSynced && (x.unshielded.balances[token] ?? 0n) > 0n), Rx.timeout(5 * 60 * 1000)));
-  results.receiver = {
-    token, balance: seen.unshielded.balances[token],
-    night: seen.unshielded.balances['0'.repeat(64)] ?? 0n,
-    dust: seen.dust.balance(new Date()),
+  const holds = async (amount) => {
+    const seen = await Rx.firstValueFrom(receiver.wallet.state().pipe(
+      Rx.filter((x) => x.isSynced && (x.unshielded.balances[token] ?? 0n) === amount), Rx.timeout(5 * 60 * 1000)));
+    log(`the receiver has ${amount} lovelace of the token, and ${seen.dust.balance(new Date())} DUST`);
+    return {
+      token, balance: amount,
+      night: seen.unshielded.balances['0'.repeat(64)] ?? 0n,
+      dust: seen.dust.balance(new Date()),
+    };
   };
-  if (results.receiver.balance !== BigInt(w.amount)) throw new Error(`the receiver has ${results.receiver.balance}`);
+
+  // 5. The receiver gives 4 ada back, for a new account on the layer 2.
+  const amount = 4_000_000n;
+  if (!results.receiver) {
+    results.receiver = await holds(BigInt(w.amount));
+    write('preview-run.json', results);
+  }
+  holder = { wallet: receiver.wallet, keystore: receiverKeys.keystore };
+  await step('the receiver gives 4 ada back', () => nobody.callTx.giveBack(unhex(l2.returnKey), amount));
+  holder = undefined;
+  results.receiverAfter = await holds(BigInt(w.amount) - amount);
+
+  // 6. Attestors 1 and 3 sign what they read from the chain.
+  now = await onChain();
+  const index = 0;
+  const entry = now.returns.lookup(BigInt(index));
+  const back = { index, key: hex(entry.key), amount: Number(entry.amount) };
+  if (now.returnCount !== 1n || back.key !== l2.returnKey || entry.amount !== amount)
+    throw new Error('the ledger does not show the return');
+  results.return = {
+    ...back, sigs: s.attestors.map((x, i) => (i === 1 ? '-' : signReturn(x, results.rollup, back))),
+  };
   results.finished = new Date().toISOString();
   write('preview-run.json', results);
-  log(`the receiver has ${w.amount} lovelace of the token, and ${results.receiver.dust} DUST`);
+  log('the return is signed: now `npm run preprod` again');
+  await save();
+  await wallet.stop();
   await receiver.wallet.stop();
   process.exit(0);
 }

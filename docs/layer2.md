@@ -205,7 +205,7 @@ open for voting in August 2026
 | Hash chains and key path of the costliest possible signature, alone | 13.9% | 9.8% | |
 
 The script is 15,258 B compiled, so it is used by reference. Creating a rollup
-carries it whole, in a transaction of 16,196 B. There is little room left for
+carries it whole, in a transaction of 16,211 B. There is little room left for
 more rules in one script.
 
 **Size (Measured).** 820 transfers of 25 ada take 14,853 bytes, 18.1 each, and

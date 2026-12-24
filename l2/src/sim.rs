@@ -124,9 +124,14 @@ impl Rollup {
     }
 
     pub fn deposit(&mut self, key: Hash, amount: u64) {
+        self.deposit_as(&self.env(), key, amount).expect("deposit");
+    }
+
+    pub fn deposit_as(&mut self, env: &Env, key: Hash, amount: u64) -> Result<Action, Rejected> {
         let a = self.deposit_action(key, amount);
-        self.submit(&a).expect("deposit");
+        self.submit_as(env, &a)?;
         self.inbox.push(deposit_msg(&key, amount));
+        Ok(a)
     }
 
     pub fn force_action(&self, record: &[u8], sig: &[u8]) -> Action {
@@ -137,9 +142,14 @@ impl Rollup {
     }
 
     pub fn force(&mut self, record: &[u8], sig: &[u8]) {
+        self.force_as(&self.env(), record, sig).expect("force");
+    }
+
+    pub fn force_as(&mut self, env: &Env, record: &[u8], sig: &[u8]) -> Result<Action, Rejected> {
         let a = self.force_action(record, sig);
-        self.submit(&a).expect("force");
+        self.submit_as(env, &a)?;
         self.inbox.push(forced_msg(sig, record));
+        Ok(a)
     }
 
     /// Context of the next batch.
@@ -162,18 +172,32 @@ impl Rollup {
     }
 
     pub fn commit(&mut self, records: &[(Vec<u8>, Vec<u8>)]) -> usize {
+        let (_, dropped) = self.commit_as(&self.env(), records).expect("commit");
+        dropped
+    }
+
+    /// The commit, and how many records it left out.
+    pub fn commit_as(
+        &mut self,
+        env: &Env,
+        records: &[(Vec<u8>, Vec<u8>)],
+    ) -> Result<(Action, usize), Rejected> {
         let b = self.build(records);
         let dropped = b.dropped;
         let a = watcher::commit(&b, &self.ledger.state);
-        self.submit(&a).expect("commit");
+        self.submit_as(env, &a)?;
         self.posted.push_back(b);
-        dropped
+        Ok((a, dropped))
     }
 
     /// Wait out the oldest batch's window and finalise it.
     pub fn finalize(&mut self) {
         self.now += self.l1.params.window + MINUTE;
-        self.submit(&Action::Finalize).expect("finalise");
+        self.finalize_as(&self.env()).expect("finalise");
+    }
+
+    pub fn finalize_as(&mut self, env: &Env) -> Result<(), Rejected> {
+        self.submit_as(env, &Action::Finalize)?;
         let b = self.posted.pop_front().expect("a posted batch");
         watcher::check(
             &mut self.final_ledger,
@@ -183,6 +207,7 @@ impl Rollup {
             &self.inbox,
         )
         .expect("a finalised batch is correct");
+        Ok(())
     }
 
     pub fn claim_action(&self, index: u64) -> Action {
@@ -197,10 +222,15 @@ impl Rollup {
     }
 
     pub fn claim(&mut self, index: u64) -> Result<Funds, Rejected> {
+        let env = self.env();
+        self.claim_as(&env, index).map(|(_, f)| f)
+    }
+
+    pub fn claim_as(&mut self, env: &Env, index: u64) -> Result<(Action, Funds), Rejected> {
         let a = self.claim_action(index);
-        let f = self.submit(&a)?;
+        let f = self.submit_as(env, &a)?;
         self.claimed.set(index, claimed_leaf());
-        Ok(f)
+        Ok((a, f))
     }
 
     /// What the contract owes: balances, withdrawals not yet paid on

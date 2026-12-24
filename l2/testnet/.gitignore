@@ -1,0 +1,4 @@
+node_modules/
+managed/
+midnight-level-db/
+wallet-state-*.json*

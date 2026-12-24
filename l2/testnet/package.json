@@ -1,0 +1,34 @@
+{
+  "name": "tesseract-l2-testnet",
+  "private": true,
+  "type": "module",
+  "description": "Runs the Tesseract layer 2 prototype on Cardano Preprod and Midnight Preview. Test networks and test funds only.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "wallets": "node src/wallets.mjs",
+    "emulate": "node src/cardano.mjs emulator",
+    "preprod": "node src/cardano.mjs preprod",
+    "compile": "compactc ../midnight/contract/tesseract_l2_exit.compact managed/exit",
+    "prove": "node src/midnight.mjs prove",
+    "preview": "node src/midnight.mjs preview"
+  },
+  "dependencies": {
+    "@lucid-evolution/lucid": "0.8.9",
+    "@midnight-ntwrk/compact-runtime": "0.22.0",
+    "@midnightntwrk/midnight-js-contracts": "6.0.0",
+    "@midnightntwrk/midnight-js-http-client-proof-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-indexer-public-data-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-level-private-state-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-node-zk-config-provider": "6.0.0",
+    "@midnightntwrk/midnight-js-protocol": "6.0.0",
+    "@midnightntwrk/midnight-js-types": "6.0.0",
+    "@midnightntwrk/midnight-js-utils": "6.0.0",
+    "@midnightntwrk/wallet-sdk": "2.0.1",
+    "@midnightntwrk/wallet-sdk-dust-wallet": "5.1.0",
+    "@scure/bip39": "2.4.0",
+    "rxjs": "7.8.2"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

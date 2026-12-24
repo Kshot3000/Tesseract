@@ -1,0 +1,58 @@
+{
+  "note": "Midnight Preview run of the Tesseract layer 2 exit. Test funds only. The three attestors are keys of one test run, not independent parties.",
+  "network": "Midnight Preview",
+  "settlement": "addr_test1wqataw9txwjkv8408p0j3s040ys507ea4ydpzdt8eretc7sku4kdt",
+  "batch": 3,
+  "wdRoot": "2804fb58759a04f4c1532fde33a16ed88947844cb98a71b1adba227a8a54b52c",
+  "steps": [
+    {
+      "what": "deploy",
+      "txId": "00fc450d6ce2e6c9a1be3ca18e5c20460ccecbfd9581ce08beb78c41b9904c9840",
+      "txHash": "727f107f7a62bc1836a7b89bbc3a224f06ec6de19dbe2c666a61e127760bceb9",
+      "blockHeight": 680903,
+      "status": "SucceedEntirely",
+      "feesSpeck": "3864260342857143",
+      "proveMs": 12,
+      "bytes": 8759
+    },
+    {
+      "what": "attestor 1 attests batch 3",
+      "txId": "004130e071b4655c410728134730306d851534e5af6b955bcd40031738043ff806",
+      "txHash": "25a93454b8cef4c63d9ac10e68f40415d21999d5adfd27405fea5e880329a6bb",
+      "blockHeight": 680924,
+      "status": "SucceedEntirely",
+      "feesSpeck": "423420571428572",
+      "proveMs": 3588,
+      "bytes": 9455
+    },
+    {
+      "what": "attestor 2 attests batch 3",
+      "txId": "0035e264b4b453275e82069ca70409db41fed4831c5b006cbc0d999aa20c9897d0",
+      "txHash": "c9e8f385ce9d2c694ec687754f64a58b4a898698a0d4b28a975065bcdd627af8",
+      "blockHeight": 680932,
+      "status": "SucceedEntirely",
+      "feesSpeck": "440505600000000",
+      "proveMs": 3771,
+      "bytes": 9618
+    },
+    {
+      "what": "claim withdrawal 0 for the receiver",
+      "txId": "00f88849bf5d9780a62dd4960fdb8ce0722cbb075e970720937850ce7ef92795bb",
+      "txHash": "2d98ae278d7266a8a0b7a7ac559533d6add9337ec134f050dc81613af705737e",
+      "blockHeight": 680947,
+      "status": "SucceedEntirely",
+      "feesSpeck": "375183771428572",
+      "proveMs": 71272,
+      "bytes": 9911
+    }
+  ],
+  "contract": "e0b4ba4be25fec97aebca762f094498e0e1da2e2bf9793d60f53b08f2d48066d",
+  "claimingTwice": "refused: already claimed",
+  "receiver": {
+    "token": "e41253f714dedb46c4a65716ba28d4e39f77e849a0b7dd058c40779273134d90",
+    "balance": "5000000",
+    "night": "0",
+    "dust": "0"
+  },
+  "finished": "2026-12-24T12:56:15.501Z"
+}

@@ -1,7 +1,8 @@
 # A layer 2 for Cardano and Midnight
 
-**Status: research prototype.** The code in `l2/` runs locally and in CI. It
-is not audited and not deployed on any network, testnet included. It is not
+**Status: research prototype.** The code in `l2/` runs locally and in CI, and
+has made one run each on Cardano Preprod and Midnight Preview with test funds
+(§6). It is not audited and there is no service to use. It is not
 the Tesseract consensus protocol and does not use it: nothing here rests on
 the four proof Gaps in `docs/ouroboros-pq.md` §4.6, and nothing here closes
 one. Labels are the repository's: Proven, Cited, Measured, Conjectured, Gap.
@@ -139,14 +140,67 @@ about 2,000 of the 16,384 bytes a Cardano transaction may have for the rest of
 it. Posting the 752-byte signatures as well would allow about 17.
 
 **Throughput (Conjectured, arithmetic only).** One full commit per 20-second
-Cardano block is 14 transfers a second. Nothing here has run on a network. The
+Cardano block is 14 transfers a second. The runs below did not try for that rate. The
 32-byte root after every record is most of the 51 bytes; one root per several
 records would raise the figure and make each fraud proof larger.
 
 **Midnight (Measured).** With compactc 0.37.0, key generation for both
 circuits took 35 s on 4 vCPUs. The `claim` prover key is 360,725,635 B and
-`attest` 22,550,735 B; by the sizes in `demo/midnight-preview` finding F8
-those are k = 18 and k = 14. Proof times are not measured.
+`attest` 22,550,735 B; by the parameters it
+downloads those are k = 18 and k = 14. Midnight's proof server
+9.0.2 on the same machine makes a `claim` proof in 33 to 39 s and an
+`attest` proof in 2.4 to 2.6 s, 5,420 B each
+(`l2/testnet/results/local-proving.json`).
+
+**On Cardano Preprod (Measured, 24 December 2026).** `l2/testnet` ran the
+prototype against the contract at `addr_test1wqataw9txwjkv8408p0j3s040ys507ea4ydpzdt8eretc7sku4kdt`: 17
+transactions, 9.54 test ada in fees, listed in
+`l2/testnet/results/preprod-run.json`. A batch of 280 transfers with made-up
+balances was accepted, as it has to be, and one fraud proof then reverted it.
+A user forced an exit past the sequencer and was paid. At the end the contract
+held exactly what the layer 2 owed.
+
+| Transaction | Bytes | Fee (ada) | Memory | Steps |
+|---|---|---|---|---|
+| [Create the rollup](https://preprod.cardanoscan.io/transaction/02d38bb4057be9d6f737f0395a7fdee0a266acb1331559251e99ffea40c1d816) | 12,602 | 0.73 | 1.1% | 0.7% |
+| [Publish the script](https://preprod.cardanoscan.io/transaction/8bf7e727cd6f5df1c3d208c70dc20e8f67982b695b3b51de8c7f3695b22ef7af) | 12,028 | 0.68 |  |  |
+| [Deposit](https://preprod.cardanoscan.io/transaction/6b8f766d3279191bfe6bbef12d6c06b78c678b8554c00eb2f3568ded7eaf08bf) | 1,604 | 0.45 | 3.4% | 2.0% |
+| [Commit, 16 transfers and 2 withdrawals](https://preprod.cardanoscan.io/transaction/e84bb2f6c95223c502711e68ca3013bd171e22724c5ab47f61e9fa5623b79a97) | 2,131 | 0.48 | 4.1% | 2.6% |
+| [Commit, 280 transfers](https://preprod.cardanoscan.io/transaction/32d7800b3ef94997206faf70c8588c35e3ad5edf8a10e99148ef1a84a595c545) | 15,626 | 1.53 | 36.2% | 22.7% |
+| [Fraud, transfer](https://preprod.cardanoscan.io/transaction/148ac071fe28c51a5da1cc81366a17b792d456d76a1b2b752b4b0f196c778060) | 2,985 | 0.58 | 8.4% | 5.1% |
+| [Demand](https://preprod.cardanoscan.io/transaction/a0712d0cda711d41d053c64b4e1b09632665d9c87bd50ceaace3525ea0dfc4d4) | 1,089 | 0.40 | 1.6% | 1.0% |
+| [Answer](https://preprod.cardanoscan.io/transaction/73e2e00bed4eab95b82d7ec0be879f4f55497feb4693bd5accc9418917a7b2f3) | 3,848 | 0.73 | 16.5% | 10.4% |
+| [Force an exit](https://preprod.cardanoscan.io/transaction/658f273a5af76fdc1415e202e34c7859beb5ae4bd6c889848f2496f741691df2) | 2,588 | 0.49 | 3.5% | 2.0% |
+| [Finalise](https://preprod.cardanoscan.io/transaction/7ecc9b954cf7aa371924a496ee5a1d8c45a2b181621cbcd1e5e12b78fb927c11) | 883 | 0.39 | 1.5% | 0.9% |
+| [Claim](https://preprod.cardanoscan.io/transaction/a2b81f44d3a11b70b720cf61015682d92cc05b640faa0ea109efa28b8f1cb430) | 2,373 | 0.51 | 5.1% | 2.9% |
+
+A full commit works out at about 0.0055 ada a transfer, before finalising. The
+same run in Lucid's emulator, which CI repeats, also tries altered versions of
+these transactions: a lovelace missing, the old state kept, no sequencer
+signature, a payout short or tagged for another claim. The contract refused
+all 37.
+
+**On Midnight Preview (Measured, the same day).** The exit contract
+`e0b4ba4be25fec97aebca762f094498e0e1da2e2bf9793d60f53b08f2d48066d`
+took the withdrawal root of that run's last batch from two of three attestors,
+then paid the layer 2 withdrawal to a wallet that had never held anything. The
+operator's DUST paid every fee, and the receiver's wallet shows the token.
+Claiming it a second time was refused when the call was built, so that refusal
+was not sent to the chain.
+
+| Transaction | Bytes | Fee (DUST) | Proof | Id |
+|---|---|---|---|---|
+| Deploy | 8,759 | 3.86 | none | `00fc450d6ce2e6c9a1be3ca18e5c20460ccecbfd9581ce08beb78c41b9904c9840` |
+| First attestation | 9,455 | 0.42 | 3.6 s | `004130e071b4655c410728134730306d851534e5af6b955bcd40031738043ff806` |
+| Second attestation | 9,618 | 0.44 | 3.8 s | `0035e264b4b453275e82069ca70409db41fed4831c5b006cbc0d999aa20c9897d0` |
+| Claim | 9,911 | 0.38 | 71.3 s | `00f88849bf5d9780a62dd4960fdb8ce0722cbb075e970720937850ce7ef92795bb` |
+
+The claim's proof took about twice as long as alone, with the wallet syncing
+on the same machine.
+
+These runs show that the transactions work and what they cost. They do not
+test the trust assumptions: one operator played every part, the three
+attestors included, and the windows were 5 minutes.
 
 ## 7. What the security claim is, and is not
 
@@ -185,11 +239,9 @@ This one handles plain payments only and keeps its data on Cardano.
 
 ## 8. Next
 
-1. Run it on Cardano Preprod and Midnight Preview with test funds. Needs
-   off-chain transaction building, a funded test wallet, and a go-ahead.
-2. The return path from Midnight.
-3. Fewer roots per record.
-4. Decisions that are not technical: bonds and penalties, how the operator is
+1. The return path from Midnight.
+2. Fewer roots per record.
+3. Decisions that are not technical: bonds and penalties, how the operator is
    paid, who the attestors are, window lengths.
 
 ## 9. Running it
@@ -201,4 +253,5 @@ cargo run --release --bin l2demo            # deposit, theft, forced exit
 cargo run --release --bin vectors -- check  # contract cases are current
 cd cardano && aiken check                   # Aiken 1.1.24
 cd ../midnight && npm ci && npm run compile && npm run simulate  # compactc 0.37.0
+cd ../testnet && npm ci && npm run emulate                       # see its README
 ```

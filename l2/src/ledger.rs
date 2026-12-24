@@ -8,7 +8,7 @@ use crate::key::SIG_LEN;
 use crate::smt::Smt;
 use crate::state::{
     self, inbox_leaf, withdrawal_leaf, Account, BadWitness, Context, Outcome, Record, State,
-    Witness, TREE_DEPTH,
+    Witness, GROUP, TREE_DEPTH,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,10 +135,35 @@ impl Ledger {
         w
     }
 
-    /// Run `record`. An invalid one leaves the ledger as it was.
+    /// Run a whole step, and give the witnesses that prove what it does. An
+    /// invalid one leaves the ledger at the record that is not allowed.
+    pub fn apply_step(
+        &mut self,
+        ctx: &Context,
+        records: &[u8],
+        inbox: &Inbox,
+    ) -> (Outcome, Vec<Witness>) {
+        let pre = self.state.clone();
+        let (mut ws, mut rest) = (vec![], records);
+        while let (Some((_, size)), true) = (Record::parse(rest), ws.len() < GROUP) {
+            ws.push(self.witness(ctx, &rest[..size], inbox));
+            if self.apply(ctx, &rest[..size], inbox) == Outcome::Invalid {
+                break;
+            }
+            rest = &rest[size..];
+        }
+        let out = state::step(&pre, ctx, records, &ws)
+            .unwrap_or_else(|BadWitness| panic!("the ledger built a witness that does not open"));
+        if let Outcome::Valid(s) = &out {
+            assert_eq!(*s, self.state);
+        }
+        (out, ws)
+    }
+
+    /// Run one record. An invalid one leaves the ledger as it was.
     pub fn apply(&mut self, ctx: &Context, record: &[u8], inbox: &Inbox) -> Outcome {
         let w = self.witness(ctx, record, inbox);
-        let out = state::step(&self.state, ctx, record, &w)
+        let out = state::run(&self.state, ctx, record, &w)
             .unwrap_or_else(|BadWitness| panic!("the ledger built a witness that does not open"));
         let Outcome::Valid(next) = &out else {
             return out;

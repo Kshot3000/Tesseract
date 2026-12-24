@@ -39,7 +39,7 @@ Behind an HTTPS proxy, set `NODE_USE_ENV_PROXY=1`.
 2. Alice and Bob deposit; a batch takes both in and becomes final.
 3. A batch of 16 transfers and two withdrawals, one to each chain. Someone
    demands a signature and the sequencer shows it.
-4. The sequencer posts 280 transfers with made-up balances. A fraud proof
+4. The sequencer posts 820 transfers with made-up balances. A fraud proof
    reverts them.
 5. Bob forces an exit through Cardano. Both Cardano withdrawals are paid.
 6. On Midnight, two of three attestors state the final withdrawal root, and

@@ -5,20 +5,25 @@
 //! is the same function, and the generated vectors check that both produce
 //! the same next record.
 
+use std::collections::HashMap;
+
 use ed25519_dalek::{Signature, VerifyingKey};
 
 use crate::hash::{h, Hash};
 use crate::key::SIG_LEN;
+use crate::plutus;
 use crate::smt::{self, empty_leaf, node, Smt};
 use crate::state::{
-    self, deposit_msg, inbox_leaf, withdrawal_leaf, Context, Outcome, Record, State, Witness,
-    CHAIN_CARDANO, HALF_TREE, MIN_AMOUNT, TREE_DEPTH,
+    self, deposit_msg, inbox_leaf, withdrawal_leaf, Context, Outcome, State, Witness,
+    CHAIN_CARDANO, GROUP, HALF_TREE, MAX_RECORD, MIN_AMOUNT, TREE_DEPTH,
 };
 
 /// Inbox messages a batch must consume when that many are waiting.
 pub const INBOX_BATCH: u64 = 64;
-/// Most batches waiting for finality at once.
-pub const MAX_PENDING: usize = 8;
+/// Depth of the tree of batches, and so the most that can wait for finality
+/// at once: 32,768, or a week's worth at one per 20-second block.
+pub const BATCH_DEPTH: usize = 15;
+pub const MAX_PENDING: u64 = 1 << BATCH_DEPTH;
 /// Longest validity interval a time-dependent action may use (1 hour).
 pub const MAX_VALIDITY_MS: u64 = 3_600_000;
 
@@ -38,35 +43,70 @@ pub struct Params {
     pub stale: u64,
 }
 
-/// A demand for the signature of step `step`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Challenge {
-    pub step: u64,
-    /// Answer by then, or 0 once answered.
-    pub deadline: u64,
+/// Depth of the tree of demands: `step * 8 + record` is an index in it.
+pub const DEMAND_DEPTH: usize = 13;
+/// Most steps in a batch, so that every record has a place there.
+pub const MAX_STEPS: usize = 1 << (DEMAND_DEPTH - 3);
+/// Longest entry a valid step can need.
+pub const MAX_ENTRY: usize = 32 + GROUP * MAX_RECORD;
+
+/// A demand for a signature, to be answered by `deadline`; 0 once answered.
+pub fn demand_leaf(deadline: u64) -> Hash {
+    h("tesseract/l2/demand", &[&deadline.to_le_bytes()])
 }
 
+/// What the next batch builds on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tip {
+    pub number: u64,
+    pub post_root: Hash,
+    /// Inbox messages consumed by the end of the batch.
+    pub inbox_done: u64,
+    /// The inbox when the batch was committed.
+    pub inbox_len: u64,
+}
+
+/// What is kept of the last final batch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Final {
+    pub tip: Tip,
+    /// The withdrawal tree after it, and `State::to_midnight`.
+    pub wd_root: Hash,
+    pub to_midnight: u64,
+}
+
+/// A batch waiting for finality.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Batch {
-    pub number: u64,
-    /// State root before and after the batch.
+    pub tip: Tip,
     pub pre_root: Hash,
-    pub post_root: Hash,
     /// Root over the posted entries, and how many there are.
     pub steps_root: Hash,
     pub steps: u64,
     /// The withdrawal tree after the batch, and `State::to_midnight`.
     pub wd_root: Hash,
     pub to_midnight: u64,
-    /// Inbox messages consumed by the end of the batch.
-    pub inbox_done: u64,
-    /// The inbox when the batch was committed.
-    pub inbox_len: u64,
     pub inbox_root: Hash,
     pub committed_at: u64,
-    pub challenges: Vec<Challenge>,
+    /// Root over the demands made of it, and how many are unanswered.
+    pub demands_root: Hash,
+    pub open_demands: u64,
 }
 
+impl Batch {
+    pub fn leaf(&self) -> Hash {
+        h("tesseract/l2/batch", &[&plutus::batch(self).cbor()])
+    }
+}
+
+/// A pending batch, shown to be one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BatchOpening {
+    pub batch: Batch,
+    pub path: Vec<Hash>,
+}
+
+/// The contract's record. Its size does not depend on what is pending.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settlement {
     pub params: Params,
@@ -79,14 +119,17 @@ pub struct Settlement {
     pub returned: u64,
     /// When a batch last became final.
     pub progress_at: u64,
-    pub finalized: Batch,
-    /// Oldest first.
-    pub pending: Vec<Batch>,
+    pub finalized: Final,
+    /// The newest batch: `finalized` if none is pending.
+    pub tip: Tip,
+    /// The pending batches, each at its number modulo `MAX_PENDING`. What is
+    /// at other places is left over and cannot be opened.
+    pub batches_root: Hash,
 }
 
-/// One posted step: `state root after it || record`.
-pub fn entry(root: &Hash, record: &[u8]) -> Vec<u8> {
-    [&root[..], record].concat()
+/// One posted step: `state root after it || its records`.
+pub fn entry(root: &Hash, records: &[u8]) -> Vec<u8> {
+    [&root[..], records].concat()
 }
 
 pub fn entry_leaf(entry: &[u8]) -> Hash {
@@ -135,6 +178,12 @@ pub fn claimed_leaf() -> Hash {
     h("tesseract/l2/claimed", &[])
 }
 
+/// Where a demand for this record sits.
+fn slot(b: &Batch, step: u64, record: u64) -> Result<u64, Rejected> {
+    ensure(step < b.steps && record < GROUP as u64, "no such step")?;
+    Ok(step * 8 + record)
+}
+
 /// Opens step `i` of a batch: its entry, the entry before it (which carries
 /// the step's pre-state root) and that pre-state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,30 +227,53 @@ pub enum Action {
     },
     /// Post a signed transaction the sequencer must include.
     Force { msg: Vec<u8>, path: Vec<Hash> },
-    /// Post a batch: every entry, and the state it ends in.
-    Commit { entries: Vec<Vec<u8>>, post: State },
-    /// Demand the signature of a step.
-    Demand { batch: u64, step: u64 },
+    /// Post a batch: every entry, and the state it ends in. `old` is what is
+    /// left over in its place.
+    Commit {
+        entries: Vec<Vec<u8>>,
+        post: State,
+        old: Hash,
+        path: Vec<Hash>,
+    },
+    /// Demand the signature of a record.
+    Demand {
+        batch: Box<BatchOpening>,
+        step: u64,
+        record: u64,
+        path: Vec<Hash>,
+    },
     /// Give it.
     Answer {
-        batch: u64,
+        batch: Box<BatchOpening>,
         step: u64,
+        record: u64,
         open: Box<StepOpening>,
         witness: Box<Witness>,
         sig: Vec<u8>,
+        deadline: u64,
+        path: Vec<Hash>,
     },
     /// Show that a step's posted root is wrong. Reverts the batch and all
-    /// after it.
+    /// after it. `before` opens the batch it was built on, unless that is
+    /// final.
     Fraud {
-        batch: u64,
+        batch: Box<BatchOpening>,
+        before: Option<Box<BatchOpening>>,
         step: u64,
         open: Box<StepOpening>,
-        witness: Box<Witness>,
+        witnesses: Vec<Witness>,
     },
-    /// A challenge went unanswered: same effect.
-    Timeout { batch: u64, step: u64 },
+    /// A demand went unanswered: same effect.
+    Timeout {
+        batch: Box<BatchOpening>,
+        before: Option<Box<BatchOpening>>,
+        step: u64,
+        record: u64,
+        deadline: u64,
+        path: Vec<Hash>,
+    },
     /// The oldest batch outlived its window.
-    Finalize,
+    Finalize { batch: Box<BatchOpening> },
     /// Pay a finalised withdrawal to Cardano.
     Claim {
         index: u64,
@@ -255,12 +327,13 @@ fn replace(
     path: &[Hash],
     old: &Hash,
     new: &Hash,
+    depth: usize,
 ) -> Result<Hash, Rejected> {
     ensure(
-        smt::fold(old, index, path, TREE_DEPTH).as_ref() == Some(root),
+        smt::fold(old, index, path, depth).as_ref() == Some(root),
         "path does not open the tree",
     )?;
-    Ok(smt::fold(new, index, path, TREE_DEPTH).expect("same path"))
+    Ok(smt::fold(new, index, path, depth).expect("same path"))
 }
 
 impl Params {
@@ -280,7 +353,12 @@ impl Settlement {
     pub fn genesis(params: Params, now: u64) -> Self {
         assert!(params.sane(), "unsafe parameters");
         let e = smt::empty_root(TREE_DEPTH);
-        let root = State::genesis().root();
+        let tip = Tip {
+            number: 0,
+            post_root: State::genesis().root(),
+            inbox_done: 0,
+            inbox_len: 0,
+        };
         Settlement {
             params,
             inbox_len: 0,
@@ -289,45 +367,62 @@ impl Settlement {
             returns: 0,
             returned: 0,
             progress_at: now,
-            finalized: Batch {
-                number: 0,
-                pre_root: root,
-                post_root: root,
-                steps_root: empty_leaf(),
-                steps: 0,
+            finalized: Final {
+                tip: tip.clone(),
                 wd_root: e,
                 to_midnight: 0,
-                inbox_done: 0,
-                inbox_len: 0,
-                inbox_root: e,
-                committed_at: now,
-                challenges: vec![],
             },
-            pending: vec![],
+            tip,
+            batches_root: smt::empty_root(BATCH_DEPTH),
         }
     }
 
-    pub fn tip(&self) -> &Batch {
-        self.pending.last().unwrap_or(&self.finalized)
+    /// Check that `o` is a pending batch.
+    fn pending<'a>(&self, o: &'a BatchOpening) -> Result<&'a Batch, Rejected> {
+        let n = o.batch.tip.number;
+        ensure(
+            n > self.finalized.tip.number && n <= self.tip.number,
+            "no such pending batch",
+        )?;
+        ensure(
+            smt::fold(&o.batch.leaf(), n % MAX_PENDING, &o.path, BATCH_DEPTH)
+                == Some(self.batches_root),
+            "not the batch",
+        )?;
+        Ok(&o.batch)
     }
 
-    fn find(&self, number: u64) -> Result<usize, Rejected> {
-        self.pending
-            .iter()
-            .position(|b| b.number == number)
-            .ok_or(Rejected("no such pending batch"))
+    /// Put `new` in the place of the batch `o` opens.
+    fn amend(&mut self, o: &BatchOpening, new: &Batch) {
+        let i = new.tip.number % MAX_PENDING;
+        self.batches_root =
+            smt::fold(&new.leaf(), i, &o.path, BATCH_DEPTH).expect("it opened the batch");
+    }
+
+    /// Drop batch `number` and all after it.
+    fn revert(&mut self, number: u64, before: Option<&BatchOpening>) -> Result<(), Rejected> {
+        self.tip = if number - 1 == self.finalized.tip.number {
+            ensure(before.is_none(), "the batch before is final")?;
+            self.finalized.tip.clone()
+        } else {
+            let o = before.ok_or(Rejected("the batch before is missing"))?;
+            let b = self.pending(o)?;
+            ensure(b.tip.number == number - 1, "not the batch before")?;
+            b.tip.clone()
+        };
+        Ok(())
     }
 
     pub fn context(b: &Batch, rollup: &[u8]) -> Context {
         Context {
             rollup: rollup.to_vec(),
-            batch: b.number,
+            batch: b.tip.number,
             inbox_root: b.inbox_root,
-            inbox_len: b.inbox_len,
+            inbox_len: b.tip.inbox_len,
         }
     }
 
-    /// Check `o` against `b`: the step's posted root and record.
+    /// Check `o` against `b`: the step's posted root and records.
     fn open<'a>(b: &Batch, step: u64, o: &'a StepOpening) -> Result<(Hash, &'a [u8]), Rejected> {
         let depth = smt::depth_for(b.steps);
         ensure(step < b.steps, "no such step")?;
@@ -357,6 +452,7 @@ impl Settlement {
             path,
             &empty_leaf(),
             &inbox_leaf(msg),
+            TREE_DEPTH,
         )?;
         self.inbox_len += 1;
         Ok(())
@@ -376,22 +472,34 @@ impl Settlement {
             Action::Force { msg, path } => {
                 ensure(msg.first() == Some(&1), "not a forced transaction")?;
                 ensure(
-                    msg.len() > 1 + SIG_LEN && msg.len() <= 1 + SIG_LEN + 46,
+                    msg.len() > 1 + SIG_LEN && msg.len() <= 1 + SIG_LEN + MAX_RECORD,
                     "wrong length",
                 )?;
                 s.push_inbox(msg, path)?;
             }
-            Action::Commit { entries, post } => {
+            Action::Commit {
+                entries,
+                post,
+                old,
+                path,
+            } => {
                 ensure(short, "validity interval too long")?;
                 ensure(
                     env.signers.contains(&self.params.sequencer)
                         || env.from >= self.progress_at + self.params.stale,
                     "not the sequencer's turn to be replaced",
                 )?;
-                ensure(self.pending.len() < MAX_PENDING, "too many pending batches")?;
+                ensure(
+                    self.tip.number - self.finalized.tip.number < MAX_PENDING,
+                    "too many pending batches",
+                )?;
                 ensure(!entries.is_empty(), "empty batch")?;
-                ensure(entries.iter().all(|e| e.len() > 32), "short entry")?;
-                let tip = self.tip();
+                ensure(entries.len() <= MAX_STEPS, "too many steps")?;
+                ensure(
+                    entries.iter().all(|e| e.len() > 32 && e.len() <= MAX_ENTRY),
+                    "bad entry length",
+                )?;
+                let tip = &self.tip;
                 let post_root = post.root();
                 ensure(
                     entries.last().unwrap()[..32] == post_root,
@@ -402,115 +510,138 @@ impl Settlement {
                         && post.inbox_count >= tip.inbox_len.min(tip.inbox_done + INBOX_BATCH),
                     "inbox not consumed",
                 )?;
-                s.pending.push(Batch {
-                    number: tip.number + 1,
+                let b = Batch {
+                    tip: Tip {
+                        number: tip.number + 1,
+                        post_root,
+                        inbox_done: post.inbox_count,
+                        inbox_len: self.inbox_len,
+                    },
                     pre_root: tip.post_root,
-                    post_root,
                     steps_root: steps_root(entries),
                     steps: entries.len() as u64,
                     wd_root: post.wd_root,
                     to_midnight: post.to_midnight,
-                    inbox_done: post.inbox_count,
-                    inbox_len: self.inbox_len,
                     inbox_root: self.inbox_root,
                     committed_at: env.to,
-                    challenges: vec![],
-                });
+                    demands_root: smt::empty_root(DEMAND_DEPTH),
+                    open_demands: 0,
+                };
+                s.batches_root = replace(
+                    &self.batches_root,
+                    b.tip.number % MAX_PENDING,
+                    path,
+                    old,
+                    &b.leaf(),
+                    BATCH_DEPTH,
+                )?;
+                s.tip = b.tip;
             }
-            Action::Demand { batch, step } => {
-                let i = self.find(*batch)?;
-                let b = &mut s.pending[i];
+            Action::Demand {
+                batch,
+                step,
+                record,
+                path,
+            } => {
+                let mut b = self.pending(batch)?.clone();
                 ensure(short, "validity interval too long")?;
-                ensure(*step < b.steps, "no such step")?;
                 ensure(
                     env.to <= b.committed_at + self.params.window,
                     "challenge window is over",
                 )?;
-                ensure(
-                    b.challenges.iter().all(|c| c.step != *step),
-                    "already challenged",
+                b.demands_root = replace(
+                    &b.demands_root,
+                    slot(&b, *step, *record)?,
+                    path,
+                    &empty_leaf(),
+                    &demand_leaf(env.to + self.params.response),
+                    DEMAND_DEPTH,
                 )?;
-                b.challenges.insert(
-                    0,
-                    Challenge {
-                        step: *step,
-                        deadline: env.to + self.params.response,
-                    },
-                );
+                b.open_demands += 1;
+                s.amend(batch, &b);
             }
             Action::Answer {
                 batch,
                 step,
+                record,
                 open,
                 witness,
                 sig,
+                deadline,
+                path,
             } => {
-                let i = self.find(*batch)?;
-                let b = &self.pending[i];
-                let (_, record) = Self::open(b, *step, open)?;
-                let ok = match Record::decode(record) {
-                    // Nothing to sign: the inbox is Cardano's own record.
-                    Some(Record::Inbox) => true,
-                    Some(r) => {
-                        let ctx = Self::context(b, &env.rollup);
-                        state::signature_ok(&open.pre, &ctx, &r, witness, sig)
-                            .map_err(|_| Rejected("bad witness"))?
-                    }
-                    None => false,
-                };
+                let mut b = self.pending(batch)?.clone();
+                let (_, records) = Self::open(&b, *step, open)?;
+                let ctx = Self::context(&b, &env.rollup);
+                let ok = state::signed_by(&open.pre, &ctx, records, *record, witness, sig)
+                    .map_err(|_| Rejected("bad witness"))?;
                 ensure(ok, "signature does not verify")?;
-                let c = s.pending[i]
-                    .challenges
-                    .iter_mut()
-                    .find(|c| c.step == *step && c.deadline != 0)
-                    .ok_or(Rejected("no such open challenge"))?;
-                ensure(env.to <= c.deadline, "too late")?;
-                c.deadline = 0;
+                ensure(*deadline != 0 && env.to <= *deadline, "too late")?;
+                b.demands_root = replace(
+                    &b.demands_root,
+                    slot(&b, *step, *record)?,
+                    path,
+                    &demand_leaf(*deadline),
+                    &demand_leaf(0),
+                    DEMAND_DEPTH,
+                )?;
+                b.open_demands -= 1;
+                s.amend(batch, &b);
             }
             Action::Fraud {
                 batch,
+                before,
                 step,
                 open,
-                witness,
+                witnesses,
             } => {
-                let i = self.find(*batch)?;
-                let b = &self.pending[i];
-                let (claimed, record) = Self::open(b, *step, open)?;
+                let b = self.pending(batch)?;
+                let (claimed, records) = Self::open(b, *step, open)?;
                 let ctx = Self::context(b, &env.rollup);
-                match state::step(&open.pre, &ctx, record, witness) {
+                match state::step(&open.pre, &ctx, records, witnesses) {
                     Err(_) => return Err(Rejected("bad witness")),
                     Ok(Outcome::Valid(p)) => {
                         ensure(p.root() != claimed, "the step is correct")?;
                     }
                     Ok(Outcome::Invalid) => {}
                 }
-                s.pending.truncate(i);
+                s.revert(b.tip.number, before.as_deref())?;
             }
-            Action::Timeout { batch, step } => {
-                let i = self.find(*batch)?;
+            Action::Timeout {
+                batch,
+                before,
+                step,
+                record,
+                deadline,
+                path,
+            } => {
+                let b = self.pending(batch)?;
+                ensure(*deadline != 0 && env.from > *deadline, "not expired")?;
+                let at = slot(b, *step, *record)?;
                 ensure(
-                    self.pending[i]
-                        .challenges
-                        .iter()
-                        .any(|c| c.step == *step && c.deadline != 0 && env.from > c.deadline),
-                    "no expired challenge",
+                    smt::fold(&demand_leaf(*deadline), at, path, DEMAND_DEPTH)
+                        == Some(b.demands_root),
+                    "no such open demand",
                 )?;
-                s.pending.truncate(i);
+                s.revert(b.tip.number, before.as_deref())?;
             }
-            Action::Finalize => {
-                ensure(!self.pending.is_empty(), "nothing to finalise")?;
-                let mut b = s.pending.remove(0);
+            Action::Finalize { batch } => {
+                let b = self.pending(batch)?;
+                ensure(
+                    b.tip.number == self.finalized.tip.number + 1,
+                    "an older batch is pending",
+                )?;
                 ensure(
                     env.from > b.committed_at + self.params.window,
                     "window still open",
                 )?;
-                ensure(
-                    b.challenges.iter().all(|c| c.deadline == 0),
-                    "open challenge",
-                )?;
-                b.challenges.clear();
+                ensure(b.open_demands == 0, "open demand")?;
                 s.progress_at = env.from;
-                s.finalized = b;
+                s.finalized = Final {
+                    tip: b.tip.clone(),
+                    wd_root: b.wd_root,
+                    to_midnight: b.to_midnight,
+                };
             }
             Action::Claim {
                 index,
@@ -530,6 +661,7 @@ impl Settlement {
                     claimed_path,
                     &empty_leaf(),
                     &claimed_leaf(),
+                    TREE_DEPTH,
                 )?;
                 funds = Funds::Out {
                     key_hash: dest[..28].try_into().unwrap(),
@@ -561,5 +693,173 @@ impl Settlement {
             }
         }
         Ok((s, funds))
+    }
+}
+
+/// The demands made of one batch.
+#[derive(Clone, Debug)]
+struct Demands {
+    tree: Smt,
+    deadlines: HashMap<u64, u64>,
+}
+
+/// What the contract keeps only roots of, as anyone can rebuild it from the
+/// actions on Cardano.
+#[derive(Clone, Debug)]
+pub struct Batches {
+    /// The pending batches, oldest first.
+    pub live: Vec<Batch>,
+    demands: Vec<Demands>,
+    tree: Smt,
+    /// Every leaf ever set in `tree`.
+    leaves: HashMap<u64, Hash>,
+}
+
+impl Default for Batches {
+    fn default() -> Self {
+        Batches {
+            live: vec![],
+            demands: vec![],
+            tree: Smt::new(BATCH_DEPTH),
+            leaves: HashMap::new(),
+        }
+    }
+}
+
+impl Batches {
+    pub fn find(&self, number: u64) -> Result<usize, Rejected> {
+        let found = self.live.iter().position(|b| b.tip.number == number);
+        found.ok_or(Rejected("no such pending batch"))
+    }
+
+    pub fn open(&self, number: u64) -> Result<Box<BatchOpening>, Rejected> {
+        let i = self.find(number)?;
+        Ok(Box::new(BatchOpening {
+            batch: self.live[i].clone(),
+            path: self.tree.path(number % MAX_PENDING),
+        }))
+    }
+
+    /// The batch before `number`, if that is pending.
+    pub fn before(&self, number: u64) -> Option<Box<BatchOpening>> {
+        self.open(number - 1).ok()
+    }
+
+    /// The commit of a batch on top of `s`.
+    pub fn commit(&self, s: &Settlement, entries: Vec<Vec<u8>>, post: State) -> Action {
+        let i = (s.tip.number + 1) % MAX_PENDING;
+        Action::Commit {
+            entries,
+            post,
+            old: self.leaves.get(&i).copied().unwrap_or_else(empty_leaf),
+            path: self.tree.path(i),
+        }
+    }
+
+    /// The deadline of the demand for record `j` of step `i`, and its path.
+    pub fn demanded(&self, number: u64, (i, j): (u64, u64)) -> Result<(u64, Vec<Hash>), Rejected> {
+        let d = &self.demands[self.find(number)?];
+        let at = i * 8 + j;
+        Ok((d.deadlines.get(&at).copied().unwrap_or(0), d.tree.path(at)))
+    }
+
+    pub fn demand(&self, number: u64, at: (u64, u64)) -> Result<Action, Rejected> {
+        Ok(Action::Demand {
+            batch: self.open(number)?,
+            step: at.0,
+            record: at.1,
+            path: self.demanded(number, at)?.1,
+        })
+    }
+
+    pub fn timeout(&self, number: u64, at: (u64, u64)) -> Result<Action, Rejected> {
+        let (deadline, path) = self.demanded(number, at)?;
+        Ok(Action::Timeout {
+            batch: self.open(number)?,
+            before: self.before(number),
+            step: at.0,
+            record: at.1,
+            deadline,
+            path,
+        })
+    }
+
+    pub fn finalize(&self) -> Result<Action, Rejected> {
+        let b = self.live.first().ok_or(Rejected("nothing to finalise"))?;
+        Ok(Action::Finalize {
+            batch: self.open(b.tip.number)?,
+        })
+    }
+
+    /// Follow an action the contract took, from `was` to `now`.
+    pub fn follow(&mut self, was: &Settlement, now: &Settlement, env: &Env, action: &Action) {
+        match action {
+            Action::Commit { entries, post, .. } => {
+                self.live.push(Batch {
+                    tip: now.tip.clone(),
+                    pre_root: was.tip.post_root,
+                    steps_root: steps_root(entries),
+                    steps: entries.len() as u64,
+                    wd_root: post.wd_root,
+                    to_midnight: post.to_midnight,
+                    inbox_root: was.inbox_root,
+                    committed_at: env.to,
+                    demands_root: smt::empty_root(DEMAND_DEPTH),
+                    open_demands: 0,
+                });
+                self.demands.push(Demands {
+                    tree: Smt::new(DEMAND_DEPTH),
+                    deadlines: HashMap::new(),
+                });
+                self.store(self.live.len() - 1);
+            }
+            Action::Demand {
+                batch,
+                step,
+                record,
+                ..
+            } => self.mark(batch, step * 8 + record, env.to + was.params.response),
+            Action::Answer {
+                batch,
+                step,
+                record,
+                ..
+            } => self.mark(batch, step * 8 + record, 0),
+            Action::Fraud { batch, .. } | Action::Timeout { batch, .. } => {
+                let i = self.find(batch.batch.tip.number).expect("it was pending");
+                self.live.truncate(i);
+                self.demands.truncate(i);
+            }
+            Action::Finalize { .. } => {
+                self.live.remove(0);
+                self.demands.remove(0);
+            }
+            Action::Deposit { .. }
+            | Action::Force { .. }
+            | Action::Claim { .. }
+            | Action::Return { .. } => {}
+        }
+        assert_eq!(self.tree.root(), now.batches_root);
+    }
+
+    fn mark(&mut self, o: &BatchOpening, at: u64, deadline: u64) {
+        let i = self.find(o.batch.tip.number).expect("it was pending");
+        let (b, d) = (&mut self.live[i], &mut self.demands[i]);
+        d.deadlines.insert(at, deadline);
+        d.tree.set(at, demand_leaf(deadline));
+        b.demands_root = d.tree.root();
+        if deadline == 0 {
+            b.open_demands -= 1;
+        } else {
+            b.open_demands += 1;
+        }
+        self.store(i);
+    }
+
+    fn store(&mut self, i: usize) {
+        let b = &self.live[i];
+        let (at, leaf) = (b.tip.number % MAX_PENDING, b.leaf());
+        self.tree.set(at, leaf);
+        self.leaves.insert(at, leaf);
     }
 }

@@ -99,6 +99,10 @@ test fraud_rotate() {
   accepts(vectors.fraud_rotate())
 }
 
+test no_fraud_inbox_longer() fail {
+  refuses(vectors.no_fraud_inbox_longer())
+}
+
 test fraud_overspend() {
   accepts(vectors.fraud_overspend())
 }
@@ -123,20 +127,40 @@ test fraud_small_open() {
   accepts(vectors.fraud_small_open())
 }
 
-test fraud_bad_dest() {
-  accepts(vectors.fraud_bad_dest())
-}
-
-test fraud_bad_chain() {
-  accepts(vectors.fraud_bad_chain())
-}
-
 test fraud_empty_inbox() {
   accepts(vectors.fraud_empty_inbox())
 }
 
 test fraud_malformed() {
   accepts(vectors.fraud_malformed())
+}
+
+test fraud_cut_short() {
+  accepts(vectors.fraud_cut_short())
+}
+
+test fraud_kind_6() {
+  accepts(vectors.fraud_kind_6())
+}
+
+test fraud_kind_7() {
+  accepts(vectors.fraud_kind_7())
+}
+
+test fraud_wide_inbox() {
+  accepts(vectors.fraud_wide_inbox())
+}
+
+test fraud_wide_rotate() {
+  accepts(vectors.fraud_wide_rotate())
+}
+
+test fraud_wide_amount() {
+  accepts(vectors.fraud_wide_amount())
+}
+
+test fraud_wide_withdraw() {
+  accepts(vectors.fraud_wide_withdraw())
 }
 
 test fraud_quota() {
@@ -171,6 +195,10 @@ test demand_no_such_step() fail {
   refuses(vectors.demand_no_such_step())
 }
 
+test demand_no_such_place() fail {
+  refuses(vectors.demand_no_such_place())
+}
+
 test answer_bent() fail {
   refuses(vectors.answer_bent())
 }
@@ -183,8 +211,16 @@ test answer_late() fail {
   refuses(vectors.answer_late())
 }
 
+test answer_lax() fail {
+  refuses(vectors.answer_lax())
+}
+
 test answer() {
   accepts(vectors.answer())
+}
+
+test answer_again() fail {
+  refuses(vectors.answer_again())
 }
 
 test finalize_open_challenge() fail {
@@ -197,6 +233,18 @@ test timeout_early() fail {
 
 test timeout_answered() fail {
   refuses(vectors.timeout_answered())
+}
+
+test timeout_stale_batch() fail {
+  refuses(vectors.timeout_stale_batch())
+}
+
+test timeout_undemanded() fail {
+  refuses(vectors.timeout_undemanded())
+}
+
+test timeout_hasty() fail {
+  refuses(vectors.timeout_hasty())
 }
 
 test timeout() {
@@ -215,6 +263,14 @@ test finalize() {
   accepts(vectors.finalize())
 }
 
+test finalize_again() fail {
+  refuses(vectors.finalize_again())
+}
+
+test demand_final() fail {
+  refuses(vectors.demand_final())
+}
+
 test claim() {
   accepts(vectors.claim())
 }
@@ -229,6 +285,182 @@ test claim_midnight() fail {
 
 test claim_more() fail {
   refuses(vectors.claim_more())
+}
+
+test fraud_group_overspend_first() {
+  accepts(vectors.fraud_group_overspend_first())
+}
+
+test fraud_group_overspend_last() {
+  accepts(vectors.fraud_group_overspend_last())
+}
+
+test fraud_group_of_seven() {
+  accepts(vectors.fraud_group_of_seven())
+}
+
+test fraud_group_newcomer_sends() {
+  accepts(vectors.fraud_group_newcomer_sends())
+}
+
+test fraud_group_inbox_first() {
+  accepts(vectors.fraud_group_inbox_first())
+}
+
+test fraud_group_inbox_last() {
+  accepts(vectors.fraud_group_inbox_last())
+}
+
+test fraud_group_then_junk() {
+  accepts(vectors.fraud_group_then_junk())
+}
+
+test fraud_group() {
+  accepts(vectors.fraud_group())
+}
+
+test commit_long_entry() fail {
+  refuses(vectors.commit_long_entry())
+}
+
+test commit_longest_entry() {
+  accepts(vectors.commit_longest_entry())
+}
+
+test commit_group() {
+  accepts(vectors.commit_group())
+}
+
+test no_fraud_group() fail {
+  refuses(vectors.no_fraud_group())
+}
+
+test no_fraud_group_cut() fail {
+  refuses(vectors.no_fraud_group_cut())
+}
+
+test no_fraud_group_swapped() fail {
+  refuses(vectors.no_fraud_group_swapped())
+}
+
+test answer_group_first() {
+  accepts(vectors.answer_group_first())
+}
+
+test answer_group_second() {
+  accepts(vectors.answer_group_second())
+}
+
+test answer_group_after_rotate() {
+  accepts(vectors.answer_group_after_rotate())
+}
+
+test answer_group_last() {
+  accepts(vectors.answer_group_last())
+}
+
+test answer_group_nothing_there() {
+  accepts(vectors.answer_group_nothing_there())
+}
+
+test answer_group_old_key() fail {
+  refuses(vectors.answer_group_old_key())
+}
+
+test answer_group_neighbour() fail {
+  refuses(vectors.answer_group_neighbour())
+}
+
+test answer_group_earlier_one() fail {
+  refuses(vectors.answer_group_earlier_one())
+}
+
+test answer_group_misplaced() fail {
+  refuses(vectors.answer_group_misplaced())
+}
+
+test answer_group_junk() fail {
+  refuses(vectors.answer_group_junk())
+}
+
+test fraud_in_the_middle() {
+  accepts(vectors.fraud_in_the_middle())
+}
+
+test fraud_before_missing() fail {
+  refuses(vectors.fraud_before_missing())
+}
+
+test fraud_before_too_old() fail {
+  refuses(vectors.fraud_before_too_old())
+}
+
+test fraud_before_itself() fail {
+  refuses(vectors.fraud_before_itself())
+}
+
+test fraud_before_made_up() fail {
+  refuses(vectors.fraud_before_made_up())
+}
+
+test timeout_oldest() {
+  accepts(vectors.timeout_oldest())
+}
+
+test timeout_before_named() fail {
+  refuses(vectors.timeout_before_named())
+}
+
+test timeout_second() {
+  accepts(vectors.timeout_second())
+}
+
+test timeout_before_missing() fail {
+  refuses(vectors.timeout_before_missing())
+}
+
+test finalize_first() {
+  accepts(vectors.finalize_first())
+}
+
+test finalize_second() fail {
+  refuses(vectors.finalize_second())
+}
+
+test demand_other_path() fail {
+  refuses(vectors.demand_other_path())
+}
+
+test demand_altered_batch() fail {
+  refuses(vectors.demand_altered_batch())
+}
+
+test demand_dropped() fail {
+  refuses(vectors.demand_dropped())
+}
+
+test commit_place_not_empty() fail {
+  refuses(vectors.commit_place_not_empty())
+}
+
+test commit_over_dropped() {
+  accepts(vectors.commit_over_dropped())
+}
+
+test demand_replaced() fail {
+  refuses(vectors.demand_replaced())
+}
+
+test commit_no_place() fail {
+  refuses(vectors.commit_no_place())
+}
+
+test commit_last_place() {
+  accepts(vectors.commit_last_place())
+}
+
+test fraud_largest() {
+  accepts(vectors.fraud_largest())
 }
 
 test return_by_all() {
@@ -351,14 +583,6 @@ test invalid_small_open() {
   is_invalid(vectors.fraud_small_open())
 }
 
-test invalid_bad_dest() {
-  is_invalid(vectors.fraud_bad_dest())
-}
-
-test invalid_bad_chain() {
-  is_invalid(vectors.fraud_bad_chain())
-}
-
 test invalid_empty_inbox() {
   is_invalid(vectors.fraud_empty_inbox())
 }
@@ -367,6 +591,62 @@ test invalid_malformed() {
   is_invalid(vectors.fraud_malformed())
 }
 
+test invalid_cut_short() {
+  is_invalid(vectors.fraud_cut_short())
+}
+
+test invalid_kind_6() {
+  is_invalid(vectors.fraud_kind_6())
+}
+
+test invalid_kind_7() {
+  is_invalid(vectors.fraud_kind_7())
+}
+
+test invalid_wide_inbox() {
+  is_invalid(vectors.fraud_wide_inbox())
+}
+
+test invalid_wide_rotate() {
+  is_invalid(vectors.fraud_wide_rotate())
+}
+
+test invalid_wide_amount() {
+  is_invalid(vectors.fraud_wide_amount())
+}
+
+test invalid_wide_withdraw() {
+  is_invalid(vectors.fraud_wide_withdraw())
+}
+
 test invalid_quota() {
   is_invalid(vectors.fraud_quota())
+}
+
+test invalid_group_overspend_first() {
+  is_invalid(vectors.fraud_group_overspend_first())
+}
+
+test invalid_group_overspend_last() {
+  is_invalid(vectors.fraud_group_overspend_last())
+}
+
+test invalid_group_of_seven() {
+  is_invalid(vectors.fraud_group_of_seven())
+}
+
+test invalid_group_newcomer_sends() {
+  is_invalid(vectors.fraud_group_newcomer_sends())
+}
+
+test invalid_group_inbox_first() {
+  is_invalid(vectors.fraud_group_inbox_first())
+}
+
+test invalid_group_inbox_last() {
+  is_invalid(vectors.fraud_group_inbox_last())
+}
+
+test invalid_group_then_junk() {
+  is_invalid(vectors.fraud_group_then_junk())
 }

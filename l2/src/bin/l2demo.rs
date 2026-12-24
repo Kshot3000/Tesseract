@@ -6,10 +6,10 @@
 use std::time::Instant;
 
 use tesseract_l2::plutus;
-use tesseract_l2::settlement::{entry, Action};
+use tesseract_l2::settlement::entry;
 use tesseract_l2::sim::{cardano_dest, Rollup, User, MINUTE};
 use tesseract_l2::state::{Record, State, CHAIN_CARDANO, QUOTA};
-use tesseract_l2::watcher;
+use tesseract_l2::watcher::Built;
 
 const ADA: u64 = 1_000_000;
 
@@ -40,13 +40,11 @@ fn main() {
         l.accounts[1].nonce += 1;
     }
     let t = Instant::now();
-    r.commit(&txs);
+    let (commit, _) = r.commit_as(&r.env(), &txs).unwrap();
     let took = t.elapsed();
     let b = r.posted.back().unwrap();
-    let posted = plutus::action(&watcher::commit(b, &r.ledger.state))
-        .cbor()
-        .len();
-    let sigs: usize = b.sigs.iter().map(Vec::len).sum();
+    let posted = plutus::action(&commit).cbor().len();
+    let sigs: usize = b.sigs.iter().flatten().map(Vec::len).sum();
     println!(
         "They send {} fee-free transfers. The sequencer checks every signature in {:.1} ms.\n  \
          On Cardano: {posted} bytes. Held back unless asked for: {sigs} bytes of signatures.",
@@ -66,26 +64,18 @@ fn main() {
         ..r.ledger.state.clone()
     };
     let entries = vec![entry(&bad.root(), &stolen.encode())];
-    r.submit(&Action::Commit {
-        entries: entries.clone(),
-        post: bad,
-    })
-    .unwrap();
+    let b = Built {
+        entries,
+        ..Built::default()
+    };
+    r.post_as(&r.env(), b, bad).unwrap();
     println!("The sequencer posts a batch with a made-up state.");
-    let batch = r.l1.pending[0].clone();
-    let proof = watcher::check(
-        &mut r.final_ledger.clone(),
-        &r.id,
-        &batch,
-        &entries,
-        &r.inbox,
-    )
-    .unwrap_err();
+    let proof = r.proof().unwrap();
     r.submit(&proof).unwrap();
     println!(
         "A watcher's fraud proof ({} bytes) reverts it. Pending batches: {}.",
         plutus::action(&proof).cbor().len(),
-        r.l1.pending.len()
+        r.batches.live.len()
     );
 
     let out = Record::Withdraw {
@@ -100,9 +90,7 @@ fn main() {
     let b = r.build(&[]);
     let mut env = r.env();
     env.signers.clear();
-    r.submit_as(&env, &watcher::commit(&b, &r.ledger.state))
-        .unwrap();
-    r.posted.push_back(b);
+    r.post_as(&env, b, r.ledger.state.clone()).unwrap();
     println!(
         "The sequencer goes silent. Bob forces his exit on Cardano and, after {} minutes, \
          posts the batch himself.",

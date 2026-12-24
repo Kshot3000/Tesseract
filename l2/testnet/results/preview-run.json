@@ -1,72 +1,72 @@
 {
   "note": "Midnight Preview run of the Tesseract layer 2 exit. Test funds only. The three attestors are keys of one test run, not independent parties.",
   "network": "Midnight Preview",
-  "rollup": "cf08d0e0c072f4edbdd3f79ea7d16d1ec6713363ae5a1cde4fc55dfd",
-  "settlement": "addr_test1wr8s358qcpe0fmda60meaf73d50vvufnvwh958x7flz4mlg9lk2vs",
+  "rollup": "28762674fe57bdb1c8c31776820624f6d424482cf8f2b5d560e2493c",
+  "settlement": "addr_test1wq58vfn5letmmvwgcvthdqsxynmdgfzg9nu09dw4vr3yj0qdq5jfn",
   "batch": 3,
   "wdRoot": "2804fb58759a04f4c1532fde33a16ed88947844cb98a71b1adba227a8a54b52c",
   "steps": [
     {
       "what": "deploy",
-      "txId": "00233d210ce0893b52a2423a9050b9223106fab34b383f4f016e99ade2dc7bc252",
-      "txHash": "baec38ea5534f5fb6ad7dcdc8fd7f1b66961d484b402f7298b8e143b4dcc2230",
-      "blockHeight": 682978,
+      "txId": "00e80a29fb36b04e53a17c29e47ad51ab1a4d7c208f344224d1bab95b39e00d057",
+      "txHash": "3036e9c1835be23a859189b15557cc8f3fa64bf753a2178e0f2efc67444091de",
+      "blockHeight": 684143,
       "status": "SucceedEntirely",
       "feesSpeck": "4924506057142858",
-      "proveMs": 13,
+      "proveMs": 17,
       "bytes": 10942
     },
     {
       "what": "attestor 1 attests batch 3",
-      "txId": "002665439f0ba94fdbb5866d0084b184f1e96def2814ff165b0f588c1ecfea745b",
-      "txHash": "175a5567d92e2a1cefbf03949c6d7fb8402eb24f9e36abdd5eba2b77e5011b50",
-      "blockHeight": 682984,
+      "txId": "006f85ad9772bb20c1a001010e6ffeacf3efd8a3d07653f177d2035dccdcb2b765",
+      "txHash": "995c8577d24278f8742db898faf4e5f7b63868379ed501d9ace5f44c9a571308",
+      "blockHeight": 684151,
       "status": "SucceedEntirely",
-      "feesSpeck": "424351314285715",
-      "proveMs": 2939,
-      "bytes": 9455
+      "feesSpeck": "424345600000001",
+      "proveMs": 8473,
+      "bytes": 9454
     },
     {
       "what": "attestor 2 attests batch 3",
-      "txId": "00156c1b47cec2a9bf7357c8fc828c02ea91b706df1857477fb8b924159911eb3a",
-      "txHash": "319e264a4d71b269c0ac47db7c435e2483f6fa6a5f0d8e40fee876647b689b83",
-      "blockHeight": 682991,
+      "txId": "00eb22c7d9c3208c573b806bbffee1ece4ef64cc7a3f67a39c6cbf61afcfa2e4e8",
+      "txHash": "7471d8ab370ff6892f05d34ba69e1a7b4dc0caa43b34f249ad40fc86bc49bf9b",
+      "blockHeight": 684158,
       "status": "SucceedEntirely",
-      "feesSpeck": "441442057142858",
-      "proveMs": 2889,
-      "bytes": 9619
+      "feesSpeck": "441436342857143",
+      "proveMs": 7341,
+      "bytes": 9618
     },
     {
       "what": "claim withdrawal 0 for the receiver",
-      "txId": "00d50256905e2a3dd6517d6c177680e6afa2169ad66ac1d8dbd19bffb6efc49c37",
-      "txHash": "32d71ca7de804dd3b985e5fb734995d42e5451439ac505c8d120f5219923a77d",
-      "blockHeight": 683002,
+      "txId": "005aa469f358c8f2761dd268998c2e378f009426d3d68c2707ae5fde7340da2e3f",
+      "txHash": "908c6ae790bd462872d0c5dd58d88b6836904292a2bbfc221f8285ed589563a8",
+      "blockHeight": 684179,
       "status": "SucceedEntirely",
-      "feesSpeck": "376103085714286",
-      "proveMs": 41124,
-      "bytes": 9909
+      "feesSpeck": "376116768980637",
+      "proveMs": 106448,
+      "bytes": 9911
     },
     {
       "what": "the receiver gives 4 ada back",
-      "txId": "00a08dfb2ac27f381e235a66265ee79d0ca45a3fa570a4407bce1760797fc44be2",
-      "txHash": "4da96b0172d9eec97203d0afc6fcbfb6f3658a2d652e077eb2b40f66a020b8f1",
-      "blockHeight": 683011,
+      "txId": "0032ea0fb27ff7df86784e419af2620f3e9a2be69ed7b5176c2bf11dd2dd6f70d2",
+      "txHash": "3f9e3994e6137582496e47f35d35216beb16f71d873ec602d35f34326da81efd",
+      "blockHeight": 684188,
       "status": "SucceedEntirely",
       "feesSpeck": "377837028571429",
-      "proveMs": 1371,
+      "proveMs": 4242,
       "bytes": 9865
     }
   ],
-  "contract": "596db7170d7d5a4f01ea7b6fae5002a833183b1a61953a12924db02aeb385dc1",
+  "contract": "f241433ae65751e18ff849b3eb99005d5d8a95c80684eda12487e14cf495ff50",
   "claimingTwice": "refused: already claimed",
   "receiver": {
-    "token": "c932ab753cd8f2f81409672977288277073a597b11265b9c991759c6bee701ad",
+    "token": "cd7c3e48e0972575c13f84a436c85051c68bd2dca2ed1b907b9012bd1b89a9e8",
     "balance": "5000000",
     "night": "0",
     "dust": "0"
   },
   "receiverAfter": {
-    "token": "c932ab753cd8f2f81409672977288277073a597b11265b9c991759c6bee701ad",
+    "token": "cd7c3e48e0972575c13f84a436c85051c68bd2dca2ed1b907b9012bd1b89a9e8",
     "balance": "1000000",
     "night": "0",
     "dust": "0"
@@ -76,10 +76,10 @@
     "key": "f0c64796af511484f3a314c1a7511ac04a4552b025888c4e520570cbdf98a00f",
     "amount": 4000000,
     "sigs": [
-      "ee70dbd116d21b2f3206e936ff7c2a607c4867e31aa23ab8f01b82580ee1bb2c8ce1d185fe07de8abb78745b66f072911afb1840383e0bb5cf153d829fae7e09",
+      "865e8aa17dcad1159a2975d859b809de3ccaf652b3ea5460c770fcc1dda45b696faa2e5459bf4754557c2f602fc2d8e45d13f71a31deb4d5ca899b740470b500",
       "-",
-      "bc1894848394d997d0031e752a566b21ee270125d530cd2123a5d768481c99088dcf8933f9c8bcc8ecdbd1bb6b3d5793a6ab437eb1c014c4e40a1617e1b93e0e"
+      "ec7543765097312be8d1e800f5959e0152d4c752bd6c3b0639e8163ed1ee07277f0bd41670bdec18d47069524b5836402d41a8596c33c627cc5861fd7086b107"
     ]
   },
-  "finished": "2026-12-24T16:20:07.745Z"
+  "finished": "2026-12-24T18:17:49.649Z"
 }

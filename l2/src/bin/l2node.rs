@@ -13,9 +13,10 @@
 //!     queue <user> withdraw <cardano|midnight> <dest hex> <lovelace>
 //!     force <from> <to> <user> withdraw <cardano|midnight> <dest hex> <lovelace>
 //!     commit <from> <to>                 inbox and queue, honestly
-//!     commit-false <from> <to> <n>       n transfers with made-up roots
-//!     demand <from> <to> <batch> <step>
-//!     answer <from> <to> <batch> <step>
+//!     commit-false <from> <to> <n> <lovelace>
+//!                                        n transfers with made-up roots
+//!     demand <from> <to> <batch> <step> <record>
+//!     answer <from> <to> <batch> <step> <record>
 //!     fraud <from> <to>                  against the first wrong pending step
 //!     finalize <from> <to>
 //!     claim <from> <to> <index>
@@ -35,8 +36,8 @@ use tesseract_l2::ledger::Ledger;
 use tesseract_l2::plutus;
 use tesseract_l2::settlement::{entry, Action, Env, Funds, Params, Settlement};
 use tesseract_l2::sim::{cardano_dest, Rollup, User};
-use tesseract_l2::state::{Outcome, Record, State, CHAIN_CARDANO, CHAIN_MIDNIGHT};
-use tesseract_l2::watcher::{self, Built};
+use tesseract_l2::state::{Outcome, Record, State, CHAIN_CARDANO, CHAIN_MIDNIGHT, GROUP};
+use tesseract_l2::watcher::Built;
 
 type Res<T> = Result<T, String>;
 type Signed = (Vec<u8>, Vec<u8>);
@@ -198,17 +199,6 @@ impl Node {
         Ok(self.user(name)?.sign(&id, &ahead, &rec))
     }
 
-    /// The first wrong step of the pending batches.
-    fn proof(&self) -> Option<Action> {
-        let mut l = self.r.final_ledger.clone();
-        for (b, d) in self.r.l1.pending.iter().zip(&self.r.posted) {
-            if let Err(p) = watcher::check(&mut l, &self.r.id, b, &d.entries, &self.r.inbox) {
-                return Some(*p);
-            }
-        }
-        None
-    }
-
     fn run(&mut self, line: &[&str]) -> Res<String> {
         match line {
             ["deposit", from, to, name, amount] => {
@@ -270,7 +260,7 @@ impl Node {
                 }
                 Ok(self.reply(&a, &Funds::None))
             }
-            ["commit-false", from, to, n] => {
+            ["commit-false", from, to, n, amount] => {
                 let env = self.env(from, to)?;
                 let n = num(n)? as usize;
                 // It gives account 0 everything, in the end.
@@ -278,83 +268,51 @@ impl Node {
                     accounts_root: [0x66; 32],
                     ..self.r.ledger.state.clone()
                 };
-                let entries: Vec<_> = (0..n)
-                    .map(|i| {
-                        let root = if i + 1 == n {
-                            post.root()
-                        } else {
-                            h("made-up", &[&(i as u64).to_le_bytes()])
-                        };
-                        let rec = Record::Transfer {
-                            from: 1,
-                            to: 0,
-                            amount: 1_000_000,
-                        };
-                        entry(&root, &rec.encode())
-                    })
-                    .collect();
-                let reply = self.submit(
-                    &env,
-                    Action::Commit {
-                        entries: entries.clone(),
-                        post,
-                    },
-                )?;
-                self.r.posted.push_back(Built {
-                    sigs: vec![vec![]; n],
-                    entries,
-                    dropped: 0,
-                });
-                Ok(reply)
-            }
-            ["demand", from, to, batch, step] => {
-                let env = self.env(from, to)?;
-                self.submit(
-                    &env,
-                    Action::Demand {
-                        batch: num(batch)?,
-                        step: num(step)?,
-                    },
-                )
-            }
-            ["answer", from, to, batch, step] => {
-                let env = self.env(from, to)?;
-                let (n, i) = (num(batch)?, num(step)? as usize);
-                let at = self
-                    .r
-                    .l1
-                    .pending
-                    .iter()
-                    .position(|b| b.number == n)
-                    .ok_or("no such pending batch")?;
-                let mut l = self.r.final_ledger.clone();
-                for (b, d) in self.r.l1.pending[..at].iter().zip(&self.r.posted) {
-                    watcher::check(&mut l, &self.r.id, b, &d.entries, &self.r.inbox)
-                        .map_err(|_| "an earlier batch is wrong")?;
+                let rec = Record::Transfer {
+                    from: 1,
+                    to: 0,
+                    amount: num(amount)?,
+                };
+                let mut left = n;
+                let mut entries = vec![];
+                while left > 0 {
+                    let k = left.min(GROUP);
+                    left -= k;
+                    let root = if left == 0 {
+                        post.root()
+                    } else {
+                        h("made-up", &[&(left as u64).to_le_bytes()])
+                    };
+                    entries.push(entry(&root, &rec.encode().repeat(k)));
                 }
-                let d = &self.r.posted[at];
-                let a = watcher::answer(
-                    l,
-                    &self.r.id,
-                    &self.r.l1.pending[at],
-                    &d.entries,
-                    &self.r.inbox,
-                    i,
-                    d.sigs.get(i).ok_or("no such step")?,
-                );
-                self.submit(&env, a)
+                let b = Built {
+                    entries,
+                    ..Built::default()
+                };
+                let a = self.r.post_as(&env, b, post);
+                Ok(self.reply(&a.map_err(|e| e.0.to_string())?, &Funds::None))
+            }
+            ["demand", from, to, batch, step, record] => {
+                let env = self.env(from, to)?;
+                let at = (num(step)?, num(record)?);
+                let a = self.r.demand_as(&env, num(batch)?, at);
+                Ok(self.reply(&a.map_err(|e| e.0.to_string())?, &Funds::None))
+            }
+            ["answer", from, to, batch, step, record] => {
+                let env = self.env(from, to)?;
+                let at = (num(step)?, num(record)?);
+                let a = self.r.answer_as(&env, num(batch)?, at);
+                Ok(self.reply(&a.map_err(|e| e.0.to_string())?, &Funds::None))
             }
             ["fraud", from, to] => {
                 let env = self.env(from, to)?;
-                let p = self.proof().ok_or("every pending batch is correct")?;
-                let reply = self.submit(&env, p)?;
-                self.r.posted.truncate(self.r.l1.pending.len());
-                Ok(reply)
+                let p = self.r.proof().ok_or("every pending batch is correct")?;
+                self.submit(&env, p)
             }
             ["finalize", from, to] => {
                 let env = self.env(from, to)?;
-                self.r.finalize_as(&env).map_err(|e| e.0.to_string())?;
-                Ok(self.reply(&Action::Finalize, &Funds::None))
+                let a = self.r.finalize_as(&env).map_err(|e| e.0.to_string())?;
+                Ok(self.reply(&a, &Funds::None))
             }
             ["claim", from, to, index] => {
                 let env = self.env(from, to)?;
@@ -414,8 +372,8 @@ impl Node {
             self.r.l1.finalized.to_midnight,
             self.r.l1.returns,
             self.r.l1.returned,
-            self.r.l1.finalized.number,
-            self.r.l1.pending.len(),
+            self.r.l1.finalized.tip.number,
+            self.r.batches.live.len(),
             hex(&self.r.l1.finalized.wd_root),
             accounts.join(","),
             withdrawals.join(",")

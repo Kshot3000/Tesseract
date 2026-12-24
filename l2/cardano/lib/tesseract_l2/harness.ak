@@ -2,7 +2,6 @@
 //// its cost is the script's and not one function's.
 
 use aiken/builtin
-use aiken/collection/list
 use aiken/interval
 use cardano/address
 use cardano/assets.{Value}
@@ -100,15 +99,18 @@ pub fn refuses(case: Case) -> Bool {
 /// The record this fraud proof is about is not allowed, whatever root it
 /// claims.
 pub fn is_invalid(case: Case) -> Bool {
-  expect s: Settlement = case.before
-  expect Fraud { batch, open, witness, .. }: settlement.Action = case.action
-  expect Some(b) = list.find(s.pending, fn(b) { b.number == batch })
-  let record = builtin.slice_bytearray(
+  expect Fraud { batch, open, witnesses, .. }: settlement.Action = case.action
+  let records = builtin.slice_bytearray(
     32,
     builtin.length_of_bytearray(open.entry) - 32,
     open.entry,
   )
-  step(open.pre, settlement.context(b, case.env.rollup), record, witness) == Invalid
+  step(
+    open.pre,
+    settlement.context(batch.batch, case.env.rollup),
+    records,
+    witnesses,
+  ) == Invalid
 }
 
 // ---------------------------------------------------------------------------

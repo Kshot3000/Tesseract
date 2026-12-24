@@ -26,6 +26,12 @@ pub const HALF_TREE: u64 = 1 << (TREE_DEPTH - 1);
 pub const MIN_AMOUNT: u64 = 2_000_000;
 /// Fee-free transactions an account may have in one batch.
 pub const QUOTA: u64 = 16;
+/// Most records in one step. Each step carries one 32-byte root, so more
+/// records make a batch smaller and a fraud proof larger: a proof re-runs
+/// the whole step, and has to fit in one Cardano transaction.
+pub const GROUP: usize = 6;
+/// Longest record: a key or address, and an amount at full width.
+pub const MAX_RECORD: usize = 44;
 
 pub const CHAIN_CARDANO: u8 = 0;
 pub const CHAIN_MIDNIGHT: u8 = 1;
@@ -158,73 +164,114 @@ pub enum Record {
     },
 }
 
+/// Amounts are written without their leading zero bytes.
+fn put_amount(b: &mut Vec<u8>, amount: u64) {
+    let width = 8 - amount.leading_zeros() as usize / 8;
+    b[0] |= (width as u8) << 3;
+    b.extend_from_slice(&amount.to_le_bytes()[..width]);
+}
+
 impl Record {
+    /// The first byte is the kind, plus 8 times the width of the amount.
     pub fn encode(&self) -> Vec<u8> {
-        let mut b = Vec::new();
+        let kind = match self {
+            Record::Inbox => 0,
+            Record::Transfer { .. } => 1,
+            Record::Open { .. } => 2,
+            Record::Withdraw { chain, .. } if *chain == CHAIN_CARDANO => 3,
+            Record::Withdraw { .. } => 4,
+            Record::Rotate { .. } => 5,
+        };
+        let mut b = vec![kind];
+        let account = |b: &mut Vec<u8>, i: u32| {
+            assert!(i >> 24 == 0, "no such account can exist");
+            b.extend_from_slice(&i.to_le_bytes()[..3]);
+        };
+        if let Some(from) = self.sender() {
+            account(&mut b, from);
+        }
         match self {
-            Record::Inbox => b.push(0),
-            Record::Transfer { from, to, amount } => {
-                b.push(1);
-                b.extend_from_slice(&from.to_le_bytes());
-                b.extend_from_slice(&to.to_le_bytes());
-                b.extend_from_slice(&amount.to_le_bytes());
+            Record::Inbox => {}
+            Record::Transfer { to, amount, .. } => {
+                account(&mut b, *to);
+                put_amount(&mut b, *amount);
             }
-            Record::Open { from, key, amount } => {
-                b.push(2);
-                b.extend_from_slice(&from.to_le_bytes());
+            Record::Open { key, amount, .. } => {
                 b.extend_from_slice(key);
-                b.extend_from_slice(&amount.to_le_bytes());
+                put_amount(&mut b, *amount);
             }
             Record::Withdraw {
-                from,
                 chain,
                 dest,
                 amount,
+                ..
             } => {
-                b.push(3);
-                b.extend_from_slice(&from.to_le_bytes());
-                b.push(*chain);
-                b.extend_from_slice(dest);
-                b.extend_from_slice(&amount.to_le_bytes());
+                match *chain {
+                    // A payment key hash is 28 bytes.
+                    CHAIN_CARDANO => {
+                        assert_eq!(dest[28..], [0; 4]);
+                        b.extend_from_slice(&dest[..28]);
+                    }
+                    CHAIN_MIDNIGHT => b.extend_from_slice(dest),
+                    _ => panic!("no such chain"),
+                }
+                put_amount(&mut b, *amount);
             }
-            Record::Rotate { from, key } => {
-                b.push(4);
-                b.extend_from_slice(&from.to_le_bytes());
-                b.extend_from_slice(key);
-            }
+            Record::Rotate { key, .. } => b.extend_from_slice(key),
         }
         b
     }
 
-    /// Total: any bytes that are not exactly one record are `None`.
-    pub fn decode(b: &[u8]) -> Option<Record> {
-        let u4 = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
-        let u8_ = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
-        let h32 = |i: usize| -> Hash { b[i..i + 32].try_into().unwrap() };
-        Some(match (b.first()?, b.len()) {
-            (0, 1) => Record::Inbox,
-            (1, 17) => Record::Transfer {
-                from: u4(1),
-                to: u4(5),
-                amount: u8_(9),
-            },
-            (2, 45) => Record::Open {
-                from: u4(1),
-                key: h32(5),
-                amount: u8_(37),
-            },
-            (3, 46) => Record::Withdraw {
-                from: u4(1),
-                chain: b[5],
-                dest: h32(6),
-                amount: u8_(38),
-            },
-            (4, 37) => Record::Rotate {
-                from: u4(1),
-                key: h32(5),
-            },
+    /// The record `b` starts with, and its size.
+    pub fn parse(b: &[u8]) -> Option<(Record, usize)> {
+        let (kind, width) = (b.first()? & 7, (b[0] >> 3) as usize);
+        let fixed = match (kind, width) {
+            (0, 0) => return Some((Record::Inbox, 1)),
+            (1, _) => 7,
+            (2 | 4, _) | (5, 0) => 36,
+            (3, _) => 32,
             _ => return None,
-        })
+        };
+        let size = fixed + width;
+        if width > 8 || b.len() < size {
+            return None;
+        }
+        let account = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], 0]);
+        let from = account(1);
+        let mut amount = [0; 8];
+        amount[..width].copy_from_slice(&b[fixed..size]);
+        let amount = u64::from_le_bytes(amount);
+        let mut hash = [0; 32];
+        if kind != 1 {
+            hash[..fixed - 4].copy_from_slice(&b[4..fixed]);
+        }
+        let r = match kind {
+            1 => Record::Transfer {
+                from,
+                to: account(4),
+                amount,
+            },
+            2 => Record::Open {
+                from,
+                key: hash,
+                amount,
+            },
+            5 => Record::Rotate { from, key: hash },
+            _ => Record::Withdraw {
+                from,
+                chain: kind - 3,
+                dest: hash,
+                amount,
+            },
+        };
+        Some((r, size))
+    }
+
+    /// `None` for any bytes that are not exactly one record.
+    pub fn decode(b: &[u8]) -> Option<Record> {
+        Record::parse(b)
+            .filter(|(_, n)| *n == b.len())
+            .map(|(r, _)| r)
     }
 
     pub fn sender(&self) -> Option<u32> {
@@ -303,13 +350,108 @@ fn update(
     smt::fold(new, index, path, TREE_DEPTH).ok_or(BadWitness)
 }
 
-/// Run one posted record from `pre`.
-pub fn step(pre: &State, ctx: &Context, record: &[u8], w: &Witness) -> Result<Outcome, BadWitness> {
-    match Record::decode(record) {
-        None => Ok(Invalid),
-        Some(Record::Inbox) => consume_inbox(pre, ctx, w),
-        Some(r) => signed(pre, ctx, &r, w, false),
+/// Run one posted step from `pre`: an inbox message, or up to `GROUP` signed
+/// records whose senders all had an account in `pre`. (`signed_by` relies on
+/// that.) There is one witness per record.
+pub fn step(
+    pre: &State,
+    ctx: &Context,
+    records: &[u8],
+    ws: &[Witness],
+) -> Result<Outcome, BadWitness> {
+    if Record::decode(records) == Some(Record::Inbox) {
+        return consume_inbox(pre, ctx, ws.first().ok_or(BadWitness)?);
     }
+    let (mut s, mut rest, mut ws) = (pre.clone(), records, ws.iter());
+    for _ in 0..GROUP {
+        let Some((r, size)) = Record::parse(rest) else {
+            return Ok(Invalid);
+        };
+        if r.sender().is_none_or(|i| i as u64 >= pre.account_count) {
+            return Ok(Invalid);
+        }
+        match signed(&s, ctx, &r, ws.next().ok_or(BadWitness)?, false)? {
+            Invalid => return Ok(Invalid),
+            Valid(next) => s = next,
+        }
+        rest = &rest[size..];
+        if rest.is_empty() {
+            return Ok(Valid(s));
+        }
+    }
+    Ok(Invalid)
+}
+
+/// Run one record alone.
+pub fn run(pre: &State, ctx: &Context, record: &[u8], w: &Witness) -> Result<Outcome, BadWitness> {
+    step(pre, ctx, record, std::slice::from_ref(w))
+}
+
+/// Is record `i` of a step that starts in `pre` one its sender signed, or one
+/// that needs no signature? `w` opens the sender in `pre`. Only the sender's
+/// own records change its key and nonce, so the ones before `i` tell the rest.
+pub fn signed_by(
+    pre: &State,
+    ctx: &Context,
+    records: &[u8],
+    i: u64,
+    w: &Witness,
+    sig: &[u8],
+) -> Result<bool, BadWitness> {
+    let (mut rest, mut before) = (records, vec![]);
+    let (r, bytes) = loop {
+        let (r, size) = match Record::parse(rest) {
+            None => return Ok(false),
+            // Cardano's own record.
+            Some((Record::Inbox, _)) => return Ok(true),
+            Some(x) => x,
+        };
+        if before.len() as u64 == i {
+            break (r, &rest[..size]);
+        }
+        before.push(r);
+        rest = &rest[size..];
+        if rest.is_empty() {
+            return Ok(true); // there is no record `i`
+        }
+    };
+    let Some(from) = open_sender(pre, &r, w)? else {
+        return Ok(false);
+    };
+    let mut a = w.from.clone();
+    for b in before.iter().filter(|b| b.sender() == r.sender()) {
+        a.nonce += 1;
+        if let Record::Rotate { key, .. } = b {
+            (a.key, a.key_start) = (*key, a.nonce);
+        }
+    }
+    Ok(verify(&a, from, ctx, bytes, sig))
+}
+
+/// The sender's index once `w` opens its account, or `None` if it has none.
+fn open_sender(pre: &State, r: &Record, w: &Witness) -> Result<Option<u64>, BadWitness> {
+    let Some(from) = r.sender().map(u64::from) else {
+        return Ok(None);
+    };
+    if from >= pre.account_count {
+        return Ok(None);
+    }
+    if smt::fold(&w.from.leaf(), from, &w.from_path, TREE_DEPTH) != Some(pre.accounts_root) {
+        return Err(BadWitness);
+    }
+    Ok(Some(from))
+}
+
+fn verify(a: &Account, from: u64, ctx: &Context, record: &[u8], sig: &[u8]) -> bool {
+    key::verify(
+        &a.key,
+        &ctx.rollup,
+        from,
+        a.nonce,
+        a.position(),
+        record,
+        sig,
+    )
 }
 
 fn consume_inbox(pre: &State, ctx: &Context, w: &Witness) -> Result<Outcome, BadWitness> {
@@ -340,43 +482,14 @@ fn consume_inbox(pre: &State, ctx: &Context, w: &Witness) -> Result<Outcome, Bad
         None | Some(Record::Inbox) => return after(pre.clone()),
         Some(r) => r,
     };
-    if !signature_ok(pre, ctx, &r, w, sig)? {
+    let ok = open_sender(pre, &r, w)?.is_some_and(|from| verify(&w.from, from, ctx, record, sig));
+    if !ok {
         return after(pre.clone());
     }
     match signed(pre, ctx, &r, w, true)? {
         Valid(s) => after(s),
         Invalid => after(pre.clone()),
     }
-}
-
-/// Does `sig` authorise `r` from its sender's account in `pre`?
-pub fn signature_ok(
-    pre: &State,
-    ctx: &Context,
-    r: &Record,
-    w: &Witness,
-    sig: &[u8],
-) -> Result<bool, BadWitness> {
-    let Some(from) = r.sender() else {
-        return Ok(false);
-    };
-    let from = from as u64;
-    if from >= pre.account_count {
-        return Ok(false);
-    }
-    if smt::fold(&w.from.leaf(), from, &w.from_path, TREE_DEPTH) != Some(pre.accounts_root) {
-        return Err(BadWitness);
-    }
-    let a = &w.from;
-    Ok(key::verify(
-        &a.key,
-        &ctx.rollup,
-        from,
-        a.nonce,
-        a.position(),
-        &r.encode(),
-        sig,
-    ))
 }
 
 fn open_account(pre: &State, path: &[Hash], key: Hash, amount: u64) -> Result<State, BadWitness> {
@@ -443,16 +556,10 @@ fn signed(
     w: &Witness,
     forced: bool,
 ) -> Result<Outcome, BadWitness> {
-    let Some(from) = r.sender().map(u64::from) else {
+    // Open the sender before judging anything that depends on it.
+    let Some(from) = open_sender(pre, r, w)? else {
         return Ok(Invalid);
     };
-    if from >= pre.account_count {
-        return Ok(Invalid);
-    }
-    // Open the sender before judging anything that depends on it.
-    if smt::fold(&w.from.leaf(), from, &w.from_path, TREE_DEPTH) != Some(pre.accounts_root) {
-        return Err(BadWitness);
-    }
     let Some(b) = debit(&w.from, ctx, r, forced) else {
         return Ok(Invalid);
     };
@@ -496,13 +603,7 @@ fn signed(
             amount,
             ..
         } => {
-            let dest_ok = match *chain {
-                // A payment key hash is 28 bytes; the rest must be zero.
-                CHAIN_CARDANO => dest[28..] == [0; 4],
-                CHAIN_MIDNIGHT => true,
-                _ => false,
-            };
-            if !dest_ok || *amount < MIN_AMOUNT || pre.wd_count >> TREE_DEPTH != 0 {
+            if *amount < MIN_AMOUNT || pre.wd_count >> TREE_DEPTH != 0 {
                 return Ok(Invalid);
             }
             let crossing = if *chain == CHAIN_MIDNIGHT { *amount } else { 0 };

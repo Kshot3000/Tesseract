@@ -9,10 +9,11 @@ use crate::hash::{h, Hash};
 use crate::key::AccountKey;
 use crate::ledger::{Inbox, Ledger};
 use crate::settlement::{
-    claimed_leaf, return_digest, Action, Env, Funds, Params, Rejected, Settlement,
+    claimed_leaf, return_digest, Action, Batches, Env, Funds, Params, Rejected, Settlement,
+    StepOpening,
 };
 use crate::smt::Smt;
-use crate::state::{deposit_msg, forced_msg, Context, Record, CHAIN_CARDANO, TREE_DEPTH};
+use crate::state::{deposit_msg, forced_msg, Context, Record, State, CHAIN_CARDANO, TREE_DEPTH};
 use crate::watcher::{self, Built};
 
 pub const SEQUENCER: [u8; 28] = [0x5e; 28];
@@ -64,6 +65,7 @@ pub struct Rollup {
     pub id: Vec<u8>,
     pub now: u64,
     pub l1: Settlement,
+    pub batches: Batches,
     /// Lovelace in the contract.
     pub locked: u64,
     pub inbox: Inbox,
@@ -83,6 +85,7 @@ impl Default for Rollup {
             id: vec![0xa1; 28],
             now,
             l1: Settlement::genesis(params(), now),
+            batches: Batches::default(),
             locked: 0,
             inbox: Inbox::default(),
             claimed: Smt::new(TREE_DEPTH),
@@ -121,7 +124,11 @@ impl Rollup {
                     .expect("the contract never pays more than it holds")
             }
         }
+        self.batches.follow(&self.l1, &next, env, a);
         self.l1 = next;
+        if matches!(a, Action::Fraud { .. } | Action::Timeout { .. }) {
+            self.posted.truncate(self.batches.live.len());
+        }
         self.now += MINUTE;
         Ok(funds)
     }
@@ -200,7 +207,7 @@ impl Rollup {
     pub fn next_context(&self) -> Context {
         Context {
             rollup: self.id.clone(),
-            batch: self.l1.tip().number + 1,
+            batch: self.l1.tip.number + 1,
             inbox_root: self.l1.inbox_root,
             inbox_len: self.l1.inbox_len,
         }
@@ -228,10 +235,89 @@ impl Rollup {
     ) -> Result<(Action, usize), Rejected> {
         let b = self.build(records);
         let dropped = b.dropped;
-        let a = watcher::commit(&b, &self.ledger.state);
+        let a = self.post_as(env, b, self.ledger.state.clone())?;
+        Ok((a, dropped))
+    }
+
+    /// The commit of `entries`, checked by nobody.
+    pub fn commit_action(&self, entries: &[Vec<u8>], post: &State) -> Action {
+        self.batches
+            .commit(&self.l1, entries.to_vec(), post.clone())
+    }
+
+    pub fn post_as(&mut self, env: &Env, b: Built, post: State) -> Result<Action, Rejected> {
+        let a = self.commit_action(&b.entries, &post);
         self.submit_as(env, &a)?;
         self.posted.push_back(b);
-        Ok((a, dropped))
+        Ok(a)
+    }
+
+    /// The first wrong step of the pending batches, as a proof.
+    pub fn proof(&self) -> Option<Action> {
+        let mut l = self.final_ledger.clone();
+        for (b, d) in self.batches.live.iter().zip(&self.posted) {
+            if let Err(f) = watcher::check(&mut l, &self.id, b, &d.entries, &self.inbox) {
+                return Some(f.proof(&self.batches, b.tip.number).expect("it is pending"));
+            }
+        }
+        None
+    }
+
+    /// Demand the signature of record `j` of step `i`.
+    pub fn demand_as(&mut self, env: &Env, n: u64, at: (u64, u64)) -> Result<Action, Rejected> {
+        let a = self.batches.demand(n, at)?;
+        self.submit_as(env, &a)?;
+        Ok(a)
+    }
+
+    pub fn demand(&mut self, n: u64, at: (u64, u64)) -> Result<Action, Rejected> {
+        self.demand_as(&self.env(), n, at)
+    }
+
+    /// The answer to that demand with `sig`.
+    pub fn answer_action(&self, n: u64, at: (u64, u64), sig: &[u8]) -> Result<Action, Rejected> {
+        let i = self.batches.find(n)?;
+        let mut l = self.final_ledger.clone();
+        for (b, d) in self.batches.live[..i].iter().zip(&self.posted) {
+            watcher::check(&mut l, &self.id, b, &d.entries, &self.inbox)
+                .map_err(|_| Rejected("an earlier batch is wrong"))?;
+        }
+        let batch = self.batches.open(n)?;
+        let ctx = Settlement::context(&batch.batch, &self.id);
+        let seen = self.inbox.truncated(ctx.inbox_len);
+        let entries = &self.posted[i].entries;
+        for e in &entries[..at.0 as usize] {
+            l.apply_step(&ctx, &e[32..], &seen);
+        }
+        // Any record of its sender opens the sender's account.
+        let mut rest = &entries[at.0 as usize][32..];
+        for _ in 0..at.1 {
+            rest = &rest[Record::parse(rest).map_or(rest.len(), |(_, n)| n)..];
+        }
+        let size = Record::parse(rest).map_or(0, |(_, n)| n);
+        let (deadline, path) = self.batches.demanded(n, at)?;
+        Ok(Action::Answer {
+            batch,
+            step: at.0,
+            record: at.1,
+            witness: Box::new(l.witness(&ctx, &rest[..size], &seen)),
+            open: Box::new(StepOpening::new(entries, at.0 as usize, l.state)),
+            sig: sig.to_vec(),
+            deadline,
+            path,
+        })
+    }
+
+    /// Answer it with the signature the sequencer kept.
+    pub fn answer_as(&mut self, env: &Env, n: u64, (i, j): (u64, u64)) -> Result<Action, Rejected> {
+        let sigs = self.posted[self.batches.find(n)?].sigs.get(i as usize);
+        let sig = sigs
+            .and_then(|s| s.get(j as usize))
+            .cloned()
+            .unwrap_or_default();
+        let a = self.answer_action(n, (i, j), &sig)?;
+        self.submit_as(env, &a)?;
+        Ok(a)
     }
 
     /// Wait out the oldest batch's window and finalise it.
@@ -240,18 +326,20 @@ impl Rollup {
         self.finalize_as(&self.env()).expect("finalise");
     }
 
-    pub fn finalize_as(&mut self, env: &Env) -> Result<(), Rejected> {
-        self.submit_as(env, &Action::Finalize)?;
+    pub fn finalize_as(&mut self, env: &Env) -> Result<Action, Rejected> {
+        let a = self.batches.finalize()?;
+        let batch = self.batches.live[0].clone();
+        self.submit_as(env, &a)?;
         let b = self.posted.pop_front().expect("a posted batch");
         watcher::check(
             &mut self.final_ledger,
             &self.id,
-            &self.l1.finalized.clone(),
+            &batch,
             &b.entries,
             &self.inbox,
         )
         .expect("a finalised batch is correct");
-        Ok(())
+        Ok(a)
     }
 
     pub fn claim_action(&self, index: u64) -> Action {

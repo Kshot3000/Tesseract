@@ -600,8 +600,11 @@ release and, at 100,000, in a debug build that traps integer overflow. On
 2026-12-10 the full 23-instance target set at 5527823 ran 3,000,000 cases
 per instance in release, clean (Measured;
 bench/results/fuzz-extended-209.md) — registrations canonical-only as
-above, and no per-target decoded counts are printed; no extended debug run
-over the current targets is recorded yet (issue #218). AURA seals get the same bit sweep,
+above, and no per-target decoded counts are printed. On 2026-12-24 the
+24-instance set at ba8df33 (those 23 plus the genesis decoder, also
+canonical-only) ran 100,000 cases per instance in a debug build that traps
+integer overflow, clean (issue #218, Measured;
+bench/results/fuzz-debug-218.md). AURA seals get the same bit sweep,
 truncation and fuzzing, and so does every bit of the AURA slot digest.
 Substrate headers' fixture pins every compact-mode edge of the block
 number, non-minimal compact forms, an unmodelled digest tag, counts and

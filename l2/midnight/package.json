@@ -1,0 +1,18 @@
+{
+  "name": "tesseract-l2-midnight",
+  "private": true,
+  "type": "module",
+  "description": "Research prototype: the Midnight exit of the Tesseract layer 2. Local execution only; nothing here is deployed.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "compile": "compactc --skip-zk contract/tesseract_l2_exit.compact managed/exit",
+    "compile:zk": "compactc contract/tesseract_l2_exit.compact managed/exit",
+    "simulate": "node src/simulate.mjs"
+  },
+  "dependencies": {
+    "@midnight-ntwrk/compact-runtime": "0.22.0"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

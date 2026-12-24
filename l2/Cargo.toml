@@ -1,0 +1,17 @@
+[package]
+name = "tesseract-l2"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Research prototype: a layer 2 for Cardano and Midnight with hash-based accounts, settled on Cardano by one-transaction fraud proofs"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+tesseract = { path = ".." }
+
+# Its own workspace, so the Tesseract crate and its CI stay as they are.
+[workspace]
+
+[profile.release]
+debug = false

@@ -55,6 +55,42 @@ jobs:
       - run: wasm/node_modules/.bin/playwright install --with-deps chromium
       - run: MAINNET=1 REQUIRE_BROWSER=1 wasm/run-tests.sh
 
+  l2:
+    # The layer 2 prototype (docs/layer2.md): the Rust reference, then both
+    # contracts against the cases generated from it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo fmt --check --manifest-path l2/Cargo.toml
+      - run: cargo clippy --locked --manifest-path l2/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --locked --release --manifest-path l2/Cargo.toml
+      - run: cargo run --locked --release --manifest-path l2/Cargo.toml --bin l2demo
+      - run: cargo run --locked --release --manifest-path l2/Cargo.toml --bin vectors -- check
+      - run: npm install --prefix /tmp/aiken --no-save @aiken-lang/aiken@1.1.24
+      - name: Cardano contract
+        working-directory: l2/cardano
+        run: |
+          export PATH="/tmp/aiken/node_modules/.bin:$PATH"
+          # vectors.ak and cases.ak are generated; the check above covers them.
+          ls lib/tesseract_l2/*.ak validators/*.ak | grep -v -e /vectors.ak -e /cases.ak | xargs aiken fmt --check
+          aiken check -D
+      - name: Midnight contract
+        working-directory: l2/midnight
+        run: |
+          curl -fsSL -o /tmp/compactc.zip https://github.com/midnightntwrk/compact/releases/download/compactc-v0.37.0/compactc_v0.37.0_x86_64-unknown-linux-musl.zip
+          echo "883166d4f9aff4eca22173728335d6697dc5ff00ca447892905b57d903391f27  /tmp/compactc.zip" | sha256sum -c -
+          unzip -oq /tmp/compactc.zip -d /tmp/compactc
+          export PATH="/tmp/compactc:$PATH"
+          npm ci
+          npm run compile
+          npm run simulate
+
   sigbench:
     # Pinned, not ubuntu-latest: on ubuntu-26.04 (libclang 21) the
     # bindgen 0.71.1 that oqs-sys 0.11.0 requires generates a 1-byte

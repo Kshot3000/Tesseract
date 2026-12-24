@@ -1,0 +1,112 @@
+//// The rules of the rollup's one UTxO: it holds the locked lovelace, the settlement token
+//// and the settlement record. The token's policy is this script, minted once,
+//// so its hash names the rollup in every signature.
+
+use aiken/collection/list
+use aiken/interval.{Finite, Interval}
+use cardano/address.{Address, Script}
+use cardano/assets.{PolicyId, Value}
+use cardano/transaction.{
+  InlineDatum, Input, Output, OutputReference, Transaction, ValidityRange,
+}
+use tesseract_l2/settlement.{
+  Action, Env, In, Out, Settlement, Still, apply, genesis,
+}
+
+pub const token_name: ByteArray = "tesseract-l2"
+
+fn bounds(range: ValidityRange) -> (Int, Int) {
+  let Interval { lower_bound, upper_bound } = range
+  expect Finite(from) = lower_bound.bound_type
+  expect Finite(to) = upper_bound.bound_type
+  (from, to)
+}
+
+/// The one output that goes back to the script.
+fn continuing(outputs: List<Output>, at: Address) -> Output {
+  expect [out] = list.filter(outputs, fn(o) { o.address == at })
+  expect out.reference_script == None
+  out
+}
+
+/// A payment to a plain key address, tagged with the spent UTxO so that one
+/// output cannot pay two debts.
+fn pays(
+  outputs: List<Output>,
+  key_hash: ByteArray,
+  amount: Int,
+  own_ref: OutputReference,
+) -> Bool {
+  let at = address.from_verification_key(key_hash)
+  let tag: Data = own_ref
+  list.any(
+    outputs,
+    fn(o) {
+      o.address == at && o.datum == InlineDatum(tag) && assets.lovelace_of(
+        o.value,
+      ) >= amount
+    },
+  )
+}
+
+/// Mint the settlement token: once, since it spends `seed`, together with a
+/// genesis record at the script's own address.
+pub fn mint(seed: OutputReference, policy: PolicyId, self: Transaction) -> Bool {
+  expect list.any(self.inputs, fn(i) { i.output_reference == seed })
+  expect
+    assets.tokens(self.mint, policy) == assets.tokens(
+      assets.from_asset(policy, token_name, 1),
+      policy,
+    )
+  let out = continuing(self.outputs, address.from_script(policy))
+  expect
+    assets.without_lovelace(out.value) == assets.from_asset(
+      policy,
+      token_name,
+      1,
+    )
+  expect InlineDatum(d) = out.datum
+  expect s: Settlement = d
+  let (from, to) = bounds(self.validity_range)
+  // The clock starts at a time the chain has seen.
+  expect to - from <= settlement.max_validity_ms
+  s == genesis(s.params, to)
+}
+
+/// Spend and recreate the settlement UTxO.
+pub fn spend(
+  datum: Option<Data>,
+  redeemer: Data,
+  own_ref: OutputReference,
+  self: Transaction,
+) -> Bool {
+  expect Some(d) = datum
+  expect s: Settlement = d
+  expect action: Action = redeemer
+  expect Some(Input { output: own, .. }) = transaction.find_input(
+    self.inputs,
+    own_ref,
+  )
+  expect Script(policy) = own.address.payment_credential
+  // Without the token this is not the rollup, only something sent to its
+  // address.
+  expect assets.quantity_of(own.value, policy, token_name) == 1
+  let (from, to) = bounds(self.validity_range)
+  let env = Env { rollup: policy, from, to, signers: self.extra_signatories }
+  let (next, funds) = apply(s, env, action)
+  let out = continuing(self.outputs, own.address)
+  let next: Data = next
+  expect out.datum == InlineDatum(next)
+  when funds is {
+    Still -> out.value == own.value
+    In(x) -> out.value == plus(own.value, x)
+    Out { key_hash, amount } -> and {
+        out.value == plus(own.value, -amount),
+        pays(self.outputs, key_hash, amount, own_ref),
+      }
+  }
+}
+
+fn plus(v: Value, lovelace: Int) -> Value {
+  assets.add(v, assets.ada_policy_id, assets.ada_asset_name, lovelace)
+}

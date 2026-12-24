@@ -89,18 +89,21 @@ fn main() {
     r.now += r.l1.params.stale;
     let b = r.build(&[]);
     let mut env = r.env();
-    env.signers.clear();
+    env.signers = vec![[0xb0; 28]];
     r.post_as(&env, b, r.ledger.state.clone()).unwrap();
     println!(
-        "The sequencer goes silent. Bob forces his exit on Cardano and, after {} minutes, \
-         posts the batch himself.",
-        r.l1.params.stale / MINUTE
+        "The sequencer goes silent. Bob forces his exit on Cardano and, after {} hours, \
+         posts the batch himself, with a bond.",
+        r.l1.params.stale / (60 * MINUTE)
     );
     r.finalize();
     println!("Cardano pays: {:?}", r.claim(0).unwrap());
-    assert_eq!(r.owed(), r.locked);
+    assert_eq!(r.due(), r.locked);
     println!(
-        "The contract holds {} lovelace and owes exactly that.",
-        r.locked
+        "The contract holds {} lovelace: {} for the layer 2, {} at stake and {} in penalties.",
+        r.locked,
+        r.owed(),
+        r.held(),
+        r.forfeited
     );
 }

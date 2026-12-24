@@ -7,17 +7,22 @@
 //! name and a secret, both of which the driver supplies.
 //!
 //!     init <policy> <sequencer> <attestor> <attestor> <attestor> <quorum>
-//!          <window> <response> <stale> <now> <secret>
+//!          <window> <response> <stale> <bond> <demand> <now> <secret>
+//!     defaults                           the values for those, before init
+//!     bond <from> <to> <lovelace>
+//!     unbond <from> <to>
 //!     deposit <from> <to> <user> <lovelace>
 //!     queue <user> transfer <user> <lovelace>
 //!     queue <user> withdraw <cardano|midnight> <dest hex> <lovelace>
 //!     force <from> <to> <user> withdraw <cardano|midnight> <dest hex> <lovelace>
 //!     commit <from> <to>                 inbox and queue, honestly
+//!     step-in <from> <to> <key hash>     the same, for a silent sequencer
 //!     commit-false <from> <to> <n> <lovelace>
 //!                                        n transfers with made-up roots
 //!     demand <from> <to> <batch> <step> <record>
 //!     answer <from> <to> <batch> <step> <record>
-//!     fraud <from> <to>                  against the first wrong pending step
+//!     fraud <from> <to> <key hash>       against the first wrong pending step
+//!     timeout <from> <to> <key hash> <batch> <step> <record>
 //!     finalize <from> <to>
 //!     claim <from> <to> <index>
 //!     key <user>                         a new user's layer 2 key
@@ -30,6 +35,7 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 
+use tesseract_l2::defaults;
 use tesseract_l2::hash::{h, hex, Hash};
 use tesseract_l2::key::AccountKey;
 use tesseract_l2::ledger::Ledger;
@@ -74,9 +80,10 @@ fn num(s: &str) -> Res<u64> {
 
 impl Node {
     fn init(a: &[&str]) -> Res<(Node, String)> {
-        let [policy, sequencer, a1, a2, a3, quorum, window, response, stale, now, secret] = a
+        let [policy, sequencer, a1, a2, a3, quorum, window, response, stale, bond, demand, now, secret] =
+            a
         else {
-            return Err("init takes 11 arguments".into());
+            return Err("init takes 13 arguments".into());
         };
         let params = Params {
             sequencer: fixed(sequencer)?,
@@ -85,6 +92,8 @@ impl Node {
             window: num(window)?,
             response: num(response)?,
             stale: num(stale)?,
+            bond: num(bond)?,
+            demand: num(demand)?,
         };
         if !params.sane() {
             return Err("unsafe parameters".into());
@@ -94,6 +103,7 @@ impl Node {
         let r = Rollup {
             id: unhex(policy)?,
             now: num(now)?,
+            locked: 0,
             l1,
             ..Rollup::default()
         };
@@ -117,9 +127,27 @@ impl Node {
         })
     }
 
+    fn env_of(&self, from: &str, to: &str, signer: &str) -> Res<Env> {
+        Ok(Env {
+            signers: vec![fixed(signer)?],
+            ..self.env(from, to)?
+        })
+    }
+
+    /// Post the inbox and the queue.
+    fn commit(&mut self, env: &Env) -> Res<String> {
+        let q = std::mem::take(&mut self.queue);
+        let (a, dropped) = self.r.commit_as(env, &q).map_err(|e| e.0.to_string())?;
+        self.ahead = self.r.ledger.clone();
+        if dropped != 0 {
+            return Err(format!("{dropped} queued transactions did not fit"));
+        }
+        Ok(self.reply(&a))
+    }
+
     /// What the driver needs to build the transaction.
-    fn reply(&self, a: &Action, f: &Funds) -> String {
-        let funds = match f {
+    fn reply(&self, a: &Action) -> String {
+        let funds = match &self.r.moved {
             Funds::None => String::new(),
             Funds::In(x) => format!(",\"in\":{x}"),
             Funds::Out { key_hash, amount } => {
@@ -134,8 +162,8 @@ impl Node {
     }
 
     fn submit(&mut self, env: &Env, a: Action) -> Res<String> {
-        let f = self.r.submit_as(env, &a).map_err(|e| e.0.to_string())?;
-        Ok(self.reply(&a, &f))
+        self.r.submit_as(env, &a).map_err(|e| e.0.to_string())?;
+        Ok(self.reply(&a))
     }
 
     /// The next account's user, before its deposit or return has landed.
@@ -210,7 +238,7 @@ impl Node {
                     .deposit_as(&env, user.key.commitment(), amount)
                     .map_err(|e| e.0.to_string())?;
                 self.admit(name, user);
-                Ok(self.reply(&a, &Funds::In(amount)))
+                Ok(self.reply(&a))
             }
             ["key", name] => Ok(format!(
                 "{{\"key\":\"{}\"}}",
@@ -228,7 +256,7 @@ impl Node {
                     .return_with(user.key.commitment(), num(amount)?, sigs);
                 self.r.return_as(&env, &a).map_err(|e| e.0.to_string())?;
                 self.admit(name, user);
-                Ok(self.reply(&a, &Funds::None))
+                Ok(self.reply(&a))
             }
             ["queue", name, rest @ ..] => {
                 let (rec, sig) = self.sign(name, rest)?;
@@ -248,17 +276,24 @@ impl Node {
                     .r
                     .force_as(&env, &rec, &sig)
                     .map_err(|e| e.0.to_string())?;
-                Ok(self.reply(&a, &Funds::None))
+                Ok(self.reply(&a))
             }
             ["commit", from, to] => {
                 let env = self.env(from, to)?;
-                let q = std::mem::take(&mut self.queue);
-                let (a, dropped) = self.r.commit_as(&env, &q).map_err(|e| e.0.to_string())?;
-                self.ahead = self.r.ledger.clone();
-                if dropped != 0 {
-                    return Err(format!("{dropped} queued transactions did not fit"));
-                }
-                Ok(self.reply(&a, &Funds::None))
+                self.commit(&env)
+            }
+            ["step-in", from, to, who] => {
+                let env = self.env_of(from, to, who)?;
+                self.commit(&env)
+            }
+            ["bond", from, to, amount] => {
+                let env = self.env(from, to)?;
+                let amount = num(amount)?;
+                self.submit(&env, Action::Bond { amount })
+            }
+            ["unbond", from, to] => {
+                let env = self.env(from, to)?;
+                self.submit(&env, Action::Unbond)
             }
             ["commit-false", from, to, n, amount] => {
                 let env = self.env(from, to)?;
@@ -290,29 +325,35 @@ impl Node {
                     ..Built::default()
                 };
                 let a = self.r.post_as(&env, b, post);
-                Ok(self.reply(&a.map_err(|e| e.0.to_string())?, &Funds::None))
+                Ok(self.reply(&a.map_err(|e| e.0.to_string())?))
             }
             ["demand", from, to, batch, step, record] => {
                 let env = self.env(from, to)?;
                 let at = (num(step)?, num(record)?);
                 let a = self.r.demand_as(&env, num(batch)?, at);
-                Ok(self.reply(&a.map_err(|e| e.0.to_string())?, &Funds::None))
+                Ok(self.reply(&a.map_err(|e| e.0.to_string())?))
             }
             ["answer", from, to, batch, step, record] => {
                 let env = self.env(from, to)?;
                 let at = (num(step)?, num(record)?);
                 let a = self.r.answer_as(&env, num(batch)?, at);
-                Ok(self.reply(&a.map_err(|e| e.0.to_string())?, &Funds::None))
+                Ok(self.reply(&a.map_err(|e| e.0.to_string())?))
             }
-            ["fraud", from, to] => {
-                let env = self.env(from, to)?;
+            ["fraud", from, to, who] => {
+                let env = self.env_of(from, to, who)?;
                 let p = self.r.proof().ok_or("every pending batch is correct")?;
                 self.submit(&env, p)
+            }
+            ["timeout", from, to, who, batch, step, record] => {
+                let env = self.env_of(from, to, who)?;
+                let at = (num(step)?, num(record)?);
+                let a = self.r.batches.timeout(num(batch)?, at);
+                self.submit(&env, a.map_err(|e| e.0.to_string())?)
             }
             ["finalize", from, to] => {
                 let env = self.env(from, to)?;
                 let a = self.r.finalize_as(&env).map_err(|e| e.0.to_string())?;
-                Ok(self.reply(&a, &Funds::None))
+                Ok(self.reply(&a))
             }
             ["claim", from, to, index] => {
                 let env = self.env(from, to)?;
@@ -320,8 +361,8 @@ impl Node {
                 if i >= self.r.final_ledger.withdrawals.len() as u64 {
                     return Err("no such final withdrawal".into());
                 }
-                let (a, f) = self.r.claim_as(&env, i).map_err(|e| e.0.to_string())?;
-                Ok(self.reply(&a, &f))
+                let (a, _) = self.r.claim_as(&env, i).map_err(|e| e.0.to_string())?;
+                Ok(self.reply(&a))
             }
             ["info"] => Ok(self.info()),
             _ => Err(format!("unknown command: {}", line.join(" "))),
@@ -366,9 +407,11 @@ impl Node {
             })
             .collect();
         format!(
-            "{{\"locked\":{},\"owed\":{},\"to_midnight\":{},\"returns\":{},\"returned\":{},\"finalized\":{},\"pending\":{},\"wd_root\":\"{}\",\"accounts\":[{}],\"withdrawals\":[{}]}}",
+            "{{\"locked\":{},\"owed\":{},\"held\":{},\"forfeited\":{},\"to_midnight\":{},\"returns\":{},\"returned\":{},\"finalized\":{},\"pending\":{},\"wd_root\":\"{}\",\"accounts\":[{}],\"withdrawals\":[{}]}}",
             self.r.locked,
             self.r.owed(),
+            self.r.held(),
+            self.r.forfeited,
             self.r.l1.finalized.to_midnight,
             self.r.l1.returns,
             self.r.l1.returned,
@@ -379,6 +422,18 @@ impl Node {
             withdrawals.join(",")
         )
     }
+}
+
+fn defaults() -> String {
+    format!(
+        "{{\"window\":{},\"response\":{},\"stale\":{},\"bond\":{},\"demand\":{},\"quorum\":{}}}",
+        defaults::WINDOW,
+        defaults::RESPONSE,
+        defaults::STALE,
+        defaults::BOND,
+        defaults::DEMAND,
+        defaults::QUORUM
+    )
 }
 
 fn main() -> io::Result<()> {
@@ -393,6 +448,7 @@ fn main() -> io::Result<()> {
                 node = Some(n);
                 reply
             }),
+            (_, ["defaults"]) => Ok(defaults()),
             (None, _) => Err("init first".into()),
             (Some(n), words) => n.run(words),
         };

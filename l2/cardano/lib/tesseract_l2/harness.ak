@@ -356,6 +356,20 @@ test mint_one_attestor_enough() fail {
   mint_params(fn(p) { settlement.Params { ..p, quorum: 1 } })
 }
 
+test mint_small_bond() fail {
+  mint_params(fn(p) { settlement.Params { ..p, bond: 3999999 } })
+}
+
+test mint_small_demand() fail {
+  mint_params(fn(p) { settlement.Params { ..p, demand: 1999999 } })
+}
+
+test mint_smallest_bond_and_demand() {
+  mint_params(
+    fn(p) { settlement.Params { ..p, bond: 4000000, demand: 2000000 } },
+  )
+}
+
 test mint_same_attestor_twice() fail {
   mint_params(
     fn(p) {

@@ -60,6 +60,10 @@ pub type Params {
   window: Int,
   response: Int,
   stale: Int,
+  /// What a reverted batch costs its author, and what a demand costs until it
+  /// goes unanswered, in lovelace.
+  bond: Int,
+  demand: Int,
 }
 
 /// What the next batch builds on.
@@ -80,6 +84,8 @@ pub type Final {
 /// A batch waiting for finality.
 pub type Batch {
   tip: Tip,
+  /// Who posted it, by key hash.
+  by: ByteArray,
   pre_root: ByteArray,
   steps_root: ByteArray,
   steps: Int,
@@ -106,6 +112,8 @@ pub type Settlement {
   claimed_root: ByteArray,
   returns: Int,
   returned: Int,
+  /// Lovelace the sequencer has at stake.
+  bond: Int,
   progress_at: Int,
   finalized: Final,
   /// The newest batch: `finalized` if none is pending.
@@ -172,6 +180,8 @@ pub type Action {
     path: List<ByteArray>,
     sigs: List<ByteArray>,
   }
+  Bond { amount: Int }
+  Unbond
 }
 
 /// What the transaction around the action shows.
@@ -198,6 +208,8 @@ pub fn genesis(params: Params, now: Int) -> Settlement {
   expect list.all(params.attestors, fn(k) { length_of_bytearray(k) == 32 })
   expect a != b && b != c && a != c
   expect params.quorum == 2 || params.quorum == 3
+  // Every payout is large enough for an output.
+  expect params.bond >= 2 * min_amount && params.demand >= min_amount
   let post_root = state_root(
     State {
       accounts_root: empty_root,
@@ -216,6 +228,7 @@ pub fn genesis(params: Params, now: Int) -> Settlement {
     claimed_root: empty_root,
     returns: 0,
     returned: 0,
+    bond: 0,
     progress_at: now,
     finalized: Final { tip, wd_root: empty_root, to_midnight: 0 },
     tip,
@@ -287,23 +300,41 @@ fn amend(s: Settlement, o: BatchOpening, new: Batch) -> Settlement {
   Settlement { ..s, batches_root }
 }
 
-/// Drop batch `number` and all after it. `before` opens the batch it was
-/// built on, unless that is final.
+/// Drop `b` and all after it. `before` opens the batch it was built on, unless
+/// that is final. The author loses a bond, and half of that goes to whoever
+/// shows it: `extra` more than that is what they get.
 fn revert(
   s: Settlement,
-  number: Int,
+  env: Env,
+  b: Batch,
   before: Option<BatchOpening>,
-) -> Settlement {
-  let tip = if number - 1 == s.finalized.tip.number {
+  extra: Int,
+) -> (Settlement, Funds) {
+  let tip = if b.tip.number - 1 == s.finalized.tip.number {
     expect before == None
     s.finalized.tip
   } else {
     expect Some(o) = before
-    let b = pending(s, o)
-    expect b.tip.number == number - 1
-    b.tip
+    let last = pending(s, o)
+    expect last.tip.number == b.tip.number - 1
+    last.tip
   }
-  Settlement { ..s, tip }
+  // One bond covers all the sequencer has waiting, so an earlier proof may
+  // have taken it. Anyone else put theirs in with the batch.
+  let (lost, bond) = if b.by == s.params.sequencer {
+    let lost = min(s.bond, s.params.bond)
+    (lost, s.bond - lost)
+  } else {
+    (s.params.bond, s.bond)
+  }
+  let amount = lost / 2 + extra
+  let funds = if amount == 0 {
+    Still
+  } else {
+    expect [key_hash, ..] = env.signers
+    Out { key_hash, amount }
+  }
+  (Settlement { ..s, tip, bond }, funds)
 }
 
 /// What the record fixes for a batch.
@@ -408,8 +439,14 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
     }
     Commit { entries, post, old, path } -> {
       expect short(env)
-      expect
-        list.has(env.signers, s.params.sequencer) || env.from >= s.progress_at + s.params.stale
+      let (by, funds) = if list.has(env.signers, s.params.sequencer) {
+        expect s.bond >= s.params.bond
+        (s.params.sequencer, Still)
+      } else {
+        expect env.from >= s.progress_at + s.params.stale
+        expect [first, ..] = env.signers
+        (first, In(s.params.bond))
+      }
       let tip = s.tip
       expect tip.number - s.finalized.tip.number < max_pending
       expect length_of_bytearray(old) == 32
@@ -435,6 +472,7 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
           inbox_done: post.inbox_count,
           inbox_len: s.inbox_len,
         },
+        by,
         pre_root: tip.post_root,
         steps_root: root_of(leaves),
         steps,
@@ -453,7 +491,7 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
         batch_leaf(batch),
         batch_depth,
       )
-      (Settlement { ..s, tip: batch.tip, batches_root }, Still)
+      (Settlement { ..s, tip: batch.tip, batches_root }, funds)
     }
     Demand { batch, step, record, path } -> {
       let b = pending(s, batch)
@@ -468,7 +506,7 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
         demand_depth,
       )
       let b = Batch { ..b, demands_root, open_demands: b.open_demands + 1 }
-      (amend(s, batch, b), Still)
+      (amend(s, batch, b), In(s.params.demand))
     }
     Answer { batch, step, record, open, witness, sig, deadline, path } -> {
       let b = pending(s, batch)
@@ -492,7 +530,7 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
         demand_depth,
       )
       let b = Batch { ..b, demands_root, open_demands: b.open_demands - 1 }
-      (amend(s, batch, b), Still)
+      (amend(s, batch, b), Out { key_hash: b.by, amount: s.params.demand })
     }
     Fraud { batch, before, step: i, open, witnesses } -> {
       let b = pending(s, batch)
@@ -504,14 +542,14 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
           Valid(p) -> state_root(p) != claimed
           Invalid -> True
         }
-      (revert(s, b.tip.number, before), Still)
+      revert(s, env, b, before, 0)
     }
     Timeout { batch, before, step, record, deadline, path } -> {
       let b = pending(s, batch)
       expect deadline != 0 && env.from > deadline
       expect
         fold(demand_leaf(deadline), slot(b, step, record), path, demand_depth) == b.demands_root
-      (revert(s, b.tip.number, before), Still)
+      revert(s, env, b, before, s.params.demand)
     }
     Finalize { batch } -> {
       let b = pending(s, batch)
@@ -523,7 +561,14 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
         wd_root: b.wd_root,
         to_midnight: b.to_midnight,
       }
-      (Settlement { ..s, progress_at: env.from, finalized }, Still)
+      (
+        Settlement { ..s, progress_at: env.from, finalized },
+        if b.by == s.params.sequencer {
+          Still
+        } else {
+          Out { key_hash: b.by, amount: s.params.bond }
+        },
+      )
     }
     Claim { index, dest, amount, path, claimed_path } -> {
       let leaf = withdrawal_leaf(index, 0, dest, amount)
@@ -563,6 +608,18 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
           returned,
         },
         Still,
+      )
+    }
+    Bond { amount } -> {
+      expect amount >= min_amount
+      (Settlement { ..s, bond: s.bond + amount }, In(amount))
+    }
+    Unbond -> {
+      expect list.has(env.signers, s.params.sequencer)
+      expect s.tip.number == s.finalized.tip.number && s.bond > 0
+      (
+        Settlement { ..s, bond: 0 },
+        Out { key_hash: s.params.sequencer, amount: s.bond },
       )
     }
   }

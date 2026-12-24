@@ -23,7 +23,7 @@ An optimistic rollup that settles on Cardano, with a way to Midnight and back.
 | Settlement contract | `l2/cardano/` (Aiken, Plutus V3) |
 | Midnight contract: paid out there, given back there | `l2/midnight/` (Compact) |
 
-The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 139
+The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 160
 contract cases and a Midnight state, and both contracts are tested against
 them.
 
@@ -77,10 +77,23 @@ Instead:
 A batch is final when its window has passed with no demand open. Withdrawals
 are then paid by opening the withdrawal tree, each index once.
 
+**Money behind the rules.**
+
+- The sequencer cannot post without a **bond** in the contract. It covers all
+  its waiting batches, because reverting one reverts every later one, and it
+  comes back when none is waiting.
+- A reverted batch costs its author one bond. **Half goes to whoever reverted
+  it and half stays in the contract for good.** If all of it went to the
+  reverter, a dishonest sequencer could revert its own batch and lose nothing.
+- Whoever steps in for a silent sequencer puts the same bond in with the batch
+  and has it back when the batch is final.
+- A demand has a **price**. It goes to the batch's author for answering, or
+  back to whoever reverts the batch if nobody can answer.
+
 Four rules keep a full batch disputable in one transaction:
 
 - **Six records to a step.** That is what a fraud proof has to re-run. The
-  largest one takes 11,271 bytes of the 16,384 a transaction may have.
+  largest one takes 11,331 bytes of the 16,384 a transaction may have.
 - **Only accounts from before the step may send in it.** Then the state before
   a step says whose key must have signed each record.
 - **Bytes, not values, are signed.** An amount takes as many bytes as the
@@ -154,7 +167,16 @@ Users pay nothing inside the layer 2: there is no fee field. An account gets
   transaction the user pays for. A newcomer can skip the deposit: any account
   can open one for them (`Open`).
 
-How the operator recovers its costs is not decided here.
+**What the operator pays (arithmetic on §6).** Posting and finalising a full
+batch costs about 1.9 ada, or 0.0023 a transfer. A full batch an hour is about
+16,500 ada a year. On the test networks the operator simply pays.
+
+One candidate for later keeps it free for users: the ada locked in the
+contract could be staked, with the reward going to the operator. At 2.1% to
+2.7% a year (**Cited**:
+[cryptoticker](https://cryptoticker.io/en/cardano-staking-yield/)), an hourly
+batch would need about 610,000 to 790,000 ada locked (**Conjectured**). It is
+not built.
 
 ## 6. Measurements
 
@@ -166,24 +188,28 @@ open for voting in August 2026
 
 | Action | Memory | Steps | Redeemer |
 |---|---|---|---|
-| Deposit | 4.9% | 2.6% | 725 B |
-| Commit, 820 transfers | 25.2% | 15.2% | 14,853 B |
-| Fraud, one transfer | 12.2% | 7.2% | 2,656 B |
-| Fraud, step of six records | 40.5% | 23.7% | 9,112 B |
-| Fraud, the largest a step can need | 46.6% | 27.6% | 11,271 B |
-| Fraud, forced withdrawal (checks a signature too) | 27.4% | 17.0% | 3,967 B |
-| Demand | 6.6% | 4.0% | 1,197 B |
-| Answer | 24.0% | 14.8% | 3,883 B |
-| Timeout | 5.3% | 3.1% | 1,209 B |
-| Finalise | 4.1% | 2.4% | 752 B |
-| Claim | 6.8% | 3.7% | 1,409 B |
-| Return, three signatures | 5.3% | 4.5% | 926 B |
+| Deposit | 5.0% | 2.7% | 725 B |
+| Commit, 820 transfers | 25.3% | 15.3% | 14,853 B |
+| Fraud, one transfer | 12.9% | 7.7% | 2,686 B |
+| Fraud, step of six records | 41.2% | 24.1% | 9,142 B |
+| Fraud, the largest a step can need | 47.4% | 28.1% | 11,331 B |
+| Fraud, forced withdrawal (checks a signature too) | 28.2% | 17.4% | 3,997 B |
+| Demand | 7.0% | 4.2% | 1,227 B |
+| Answer | 24.7% | 15.2% | 3,913 B |
+| Timeout | 6.1% | 3.5% | 1,239 B |
+| Finalise | 4.3% | 2.5% | 782 B |
+| Claim | 6.9% | 3.7% | 1,409 B |
+| Return, three signatures | 5.4% | 4.5% | 926 B |
+| Lock a bond | 2.6% | 1.4% | 10 B |
+| Take a bond back | 3.0% | 1.7% | 4 B |
 | Hash chains and key path of the costliest possible signature, alone | 13.9% | 9.8% | |
 
-The script is 14,148 B compiled, so it is used by reference.
+The script is 15,258 B compiled, so it is used by reference. Creating a rollup
+carries it whole, in a transaction of 16,196 B. There is little room left for
+more rules in one script.
 
 **Size (Measured).** 820 transfers of 25 ada take 14,853 bytes, 18.1 each, and
-the whole transaction 15,797. The first version fitted 280. Posting the
+the whole transaction 15,812. The first version fitted 280. Posting the
 752-byte signatures as well would allow about 19.
 
 **Throughput (Conjectured, arithmetic only).** One full commit per 20-second
@@ -270,12 +296,19 @@ Not claimed:
 
 Known weaknesses, all **Gap**:
 
-- **No bond.** Posting a bad batch, or demanding signatures to be a nuisance,
-  costs only transaction fees. Bonds and penalties are an open decision.
+- **The bond does not cover a loss.** It pays for watching and makes a false
+  batch cost something. A fraud nobody notices can still take everything in the
+  contract. After the bond is gone, reverting the rest pays nothing.
+- **A reward can be taken by someone else.** Whoever sees a fraud proof or a
+  timeout waiting to land can send it with their own name in it.
+- **Building on a false batch costs too.** When it falls, a stand-in's bond in
+  a later batch and the price of demands still open stay in the contract.
+- **Stepping in needs a bond.** A user without one can force an exit into the
+  inbox, but needs someone else to post the batch if the sequencer is silent.
 - **One UTxO.** Every action spends the same UTxO, so actions queue, and
   someone can crowd it to delay others. A watcher crowded out for the whole
   window loses the safety argument above.
-- **Windows are test values** (`l2/src/sim.rs`), not recommendations.
+- **The values are for test networks** (§8), not recommendations.
 - **Capacity.** The trees hold about a million withdrawals and half a million
   deposits or returns, and nothing recycles them.
 - **Payouts have a floor** of 2 ada, near what a Cardano output needs. A
@@ -286,11 +319,32 @@ For comparison, Midgard is an optimistic rollup for Cardano that, per
 starts with a multi-signature committee holding its block data (**Cited**).
 This one handles plain payments only and keeps its data on Cardano.
 
-## 8. Next
+## 8. Values for the test networks
 
-1. Bonds and penalties, who pays the operator, who the attestors are and how
-   long the windows are. Defaults for the test networks are in
-   [issue 616](https://github.com/Kshot3000/Tesseract/issues/616).
+All of them are in `l2/src/defaults.rs`, each with its reason. The model, the
+contract cases and the test runs follow that file, and the contract takes them
+from the record that creates the rollup.
+
+| Value | Default | Why |
+|---|---|---|
+| Bond | 100 ada | Half of it is about 30 times what a fraud proof costs to send |
+| Price of a demand | 2 ada | More than an answer costs, and the least a payout can be |
+| Time to dispute a batch | 24 hours | Someone who looks once a day still has time. Withdrawals wait this long |
+| Time to answer a demand | 12 hours | A night's failure should not cost the operator a bond |
+| Silence before others may post | 72 hours | One reverted batch is not yet silence |
+| Attestors | 2 of 3 | One lost key does not stop returns, one dishonest key does nothing |
+
+**Attestors, by role:** the operator, a watcher, and someone who only uses the
+layer 2. No one party should hold two of the keys. On the test networks all
+three are throwaway keys.
+
+The scripted run of §6 uses these values except for the times, which it cuts
+to 5 minutes, 5 minutes and 1 hour.
+
+**Still to decide before any real use:** who the attestors are, what the bond
+should be next to the funds at stake, and whether staking pays the operator.
+Also next: a way to claim a reward that nobody can copy, and staking support
+in the contract.
 
 ## 9. Running it
 

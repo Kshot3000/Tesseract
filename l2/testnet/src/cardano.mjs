@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import {
-  CML, Constr, Data, Emulator, Koios, Lucid, applyDoubleCborEncoding, applyParamsToScript,
+  CML, Constr, Data, Emulator, Koios, Lucid, applyDoubleCborEncoding, applyParamsToScript, credentialToAddress,
   getAddressDetails, validatorToAddress, validatorToScriptHash,
 } from '@lucid-evolution/lucid';
 import { signReturn, verifyingKey } from './attestors.mjs';
@@ -26,21 +26,20 @@ const here = (p) => new URL(p, import.meta.url).pathname;
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const ADA = 1_000_000n;
-// Short enough to watch, far too short to be safe.
-const PARAMS = { window: 5 * MINUTE, response: 5 * MINUTE, stale: 60 * MINUTE };
 // What the settlement UTxO holds besides the locked funds, for its deposit.
 const BASE = 10n * ADA;
 const TOKEN = Buffer.from('tesseract-l2').toString('hex');
 
 const s = secrets();
-const [operator, vault, payee] = [0, 1, 2].map((i) => cardanoAddress(s.cardanoSeed, i).address);
+const people = [0, 1, 2, 3, 4].map((i) => cardanoAddress(s.cardanoSeed, i));
+const [operator, vault, payee, watcher, standIn] = people.map((p) => p.address);
 const keyHash = (a) => getAddressDetails(a).paymentCredential.hash;
 // The Midnight receiver's address, as the 32 bytes its contract pays to.
 const receiver = Buffer.from(midnightKeys(s.midnightReceiver).keystore.getAddress(), 'hex').toString('hex');
 
 const provider = live
   ? new Koios(process.env.KOIOS_URL ?? 'https://preprod.koios.rest/api/v1')
-  : new Emulator([{ address: operator, assets: { lovelace: 1000n * ADA } }]);
+  : new Emulator([{ address: operator, assets: { lovelace: 3000n * ADA } }]);
 // The contract compares times with a slot's exact start, as Preprod has them.
 if (!live) provider.time = Math.floor(provider.time / SECOND) * SECOND;
 const lucid = await Lucid(provider, live ? 'Preprod' : 'Custom');
@@ -87,6 +86,9 @@ const startNode = () => {
   return { ask, stop: () => node.stdin.end() };
 };
 const { ask, stop } = startNode();
+// The defaults (../src/defaults.rs), except for windows short enough to watch
+// and far too short to be safe.
+const PARAMS = { ...(await ask('defaults')), window: 5 * MINUTE, response: 5 * MINUTE, stale: 60 * MINUTE };
 
 // --- Transactions. ---
 const measure = (tx) => {
@@ -123,8 +125,9 @@ const settle = async () => {
   save();
   return true;
 };
-const send = async (what, built, expires, changes, command) => {
-  const signed = await built.sign.withWallet().complete();
+const send = async (what, built, expires, changes, command, key) => {
+  const signing = built.sign.withWallet();
+  const signed = await (key ? signing.sign.withPrivateKey(key) : signing).complete();
   const hash = signed.toHash();
   const m = { ...measure(signed), bytes: signed.toCBOR().length / 2 };
   console.log(`${what}\n  ${hash}  ${m.bytes} B, fee ${m.fee}, mem ${m.mem}, steps ${m.steps}`);
@@ -190,7 +193,7 @@ const payeeHolds = async () => (await lucid.utxosAt(payee)).reduce((n, u) => n +
 if (!state.init) {
   const seed = await fetchOne(state.seed, operator);
   const [from, to] = interval();
-  const init = `init ${policy} ${keyHash(operator)} ${s.attestors.map(verifyingKey).join(' ')} 2 ${PARAMS.window} ${PARAMS.response} ${PARAMS.stale} ${to} ${s.l2Users}`;
+  const init = `init ${policy} ${keyHash(operator)} ${s.attestors.map(verifyingKey).join(' ')} ${PARAMS.quorum} ${PARAMS.window} ${PARAMS.response} ${PARAMS.stale} ${PARAMS.bond} ${PARAMS.demand} ${to} ${s.l2Users}`;
   const { datum } = await ask(init);
   const tx = await lucid.newTx()
     .collectFrom([seed])
@@ -240,12 +243,14 @@ const act = async (what, line) => {
   if (done()) return;
   const [from, to] = interval();
   const [verb, ...rest] = line.split(' ');
+  // Proofs and stand-in batches name who made them; the operator does the rest.
+  const author = people.find((p) => keyHash(p.address) === rest[0]) ?? people[0];
   const full = [verb, from, to, ...rest].join(' ');
   const reply = await ask(full);
   const at = await fetchOne(state.at, address);
   const locked = BigInt(state.locked) + BigInt(reply.in ?? 0) - BigInt(reply.out ?? 0);
-  if (reply.out && reply.key_hash !== keyHash(payee)) throw new Error('a payout to someone else');
-  const build = ({ datum = reply.datum, redeemer = reply.redeemer, kept = 0n, short = 0n, signer = operator, tagged = state.at } = {}) => {
+  const paidTo = reply.out && credentialToAddress(live ? 'Preprod' : 'Custom', { type: 'Key', hash: reply.key_hash });
+  const build = ({ datum = reply.datum, redeemer = reply.redeemer, kept = 0n, short = 0n, signer = author.address, tagged = state.at } = {}) => {
     const tx = lucid.newTx()
       .collectFrom([at], redeemer)
       .readFrom([scriptUtxo])
@@ -254,7 +259,7 @@ const act = async (what, line) => {
     if (signer) tx.addSignerKey(keyHash(signer));
     if (reply.out) {
       const tag = Data.to(new Constr(0, [tagged.txHash, BigInt(tagged.outputIndex)]));
-      tx.pay.ToAddressWithData(payee, { kind: 'inline', value: tag }, { lovelace: BigInt(reply.out) - short });
+      tx.pay.ToAddressWithData(paidTo, { kind: 'inline', value: tag }, { lovelace: BigInt(reply.out) - short });
     }
     return tx.complete({ localUPLCEval: true });
   };
@@ -278,8 +283,8 @@ const act = async (what, line) => {
     }
   }
   await send(what, await build(), to, (at) => ({
-    at, locked: String(locked), ...(verb === 'commit' && { honestAt: to }),
-  }), full);
+    at, locked: String(locked), ...(['commit', 'step-in'].includes(verb) && { honestAt: to }),
+  }), full, author === people[0] ? undefined : author.paymentKey);
 };
 // The interval's start must be past the window.
 const windowOver = async () => {
@@ -287,6 +292,7 @@ const windowOver = async () => {
 };
 
 const to = keyHash(payee);
+await act('the sequencer locks its bond', `bond ${PARAMS.bond}`);
 await act('Alice deposits 50 ada', `deposit alice ${50n * ADA}`);
 await act('Bob deposits 200 ada', `deposit bob ${200n * ADA}`);
 await act('batch 1: both deposits', 'commit');
@@ -303,7 +309,8 @@ await act('batch 2: 16 transfers, a withdrawal to each chain', 'commit');
 await act('someone demands the signature of transfer 10', 'demand 2 1 3');
 await act('the sequencer shows it', 'answer 2 1 3');
 await act('batch 3: 820 transfers with made-up balances', `commit-false 820 ${25n * ADA}`);
-await act('a fraud proof reverts batch 3', 'fraud');
+await act('a watcher\'s fraud proof reverts batch 3', `fraud ${keyHash(watcher)}`);
+await act('the sequencer locks another bond', `bond ${PARAMS.bond}`);
 await act('Bob forces an exit through Cardano', `force bob withdraw cardano ${to} ${8n * ADA}`);
 await windowOver();
 await act('batch 2 is final', 'finalize');
@@ -317,8 +324,8 @@ const balanced = async (expected) => {
   const info = await ask('info');
   const at = await fetchOne(state.at, address);
   const paid = (await payeeHolds()) - BigInt(state.payeeHeld);
-  console.log(`the contract holds ${at.assets.lovelace - BASE} lovelace, the layer 2 owes ${info.owed}, it paid out ${paid}`);
-  if (at.assets.lovelace - BASE !== BigInt(info.owed) || paid !== expected) throw new Error('the books do not balance');
+  console.log(`the contract holds ${at.assets.lovelace - BASE} lovelace: ${info.owed} for the layer 2, ${info.held} at stake, ${info.forfeited} in penalties. It paid out ${paid}`);
+  if (at.assets.lovelace - BASE !== BigInt(info.owed + info.held + info.forfeited) || paid !== expected) throw new Error('the books do not balance');
   return info;
 };
 
@@ -352,6 +359,7 @@ await windowOver();
 await act('batch 4 is final', 'finalize');
 await act('batch 5 is final', 'finalize');
 await act('Cardano pays Carol\'s 4 ada', 'claim 3');
+await act('the sequencer takes its bond back', 'unbond');
 
 const info = await balanced(22n * ADA);
 // A resumed run rebuilds the layer 2 from its commands. Check that this gives
@@ -363,13 +371,27 @@ again.stop();
 state.final = info;
 save();
 if (!live) {
+  // The sequencer goes silent and someone else steps in. Then it is back with
+  // a batch whose signature nobody can show.
+  await until(state.honestAt + PARAMS.stale + 2 * PARAMS.window);
+  await say(`queue alice transfer bob ${ADA}`);
+  await act('someone steps in for the silent sequencer', `step-in ${keyHash(standIn)}`);
+  await windowOver();
+  await act('their batch is final and their bond comes back', 'finalize');
+  await act('the sequencer is back', `bond ${PARAMS.bond}`);
+  await act('a small false batch', `commit-false 1 ${ADA}`);
+  await act('a watcher demands its signature', 'demand 7 0 0');
+  await until(clock() + PARAMS.response + 4 * MINUTE);
+  await act('nobody could show it', `timeout ${keyHash(watcher)} 7 0 0`);
+  await act('another bond', `bond ${PARAMS.bond}`);
   // A proof against a full batch, behind more batches than used to fit.
   for (let i = 0; i < 9; i++) {
     await say(`queue alice transfer bob ${ADA}`);
     await act(`filler batch ${i + 1}`, 'commit');
   }
   await act('the tenth batch in a row, with made-up balances', `commit-false 820 ${25n * ADA}`);
-  await act('a fraud proof still fits', 'fraud');
+  await act('a fraud proof still fits', `fraud ${keyHash(watcher)}`);
+  await balanced(22n * ADA);
 }
 const total = state.txs.reduce((n, t) => n + t.fee, 0);
 console.log(`done: ${state.txs.length} transactions, ${total / 1e6} ada in fees`);

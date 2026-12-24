@@ -2,14 +2,15 @@
 
 Runs the prototype of [docs/layer2.md](../../docs/layer2.md) on the two test
 networks. Test funds only: the windows are minutes long and nothing here is
-audited. `src/midnight.mjs` refuses any chain but Midnight Preview, and
+audited. Bonds, prices and the attestor quorum are the defaults of
+`../src/defaults.rs`. `src/midnight.mjs` refuses any chain but Midnight Preview, and
 `src/cardano.mjs` knows no Cardano network but Preprod.
 
 | Command | What it does | Needs |
 |---|---|---|
 | `npm run wallets` | makes the run's keys in `~/.tesseract-testnet` and prints the two addresses to fund | |
 | `npm run emulate` | the whole Cardano run in Lucid's emulator, each step also tried wrong | |
-| `npm run preprod` | the same run on Cardano Preprod, up to step 5 | test ADA, about 200 |
+| `npm run preprod` | the same run on Cardano Preprod, up to step 5 | test ADA, about 550 |
 | `npm run prove` | the Midnight proofs alone | proof server |
 | `npm run preview` | steps 6 and 7, on Midnight Preview | test NIGHT, proof server, the first `preprod` |
 | `npm run preprod` again | steps 8 and 9 | the finished `preview` |
@@ -36,11 +37,12 @@ Behind an HTTPS proxy, set `NODE_USE_ENV_PROXY=1`.
 ## The run
 
 1. Mint the settlement token with an empty layer 2, and publish the script.
-2. Alice and Bob deposit; a batch takes both in and becomes final.
+2. The sequencer locks its bond. Alice and Bob deposit; a batch takes both in and becomes final.
 3. A batch of 16 transfers and two withdrawals, one to each chain. Someone
-   demands a signature and the sequencer shows it.
-4. The sequencer posts 820 transfers with made-up balances. A fraud proof
-   reverts them.
+   pays to demand a signature, and the sequencer shows it and is paid.
+4. The sequencer posts 820 transfers with made-up balances. A watcher's
+   fraud proof reverts them and is paid half the bond. The sequencer locks
+   another.
 5. Bob forces an exit through Cardano. Both Cardano withdrawals are paid.
 6. On Midnight, two of three attestors state the final withdrawal root, and
    the operator claims Alice's other withdrawal for a receiver who holds
@@ -49,6 +51,10 @@ Behind an HTTPS proxy, set `NODE_USE_ENV_PROXY=1`.
    The receiver signs for the tokens and the operator's DUST pays the fee. Two
    attestors sign the return for Cardano.
 8. The return is posted on Cardano and the next batch opens Carol's account.
-9. Carol withdraws to Cardano and is paid.
+9. Carol withdraws to Cardano and is paid. The sequencer takes its bond back.
+
+The emulator goes on: someone steps in for a silent sequencer with a bond of
+their own, a demand nobody can answer reverts a batch, and a false batch falls
+behind nine others.
 
 One operator plays every part here, attestors included.

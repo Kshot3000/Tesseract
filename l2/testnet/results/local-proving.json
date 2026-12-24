@@ -1,0 +1,24 @@
+{
+  "note": "Proofs of the Midnight exit made with Midnight's proof server on the shared vectors. Nothing was submitted.",
+  "proofServer": "9.0.2",
+  "machine": {
+    "cpus": 4,
+    "memGiB": 16
+  },
+  "attest": {
+    "proofBytes": 5420,
+    "proveMs": [
+      2604,
+      2435,
+      2433
+    ]
+  },
+  "claim": {
+    "proofBytes": 5420,
+    "proveMs": [
+      35921,
+      32587,
+      39466
+    ]
+  }
+}

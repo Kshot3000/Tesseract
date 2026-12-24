@@ -145,8 +145,35 @@ records would raise the figure and make each fraud proof larger.
 
 **Midnight (Measured).** With compactc 0.37.0, key generation for both
 circuits took 35 s on 4 vCPUs. The `claim` prover key is 360,725,635 B and
-`attest` 22,550,735 B; by the sizes in `demo/midnight-preview` finding F8
-those are k = 18 and k = 14. Proof times are not measured.
+`attest` 22,550,735 B; by the parameters it
+downloads those are k = 18 and k = 14. Midnight's proof server
+9.0.2 on the same machine makes a `claim` proof in 33 to 39 s and an
+`attest` proof in 2.4 to 2.6 s, 5,420 B each
+(`l2/testnet/results/local-proving.json`).
+
+**A whole run in an emulator (Measured).** `l2/testnet` builds the real
+transactions and runs them against the compiled contract in Lucid's emulator,
+which applies Cardano's size, budget and fee rules. It is not a network.
+
+| Transaction | Bytes | Fee (ada) | Memory | Steps |
+|---|---|---|---|---|
+| Create the rollup | 12,587 | 0.73 | 1.3% | 0.7% |
+| Publish the script | 12,024 | 0.68 | | |
+| Deposit | 1,590 | 0.45 | 4.1% | 2.0% |
+| Commit, 16 transfers and 2 withdrawals | 2,119 | 0.48 | 4.9% | 2.6% |
+| Commit, 280 transfers | 15,614 | 1.53 | 42.7% | 22.7% |
+| Fraud, transfer | 2,973 | 0.58 | 9.9% | 5.1% |
+| Demand | 1,077 | 0.40 | 1.9% | 1.0% |
+| Answer | 3,836 | 0.73 | 19.6% | 10.5% |
+| Force an exit | 2,576 | 0.49 | 4.1% | 2.0% |
+| Finalise | 871 | 0.39 | 1.8% | 0.9% |
+| Claim | 2,361 | 0.51 | 6.0% | 2.9% |
+
+Shares here are of the emulator's 14M memory and 10B steps. A full commit
+works out at about 0.0055 ada a transfer, before finalising. The contract also
+refused all 37 altered versions of these transactions that the run tried: a
+lovelace missing, the old state kept, no sequencer signature, a payout short
+or tagged for another claim.
 
 ## 7. What the security claim is, and is not
 
@@ -185,8 +212,8 @@ This one handles plain payments only and keeps its data on Cardano.
 
 ## 8. Next
 
-1. Run it on Cardano Preprod and Midnight Preview with test funds. Needs
-   off-chain transaction building, a funded test wallet, and a go-ahead.
+1. Run it on Cardano Preprod and Midnight Preview with test funds. The tools
+   are in `l2/testnet`; the run itself has not happened yet.
 2. The return path from Midnight.
 3. Fewer roots per record.
 4. Decisions that are not technical: bonds and penalties, how the operator is
@@ -201,4 +228,5 @@ cargo run --release --bin l2demo            # deposit, theft, forced exit
 cargo run --release --bin vectors -- check  # contract cases are current
 cd cardano && aiken check                   # Aiken 1.1.24
 cd ../midnight && npm ci && npm run compile && npm run simulate  # compactc 0.37.0
+cd ../testnet && npm ci && npm run emulate                       # see its README
 ```

@@ -1,0 +1,125 @@
+{
+  "note": "Lucid's emulator, not a network: the real contract, its default protocol parameters, made-up time.",
+  "refused": 37,
+  "txs": [
+    {
+      "what": "create the rollup",
+      "fee": 725119,
+      "mem": 180625,
+      "steps": 73669350,
+      "bytes": 12587
+    },
+    {
+      "what": "publish the script",
+      "fee": 684613,
+      "mem": 0,
+      "steps": 0,
+      "bytes": 12024
+    },
+    {
+      "what": "Alice deposits 50 ada",
+      "fee": 449686,
+      "mem": 573120,
+      "steps": 200340283,
+      "bytes": 1590
+    },
+    {
+      "what": "Bob deposits 30 ada",
+      "fee": 449276,
+      "mem": 569226,
+      "steps": 197762806,
+      "bytes": 1590
+    },
+    {
+      "what": "batch 1: both deposits",
+      "fee": 412763,
+      "mem": 322026,
+      "steps": 124128405,
+      "bytes": 1205
+    },
+    {
+      "what": "batch 1 is final",
+      "fee": 390345,
+      "mem": 236961,
+      "steps": 85104093,
+      "bytes": 871
+    },
+    {
+      "what": "batch 2: 16 transfers, a withdrawal to each chain",
+      "fee": 483437,
+      "mem": 681203,
+      "steps": 259123197,
+      "bytes": 2119
+    },
+    {
+      "what": "someone demands the signature of transfer 3",
+      "fee": 401755,
+      "mem": 262879,
+      "steps": 96904839,
+      "bytes": 1077
+    },
+    {
+      "what": "the sequencer shows it",
+      "fee": 734905,
+      "mem": 2743599,
+      "steps": 1048588642,
+      "bytes": 3836
+    },
+    {
+      "what": "batch 3: 280 transfers with made-up balances",
+      "fee": 1527550,
+      "mem": 5973450,
+      "steps": 2269808423,
+      "bytes": 15614
+    },
+    {
+      "what": "a fraud proof reverts batch 3",
+      "fee": 579895,
+      "mem": 1382322,
+      "steps": 514706352,
+      "bytes": 2973
+    },
+    {
+      "what": "Bob forces an exit through Cardano",
+      "fee": 493266,
+      "mem": 574708,
+      "steps": 201792675,
+      "bytes": 2576
+    },
+    {
+      "what": "batch 2 is final",
+      "fee": 391336,
+      "mem": 249269,
+      "steps": 89001779,
+      "bytes": 871
+    },
+    {
+      "what": "Cardano pays Alice's 10 ada",
+      "fee": 505284,
+      "mem": 837237,
+      "steps": 289587771,
+      "bytes": 2361
+    },
+    {
+      "what": "batch 3 again: Bob's forced exit",
+      "fee": 409095,
+      "mem": 295624,
+      "steps": 114526321,
+      "bytes": 1172
+    },
+    {
+      "what": "batch 3 is final",
+      "fee": 390345,
+      "mem": 236961,
+      "steps": 85104093,
+      "bytes": 871
+    },
+    {
+      "what": "Cardano pays Bob's 8 ada",
+      "fee": 505284,
+      "mem": 837237,
+      "steps": 289587771,
+      "bytes": 2361
+    }
+  ]
+}

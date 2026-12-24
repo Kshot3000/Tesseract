@@ -11,7 +11,8 @@
 //!   in their own fixtures.
 //! * **Bit sweeps.** Masks `0x01`, `0x80` and `0xff` at every byte of a
 //!   valid header, vote, anchor, short plain and full plain certificate
-//!   (the full-vote form every-byte since issue #213), at
+//!   (the full-vote form every-byte since issue #213, and every single
+//!   bit of it in an ignored extended test, issue #228), at
 //!   every byte of each of the four Peras certificate envelopes (plain
 //!   and Telescope, full and short), of the plain envelopes again with
 //!   unequal seat weights above the quorum (issue #205), of the two
@@ -810,6 +811,50 @@ fn no_mutated_vote_anchor_or_certificate_is_accepted() {
             Ok(x) => verify_telescope_short(&v.c, &v.book, &v.p, ROUND, &BLOCK, &x),
         },
     );
+}
+
+/// Every single bit of the full-vote plain certificate (issue #228): the
+/// fixture and predicate of the three-mask sweep above, with all eight
+/// one-bit masks at every byte. Ignored because it is slow (202.1 s in
+/// one release run on a 4-vCPU 2.1 GHz Xeon cloud VM); the three-mask
+/// sweep stays in the default suite. Run it with
+/// `cargo test --release --test adversarial no_single_bit_flip -- --ignored --nocapture`.
+///
+/// Observed (issue #228, 2026-12-23): 126,720 mutations, 124,858
+/// decoded, each re-encoding to its own bytes, none accepted. One
+/// deterministic fixture and single-bit flips only, not multi-bit
+/// exhaustiveness.
+#[test]
+#[ignore = "extended run, minutes in release (issue #228)"]
+fn no_single_bit_flip_of_the_full_vote_certificate_is_accepted() {
+    let v = votes();
+    let full = wire::encode_telescope(&v.cert).unwrap();
+    assert_eq!(full.len(), 15_840);
+    assert!(verify_telescope(&v.c, &v.p, ROUND, &BLOCK, &v.cert));
+    let masks: [u8; 8] = std::array::from_fn(|i| 1 << i);
+    let (mut mutations, mut decoded) = (0usize, 0usize);
+    let t = std::time::Instant::now();
+    sweep(&full, &masks, usize::MAX, |m| {
+        mutations += 1;
+        match wire::decode_telescope(m, &v.p, &v.c) {
+            Err(_) => false,
+            Ok(x) => {
+                decoded += 1;
+                assert_eq!(
+                    wire::encode_telescope(&x).unwrap(),
+                    m,
+                    "two encodings of one certificate"
+                );
+                verify_telescope(&v.c, &v.p, ROUND, &BLOCK, &x)
+            }
+        }
+    });
+    println!(
+        "{mutations} mutations, {decoded} decoded, 0 accepted, {:.1} s",
+        t.elapsed().as_secs_f64()
+    );
+    // Pinned so the counts SPEC §6a quotes cannot drift from the fixture.
+    assert_eq!((mutations, decoded), (126_720, 124_858));
 }
 
 #[test]

@@ -62,7 +62,7 @@ const save = () => {
   if (!live) return;
   writeFileSync(STATE, JSON.stringify(state), { mode: 0o600 });
   mkdirSync(here('../results'), { recursive: true });
-  const { commands, sent, ...rest } = state;
+  const { commands, sent, init, ...rest } = state; // init holds the users' secret
   writeFileSync(here('../results/preprod-run.json'), JSON.stringify({
     note: 'Cardano Preprod run of the Tesseract layer 2 prototype. Test funds only; windows are far too short to be safe.',
     network: 'Preprod', params: PARAMS, ...rest,
@@ -97,13 +97,20 @@ const measure = (tx) => {
   return { fee: Number(t.body().fee()), mem: Number(mem), steps: Number(steps) };
 };
 // Wait for the transaction in `state.sent`, then take on what it changes. It
-// is saved before it is sent, so a run that stops in between can go on.
+// is saved before it is sent, so a run that stops in between can go on. False
+// if it can no longer land.
 const settle = async () => {
-  const { record, changes, command } = state.sent;
-  if (!(await provider.awaitTx(record.hash, 5 * SECOND))) throw new Error(`${record.hash} did not land`);
-  // Every transaction leaves the operator change; wait until it is listed.
-  for (let i = 0; !(await lucid.wallet().getUtxos()).some((u) => u.txHash === record.hash); i++) {
-    if (i === 60) throw new Error(`no change listed from ${record.hash}`);
+  const { record, changes, command, expires } = state.sent;
+  // Koios' own wait fails on its transaction listing (Lucid 0.8.9), so on
+  // Preprod the operator's change, which every transaction leaves, shows that
+  // it landed.
+  if (!live) await provider.awaitTx(record.hash);
+  while (!(await lucid.wallet().getUtxos()).some((u) => u.txHash === record.hash)) {
+    if (clock() > expires + 5 * MINUTE) {
+      delete state.sent;
+      save();
+      return false;
+    }
     await sleep(5 * SECOND);
   }
   Object.assign(state, changes);
@@ -111,33 +118,48 @@ const settle = async () => {
   state.txs.push(record);
   delete state.sent;
   save();
+  return true;
 };
-const send = async (what, built, changes, command) => {
+const send = async (what, built, expires, changes, command) => {
   const signed = await built.sign.withWallet().complete();
   const hash = signed.toHash();
   const m = { ...measure(signed), bytes: signed.toCBOR().length / 2 };
   console.log(`${what}\n  ${hash}  ${m.bytes} B, fee ${m.fee}, mem ${m.mem}, steps ${m.steps}`);
-  state.sent = { record: { what, hash, ...m }, changes: changes({ txHash: hash, outputIndex: 0 }), command };
+  state.sent = { record: { what, hash, ...m }, changes: changes({ txHash: hash, outputIndex: 0 }), command, expires };
   save();
-  await signed.submit();
-  await settle();
+  for (;;) {
+    try {
+      await signed.submit();
+      break;
+    } catch (e) {
+      // A node takes the last block's time for now. When blocks are slow, a
+      // transaction can be early.
+      if (!live || !String(e).includes('OutsideValidityIntervalUTxO') || clock() > expires) throw e;
+      console.log('  early for the last block, sending again');
+      await sleep(15 * SECOND);
+    }
+  }
+  if (!(await settle())) throw new Error(`${hash} did not land in time`);
 };
-const fetchOne = async (ref) => {
+// By address, since Koios' lookup by reference reads the same listing.
+const fetchOne = async (ref, holder) => {
   for (let i = 0; i < 30; i++) {
-    const [u] = await lucid.utxosByOutRef([ref]);
+    const u = (await lucid.utxosAt(holder)).find((x) => x.txHash === ref.txHash && x.outputIndex === ref.outputIndex);
     if (u) return u;
     await sleep(5 * SECOND);
   }
   throw new Error(`no such output: ${ref.txHash}#${ref.outputIndex}`);
 };
+// How far a transaction's interval starts behind the clock on Preprod.
+const BEHIND = 90 * SECOND;
 const interval = () => {
   const now = Math.floor(clock() / SECOND) * SECOND;
-  return live ? [now - 60 * SECOND, now + 2 * MINUTE] : [now, now + 2 * MINUTE];
+  return [now - (live ? BEHIND : 0), now + 3 * MINUTE];
 };
 
 if (state.sent) {
   console.log(`picking up ${state.sent.record.what}: ${state.sent.record.hash}`);
-  await settle();
+  if (!(await settle())) console.log('  it never landed; making it again');
 }
 
 // --- The contract, named by the output its token's mint spends. ---
@@ -160,7 +182,7 @@ console.log(`settlement contract ${address}`);
 
 // Mint the token with the genesis record, and publish the script beside it.
 if (!state.init) {
-  const seed = await fetchOne(state.seed);
+  const seed = await fetchOne(state.seed, operator);
   const [from, to] = interval();
   const init = `init ${policy} ${keyHash(operator)} ${PARAMS.window} ${PARAMS.response} ${PARAMS.stale} ${to} ${s.l2Users}`;
   const { datum } = await ask(init);
@@ -171,19 +193,21 @@ if (!state.init) {
     .pay.ToContract(address, { kind: 'inline', value: datum }, { lovelace: BASE, [unit]: 1n })
     .validFrom(from).validTo(to)
     .complete({ localUPLCEval: true });
-  await send('create the rollup', tx, (at) => ({ init, at, locked: '0' }));
+  await send('create the rollup', tx, to, (at) => ({ init, at, locked: '0' }));
 } else {
   await ask(state.init);
   for (const c of state.commands) await ask(c);
   console.log(`replayed ${state.commands.length} commands`);
 }
 if (!state.script) {
+  const [from, to] = interval();
   const tx = await lucid.newTx()
     .pay.ToAddressWithData(vault, undefined, {}, script)
+    .validFrom(from).validTo(to)
     .complete();
-  await send('publish the script', tx, (script) => ({ script }));
+  await send('publish the script', tx, to, (script) => ({ script }));
 }
-const scriptUtxo = await fetchOne(state.script);
+const scriptUtxo = await fetchOne(state.script, vault);
 
 // One layer 2 command as one transaction. `skip` counts what a resumed run
 // has done already.
@@ -210,7 +234,7 @@ const act = async (what, line) => {
   const [verb, ...rest] = line.split(' ');
   const full = [verb, from, to, ...rest].join(' ');
   const reply = await ask(full);
-  const at = await fetchOne(state.at);
+  const at = await fetchOne(state.at, address);
   const locked = BigInt(state.locked) + BigInt(reply.in ?? 0) - BigInt(reply.out ?? 0);
   if (reply.out && reply.key_hash !== keyHash(payee)) throw new Error('a payout to someone else');
   const build = ({ datum = reply.datum, kept = 0n, short = 0n, signer = operator, tagged = state.at } = {}) => {
@@ -235,13 +259,13 @@ const act = async (what, line) => {
       await refused('a payout tagged for another claim', () => build({ tagged: state.seed }));
     }
   }
-  await send(what, await build(), (at) => ({
+  await send(what, await build(), to, (at) => ({
     at, locked: String(locked), ...(verb === 'commit' && { honestAt: to }),
   }), full);
 };
-// `from` lies a minute back on Preprod, and must be past the window.
+// The interval's start must be past the window.
 const windowOver = async () => {
-  if (skip === 0) await until(state.honestAt + PARAMS.window + (live ? 62 : 2) * SECOND);
+  if (skip === 0) await until(state.honestAt + PARAMS.window + (live ? BEHIND : 0) + 2 * SECOND);
 };
 
 const to = keyHash(payee);
@@ -272,7 +296,7 @@ await act('batch 3 is final', 'finalize');
 await act('Cardano pays Bob\'s 8 ada', 'claim 2');
 
 const info = await ask('info');
-const at = await fetchOne(state.at);
+const at = await fetchOne(state.at, address);
 const paid = (await lucid.utxosAt(payee)).reduce((n, u) => n + u.assets.lovelace, 0n);
 console.log(`the contract holds ${at.assets.lovelace - BASE} lovelace, the layer 2 owes ${info.owed}, the payee has ${paid}`);
 if (at.assets.lovelace - BASE !== BigInt(info.owed) || paid !== 18n * ADA) throw new Error('the books do not balance');
@@ -284,7 +308,6 @@ if (JSON.stringify(await again.ask('info')) !== JSON.stringify(info)) throw new 
 again.stop();
 state.final = info;
 save();
-if (live) writeFileSync(here('../results/withdrawals.json'), JSON.stringify(info, null, 2) + '\n');
 const total = state.txs.reduce((n, t) => n + t.fee, 0);
 console.log(`done: ${state.txs.length} transactions, ${total / 1e6} ada in fees`);
 if (!live) {

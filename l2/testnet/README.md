@@ -30,6 +30,7 @@ The faucets:
 A run that stops can be started again and goes on from the last transaction
 that landed. To start over, move `~/.tesseract-testnet` away; that also
 abandons its wallets. The keys never enter the repository or the output.
+Behind an HTTPS proxy, set `NODE_USE_ENV_PROXY=1`.
 
 ## The run
 

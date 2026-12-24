@@ -100,6 +100,9 @@ async function preview() {
   const { createLedger9MidnightProvider, createLedger9WalletProvider } = await import('@midnightntwrk/midnight-js-types');
   const { ttlOneHour } = await import('@midnightntwrk/midnight-js-utils');
   const sdk = await import('@midnightntwrk/wallet-sdk');
+  const dust = await import('@midnightntwrk/wallet-sdk-dust-wallet');
+  const { V1Builder } = await import('@midnightntwrk/wallet-sdk-dust-wallet/v1');
+  const { V2Builder, SyncService } = await import('@midnightntwrk/wallet-sdk-dust-wallet/v2');
 
   const INDEXER = 'https://indexer.preview.midnight.network/api/v4/graphql';
   const INDEXER_WS = 'wss://indexer.preview.midnight.network/api/v4/graphql/ws';
@@ -112,6 +115,22 @@ async function preview() {
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'system_chain', params: [] }),
   })).json();
   if (chain !== 'Midnight Preview') throw new Error(`refusing to run: the node reports ${JSON.stringify(chain)}`);
+
+  // The SDK's own DustWallet replays every DUST event since genesis, over an
+  // hour here. This is the same wallet with the SDK's sync from projections.
+  const DustWallet = (c) => {
+    const { v1, v2, migration } = dust.dustVariantConfigurations(c);
+    return dust.CustomForkingDustWallet(
+      { ...c, ...dust.dustWalletProbes(c) },
+      { builder: new V1Builder().withDefaults(), configuration: v1 },
+      {
+        builder: new V2Builder().withDefaults()
+          .withSync(SyncService.makeEventLessSyncService, SyncService.makeEventLessSyncCapability)
+          .withStartAuxDefaults().withMigration(migration),
+        configuration: v2,
+      },
+    );
+  };
 
   const s = secrets();
   const open = async (name, keys) => {
@@ -130,11 +149,8 @@ async function preview() {
       unshielded: (c) => (saved
         ? sdk.UnshieldedWallet(c).restore(saved.unshielded)
         : sdk.UnshieldedWallet(c).startWithPublicKey(sdk.PublicKey.fromKeyStore(keys.keystore))),
-      dust: (c) => (saved ? sdk.DustWallet(c).restore(saved.dust) : sdk.DustWallet(c).startWithSeed(keys.seeds.dust)),
+      dust: (c) => (saved?.dust ? DustWallet(c).restore(saved.dust) : DustWallet(c).startWithSeed(keys.seeds.dust)),
     });
-    await wallet.start(keys.seeds);
-    const state = await wallet.waitForSyncedState();
-    log(`${name} wallet synced`);
     const save = async () => {
       const snapshot = {
         shielded: await wallet.shielded.serializeState(),
@@ -144,6 +160,24 @@ async function preview() {
       writeFileSync(`${file}.tmp`, JSON.stringify(snapshot), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);
     };
+    await wallet.start(keys.seeds);
+    // The first sync reads the whole chain: say how far it is, and keep it.
+    let done = false;
+    const watch = (async () => {
+      while (!done) {
+        await new Promise((r) => setTimeout(r, 30_000));
+        if (done) return;
+        const at = await Rx.firstValueFrom(wallet.state());
+        const parts = ['shielded', 'unshielded', 'dust'].map((k) => `${k} ${JSON.stringify(at[k].progress ?? at[k].state?.progress,
+          (_, x) => (typeof x === 'bigint' ? Number(x) : x))}`);
+        log(`${name} wallet syncing: ${parts.join(', ')}`);
+        await save();
+      }
+    })();
+    const state = await wallet.waitForSyncedState();
+    done = true;
+    await watch;
+    log(`${name} wallet synced`);
     await save();
     return { wallet, state, save };
   };
@@ -174,9 +208,12 @@ async function preview() {
   } else if (state.unshielded.availableCoins.length === 0) {
     throw new Error(`no test NIGHT: fund ${keys.keystore.getBech32Address().asString()}`);
   }
+  // Also between transactions: the DUST output one spends is the only one, and
+  // its change must be seen before the next.
+  const funded = () => Rx.firstValueFrom(wallet.state().pipe(
+    Rx.filter((x) => x.isSynced && x.dust.balance(new Date()) >= FEE_BUDGET), Rx.timeout(20 * 60 * 1000)));
   log('waiting for DUST');
-  state = await Rx.firstValueFrom(wallet.state().pipe(
-    Rx.filter((x) => x.isSynced && x.dust.balance(new Date()) >= FEE_BUDGET)));
+  state = await funded();
   log(`the operator has ${state.dust.balance(new Date())} SPECK of DUST`);
 
   // 2. Providers, recording what each proof and transaction took.
@@ -206,8 +243,11 @@ async function preview() {
     walletProvider: createLedger9WalletProvider({
       getCoinPublicKey: () => coinPublicKey.toHexString(),
       getEncryptionPublicKey: () => encryptionPublicKey.toHexString(),
-      balanceTx: async (tx, ttl = ttlOneHour()) => wallet.finalizeRecipe(
-        await wallet.balanceUnboundTransaction(wallet.adoptTransaction(tx.serialize(), 'Unbound'), { ttl })),
+      balanceTx: async (tx, ttl = ttlOneHour()) => {
+        await funded();
+        return wallet.finalizeRecipe(
+          await wallet.balanceUnboundTransaction(wallet.adoptTransaction(tx.serialize(), 'Unbound'), { ttl }));
+      },
     }),
     midnightProvider: {
       supportedEras: node.supportedEras,

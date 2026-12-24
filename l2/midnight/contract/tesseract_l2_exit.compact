@@ -11,7 +11,7 @@
 // Anyone may call `claim`: the amount and the receiver come from the Merkle
 // tree. So whoever holds DUST can pay for it, and the receiver needs none.
 //
-// Prototype. Not audited, not deployed, and the proofs are Midnight's
+// Prototype. Not audited, run on test networks only, and the proofs are Midnight's
 // classical SNARKs.
 
 pragma language_version >= 0.29.0;

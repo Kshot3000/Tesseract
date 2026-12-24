@@ -24,6 +24,7 @@
     "@midnightntwrk/midnight-js-types": "6.0.0",
     "@midnightntwrk/midnight-js-utils": "6.0.0",
     "@midnightntwrk/wallet-sdk": "2.0.1",
+    "@midnightntwrk/wallet-sdk-dust-wallet": "5.1.0",
     "@scure/bip39": "2.4.0",
     "rxjs": "7.8.2"
   },

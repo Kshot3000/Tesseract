@@ -2,7 +2,7 @@
   "name": "tesseract-l2-midnight",
   "private": true,
   "type": "module",
-  "description": "Research prototype: the Midnight exit of the Tesseract layer 2. Local execution only; nothing here is deployed.",
+  "description": "Research prototype: the Midnight exit of the Tesseract layer 2. For local execution; the testnet run is in ../testnet.",
   "license": "Apache-2.0",
   "scripts": {
     "compile": "compactc --skip-zk contract/tesseract_l2_exit.compact managed/exit",

@@ -223,38 +223,44 @@ rate. Every batch also needs a transaction to finalise it.
 (`l2/testnet/results/local-proving.json`).
 
 **On Cardano Preprod (Measured, 24 December 2026).** `l2/testnet` ran the
-prototype against the contract at `addr_test1wq58vfn5letmmvwgcvthdqsxynmdgfzg9nu09dw4vr3yj0qdq5jfn`: 23
-transactions, 14.39 test ada in fees, listed in
+prototype against the contract at `addr_test1wpy8j2xm6ye6se6j2dygr7x6eykr5462ly5avuf6qf3pnmgrtddyx`: 26
+transactions, 16.27 test ada in fees, listed in
 `l2/testnet/results/preprod-run.json`. A batch of 820 transfers with made-up
-balances was accepted, as it has to be, and one fraud proof then reverted it.
+balances was accepted, as it has to be. A watcher's fraud proof then reverted
+it and was paid 50 ada, half of the sequencer's bond.
 A user forced an exit past the sequencer and was paid. Then 4 ada came back
 from Midnight into a new account, and that account withdrew them to Cardano.
-At the end the contract held exactly what the layer 2 owed.
+At the end the contract held exactly what the layer 2 owed and the other half of
+that bond.
 
 | Transaction | Bytes | Fee (ada) | Memory | Steps |
 |---|---|---|---|---|
-| [Create the rollup](https://preprod.cardanoscan.io/transaction/fdde19da0c09806959f192acf065d9d5c9233ae19b26912d13a344af2253e1bd) | 15,089 | 0.84 | 1.4% | 0.9% |
-| [Publish the script](https://preprod.cardanoscan.io/transaction/efea1cb6a81d11883f4e7f58ebdd5f79e3e45f1194e96bdeea2727ab643bebef) | 14,454 | 0.79 |  |  |
-| [Deposit](https://preprod.cardanoscan.io/transaction/e6317b50653d1e9cca5d9d68b006fb212334d6fa3e8216adc89af697609ac48d) | 1,677 | 0.49 | 3.6% | 2.1% |
-| [Commit, 16 transfers and 2 withdrawals](https://preprod.cardanoscan.io/transaction/85540188c9210be81c712766226789e0c064bcc0eaa6dc0c2b40cd3a369a8318) | 1,933 | 0.51 | 4.0% | 2.6% |
-| [Commit, 820 transfers](https://preprod.cardanoscan.io/transaction/75011c49cfe26a2e9efc48cb6f4fc3ba16438feee9a8351bfdf3da8a15d8921b) | 15,809 | 1.37 | 21.8% | 13.6% |
-| [Fraud, step of six transfers](https://preprod.cardanoscan.io/transaction/ad9dee987626a927f1446743393ac2134974d61d5610a1b1b2a9c2b755671fd3) | 11,706 | 1.43 | 39.2% | 24.3% |
-| [Demand](https://preprod.cardanoscan.io/transaction/addc0d4ca3edc6611f07a6740becb0efc8ee6c90cf3c1480bb931939e05058f4) | 2,149 | 0.53 | 5.0% | 3.3% |
-| [Answer](https://preprod.cardanoscan.io/transaction/ad48481e7b2ea5599622c693a680fea94e3feae65fd4ddd2a5fd368e2a7e0fe4) | 4,816 | 0.87 | 20.8% | 13.4% |
-| [Force an exit](https://preprod.cardanoscan.io/transaction/a8ae631eb47af4b0647dd450cf6925aefa6ba3f4dae564015a2de1b739fe8cac) | 2,453 | 0.52 | 3.4% | 2.0% |
-| [Finalise](https://preprod.cardanoscan.io/transaction/fbc8cb16678c11dcab364007d991f3d4d11ba2487e68b55eb3e891d9cb33d54b) | 1,708 | 0.48 | 2.7% | 1.8% |
-| [Claim](https://preprod.cardanoscan.io/transaction/4dbd438082d6802d432236d8bbc551bd70c2de512d04e7c40159167cb6572411) | 2,450 | 0.55 | 5.2% | 3.0% |
-| [Return](https://preprod.cardanoscan.io/transaction/9a3518a366d66293a886ca9454b52b80e205b67713308efcfd60aeabe4b4f40c) | 1,821 | 0.51 | 3.9% | 3.3% |
-| [Claim, by the account the return opened](https://preprod.cardanoscan.io/transaction/e56a095c5202bac9ad3ced167af31d5bba4788c5d4e92fcab7f246efdc60c73d) | 2,454 | 0.55 | 5.2% | 3.0% |
+| [Create the rollup](https://preprod.cardanoscan.io/transaction/f00e4d7e91d164bf639592c96734ba1172edfc032ee44a24ef5ddeb309504c97) | 16,211 | 0.89 | 1.5% | 1.0% |
+| [Publish the script](https://preprod.cardanoscan.io/transaction/dc31a40bf682c4b7333e524a655b7083b3d6a87193de098d81041269ec4143ca) | 15,565 | 0.84 |  |  |
+| [Deposit](https://preprod.cardanoscan.io/transaction/28ae86b8fe7017144eb9eb3a859a269ca7aecf3a3028724373e48e794015a474) | 1,692 | 0.51 | 3.6% | 2.1% |
+| [Commit, 16 transfers and 2 withdrawals](https://preprod.cardanoscan.io/transaction/547fa7c0d56ca6c8fbbf3a7db64bcb6d1a8651e7bc9e7217578cec57dd23347d) | 1,948 | 0.53 | 4.1% | 2.7% |
+| [Commit, 820 transfers](https://preprod.cardanoscan.io/transaction/b5c7324aaf182f7beb52794fa709804359757e7fc4cd0b8232fa9a4137a2e5de) | 15,824 | 1.39 | 21.9% | 13.7% |
+| [Lock the bond](https://preprod.cardanoscan.io/transaction/11516b9bb22482127402420080338a29db8a7c2edfac18b174659a8f9b5515f3) | 977 | 0.45 | 1.5% | 0.9% |
+| [Fraud, step of six transfers](https://preprod.cardanoscan.io/transaction/06b3497c445840760cf99c8e4c71fa9e04bc9ba801a578a58bef24e1084cd823) | 11,963 | 1.47 | 39.8% | 24.7% |
+| [Demand](https://preprod.cardanoscan.io/transaction/b4d1b64f9ff61095763084302daab5c494178ac21c28dc109b74ddbe099459a3) | 2,194 | 0.56 | 5.2% | 3.5% |
+| [Answer](https://preprod.cardanoscan.io/transaction/f7a9c5de351f7b63ad2e8b7af6e3d9a92d1f61dcda31e828c91b6c4535c573f8) | 4,946 | 0.90 | 21.3% | 13.7% |
+| [Force an exit](https://preprod.cardanoscan.io/transaction/5d0b06631fcd98db02321de1bd346a6744ab17afc53c9ba139da242f94683fc1) | 2,468 | 0.54 | 3.4% | 2.0% |
+| [Finalise](https://preprod.cardanoscan.io/transaction/a1cdf0ecfc3f6c055fdd0fb58667c466211acef66cb187a7114b6cb28c7d77ee) | 1,753 | 0.50 | 2.8% | 1.8% |
+| [Claim](https://preprod.cardanoscan.io/transaction/492d208f333a179e8231cb59974421490a0d58bd25887f1dbcf4e586210c5389) | 2,465 | 0.56 | 5.2% | 3.0% |
+| [Return](https://preprod.cardanoscan.io/transaction/8ddd0e7d5f87028402878163a54735b2231d7a7eaad76cf46f874aca818ae900) | 1,836 | 0.53 | 3.9% | 3.3% |
+| [Claim, by the account the return opened](https://preprod.cardanoscan.io/transaction/4ed1ea3a37cdef83067173caa57bccd8900e319a91a0a3030c68d6ac8e61d310) | 2,469 | 0.56 | 5.2% | 3.0% |
+| [Take the bond back](https://preprod.cardanoscan.io/transaction/493046b14e074f3fb80dbcd4e1d2c6ecc0b174252494367c89ee3b8fd0259d66) | 1,060 | 0.46 | 1.8% | 1.1% |
 
 A full commit works out at about 0.0017 ada a transfer, before finalising. The
 same run in Lucid's emulator, which CI repeats, also tries altered versions of
 these transactions: a lovelace missing, the old state kept, no sequencer
-signature, a payout short or tagged for another claim, a return with one
-signature or for another amount or key. The contract refused all 88.
+signature, a payout short or tagged for another action, a return with one
+signature or for another amount or key. The contract refused all 120.
+Only the emulator run has someone step in for a silent sequencer, and a demand
+that nobody answers.
 
 **On Midnight Preview (Measured, the same day).** The contract
-`f241433ae65751e18ff849b3eb99005d5d8a95c80684eda12487e14cf495ff50`
+`3a90b5980a16360e580bf371e4f5955fe1540d09270ab4b73a6d6ba6c31aafd7`
 took the withdrawal root of that run's batch 3 from two of three attestors,
 then paid the layer 2 withdrawal of 5 ada to a wallet that holds no NIGHT and
 no DUST. That wallet then gave 4 of them back. It signed for the tokens, and
@@ -264,13 +270,13 @@ sent to the chain.
 
 | Transaction | Bytes | Fee (DUST) | Proof | Id |
 |---|---|---|---|---|
-| Deploy | 10,942 | 4.92 | none | `00e80a29fb36b04e53a17c29e47ad51ab1a4d7c208f344224d1bab95b39e00d057` |
-| First attestation | 9,454 | 0.42 | 8.5 s | `006f85ad9772bb20c1a001010e6ffeacf3efd8a3d07653f177d2035dccdcb2b765` |
-| Second attestation | 9,618 | 0.44 | 7.3 s | `00eb22c7d9c3208c573b806bbffee1ece4ef64cc7a3f67a39c6cbf61afcfa2e4e8` |
-| Claim | 9,911 | 0.38 | 106.4 s | `005aa469f358c8f2761dd268998c2e378f009426d3d68c2707ae5fde7340da2e3f` |
-| Give back | 9,865 | 0.38 | 4.2 s | `0032ea0fb27ff7df86784e419af2620f3e9a2be69ed7b5176c2bf11dd2dd6f70d2` |
+| Deploy | 10,942 | 4.92 | none | `00c5ec470f3bffde2493cb2c1aab52edf846fe26cb6172785464e36e67239e3641` |
+| First attestation | 9,455 | 0.42 | 3.9 s | `00dd612266f4041ce5a732165bb7390d34a9262593e05cdc06478d458f25811838` |
+| Second attestation | 9,618 | 0.44 | 3.7 s | `00cdedc6453090e8d29ec7099527a679c600c9836b889aa9e1513fc2aced9f02cb` |
+| Claim | 9,911 | 0.38 | 52.7 s | `0077de1222a63812112ad3420e54b9a879b066751557a1cc853fdc57828f6f8886` |
+| Give back | 9,865 | 0.38 | 1.9 s | `00b8577cb3afc2e25f40e21047bc35aeef21b9721af0788b70d176072e9d0169d7` |
 
-These proofs shared the machine with other tests, which made them slower.
+These proofs shared the machine with the wallet's syncing.
 
 These runs show that the transactions work and what they cost. They do not
 test the trust assumptions: one operator played every part, the three

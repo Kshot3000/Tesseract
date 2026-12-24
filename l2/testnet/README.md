@@ -9,9 +9,10 @@ audited. `src/midnight.mjs` refuses any chain but Midnight Preview, and
 |---|---|---|
 | `npm run wallets` | makes the run's keys in `~/.tesseract-testnet` and prints the two addresses to fund | |
 | `npm run emulate` | the whole Cardano run in Lucid's emulator, each step also tried wrong | |
-| `npm run preprod` | the same run on Cardano Preprod | test ADA, about 200 |
+| `npm run preprod` | the same run on Cardano Preprod, up to step 5 | test ADA, about 200 |
 | `npm run prove` | the Midnight proofs alone | proof server |
-| `npm run preview` | deploys the exit, attests, claims on Midnight Preview | test NIGHT, proof server, a finished `preprod` |
+| `npm run preview` | steps 6 and 7, on Midnight Preview | test NIGHT, proof server, the first `preprod` |
+| `npm run preprod` again | steps 8 and 9 | the finished `preview` |
 
 Before any of them:
 
@@ -28,8 +29,8 @@ The faucets:
 [Midnight](https://docs.midnight.network/guides/acquire-tokens) (Preview).
 
 A run that stops can be started again and goes on from the last transaction
-that landed. To start over, move `~/.tesseract-testnet` away; that also
-abandons its wallets. The keys never enter the repository or the output.
+that landed. To start over with the same wallets, move
+`~/.tesseract-testnet/preprod-state.json` and `results/pre*.json` away. The keys never enter the repository or the output.
 Behind an HTTPS proxy, set `NODE_USE_ENV_PROXY=1`.
 
 ## The run
@@ -44,5 +45,10 @@ Behind an HTTPS proxy, set `NODE_USE_ENV_PROXY=1`.
 6. On Midnight, two of three attestors state the final withdrawal root, and
    the operator claims Alice's other withdrawal for a receiver who holds
    nothing there, DUST included.
+7. The receiver gives 4 of the 5 ada back for Carol, who is new to the layer 2.
+   The receiver signs for the tokens and the operator's DUST pays the fee. Two
+   attestors sign the return for Cardano.
+8. The return is posted on Cardano and the next batch opens Carol's account.
+9. Carol withdraws to Cardano and is paid.
 
 One operator plays every part here, attestors included.

@@ -4,6 +4,8 @@
 //     npm run emulate     # the whole run in Lucid's emulator: no network
 //     npm run preprod     # the same on Cardano Preprod
 //
+// On Preprod it stops halfway, for `npm run preview` to pay a withdrawal on
+// Midnight and take part of it back. Run it again to bring that part home.
 // A Preprod run that stops can be started again: it replays the steps whose
 // transactions landed and goes on. Results: results/preprod-run.json.
 import { spawn } from 'node:child_process';
@@ -14,6 +16,7 @@ import {
   CML, Constr, Data, Emulator, Koios, Lucid, applyDoubleCborEncoding, applyParamsToScript,
   getAddressDetails, validatorToAddress, validatorToScriptHash,
 } from '@lucid-evolution/lucid';
+import { signReturn, verifyingKey } from './attestors.mjs';
 import { DIR, cardanoAddress, midnightKeys, secrets } from './wallets.mjs';
 
 const mode = process.argv[2];
@@ -133,9 +136,10 @@ const send = async (what, built, expires, changes, command) => {
       break;
     } catch (e) {
       // A node takes the last block's time for now. When blocks are slow, a
-      // transaction can be early.
-      if (!live || !String(e).includes('OutsideValidityIntervalUTxO') || clock() > expires) throw e;
-      console.log('  early for the last block, sending again');
+      // transaction can be early. And Koios may have lost its own node.
+      const again = ['OutsideValidityIntervalUTxO', 'TxSubmitConnectionError'].find((x) => String(e).includes(x));
+      if (!live || !again || clock() > expires) throw e;
+      console.log(`  ${again}, sending again`);
       await sleep(15 * SECOND);
     }
   }
@@ -180,11 +184,13 @@ const unit = policy + TOKEN;
 Object.assign(state, { policy, address });
 console.log(`settlement contract ${address}`);
 
+const payeeHolds = async () => (await lucid.utxosAt(payee)).reduce((n, u) => n + u.assets.lovelace, 0n);
+
 // Mint the token with the genesis record, and publish the script beside it.
 if (!state.init) {
   const seed = await fetchOne(state.seed, operator);
   const [from, to] = interval();
-  const init = `init ${policy} ${keyHash(operator)} ${PARAMS.window} ${PARAMS.response} ${PARAMS.stale} ${to} ${s.l2Users}`;
+  const init = `init ${policy} ${keyHash(operator)} ${s.attestors.map(verifyingKey).join(' ')} 2 ${PARAMS.window} ${PARAMS.response} ${PARAMS.stale} ${to} ${s.l2Users}`;
   const { datum } = await ask(init);
   const tx = await lucid.newTx()
     .collectFrom([seed])
@@ -193,7 +199,9 @@ if (!state.init) {
     .pay.ToContract(address, { kind: 'inline', value: datum }, { lovelace: BASE, [unit]: 1n })
     .validFrom(from).validTo(to)
     .complete({ localUPLCEval: true });
-  await send('create the rollup', tx, to, (at) => ({ init, at, locked: '0' }));
+  // An earlier run may have paid the same payee.
+  const payeeHeld = String(await payeeHolds());
+  await send('create the rollup', tx, to, (at) => ({ init, at, locked: '0', payeeHeld }));
 } else {
   await ask(state.init);
   for (const c of state.commands) await ask(c);
@@ -237,9 +245,9 @@ const act = async (what, line) => {
   const at = await fetchOne(state.at, address);
   const locked = BigInt(state.locked) + BigInt(reply.in ?? 0) - BigInt(reply.out ?? 0);
   if (reply.out && reply.key_hash !== keyHash(payee)) throw new Error('a payout to someone else');
-  const build = ({ datum = reply.datum, kept = 0n, short = 0n, signer = operator, tagged = state.at } = {}) => {
+  const build = ({ datum = reply.datum, redeemer = reply.redeemer, kept = 0n, short = 0n, signer = operator, tagged = state.at } = {}) => {
     const tx = lucid.newTx()
-      .collectFrom([at], reply.redeemer)
+      .collectFrom([at], redeemer)
       .readFrom([scriptUtxo])
       .pay.ToContract(address, { kind: 'inline', value: datum }, { lovelace: BASE + locked - kept, [unit]: 1n })
       .validFrom(from).validTo(to);
@@ -254,6 +262,16 @@ const act = async (what, line) => {
     await refused('the contract left one lovelace short', () => build({ kept: 1n }));
     await refused('the old state kept', () => build({ datum: at.datum }));
     if (verb === 'commit') await refused('a batch the sequencer did not sign', () => build({ signer: null }));
+    if (verb === 'return') {
+      const a = Data.from(reply.redeemer);
+      const [key, amount, path, sigs] = a.fields;
+      const other = (...fields) => refused(`another return: ${fields}`, () =>
+        build({ redeemer: Data.to(new Constr(a.index, fields)) }));
+      await other(key, amount, path, [sigs[0], '', '']);
+      await other(key, amount, path, [sigs[0], sigs[0], '']);
+      await other(key, amount + 1n, path, sigs);
+      await other('ee'.repeat(32), amount, path, sigs);
+    }
     if (reply.out) {
       await refused('a payout one lovelace short', () => build({ short: 1n }));
       await refused('a payout tagged for another claim', () => build({ tagged: state.seed }));
@@ -295,11 +313,47 @@ await windowOver();
 await act('batch 3 is final', 'finalize');
 await act('Cardano pays Bob\'s 8 ada', 'claim 2');
 
-const info = await ask('info');
-const at = await fetchOne(state.at, address);
-const paid = (await lucid.utxosAt(payee)).reduce((n, u) => n + u.assets.lovelace, 0n);
-console.log(`the contract holds ${at.assets.lovelace - BASE} lovelace, the layer 2 owes ${info.owed}, the payee has ${paid}`);
-if (at.assets.lovelace - BASE !== BigInt(info.owed) || paid !== 18n * ADA) throw new Error('the books do not balance');
+const balanced = async (expected) => {
+  const info = await ask('info');
+  const at = await fetchOne(state.at, address);
+  const paid = (await payeeHolds()) - BigInt(state.payeeHeld);
+  console.log(`the contract holds ${at.assets.lovelace - BASE} lovelace, the layer 2 owes ${info.owed}, it paid out ${paid}`);
+  if (at.assets.lovelace - BASE !== BigInt(info.owed) || paid !== expected) throw new Error('the books do not balance');
+  return info;
+};
+
+// The way back. Carol, new to the layer 2, gets what the receiver gives back
+// on Midnight. `toMidnight` is what the Midnight side needs to know.
+if (!state.toMidnight) {
+  state.toMidnight = { ...(await balanced(18n * ADA)), returnKey: (await ask('key carol')).key };
+  save();
+}
+const { returnKey } = state.toMidnight;
+const PREVIEW = here('../results/preview-run.json');
+let back;
+if (!live) {
+  back = { index: 0, key: returnKey, amount: 4n * ADA };
+  back.sigs = [0, 2].reduce((l, i) => l.with(i, signReturn(s.attestors[i], policy, back)), ['-', '-', '-']);
+} else {
+  const midnight = existsSync(PREVIEW) ? JSON.parse(readFileSync(PREVIEW, 'utf8')) : {};
+  if (midnight.settlement !== address || !midnight.return) {
+    console.log('the Cardano side is ready: now `npm run preview`, then this again');
+    stop();
+    process.exit(0);
+  }
+  back = midnight.return;
+}
+if (back.key !== returnKey) throw new Error('a return for someone else');
+await act('two attestors bring 4 ada back from Midnight', `return carol ${back.amount} ${back.sigs.join(' ')}`);
+await act('batch 4: it opens Carol\'s account', 'commit');
+await say(`queue carol withdraw cardano ${to} ${4n * ADA}`);
+await act('batch 5: Carol leaves for Cardano', 'commit');
+await windowOver();
+await act('batch 4 is final', 'finalize');
+await act('batch 5 is final', 'finalize');
+await act('Cardano pays Carol\'s 4 ada', 'claim 3');
+
+const info = await balanced(22n * ADA);
 // A resumed run rebuilds the layer 2 from its commands. Check that this gives
 // the same one.
 const again = startNode();

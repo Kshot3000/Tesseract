@@ -99,6 +99,10 @@ test fraud_rotate() {
   accepts(vectors.fraud_rotate())
 }
 
+test no_fraud_inbox_longer() fail {
+  refuses(vectors.no_fraud_inbox_longer())
+}
+
 test fraud_overspend() {
   accepts(vectors.fraud_overspend())
 }
@@ -263,6 +267,10 @@ test finalize_again() fail {
   refuses(vectors.finalize_again())
 }
 
+test demand_final() fail {
+  refuses(vectors.demand_final())
+}
+
 test claim() {
   accepts(vectors.claim())
 }
@@ -389,6 +397,10 @@ test fraud_before_too_old() fail {
 
 test fraud_before_itself() fail {
   refuses(vectors.fraud_before_itself())
+}
+
+test fraud_before_made_up() fail {
+  refuses(vectors.fraud_before_made_up())
 }
 
 test timeout_oldest() {

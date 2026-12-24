@@ -194,6 +194,37 @@ fn cases() -> Cases {
         c.run(&format!("fraud_{kind}"), &mut q, &proof);
     }
 
+    {
+        // A forced record with a byte too many is a no-op, signed or not.
+        let (mut q, mut alice, _) = two_users(&mut c);
+        let short = Record::Transfer {
+            from: 0,
+            to: 1,
+            amount: ADA,
+        }
+        .encode();
+        let mut long = short.clone();
+        long.push(0);
+        let sig = alice.key.sign(&q.id, 0, 0, 0, &long).unwrap();
+        q.force(&long, &sig);
+        let pre = q.ledger.clone();
+        q.commit(&[]);
+        assert_eq!(q.ledger.accounts, pre.accounts);
+        let ctx = Settlement::context(&q.batches.live[0], &q.id);
+        // With the accounts it would need opened all the same.
+        let mut w = pre.witness(&ctx, &short, &q.inbox);
+        let inbox = pre.witness(&ctx, &[0], &q.inbox);
+        (w.msg, w.msg_path) = (inbox.msg, inbox.msg_path);
+        let a = Action::Fraud {
+            batch: q.batches.open(2).unwrap(),
+            before: None,
+            step: 0,
+            open: Box::new(StepOpening::new(&q.posted[0].entries, 0, pre.state.clone())),
+            witnesses: vec![w],
+        };
+        c.add("no_fraud_inbox_longer", &q, &q.env(), &a);
+    }
+
     // Records that are not allowed: convicted whatever root they claim.
     let far = Record::Transfer {
         from: 0,
@@ -407,13 +438,20 @@ fn cases() -> Cases {
         env,
         action: a,
     });
-    let end = r.batches.finalize().unwrap();
+    let last = r.batches.clone();
+    let end = last.finalize().unwrap();
     c.add("finalize_early", &r, &after(close), &end);
     r.now = close + 1;
     let env = r.env();
     c.add("finalize", &r, &env, &end);
     r.finalize_as(&env).expect("finalise");
     c.add("finalize_again", &r, &env, &end);
+    c.add(
+        "demand_final",
+        &r,
+        &after(close - MINUTE),
+        &last.demand(2, (5, 0)).unwrap(),
+    );
 
     // Withdrawal 0 is Bob's forced exit, 1 Alice's, 2 goes to Midnight.
     let claim = r.claim_action(1);
@@ -803,6 +841,11 @@ fn pending(c: &mut Cases) {
     ] {
         c.add(name, &r, &env, &with(&proof, other));
     }
+    let mut a = proof.clone();
+    if let Action::Fraud { before, .. } = &mut a {
+        before.as_mut().unwrap().batch.tip.post_root = [0x66; 32];
+    }
+    c.add("fraud_before_made_up", &r, &env, &a);
     // The oldest was built on a final batch, not on a pending one.
     let mut q = demanded(&r, first);
     q.now += q.l1.params.response + 2 * MINUTE;

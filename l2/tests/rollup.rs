@@ -578,7 +578,8 @@ fn time_rules() {
 }
 
 /// Random honest traffic: every batch replays clean, and the contract always
-/// holds exactly what it owes.
+/// holds exactly what it owes. Returns from Midnight mix in, at any amount the
+/// attestors care to sign.
 #[test]
 fn funds_are_conserved() {
     let mut r = Rollup::default();
@@ -590,6 +591,7 @@ fn funds_are_conserved() {
     r.finalize();
     let mut seed: Hash = [42; 32];
     let mut paid = 0;
+    let (mut back, mut tried) = (0, [0; 2]);
     for _ in 0..12 {
         let mut txs = vec![];
         let mut l = r.ledger.clone();
@@ -631,8 +633,23 @@ fn funds_are_conserved() {
             assert_eq!(r.owed(), r.locked);
         }
         paid = r.final_ledger.withdrawals.len() as u64;
+        let crossed: u64 = r
+            .final_ledger
+            .withdrawals
+            .iter()
+            .filter(|w| w.chain == CHAIN_MIDNIGHT)
+            .map(|w| w.amount)
+            .sum();
+        let amount = MIN_AMOUNT + u64::from(seed[7]) * 20_000;
+        let fits = back + amount <= crossed;
+        let a = r.return_action(seed, amount, &[0, 1, 2]);
+        assert_eq!(r.return_as(&r.env(), &a).is_ok(), fits);
+        back += if fits { amount } else { 0 };
+        tried[usize::from(fits)] += 1;
+        assert_eq!(r.owed(), r.locked);
     }
     assert!(paid > 10);
+    assert!(tried[0] > 1 && tried[1] > 1, "{tried:?}");
 }
 
 /// Alice sends `amount` to Midnight in a batch of its own, not yet final.

@@ -112,6 +112,7 @@ fn batch(b: &Batch) -> Data {
             bytes(&b.steps_root),
             Int(b.steps),
             bytes(&b.wd_root),
+            Int(b.to_midnight),
             Int(b.inbox_done),
             Int(b.inbox_len),
             bytes(&b.inbox_root),
@@ -135,6 +136,8 @@ pub fn settlement(s: &Settlement) -> Data {
                 0,
                 vec![
                     bytes(&p.sequencer),
+                    List(p.attestors.iter().map(|k| bytes(k)).collect()),
+                    Int(p.quorum),
                     Int(p.window),
                     Int(p.response),
                     Int(p.stale),
@@ -143,6 +146,8 @@ pub fn settlement(s: &Settlement) -> Data {
             Int(s.inbox_len),
             bytes(&s.inbox_root),
             bytes(&s.claimed_root),
+            Int(s.returns),
+            Int(s.returned),
             Int(s.progress_at),
             batch(&s.finalized),
             List(s.pending.iter().map(batch).collect()),
@@ -159,6 +164,7 @@ fn state(s: &State) -> Data {
             bytes(&s.wd_root),
             Int(s.wd_count),
             Int(s.inbox_count),
+            Int(s.to_midnight),
         ],
     )
 }
@@ -258,6 +264,20 @@ pub fn action(a: &Action) -> Data {
                 Int(*amount),
                 path(p),
                 path(claimed_path),
+            ],
+        ),
+        Action::Return {
+            key,
+            amount,
+            path: p,
+            sigs,
+        } => Constr(
+            9,
+            vec![
+                bytes(key),
+                Int(*amount),
+                path(p),
+                List(sigs.iter().map(|s| bytes(s)).collect()),
             ],
         ),
     }

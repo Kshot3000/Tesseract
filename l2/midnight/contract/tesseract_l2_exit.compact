@@ -1,12 +1,16 @@
 // The Midnight side of the Tesseract layer 2 (docs/layer2.md): pays a layer 2
 // withdrawal to a Midnight address, as a token backed one for one by lovelace
-// locked in the Cardano settlement contract.
+// locked in the Cardano settlement contract, and takes the token back from
+// whoever wants the lovelace on the layer 2 again.
 //
 // Midnight cannot read Cardano. What this contract knows about the layer 2
 // is one value, the withdrawal root of a batch that is final on Cardano, and
 // it takes the word of a quorum of attestors for it. That is a trust
 // assumption the Cardano side does not have: a dishonest quorum can mint
 // tokens nothing backs. It cannot touch the lovelace.
+//
+// The way back is `giveBack`. The attestors sign each entry of `returns` for
+// the Cardano contract, which opens the account.
 //
 // Anyone may call `claim`: the amount and the receiver come from the Merkle
 // tree. So whoever holds DUST can pay for it, and the receiver needs none.
@@ -32,6 +36,15 @@ export ledger spoken: Set<Bytes<32>>;
 
 // Indices of the withdrawals already paid.
 export ledger claimed: Set<Uint<64>>;
+
+// Tokens given back, in order: `returns[i]` for i < returnCount.
+export struct Return {
+  // Commitment to the key of the layer 2 account to open.
+  key: Bytes<32>,
+  amount: Uint<64>,
+}
+export ledger returns: Map<Uint<64>, Return>;
+export ledger returnCount: Uint<64>;
 
 witness attestorSecret(): Bytes<32>;
 
@@ -101,6 +114,10 @@ export pure circuit rootOf(leaf: Bytes<32>, path: Vector<20, Sibling>): Bytes<32
   return fold(up, leaf, path);
 }
 
+pure circuit token(): Bytes<32> {
+  return pad(32, "tesseract/l2/ada");
+}
+
 // Mint `amount` to `dest` for the layer 2 withdrawal `index`. The path's
 // directions need no check against `index`: the leaf holds the index, and the
 // layer 2 puts each index in the tree once.
@@ -111,6 +128,17 @@ export circuit claim(index: Uint<64>, dest: Bytes<32>, amount: Uint<64>,
   assert(disclose(rootOf(withdrawalLeaf(index, dest, amount), path)) == withdrawalRoot,
          "not a final withdrawal to Midnight");
   claimed.insert(i);
-  mintUnshieldedToken(pad(32, "tesseract/l2/ada"), disclose(amount),
+  mintUnshieldedToken(token(), disclose(amount),
                       right<ContractAddress, UserAddress>(UserAddress { bytes: disclose(dest) }));
+}
+
+// Take `amount` tokens for a new layer 2 account under `key`. This contract
+// has no way to send them on, so they are out of use for good.
+export circuit giveBack(key: Bytes<32>, amount: Uint<64>): [] {
+  // The Cardano contract takes returns in order and none below this, so a
+  // smaller one here would hold up every later one.
+  assert(disclose(amount) >= 2000000, "less than 2 ada");
+  receiveUnshielded(tokenType(token(), kernel.self()), disclose(amount));
+  returns.insert(returnCount, disclose(Return { key: key, amount: amount }));
+  returnCount = (returnCount + 1) as Uint<64>;
 }

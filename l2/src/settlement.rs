@@ -5,6 +5,8 @@
 //! is the same function, and the generated vectors check that both produce
 //! the same next record.
 
+use ed25519_dalek::{Signature, VerifyingKey};
+
 use crate::hash::{h, Hash};
 use crate::key::SIG_LEN;
 use crate::smt::{self, empty_leaf, node, Smt};
@@ -24,6 +26,10 @@ pub const MAX_VALIDITY_MS: u64 = 3_600_000;
 pub struct Params {
     /// Payment key hash that may commit while the rollup makes progress.
     pub sequencer: [u8; 28],
+    /// Ed25519 keys whose word is taken for what happened on Midnight, and
+    /// how many of them must agree.
+    pub attestors: [[u8; 32]; 3],
+    pub quorum: u64,
     /// How long a batch can have its signatures demanded, in ms.
     pub window: u64,
     /// How long the answer to a challenge may take, in ms.
@@ -49,8 +55,9 @@ pub struct Batch {
     /// Root over the posted entries, and how many there are.
     pub steps_root: Hash,
     pub steps: u64,
-    /// The withdrawal tree after the batch.
+    /// The withdrawal tree after the batch, and `State::to_midnight`.
     pub wd_root: Hash,
+    pub to_midnight: u64,
     /// Inbox messages consumed by the end of the batch.
     pub inbox_done: u64,
     /// The inbox when the batch was committed.
@@ -67,6 +74,9 @@ pub struct Settlement {
     pub inbox_root: Hash,
     /// Claimed withdrawals: a tree with a non-empty leaf at each index paid.
     pub claimed_root: Hash,
+    /// Returns from Midnight taken in so far, and the lovelace they carried.
+    pub returns: u64,
+    pub returned: u64,
     /// When a batch last became final.
     pub progress_at: u64,
     pub finalized: Batch,
@@ -92,6 +102,32 @@ pub fn steps_root(entries: &[Vec<u8>]) -> Hash {
         level = level.chunks(2).map(|c| node(&c[0], &c[1])).collect();
     }
     level[0]
+}
+
+/// What an attestor signs for return number `index` from Midnight.
+pub fn return_digest(rollup: &[u8], index: u64, key: &Hash, amount: u64) -> Hash {
+    h(
+        "tesseract/l2/return",
+        &[&[rollup, &index.to_le_bytes(), key, &amount.to_le_bytes()].concat()],
+    )
+}
+
+/// How many attestors signed. `sigs[i]` belongs to attestor `i`, and is empty
+/// if there is none; one that is there must verify.
+fn attested(attestors: &[[u8; 32]; 3], digest: &Hash, sigs: &[Vec<u8>]) -> Result<u64, Rejected> {
+    ensure(sigs.len() == 3, "one signature or blank per attestor")?;
+    let mut n = 0;
+    for (key, sig) in attestors.iter().zip(sigs) {
+        if sig.is_empty() {
+            continue;
+        }
+        let ok = VerifyingKey::from_bytes(key)
+            .and_then(|k| k.verify_strict(digest, &Signature::from_slice(sig)?))
+            .is_ok();
+        ensure(ok, "attestor signature does not verify")?;
+        n += 1;
+    }
+    Ok(n)
 }
 
 /// The leaf that marks a withdrawal as paid.
@@ -174,6 +210,14 @@ pub enum Action {
         path: Vec<Hash>,
         claimed_path: Vec<Hash>,
     },
+    /// Take in the next return from Midnight, on the attestors' word. Its
+    /// lovelace never left the contract.
+    Return {
+        key: Hash,
+        amount: u64,
+        path: Vec<Hash>,
+        sigs: Vec<Vec<u8>>,
+    },
 }
 
 /// What the transaction around the action shows.
@@ -220,15 +264,21 @@ fn replace(
 }
 
 impl Params {
-    /// An honest sequencer must be able to finalise before `stale` runs out.
+    /// An honest sequencer must be able to finalise before `stale` runs out,
+    /// and two quorums must share an attestor.
     pub fn sane(&self) -> bool {
-        self.window > 0 && self.response > 0 && self.stale > self.window + self.response
+        let [a, b, c] = &self.attestors;
+        self.window > 0
+            && self.response > 0
+            && self.stale > self.window + self.response
+            && (a != b && b != c && a != c)
+            && (self.quorum == 2 || self.quorum == 3)
     }
 }
 
 impl Settlement {
     pub fn genesis(params: Params, now: u64) -> Self {
-        assert!(params.sane(), "parameters let an honest sequencer go stale");
+        assert!(params.sane(), "unsafe parameters");
         let e = smt::empty_root(TREE_DEPTH);
         let root = State::genesis().root();
         Settlement {
@@ -236,6 +286,8 @@ impl Settlement {
             inbox_len: 0,
             inbox_root: e,
             claimed_root: e,
+            returns: 0,
+            returned: 0,
             progress_at: now,
             finalized: Batch {
                 number: 0,
@@ -244,6 +296,7 @@ impl Settlement {
                 steps_root: empty_leaf(),
                 steps: 0,
                 wd_root: e,
+                to_midnight: 0,
                 inbox_done: 0,
                 inbox_len: 0,
                 inbox_root: e,
@@ -356,6 +409,7 @@ impl Settlement {
                     steps_root: steps_root(entries),
                     steps: entries.len() as u64,
                     wd_root: post.wd_root,
+                    to_midnight: post.to_midnight,
                     inbox_done: post.inbox_count,
                     inbox_len: self.inbox_len,
                     inbox_root: self.inbox_root,
@@ -481,6 +535,29 @@ impl Settlement {
                     key_hash: dest[..28].try_into().unwrap(),
                     amount: *amount,
                 };
+            }
+            Action::Return {
+                key,
+                amount,
+                path,
+                sigs,
+            } => {
+                ensure(*amount >= MIN_AMOUNT, "return too small")?;
+                // The attestors are trusted with what is on Midnight, and
+                // with nothing else: no more comes back than went out.
+                ensure(
+                    u128::from(self.returned) + u128::from(*amount)
+                        <= u128::from(self.finalized.to_midnight),
+                    "more than went to Midnight",
+                )?;
+                let digest = return_digest(&env.rollup, self.returns, key, *amount);
+                ensure(
+                    attested(&self.params.attestors, &digest, sigs)? >= self.params.quorum,
+                    "no quorum",
+                )?;
+                s.push_inbox(&deposit_msg(key, *amount), path)?;
+                s.returns += 1;
+                s.returned += amount;
             }
         }
         Ok((s, funds))

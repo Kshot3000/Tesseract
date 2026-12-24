@@ -15,7 +15,7 @@ use tesseract::wots::{self, Sha256};
 use tesseract_l2::hash::{hex, Hash};
 use tesseract_l2::key::{self, KEY_DEPTH};
 use tesseract_l2::plutus;
-use tesseract_l2::settlement::{entry, Action, Env, Funds, Settlement, StepOpening};
+use tesseract_l2::settlement::{entry, return_digest, Action, Env, Funds, Settlement, StepOpening};
 use tesseract_l2::sim::{cardano_dest, Rollup, User, MINUTE};
 use tesseract_l2::state::*;
 use tesseract_l2::watcher::{self, Built};
@@ -434,6 +434,8 @@ fn cases() -> Cases {
         },
     );
 
+    returns(&mut c);
+
     // As many transfers as fit one Cardano transaction.
     let (q, full) = transfers(FULL_BATCH);
     c.add("commit_full", &q, &q.env(), &full);
@@ -472,6 +474,106 @@ fn cases() -> Cases {
         },
     );
     c
+}
+
+/// Returns from Midnight: 7 ada went there in a final batch, 6 more in one
+/// that is not final yet.
+fn returns(c: &mut Cases) {
+    let (mut r, mut alice, _) = two_users(c);
+    for amount in [7 * ADA, 6 * ADA] {
+        let out = withdraw(0, CHAIN_MIDNIGHT, [0x3d; 32], amount);
+        let tx = alice.sign(&r.id, &r.ledger, &out);
+        assert_eq!(r.commit(&[tx]), 0);
+        if amount == 7 * ADA {
+            r.finalize();
+        }
+    }
+    let key = [0xce; 32];
+    let env = r.env();
+    let good = r.return_action(key, 3 * ADA, &[0, 2]);
+    let Action::Return { sigs, .. } = good.clone() else {
+        unreachable!()
+    };
+    let with = |sigs: Vec<Vec<u8>>| r.return_with(key, 3 * ADA, sigs);
+    let blank = Vec::new;
+    let mut bent = sigs.clone();
+    bent[2][5] ^= 1;
+    let mut elsewhere = env.clone();
+    elsewhere.rollup = vec![0xa2; 28];
+    for (name, env, a) in [
+        (
+            "return_by_all",
+            &env,
+            r.return_action(key, 3 * ADA, &[0, 1, 2]),
+        ),
+        (
+            "return_all_of_it",
+            &env,
+            r.return_action(key, 7 * ADA, &[0, 1]),
+        ),
+        (
+            "return_more_than_final",
+            &env,
+            r.return_action(key, 7 * ADA + 1, &[0, 1, 2]),
+        ),
+        (
+            "return_too_small",
+            &env,
+            r.return_action(key, MIN_AMOUNT - 1, &[0, 1]),
+        ),
+        (
+            "return_one_attestor",
+            &env,
+            r.return_action(key, 3 * ADA, &[1]),
+        ),
+        (
+            "return_unsigned",
+            &env,
+            with(vec![blank(), blank(), blank()]),
+        ),
+        (
+            "return_one_attestor_twice",
+            &env,
+            with(vec![sigs[0].clone(), sigs[0].clone(), blank()]),
+        ),
+        (
+            "return_extra_signature",
+            &env,
+            with([sigs.clone(), vec![sigs[0].clone()]].concat()),
+        ),
+        (
+            "return_missing_blank",
+            &env,
+            with(vec![sigs[0].clone(), sigs[2].clone()]),
+        ),
+        ("return_bent", &env, with(bent)),
+        (
+            "return_other_amount",
+            &env,
+            r.return_with(key, 4 * ADA, sigs.clone()),
+        ),
+        (
+            "return_other_key",
+            &env,
+            r.return_with([0xcf; 32], 3 * ADA, sigs.clone()),
+        ),
+        ("return_other_rollup", &elsewhere, good.clone()),
+    ] {
+        c.add(name, &r, env, &a);
+    }
+    c.add("return", &r, &env, &good);
+    r.return_as(&env, &good).expect("return");
+    let env = r.env();
+    let again = r.return_with(key, 3 * ADA, sigs);
+    c.add("return_replayed", &r, &env, &again);
+    let rest = r.return_action(key, 4 * ADA + 1, &[0, 1]);
+    c.add("return_past_the_cap", &r, &env, &rest);
+    let rest = r.return_action(key, 4 * ADA, &[1, 2]);
+    c.add("return_up_to_the_cap", &r, &env, &rest);
+    // The batch that takes it in.
+    let b = r.build(&[]);
+    let commit = watcher::commit(&b, &r.ledger.state);
+    c.run("commit_return", &mut r, &commit);
 }
 
 fn ans_owned(base: &tesseract_l2::ledger::Ledger, r: &Rollup, b: &Built, i: usize) -> Action {
@@ -680,14 +782,15 @@ fn midnight() -> String {
     let mut o = String::from("{\n");
     write!(
         o,
-        "  \"generated_by\": \"cargo run --release --bin vectors\",\n  \"batch\": {},\n  \"state_root\": \"{}\",\n  \"state\": {{\n    \"accounts_root\": \"{}\",\n    \"account_count\": {},\n    \"wd_root\": \"{}\",\n    \"wd_count\": {},\n    \"inbox_count\": {}\n  }},\n  \"withdrawals\": [\n",
+        "  \"generated_by\": \"cargo run --release --bin vectors\",\n  \"batch\": {},\n  \"state_root\": \"{}\",\n  \"state\": {{\n    \"accounts_root\": \"{}\",\n    \"account_count\": {},\n    \"wd_root\": \"{}\",\n    \"wd_count\": {},\n    \"inbox_count\": {},\n    \"to_midnight\": {}\n  }},\n  \"withdrawals\": [\n",
         r.l1.finalized.number,
         hex(&s.root()),
         hex(&s.accounts_root),
         s.account_count,
         hex(&s.wd_root),
         s.wd_count,
-        s.inbox_count
+        s.inbox_count,
+        s.to_midnight
     )
     .unwrap();
     let ws: Vec<String> = r
@@ -712,7 +815,16 @@ fn midnight() -> String {
             )
         })
         .collect();
-    write!(o, "{}\n  ]\n}}\n", ws.join(",\n")).unwrap();
+    let (key, amount) = ([0xce; 32], 3 * ADA);
+    write!(
+        o,
+        "{}\n  ],\n  \"return\": {{\n    \"rollup\": \"{}\",\n    \"index\": 1,\n    \"key\": \"{}\",\n    \"amount\": {amount},\n    \"digest\": \"{}\"\n  }}\n}}\n",
+        ws.join(",\n"),
+        hex(&r.id),
+        hex(&key),
+        hex(&return_digest(&r.id, 1, &key, amount)),
+    )
+    .unwrap();
     o
 }
 

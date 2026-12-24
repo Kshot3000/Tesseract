@@ -3,10 +3,14 @@
 
 use std::collections::VecDeque;
 
+use ed25519_dalek::{Signer, SigningKey};
+
 use crate::hash::{h, Hash};
 use crate::key::AccountKey;
 use crate::ledger::{Inbox, Ledger};
-use crate::settlement::{claimed_leaf, Action, Env, Funds, Params, Rejected, Settlement};
+use crate::settlement::{
+    claimed_leaf, return_digest, Action, Env, Funds, Params, Rejected, Settlement,
+};
 use crate::smt::Smt;
 use crate::state::{deposit_msg, forced_msg, Context, Record, CHAIN_CARDANO, TREE_DEPTH};
 use crate::watcher::{self, Built};
@@ -14,10 +18,17 @@ use crate::watcher::{self, Built};
 pub const SEQUENCER: [u8; 28] = [0x5e; 28];
 pub const MINUTE: u64 = 60_000;
 
+/// Attestor `i` of the tests.
+pub fn attestor(i: u8) -> SigningKey {
+    SigningKey::from_bytes(&h("tesseract/l2/demo-attestor", &[&[i]]))
+}
+
 /// Test parameters, not a recommendation.
 pub fn params() -> Params {
     Params {
         sequencer: SEQUENCER,
+        attestors: [0, 1, 2].map(|i| attestor(i).verifying_key().to_bytes()),
+        quorum: 2,
         window: 60 * MINUTE,
         response: 30 * MINUTE,
         stale: 240 * MINUTE,
@@ -134,6 +145,39 @@ impl Rollup {
         Ok(a)
     }
 
+    /// The next return from Midnight, signed by the attestors in `who`.
+    pub fn return_action(&self, key: Hash, amount: u64, who: &[u8]) -> Action {
+        let digest = return_digest(&self.id, self.l1.returns, &key, amount);
+        let sigs = (0..3)
+            .map(|i| {
+                if who.contains(&i) {
+                    attestor(i).sign(&digest).to_vec()
+                } else {
+                    vec![]
+                }
+            })
+            .collect();
+        self.return_with(key, amount, sigs)
+    }
+
+    pub fn return_with(&self, key: Hash, amount: u64, sigs: Vec<Vec<u8>>) -> Action {
+        Action::Return {
+            key,
+            amount,
+            path: self.inbox.tree.path(self.inbox.msgs.len() as u64),
+            sigs,
+        }
+    }
+
+    pub fn return_as(&mut self, env: &Env, a: &Action) -> Result<(), Rejected> {
+        let Action::Return { key, amount, .. } = a else {
+            panic!("not a return");
+        };
+        self.submit_as(env, a)?;
+        self.inbox.push(deposit_msg(key, *amount));
+        Ok(())
+    }
+
     pub fn force_action(&self, record: &[u8], sig: &[u8]) -> Action {
         Action::Force {
             msg: forced_msg(sig, record),
@@ -234,7 +278,7 @@ impl Rollup {
     }
 
     /// What the contract owes: balances, withdrawals not yet paid on
-    /// Cardano, and deposits not yet consumed.
+    /// Cardano or not yet back from Midnight, and deposits not yet consumed.
     pub fn owed(&self) -> u64 {
         let balances: u64 = self.ledger.accounts.iter().map(|a| a.balance).sum();
         let withdrawals: u64 = self
@@ -249,7 +293,7 @@ impl Rollup {
             .filter(|m| m[0] == 0)
             .map(|m| u64::from_le_bytes(m[33..41].try_into().unwrap()))
             .sum();
-        balances + withdrawals + waiting
+        balances + withdrawals + waiting - self.l1.returned
     }
 }
 

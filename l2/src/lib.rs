@@ -11,7 +11,7 @@
 //! * [`settlement`]: a reference model of the Cardano contract.
 //! * [`watcher`]: replays posted batches and builds the fraud proof.
 //!
-//! NOT FOR PRODUCTION. Not audited, not deployed, testnet-shaped only.
+//! NOT FOR PRODUCTION. Not audited, test networks only.
 
 pub mod hash;
 pub mod key;

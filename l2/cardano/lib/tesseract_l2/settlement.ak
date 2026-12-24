@@ -3,7 +3,7 @@
 
 use aiken/builtin.{
   append_bytearray, cons_bytearray, index_bytearray, length_of_bytearray,
-  sha2_256, slice_bytearray,
+  sha2_256, slice_bytearray, verify_ed25519_signature,
 }
 use aiken/collection/list
 use tesseract_l2/hash.{h1, prefix, u64}
@@ -22,6 +22,8 @@ pub const max_validity_ms: Int = 3600000
 
 const step_prefix: ByteArray = prefix("tesseract/l2/step")
 
+const return_prefix: ByteArray = prefix("tesseract/l2/return")
+
 pub const claimed_leaf: ByteArray = sha2_256(prefix("tesseract/l2/claimed"))
 
 /// Root of an empty tree of depth 20.
@@ -30,6 +32,8 @@ pub const empty_root: ByteArray =
 
 pub type Params {
   sequencer: ByteArray,
+  attestors: List<ByteArray>,
+  quorum: Int,
   window: Int,
   response: Int,
   stale: Int,
@@ -47,6 +51,7 @@ pub type Batch {
   steps_root: ByteArray,
   steps: Int,
   wd_root: ByteArray,
+  to_midnight: Int,
   inbox_done: Int,
   inbox_len: Int,
   inbox_root: ByteArray,
@@ -59,6 +64,8 @@ pub type Settlement {
   inbox_len: Int,
   inbox_root: ByteArray,
   claimed_root: ByteArray,
+  returns: Int,
+  returned: Int,
   progress_at: Int,
   finalized: Batch,
   pending: List<Batch>,
@@ -94,6 +101,12 @@ pub type Action {
     path: List<ByteArray>,
     claimed_path: List<ByteArray>,
   }
+  Return {
+    key: ByteArray,
+    amount: Int,
+    path: List<ByteArray>,
+    sigs: List<ByteArray>,
+  }
 }
 
 /// What the transaction around the action shows.
@@ -115,6 +128,11 @@ pub fn genesis(params: Params, now: Int) -> Settlement {
   expect length_of_bytearray(params.sequencer) == 28
   expect params.window > 0 && params.response > 0
   expect params.stale > params.window + params.response
+  // Two quorums always share an attestor.
+  expect [a, b, c] = params.attestors
+  expect list.all(params.attestors, fn(k) { length_of_bytearray(k) == 32 })
+  expect a != b && b != c && a != c
+  expect params.quorum == 2 || params.quorum == 3
   let root = state_root(
     State {
       accounts_root: empty_root,
@@ -122,6 +140,7 @@ pub fn genesis(params: Params, now: Int) -> Settlement {
       wd_root: empty_root,
       wd_count: 0,
       inbox_count: 0,
+      to_midnight: 0,
     },
   )
   Settlement {
@@ -129,6 +148,8 @@ pub fn genesis(params: Params, now: Int) -> Settlement {
     inbox_len: 0,
     inbox_root: empty_root,
     claimed_root: empty_root,
+    returns: 0,
+    returned: 0,
     progress_at: now,
     finalized: Batch {
       number: 0,
@@ -137,6 +158,7 @@ pub fn genesis(params: Params, now: Int) -> Settlement {
       steps_root: empty_leaf,
       steps: 0,
       wd_root: empty_root,
+      to_midnight: 0,
       inbox_done: 0,
       inbox_len: 0,
       inbox_root: empty_root,
@@ -262,6 +284,31 @@ fn min(a: Int, b: Int) -> Int {
   }
 }
 
+/// How many attestors signed. There is one signature per attestor, in order,
+/// empty if there is none; one that is there must verify.
+fn attested(
+  attestors: List<ByteArray>,
+  digest: ByteArray,
+  sigs: List<ByteArray>,
+) -> Int {
+  when attestors is {
+    [] -> {
+      expect sigs == []
+      0
+    }
+    [key, ..others] -> {
+      expect [sig, ..rest] = sigs
+      let n = attested(others, digest, rest)
+      if sig == "" {
+        n
+      } else {
+        expect verify_ed25519_signature(key, digest, sig)
+        n + 1
+      }
+    }
+  }
+}
+
 /// The record after `action`, and the funds it moves.
 pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
   when action is {
@@ -302,6 +349,7 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
         steps_root: root_of(leaves),
         steps: list.length(entries),
         wd_root: post.wd_root,
+        to_midnight: post.to_midnight,
         inbox_done: post.inbox_count,
         inbox_len: s.inbox_len,
         inbox_root: s.inbox_root,
@@ -400,6 +448,28 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
           ),
         },
         Out { key_hash: slice_bytearray(0, 28, dest), amount },
+      )
+    }
+    Return { key, amount, path, sigs } -> {
+      expect amount >= min_amount
+      expect length_of_bytearray(key) == 32
+      // The attestors are trusted with what is on Midnight, and with nothing
+      // else: no more comes back than went out.
+      let returned = s.returned + amount
+      expect returned <= s.finalized.to_midnight
+      let payload = append_bytearray(key, u64(amount))
+      let digest = h1(
+        return_prefix,
+        append_bytearray(env.rollup, append_bytearray(u64(s.returns), payload)),
+      )
+      expect attested(s.params.attestors, digest, sigs) >= s.params.quorum
+      (
+        Settlement {
+          ..push_inbox(s, cons_bytearray(0, payload), path),
+          returns: s.returns + 1,
+          returned,
+        },
+        Still,
       )
     }
   }

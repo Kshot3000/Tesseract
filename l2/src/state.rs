@@ -88,7 +88,7 @@ pub fn inbox_leaf(msg: &[u8]) -> Hash {
     h("tesseract/l2/inbox", &[msg])
 }
 
-/// Everything the layer 2 knows, in 88 bytes. Accounts and withdrawals fill
+/// Everything the layer 2 knows, in 96 bytes. Accounts and withdrawals fill
 /// their trees from the left, so the counts say which leaves are in use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
@@ -98,6 +98,9 @@ pub struct State {
     pub wd_count: u64,
     /// Inbox messages consumed.
     pub inbox_count: u64,
+    /// All lovelace ever withdrawn to Midnight: the most that may ever come
+    /// back from there.
+    pub to_midnight: u64,
 }
 
 impl State {
@@ -109,16 +112,18 @@ impl State {
             wd_root: e,
             wd_count: 0,
             inbox_count: 0,
+            to_midnight: 0,
         }
     }
 
     pub fn root(&self) -> Hash {
-        let mut b = Vec::with_capacity(88);
+        let mut b = Vec::with_capacity(96);
         b.extend_from_slice(&self.accounts_root);
         b.extend_from_slice(&self.account_count.to_le_bytes());
         b.extend_from_slice(&self.wd_root);
         b.extend_from_slice(&self.wd_count.to_le_bytes());
         b.extend_from_slice(&self.inbox_count.to_le_bytes());
+        b.extend_from_slice(&self.to_midnight.to_le_bytes());
         h("tesseract/l2/state", &[&b])
     }
 }
@@ -233,7 +238,8 @@ impl Record {
     }
 }
 
-/// Inbox message `0 || key || amount`: a deposit that opens an account.
+/// Inbox message `0 || key || amount`: a deposit, or a return from Midnight,
+/// that opens an account.
 pub fn deposit_msg(key: &Hash, amount: u64) -> Vec<u8> {
     let mut b = vec![0];
     b.extend_from_slice(key);
@@ -499,6 +505,10 @@ fn signed(
             if !dest_ok || *amount < MIN_AMOUNT || pre.wd_count >> TREE_DEPTH != 0 {
                 return Ok(Invalid);
             }
+            let crossing = if *chain == CHAIN_MIDNIGHT { *amount } else { 0 };
+            let Some(to_midnight) = pre.to_midnight.checked_add(crossing) else {
+                return Ok(Invalid);
+            };
             Ok(Valid(State {
                 wd_root: update(
                     &pre.wd_root,
@@ -508,6 +518,7 @@ fn signed(
                     &withdrawal_leaf(pre.wd_count, *chain, dest, *amount),
                 )?,
                 wd_count: pre.wd_count + 1,
+                to_midnight,
                 ..mid
             }))
         }

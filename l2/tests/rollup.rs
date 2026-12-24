@@ -634,3 +634,111 @@ fn funds_are_conserved() {
     }
     assert!(paid > 10);
 }
+
+/// Alice sends `amount` to Midnight in a batch of its own, not yet final.
+fn cross(r: &mut Rollup, alice: &mut User, amount: u64) {
+    let out = Record::Withdraw {
+        from: alice.index,
+        chain: CHAIN_MIDNIGHT,
+        dest: [0x3d; 32],
+        amount,
+    };
+    let tx = alice.sign(&r.id, &r.ledger, &out);
+    assert_eq!(r.commit(&[tx]), 0);
+}
+
+#[test]
+fn a_return_from_midnight_can_be_spent_and_paid_out() {
+    let (mut r, mut alice, _) = two_users();
+    cross(&mut r, &mut alice, 20 * ADA);
+    r.finalize();
+    let locked = r.locked;
+
+    // Carol got the tokens on Midnight and has never been on this layer 2.
+    let mut carol = User::new("carol", 2);
+    let back = r.return_action(carol.key.commitment(), 15 * ADA, &[0, 1]);
+    let env = Env {
+        signers: vec![],
+        ..r.env()
+    };
+    r.return_as(&env, &back).expect("anyone may submit it");
+    assert_eq!((r.locked, r.owed()), (locked, locked));
+    r.commit(&[]);
+    r.finalize();
+    assert_eq!(r.final_ledger.accounts[2].balance, 15 * ADA);
+    assert_eq!(r.owed(), r.locked);
+
+    let out = Record::Withdraw {
+        from: 2,
+        chain: CHAIN_CARDANO,
+        dest: cardano_dest([0xca; 28]),
+        amount: 15 * ADA,
+    };
+    let tx = carol.sign(&r.id, &r.ledger, &out);
+    r.commit(&[tx]);
+    r.finalize();
+    r.claim(1).expect("paid");
+    assert_eq!(r.locked, locked - 15 * ADA);
+    assert_eq!(r.owed(), r.locked);
+}
+
+#[test]
+fn a_dishonest_quorum_gets_no_more_than_went_to_midnight() {
+    let (mut r, mut alice, _) = two_users();
+    let all = [0, 1, 2];
+    let env = r.env();
+    let made_up = r.return_action([1; 32], MIN_AMOUNT, &all);
+    assert!(r.return_as(&env, &made_up).is_err(), "nothing went out");
+
+    cross(&mut r, &mut alice, 20 * ADA);
+    let early = r.return_action([1; 32], MIN_AMOUNT, &all);
+    assert!(r.return_as(&env, &early).is_err(), "not final yet");
+    r.finalize();
+
+    // A withdrawal to Cardano does not raise the cap.
+    let out = Record::Withdraw {
+        from: 0,
+        chain: CHAIN_CARDANO,
+        dest: cardano_dest([0xa0; 28]),
+        amount: 30 * ADA,
+    };
+    let tx = alice.sign(&r.id, &r.ledger, &out);
+    r.commit(&[tx]);
+    r.finalize();
+
+    let mut taken = 0;
+    for amount in [12 * ADA, 9 * ADA, 8 * ADA, MIN_AMOUNT] {
+        let a = r.return_action([taken as u8; 32], amount, &all);
+        let env = r.env();
+        if r.return_as(&env, &a).is_ok() {
+            taken += amount;
+        }
+    }
+    assert_eq!(taken, 20 * ADA);
+    r.commit(&[]);
+    r.finalize();
+    assert_eq!(r.owed(), r.locked, "everyone else is still covered");
+}
+
+#[test]
+fn a_batch_cannot_overstate_what_went_to_midnight() {
+    let (mut r, mut alice, _) = two_users();
+    // A withdrawal to Cardano posted as if it had gone to Midnight.
+    let out = Record::Withdraw {
+        from: 0,
+        chain: CHAIN_CARDANO,
+        dest: cardano_dest([0xa0; 28]),
+        amount: 30 * ADA,
+    };
+    let (rec, _) = alice.sign(&r.id, &r.ledger, &out);
+    let ctx = r.next_context();
+    let mut l = r.ledger.clone();
+    let Outcome::Valid(mut post) = l.apply(&ctx, &rec, &r.inbox) else {
+        panic!("valid");
+    };
+    post.to_midnight += 30 * ADA;
+    post_raw(&mut r, vec![entry(&post.root(), &rec)], post);
+    let proof = watch(&r).expect_err("the count is wrong");
+    r.submit(&proof).expect("reverted");
+    assert!(r.l1.pending.is_empty());
+}

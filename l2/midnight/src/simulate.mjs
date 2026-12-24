@@ -4,6 +4,7 @@
 //
 //     npm run compile && npm run simulate
 import { readFileSync } from 'node:fs';
+import { returnDigest } from './return.mjs';
 import * as RT from '@midnight-ntwrk/compact-runtime';
 import { Contract, ledger, pureCircuits } from '../managed/exit/contract/index.js';
 
@@ -97,16 +98,36 @@ await refuses('another index', 'not a final withdrawal', () => claim(first, { in
 await refuses('a withdrawal to Cardano', 'not a final withdrawal', () => claim(cardano));
 
 // The caller is a stranger to the withdrawal: it only pays the fee.
-const r = await claim(first);
-const minted = JSON.stringify(
-  r.context.callContext.currentQueryContext.effects,
-  (_, x) => (x instanceof Map ? [...x] : typeof x === 'bigint' ? x.toString() : x instanceof Uint8Array ? hex(x) : x),
-);
+const effects = (r) =>
+  JSON.stringify(r.context.callContext.currentQueryContext.effects, (_, x) =>
+    x instanceof Map ? [...x] : typeof x === 'bigint' ? x.toString() : x instanceof Uint8Array ? hex(x) : x,
+  );
+const minted = effects(await claim(first));
 check(minted.includes(String(first.amount)) && minted.includes(first.dest), 'the mint pays the amount to the receiver');
 check(L().claimed.member(BigInt(first.index)), 'the withdrawal is marked claimed');
 await refuses('claiming twice', 'already claimed', () => claim(first));
 await claim(second);
 check(L().claimed.size() === 2n, 'the other withdrawal is claimed too');
+
+// The way back.
+const give = (key, amount) => call(3, 'giveBack', unhex(key), BigInt(amount));
+const back = v.return;
+const token = RT.rawTokenType(new TextEncoder().encode('tesseract/l2/ada'.padEnd(32, '\0')), addr);
+await refuses('giving back less than 2 ada', 'less than 2 ada', () => give(back.key, 1_999_999));
+check(L().returnCount === 0n, 'a refused return takes no number');
+await give('ab'.repeat(32), 2_000_000);
+const taken = effects(await give(back.key, back.amount));
+check(taken.includes(token) && taken.includes(String(back.amount)), 'the contract takes in its own token');
+check(!taken.includes('ab'.repeat(32)), 'and says nothing of the earlier return');
+const kept = L().returns.lookup(BigInt(back.index));
+check(
+  L().returnCount === 2n && hex(kept.key) === back.key && kept.amount === BigInt(back.amount),
+  'returns are numbered in order',
+);
+check(
+  hex(returnDigest(back.rollup, back.index, hex(kept.key), kept.amount)) === back.digest,
+  'attestors sign what the Rust reference signs',
+);
 
 console.log(failures === 0 ? 'all checks passed' : `${failures} checks FAILED`);
 process.exit(failures === 0 ? 0 : 1);

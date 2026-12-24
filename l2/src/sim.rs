@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 
 use ed25519_dalek::{Signer, SigningKey};
 
+use crate::defaults;
 use crate::hash::{h, Hash};
 use crate::key::AccountKey;
 use crate::ledger::{Inbox, Ledger};
@@ -24,15 +25,16 @@ pub fn attestor(i: u8) -> SigningKey {
     SigningKey::from_bytes(&h("tesseract/l2/demo-attestor", &[&[i]]))
 }
 
-/// Test parameters, not a recommendation.
 pub fn params() -> Params {
     Params {
         sequencer: SEQUENCER,
         attestors: [0, 1, 2].map(|i| attestor(i).verifying_key().to_bytes()),
-        quorum: 2,
-        window: 60 * MINUTE,
-        response: 30 * MINUTE,
-        stale: 240 * MINUTE,
+        quorum: defaults::QUORUM,
+        window: defaults::WINDOW,
+        response: defaults::RESPONSE,
+        stale: defaults::STALE,
+        bond: defaults::BOND,
+        demand: defaults::DEMAND,
     }
 }
 
@@ -68,6 +70,10 @@ pub struct Rollup {
     pub batches: Batches,
     /// Lovelace in the contract.
     pub locked: u64,
+    /// The part of it that penalties left there for good.
+    pub forfeited: u64,
+    /// What the last action moved.
+    pub moved: Funds,
     pub inbox: Inbox,
     pub claimed: Smt,
     /// The sequencer's state: after every pending batch.
@@ -78,15 +84,20 @@ pub struct Rollup {
     pub posted: VecDeque<Built>,
 }
 
+/// Empty, with the sequencer's bond in place.
 impl Default for Rollup {
     fn default() -> Self {
         let now = 1_800_000_000_000;
+        let mut l1 = Settlement::genesis(params(), now);
+        l1.bond = l1.params.bond;
         Rollup {
             id: vec![0xa1; 28],
             now,
-            l1: Settlement::genesis(params(), now),
+            locked: l1.bond,
+            forfeited: 0,
+            moved: Funds::None,
+            l1,
             batches: Batches::default(),
-            locked: 0,
             inbox: Inbox::default(),
             claimed: Smt::new(TREE_DEPTH),
             ledger: Ledger::default(),
@@ -114,6 +125,7 @@ impl Rollup {
 
     pub fn submit_as(&mut self, env: &Env, a: &Action) -> Result<Funds, Rejected> {
         let (next, funds) = self.l1.apply(env, a)?;
+        let before = self.held();
         match &funds {
             Funds::None => {}
             Funds::In(x) => self.locked += x,
@@ -128,8 +140,14 @@ impl Rollup {
         self.l1 = next;
         if matches!(a, Action::Fraud { .. } | Action::Timeout { .. }) {
             self.posted.truncate(self.batches.live.len());
+            let paid = match &funds {
+                Funds::Out { amount, .. } => *amount,
+                _ => 0,
+            };
+            self.forfeited += before - self.held() - paid;
         }
         self.now += MINUTE;
+        self.moved = funds.clone();
         Ok(funds)
     }
 
@@ -365,8 +383,29 @@ impl Rollup {
         Ok((a, f))
     }
 
-    /// What the contract owes: balances, withdrawals not yet paid on
-    /// Cardano or not yet back from Midnight, and deposits not yet consumed.
+    /// Bonds, and what was paid for demands still open.
+    pub fn held(&self) -> u64 {
+        let p = &self.l1.params;
+        let batches: u64 = self
+            .batches
+            .live
+            .iter()
+            .map(|b| {
+                let bond = if b.by == p.sequencer { 0 } else { p.bond };
+                bond + b.open_demands * p.demand
+            })
+            .sum();
+        self.l1.bond + batches
+    }
+
+    /// All the contract must hold: what the layer 2 owes, bonds and demands,
+    /// and penalties.
+    pub fn due(&self) -> u64 {
+        self.owed() + self.held() + self.forfeited
+    }
+
+    /// What the layer 2 owes: balances, withdrawals not yet paid on Cardano
+    /// or not yet back from Midnight, and deposits not yet consumed.
     pub fn owed(&self) -> u64 {
         let balances: u64 = self.ledger.accounts.iter().map(|a| a.balance).sum();
         let withdrawals: u64 = self

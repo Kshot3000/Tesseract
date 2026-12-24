@@ -41,6 +41,10 @@ pub struct Params {
     pub response: u64,
     /// Without a finalised batch for this long, anyone may commit, in ms.
     pub stale: u64,
+    /// What a reverted batch costs its author, in lovelace.
+    pub bond: u64,
+    /// What a demand costs until it goes unanswered, in lovelace.
+    pub demand: u64,
 }
 
 /// Depth of the tree of demands: `step * 8 + record` is an index in it.
@@ -79,6 +83,8 @@ pub struct Final {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Batch {
     pub tip: Tip,
+    /// Who posted it, by key hash.
+    pub by: [u8; 28],
     pub pre_root: Hash,
     /// Root over the posted entries, and how many there are.
     pub steps_root: Hash,
@@ -117,6 +123,8 @@ pub struct Settlement {
     /// Returns from Midnight taken in so far, and the lovelace they carried.
     pub returns: u64,
     pub returned: u64,
+    /// Lovelace the sequencer has at stake.
+    pub bond: u64,
     /// When a batch last became final.
     pub progress_at: u64,
     pub finalized: Final,
@@ -290,6 +298,10 @@ pub enum Action {
         path: Vec<Hash>,
         sigs: Vec<Vec<u8>>,
     },
+    /// Add to the sequencer's bond.
+    Bond { amount: u64 },
+    /// Give the sequencer its bond back, when no batch is waiting.
+    Unbond,
 }
 
 /// What the transaction around the action shows.
@@ -299,6 +311,8 @@ pub struct Env {
     /// Validity interval, in ms.
     pub from: u64,
     pub to: u64,
+    /// Key hashes the transaction names as signers. The first one is paid
+    /// for a proof.
     pub signers: Vec<[u8; 28]>,
 }
 
@@ -336,9 +350,19 @@ fn replace(
     Ok(smt::fold(new, index, path, depth).expect("same path"))
 }
 
+impl Env {
+    fn first(&self) -> Result<[u8; 28], Rejected> {
+        self.signers
+            .first()
+            .copied()
+            .ok_or(Rejected("nobody signed"))
+    }
+}
+
 impl Params {
     /// An honest sequencer must be able to finalise before `stale` runs out,
-    /// and two quorums must share an attestor.
+    /// two quorums must share an attestor, and every payout must be large
+    /// enough for an output.
     pub fn sane(&self) -> bool {
         let [a, b, c] = &self.attestors;
         self.window > 0
@@ -346,6 +370,8 @@ impl Params {
             && self.stale > self.window + self.response
             && (a != b && b != c && a != c)
             && (self.quorum == 2 || self.quorum == 3)
+            && self.bond >= 2 * MIN_AMOUNT
+            && self.demand >= MIN_AMOUNT
     }
 }
 
@@ -366,6 +392,7 @@ impl Settlement {
             claimed_root: e,
             returns: 0,
             returned: 0,
+            bond: 0,
             progress_at: now,
             finalized: Final {
                 tip: tip.clone(),
@@ -374,6 +401,15 @@ impl Settlement {
             },
             tip,
             batches_root: smt::empty_root(BATCH_DEPTH),
+        }
+    }
+
+    /// Who answers for a batch posted with these signers.
+    fn author(&self, env: &Env) -> Result<[u8; 28], Rejected> {
+        if env.signers.contains(&self.params.sequencer) {
+            Ok(self.params.sequencer)
+        } else {
+            env.first()
         }
     }
 
@@ -399,18 +435,44 @@ impl Settlement {
             smt::fold(&new.leaf(), i, &o.path, BATCH_DEPTH).expect("it opened the batch");
     }
 
-    /// Drop batch `number` and all after it.
-    fn revert(&mut self, number: u64, before: Option<&BatchOpening>) -> Result<(), Rejected> {
+    /// Drop `b` and all after it. Its author loses a bond, and half of that
+    /// goes to whoever shows it: `extra` more than that is what they get.
+    fn revert(
+        &mut self,
+        env: &Env,
+        b: &Batch,
+        before: Option<&BatchOpening>,
+        extra: u64,
+    ) -> Result<Funds, Rejected> {
+        let number = b.tip.number;
         self.tip = if number - 1 == self.finalized.tip.number {
             ensure(before.is_none(), "the batch before is final")?;
             self.finalized.tip.clone()
         } else {
             let o = before.ok_or(Rejected("the batch before is missing"))?;
-            let b = self.pending(o)?;
-            ensure(b.tip.number == number - 1, "not the batch before")?;
-            b.tip.clone()
+            let last = self.pending(o)?;
+            ensure(last.tip.number == number - 1, "not the batch before")?;
+            last.tip.clone()
         };
-        Ok(())
+        // One bond covers all the sequencer has waiting, so an earlier proof
+        // may have taken it. Anyone else put theirs in with the batch.
+        let lost = if b.by == self.params.sequencer {
+            self.bond.min(self.params.bond)
+        } else {
+            self.params.bond
+        };
+        if b.by == self.params.sequencer {
+            self.bond -= lost;
+        }
+        let amount = lost / 2 + extra;
+        Ok(if amount == 0 {
+            Funds::None
+        } else {
+            Funds::Out {
+                key_hash: env.first()?,
+                amount,
+            }
+        })
     }
 
     pub fn context(b: &Batch, rollup: &[u8]) -> Context {
@@ -484,11 +546,16 @@ impl Settlement {
                 path,
             } => {
                 ensure(short, "validity interval too long")?;
-                ensure(
-                    env.signers.contains(&self.params.sequencer)
-                        || env.from >= self.progress_at + self.params.stale,
-                    "not the sequencer's turn to be replaced",
-                )?;
+                let by = self.author(env)?;
+                if by == self.params.sequencer {
+                    ensure(self.bond >= self.params.bond, "no bond")?;
+                } else {
+                    ensure(
+                        env.from >= self.progress_at + self.params.stale,
+                        "not the sequencer's turn to be replaced",
+                    )?;
+                    funds = Funds::In(self.params.bond);
+                }
                 ensure(
                     self.tip.number - self.finalized.tip.number < MAX_PENDING,
                     "too many pending batches",
@@ -517,6 +584,7 @@ impl Settlement {
                         inbox_done: post.inbox_count,
                         inbox_len: self.inbox_len,
                     },
+                    by,
                     pre_root: tip.post_root,
                     steps_root: steps_root(entries),
                     steps: entries.len() as u64,
@@ -559,6 +627,7 @@ impl Settlement {
                 )?;
                 b.open_demands += 1;
                 s.amend(batch, &b);
+                funds = Funds::In(self.params.demand);
             }
             Action::Answer {
                 batch,
@@ -587,6 +656,10 @@ impl Settlement {
                 )?;
                 b.open_demands -= 1;
                 s.amend(batch, &b);
+                funds = Funds::Out {
+                    key_hash: b.by,
+                    amount: self.params.demand,
+                };
             }
             Action::Fraud {
                 batch,
@@ -605,7 +678,7 @@ impl Settlement {
                     }
                     Ok(Outcome::Invalid) => {}
                 }
-                s.revert(b.tip.number, before.as_deref())?;
+                funds = s.revert(env, b, before.as_deref(), 0)?;
             }
             Action::Timeout {
                 batch,
@@ -623,7 +696,7 @@ impl Settlement {
                         == Some(b.demands_root),
                     "no such open demand",
                 )?;
-                s.revert(b.tip.number, before.as_deref())?;
+                funds = s.revert(env, b, before.as_deref(), self.params.demand)?;
             }
             Action::Finalize { batch } => {
                 let b = self.pending(batch)?;
@@ -642,6 +715,12 @@ impl Settlement {
                     wd_root: b.wd_root,
                     to_midnight: b.to_midnight,
                 };
+                if b.by != self.params.sequencer {
+                    funds = Funds::Out {
+                        key_hash: b.by,
+                        amount: self.params.bond,
+                    };
+                }
             }
             Action::Claim {
                 index,
@@ -690,6 +769,27 @@ impl Settlement {
                 s.push_inbox(&deposit_msg(key, *amount), path)?;
                 s.returns += 1;
                 s.returned += amount;
+            }
+            Action::Bond { amount } => {
+                ensure(*amount >= MIN_AMOUNT, "bond too small")?;
+                s.bond += amount;
+                funds = Funds::In(*amount);
+            }
+            Action::Unbond => {
+                ensure(
+                    env.signers.contains(&self.params.sequencer),
+                    "not the sequencer",
+                )?;
+                ensure(
+                    self.tip.number == self.finalized.tip.number,
+                    "a batch is waiting",
+                )?;
+                ensure(self.bond > 0, "no bond")?;
+                s.bond = 0;
+                funds = Funds::Out {
+                    key_hash: self.params.sequencer,
+                    amount: self.bond,
+                };
             }
         }
         Ok((s, funds))
@@ -797,6 +897,7 @@ impl Batches {
             Action::Commit { entries, post, .. } => {
                 self.live.push(Batch {
                     tip: now.tip.clone(),
+                    by: was.author(env).expect("it was taken"),
                     pre_root: was.tip.post_root,
                     steps_root: steps_root(entries),
                     steps: entries.len() as u64,
@@ -837,7 +938,9 @@ impl Batches {
             Action::Deposit { .. }
             | Action::Force { .. }
             | Action::Claim { .. }
-            | Action::Return { .. } => {}
+            | Action::Return { .. }
+            | Action::Bond { .. }
+            | Action::Unbond => {}
         }
         assert_eq!(self.tree.root(), now.batches_root);
     }

@@ -119,6 +119,7 @@ pub fn batch(b: &Batch) -> Data {
         0,
         vec![
             tip(&b.tip),
+            bytes(&b.by),
             bytes(&b.pre_root),
             bytes(&b.steps_root),
             Int(b.steps),
@@ -158,6 +159,8 @@ pub fn settlement(s: &Settlement) -> Data {
                     Int(p.window),
                     Int(p.response),
                     Int(p.stale),
+                    Int(p.bond),
+                    Int(p.demand),
                 ],
             ),
             Int(s.inbox_len),
@@ -165,6 +168,7 @@ pub fn settlement(s: &Settlement) -> Data {
             bytes(&s.claimed_root),
             Int(s.returns),
             Int(s.returned),
+            Int(s.bond),
             Int(s.progress_at),
             Constr(
                 0,
@@ -350,5 +354,7 @@ pub fn action(a: &Action) -> Data {
                 List(sigs.iter().map(|s| bytes(s)).collect()),
             ],
         ),
+        Action::Bond { amount } => Constr(10, vec![Int(*amount)]),
+        Action::Unbond => Constr(11, vec![]),
     }
 }

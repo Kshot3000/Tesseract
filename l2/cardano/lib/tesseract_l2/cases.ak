@@ -459,6 +459,86 @@ test commit_last_place() {
   accepts(vectors.commit_last_place())
 }
 
+test bond() {
+  accepts(vectors.bond())
+}
+
+test bond_too_small() fail {
+  refuses(vectors.bond_too_small())
+}
+
+test unbond() {
+  accepts(vectors.unbond())
+}
+
+test unbond_stranger() fail {
+  refuses(vectors.unbond_stranger())
+}
+
+test commit_short_bond() fail {
+  refuses(vectors.commit_short_bond())
+}
+
+test commit_exact_bond() {
+  accepts(vectors.commit_exact_bond())
+}
+
+test commit_large_bond() {
+  accepts(vectors.commit_large_bond())
+}
+
+test unbond_nothing() fail {
+  refuses(vectors.unbond_nothing())
+}
+
+test unbond_waiting() fail {
+  refuses(vectors.unbond_waiting())
+}
+
+test fraud_no_bond_left() {
+  accepts(vectors.fraud_no_bond_left())
+}
+
+test fraud_some_bond_left() {
+  accepts(vectors.fraud_some_bond_left())
+}
+
+test fraud_more_bond_left() {
+  accepts(vectors.fraud_more_bond_left())
+}
+
+test fraud_unsigned() fail {
+  refuses(vectors.fraud_unsigned())
+}
+
+test fraud_two_signers() {
+  accepts(vectors.fraud_two_signers())
+}
+
+test fraud_stand_in() {
+  accepts(vectors.fraud_stand_in())
+}
+
+test fraud_stand_in_alone() {
+  accepts(vectors.fraud_stand_in_alone())
+}
+
+test timeout_stand_in() {
+  accepts(vectors.timeout_stand_in())
+}
+
+test commit_stand_in() {
+  accepts(vectors.commit_stand_in())
+}
+
+test answer_stand_in() {
+  accepts(vectors.answer_stand_in())
+}
+
+test finalize_stand_in() {
+  accepts(vectors.finalize_stand_in())
+}
+
 test fraud_largest() {
   accepts(vectors.fraud_largest())
 }
@@ -541,6 +621,10 @@ test commit_full() {
 
 test commit_stranger() fail {
   refuses(vectors.commit_stranger())
+}
+
+test commit_unsigned_when_stale() fail {
+  refuses(vectors.commit_unsigned_when_stale())
 }
 
 test commit_stranger_when_stale() {

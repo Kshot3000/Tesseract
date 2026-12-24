@@ -485,6 +485,7 @@ fn cases() -> Cases {
 
     groups(&mut c);
     pending(&mut c);
+    bonds(&mut c);
     largest_proof(&mut c);
     returns(&mut c);
 
@@ -500,13 +501,23 @@ fn cases() -> Cases {
         signers: vec![],
         ..r.env()
     };
-    c.add("commit_stranger", &r, &nobody, &any);
     let stale = r.l1.progress_at + r.l1.params.stale;
+    let early = Env {
+        from: stale - 1,
+        to: stale + MINUTE,
+        signers: vec![STAND_IN],
+        ..r.env()
+    };
+    c.add("commit_stranger", &r, &early, &any);
     let late = Env {
         from: stale,
         to: stale + MINUTE,
-        signers: vec![],
         ..nobody
+    };
+    c.add("commit_unsigned_when_stale", &r, &late, &any);
+    let late = Env {
+        signers: vec![STAND_IN],
+        ..late
     };
     c.add("commit_stranger_when_stale", &r, &late, &any);
     r.deposit([0xcb; 32], 3 * ADA);
@@ -893,6 +904,7 @@ fn pending(c: &mut Cases) {
         *old = tesseract_l2::smt::empty_leaf();
     }
     c.add("commit_place_not_empty", &r, &r.env(), &empty);
+    r.l1.bond = r.l1.params.bond;
     c.run("commit_over_dropped", &mut r, &next);
     c.add("demand_replaced", &r, &r.env(), &ask(first + 2));
 
@@ -902,6 +914,107 @@ fn pending(c: &mut Cases) {
     c.add("commit_no_place", &r, &r.env(), &next);
     r.l1.finalized.tip.number += 1;
     c.add("commit_last_place", &r, &r.env(), &next);
+}
+
+const STAND_IN: [u8; 28] = [0x51; 28];
+const WATCHER: [u8; 28] = [0x3a; 28];
+
+/// Who loses what, and who gets it.
+fn bonds(c: &mut Cases) {
+    let (mut r, mut alice, _) = two_users(c);
+    let by = |r: &Rollup, who: &[[u8; 28]]| Env {
+        signers: who.to_vec(),
+        ..r.env()
+    };
+    let env = r.env();
+    c.add("bond", &r, &env, &Action::Bond { amount: MIN_AMOUNT });
+    let less = MIN_AMOUNT - 1;
+    c.add("bond_too_small", &r, &env, &Action::Bond { amount: less });
+    c.add("unbond", &r, &env, &Action::Unbond);
+    c.add("unbond_stranger", &r, &by(&r, &[WATCHER]), &Action::Unbond);
+    let pay = Record::Transfer {
+        from: 0,
+        to: 1,
+        amount: ADA,
+    };
+    let tx = alice.sign(&r.id, &r.ledger, &pay);
+    let before = r.ledger.clone();
+    let built = r.build(&[tx]);
+    let post = r.ledger.state.clone();
+    let commit = r.commit_action(&built.entries, &post);
+    let bond = r.l1.bond;
+    for (name, bond) in [
+        ("commit_short_bond", bond - 1),
+        ("commit_exact_bond", bond),
+        ("commit_large_bond", bond + 1),
+    ] {
+        r.l1.bond = bond;
+        c.add(name, &r, &env, &commit);
+    }
+    r.l1.bond = 0;
+    c.add("unbond_nothing", &r, &env, &Action::Unbond);
+    // Short of a whole bond, the reverter gets half of what there is.
+    let bad = State {
+        accounts_root: [0x66; 32],
+        ..post.clone()
+    };
+    let wrong = Built {
+        entries: vec![entry(&bad.root(), &pay.encode())],
+        ..Built::default()
+    };
+    r.l1.bond = bond;
+    r.post_as(&env, wrong.clone(), bad.clone()).unwrap();
+    c.add("unbond_waiting", &r, &r.env(), &Action::Unbond);
+    let proof = r.proof().expect("fraud");
+    for (name, bond) in [
+        ("fraud_no_bond_left", 0),
+        ("fraud_some_bond_left", bond - 3),
+        ("fraud_more_bond_left", bond + 3),
+    ] {
+        r.l1.bond = bond;
+        c.add(name, &r, &by(&r, &[WATCHER]), &proof);
+    }
+    c.add("fraud_unsigned", &r, &by(&r, &[]), &proof);
+    c.add(
+        "fraud_two_signers",
+        &r,
+        &by(&r, &[STAND_IN, WATCHER]),
+        &proof,
+    );
+
+    // The same by someone who steps in for a silent sequencer.
+    let (mut r, _, _) = two_users(c);
+    r.now += r.l1.params.stale;
+    let env = by(&r, &[STAND_IN]);
+    r.post_as(&env, wrong, bad).unwrap();
+    r.posted[0].sigs = vec![vec![vec![]]];
+    let proof = r.proof().expect("fraud");
+    c.add("fraud_stand_in", &r, &by(&r, &[WATCHER]), &proof);
+    r.l1.bond = 0;
+    c.add("fraud_stand_in_alone", &r, &by(&r, &[WATCHER]), &proof);
+    r.l1.bond = bond;
+    r.demand(2, (0, 0)).unwrap();
+    r.now += r.l1.params.response + 2 * MINUTE;
+    let due = r.batches.timeout(2, (0, 0)).unwrap();
+    c.add("timeout_stand_in", &r, &by(&r, &[WATCHER]), &due);
+
+    let (mut r, _, _) = two_users(c);
+    r.now += r.l1.params.stale;
+    let env = by(&r, &[STAND_IN]);
+    r.ledger = before;
+    r.ledger
+        .apply_step(&r.next_context(), &built.entries[0][32..], &r.inbox);
+    c.add("commit_stand_in", &r, &env, &commit);
+    r.post_as(&env, built, post).unwrap();
+    r.demand(2, (0, 0)).unwrap();
+    let env = by(&r, &[WATCHER]);
+    let sig = r.posted[0].sigs[0][0].clone();
+    let a = r.answer_action(2, (0, 0), &sig).unwrap();
+    c.add("answer_stand_in", &r, &env, &a);
+    r.answer_as(&env, 2, (0, 0)).unwrap();
+    r.now += r.l1.params.window + MINUTE;
+    let end = r.batches.finalize().unwrap();
+    c.add("finalize_stand_in", &r, &by(&r, &[WATCHER]), &end);
 }
 
 /// `r` after a demand of the first signature of batch `n`.

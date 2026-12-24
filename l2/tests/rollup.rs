@@ -1,6 +1,7 @@
 //! The layer 2 end to end against the contract model: honest use, each kind
 //! of dishonest sequencer, and what a dishonest challenger cannot do.
 
+use tesseract_l2::defaults::{BOND, DEMAND};
 use tesseract_l2::hash::{h, Hash};
 use tesseract_l2::key::{AccountKey, KEY_SLOTS};
 use tesseract_l2::plutus;
@@ -25,7 +26,7 @@ fn two_users() -> (Rollup, User, User) {
     r.deposit(b.key.commitment(), 50 * ADA);
     r.commit(&[]);
     r.finalize();
-    assert_eq!(r.owed(), r.locked);
+    assert_eq!(r.due(), r.locked);
     (r, a, b)
 }
 
@@ -92,7 +93,7 @@ fn deposit_pay_open_withdraw_claim() {
     assert!(r.proof().is_none(), "honest batches");
     r.finalize();
     r.finalize();
-    assert_eq!(r.owed(), r.locked);
+    assert_eq!(r.due(), r.locked);
 
     assert_eq!(
         r.claim(0),
@@ -101,8 +102,8 @@ fn deposit_pay_open_withdraw_claim() {
             amount: 30 * ADA
         })
     );
-    assert_eq!(r.locked, 120 * ADA);
-    assert_eq!(r.owed(), r.locked);
+    assert_eq!(r.locked - r.l1.bond, 120 * ADA);
+    assert_eq!(r.due(), r.locked);
     // Not twice, and the Midnight withdrawal stays locked on Cardano.
     assert!(r.claim(0).is_err());
     assert_eq!(r.claim(1), Err(Rejected("withdrawal is not final")));
@@ -275,7 +276,8 @@ fn reverting_a_batch_drops_the_ones_built_on_it() {
     let proof = r.proof().expect("fraud");
     r.submit(&proof).unwrap();
     assert!(r.batches.live.is_empty());
-    // An honest batch goes on from the last final state.
+    // An honest batch goes on from the last final state, with a new bond.
+    r.submit(&Action::Bond { amount: BOND }).unwrap();
     let t = alice.sign(&r.id, &r.ledger, &transfer(&alice, 1, ADA));
     r.commit(&[t]);
     assert_eq!(r.l1.tip.number, 2);
@@ -391,7 +393,7 @@ fn a_censored_user_gets_out() {
     let b = r.build(&[]);
     let a = r.commit_action(&b.entries, &r.ledger.state);
     let anyone = |r: &Rollup| Env {
-        signers: vec![],
+        signers: vec![[2; 28]],
         ..r.env()
     };
     assert!(r.submit_as(&anyone(&r), &a).is_err());
@@ -406,7 +408,7 @@ fn a_censored_user_gets_out() {
             amount: 50 * ADA
         })
     );
-    assert_eq!(r.owed(), r.locked);
+    assert_eq!(r.due(), r.locked);
 }
 
 #[test]
@@ -594,7 +596,7 @@ fn funds_are_conserved() {
         }
         assert_eq!(r.commit(&txs), 0);
         assert!(r.proof().is_none(), "honest");
-        assert_eq!(r.owed(), r.locked);
+        assert_eq!(r.due(), r.locked);
         // Whatever is demanded of an honest batch, it can answer.
         let n = r.l1.tip.number;
         for (i, j) in [
@@ -615,7 +617,7 @@ fn funds_are_conserved() {
         for w in paid..r.final_ledger.withdrawals.len() as u64 {
             let cardano = r.final_ledger.withdrawals[w as usize].chain == CHAIN_CARDANO;
             assert_eq!(r.claim(w).is_ok(), cardano);
-            assert_eq!(r.owed(), r.locked);
+            assert_eq!(r.due(), r.locked);
         }
         paid = r.final_ledger.withdrawals.len() as u64;
         let crossed: u64 = r
@@ -631,7 +633,7 @@ fn funds_are_conserved() {
         assert_eq!(r.return_as(&r.env(), &a).is_ok(), fits);
         back += if fits { amount } else { 0 };
         tried[usize::from(fits)] += 1;
-        assert_eq!(r.owed(), r.locked);
+        assert_eq!(r.due(), r.locked);
     }
     assert!(paid > 10 && answered > 40);
     assert!(tried[0] > 1 && tried[1] > 1, "{tried:?}");
@@ -664,11 +666,11 @@ fn a_return_from_midnight_can_be_spent_and_paid_out() {
         ..r.env()
     };
     r.return_as(&env, &back).expect("anyone may submit it");
-    assert_eq!((r.locked, r.owed()), (locked, locked));
+    assert_eq!((r.locked, r.due()), (locked, locked));
     r.commit(&[]);
     r.finalize();
     assert_eq!(r.final_ledger.accounts[2].balance, 15 * ADA);
-    assert_eq!(r.owed(), r.locked);
+    assert_eq!(r.due(), r.locked);
 
     let out = Record::Withdraw {
         from: 2,
@@ -681,7 +683,7 @@ fn a_return_from_midnight_can_be_spent_and_paid_out() {
     r.finalize();
     r.claim(1).expect("paid");
     assert_eq!(r.locked, locked - 15 * ADA);
-    assert_eq!(r.owed(), r.locked);
+    assert_eq!(r.due(), r.locked);
 }
 
 #[test]
@@ -719,7 +721,7 @@ fn a_dishonest_quorum_gets_no_more_than_went_to_midnight() {
     assert_eq!(taken, 20 * ADA);
     r.commit(&[]);
     r.finalize();
-    assert_eq!(r.owed(), r.locked, "everyone else is still covered");
+    assert_eq!(r.due(), r.locked, "everyone else is still covered");
 }
 
 #[test]
@@ -907,9 +909,9 @@ fn a_signature_covers_the_exact_bytes() {
     }
 }
 
-/// Post a batch that moves an ada from Alice to Bob.
+/// Post a batch in which Alice pays Bob.
 fn one_more(r: &mut Rollup, alice: &mut User) {
-    let t = alice.sign(&r.id, &r.ledger, &transfer(alice, 1, ADA));
+    let t = alice.sign(&r.id, &r.ledger, &transfer(alice, 1, 1000));
     assert_eq!(r.commit(&[t]), 0);
 }
 
@@ -929,7 +931,7 @@ fn many_batches_wait_at_once_and_their_places_are_reused() {
     assert!(r.proof().is_none(), "honest");
     for _ in 0..40 {
         r.finalize();
-        assert_eq!(r.owed(), r.locked);
+        assert_eq!(r.due(), r.locked);
     }
     assert_eq!(r.l1.finalized.tip, r.l1.tip);
     // The next time round, what is left in a place is replaced.
@@ -988,6 +990,7 @@ fn a_dropped_batch_stays_dropped() {
         assert_eq!(r.submit(&ask(n)), Err(why));
     }
     // Neither when others have taken their numbers.
+    r.submit(&Action::Bond { amount: BOND }).unwrap();
     for _ in 0..2 {
         one_more(&mut r, &mut alice);
     }
@@ -1002,4 +1005,234 @@ fn a_dropped_batch_stays_dropped() {
     for _ in 0..3 {
         r.finalize();
     }
+}
+
+const WATCHER: [u8; 28] = [0x3a; 28];
+
+/// `r`'s next transaction, signed by `who` alone.
+fn as_(r: &Rollup, who: [u8; 28]) -> Env {
+    Env {
+        signers: vec![who],
+        ..r.env()
+    }
+}
+
+/// A batch that gives account 0 a balance out of thin air.
+fn false_batch(r: &Rollup, i: u8) -> (Built, State) {
+    let post = State {
+        accounts_root: [i; 32],
+        ..r.ledger.state.clone()
+    };
+    let rec = Record::Transfer {
+        from: 1,
+        to: 0,
+        amount: ADA,
+    };
+    let b = Built {
+        entries: vec![entry(&post.root(), &rec.encode())],
+        ..Built::default()
+    };
+    (b, post)
+}
+
+fn paid(key_hash: [u8; 28], amount: u64) -> Result<Funds, Rejected> {
+    Ok(Funds::Out { key_hash, amount })
+}
+
+#[test]
+fn a_wrong_batch_costs_its_author_a_bond_and_pays_the_watcher() {
+    let (mut r, _, _) = two_users();
+    for i in 1..4 {
+        let (b, post) = false_batch(&r, i);
+        r.post_as(&r.env(), b, post).unwrap();
+    }
+    // The last batch first: that takes the bond, and the rest still fall.
+    let third = r.batches.open(4).unwrap();
+    let mut l = r.final_ledger.clone();
+    let fault = watcher::check(&mut l, &r.id, &third.batch, &r.posted[2].entries, &r.inbox);
+    assert!(fault.is_err());
+    r.demand(4, (0, 0)).unwrap();
+    r.now += r.l1.params.response + 2 * MINUTE;
+    let expired = r.batches.timeout(4, (0, 0)).unwrap();
+    let env = as_(&r, WATCHER);
+    let got = r.submit_as(&env, &expired);
+    assert_eq!(got, paid(WATCHER, BOND / 2 + DEMAND));
+    assert_eq!((r.l1.bond, r.forfeited), (0, BOND / 2));
+    let proof = r.proof().expect("fraud");
+    let env = as_(&r, WATCHER);
+    assert_eq!(r.submit_as(&env, &proof), Ok(Funds::None), "nothing left");
+    assert_eq!(r.l1.tip.number, 1);
+    assert_eq!(r.due(), r.locked);
+
+    // No bond, no batch. More than one bond, and only one is lost.
+    let (b, post) = false_batch(&r, 9);
+    let a = r.post_as(&r.env(), b.clone(), post.clone());
+    assert_eq!(a, Err(Rejected("no bond")));
+    r.submit(&Action::Bond { amount: BOND - 1 }).unwrap();
+    let a = r.post_as(&r.env(), b.clone(), post.clone());
+    assert_eq!(a, Err(Rejected("no bond")));
+    r.submit(&Action::Bond { amount: BOND }).unwrap();
+    r.post_as(&r.env(), b, post).unwrap();
+    let proof = r.proof().expect("fraud");
+    let env = as_(&r, WATCHER);
+    assert_eq!(r.submit_as(&env, &proof), paid(WATCHER, BOND / 2));
+    assert_eq!(r.l1.bond, BOND - 1);
+    assert_eq!(r.due(), r.locked);
+}
+
+#[test]
+fn whoever_steps_in_risks_their_own_bond() {
+    let (mut r, _, _) = two_users();
+    r.now += r.l1.params.stale;
+    let bond = r.l1.bond;
+    let post = |r: &mut Rollup, (b, s): (Built, State)| {
+        r.post_as(&as_(r, [7; 28]), b, s).unwrap();
+        assert_eq!(r.moved, Funds::In(BOND));
+        assert_eq!(r.due(), r.locked);
+    };
+    let bad = false_batch(&r, 1);
+    post(&mut r, bad);
+    let proof = r.proof().expect("fraud");
+    let env = as_(&r, WATCHER);
+    assert_eq!(r.submit_as(&env, &proof), paid(WATCHER, BOND / 2));
+    assert_eq!((r.l1.bond, r.forfeited), (bond, BOND / 2));
+    // An honest one gets it back, whoever finalises.
+    r.deposit([5; 32], 3 * ADA);
+    let good = (r.build(&[]), r.ledger.state.clone());
+    post(&mut r, good);
+    r.finalize();
+    assert_eq!(r.moved, paid([7; 28], BOND).unwrap());
+    assert_eq!(r.due(), r.locked);
+    // Then the sequencer has its turn again.
+    let (b, s) = false_batch(&r, 2);
+    let a = r.post_as(&as_(&r, [7; 28]), b, s);
+    let why = "not the sequencer's turn to be replaced";
+    assert_eq!(a, Err(Rejected(why)));
+}
+
+#[test]
+fn a_demand_pays_whoever_answers_it() {
+    let (mut r, mut alice, _) = two_users();
+    one_more(&mut r, &mut alice);
+    let ask = r.batches.demand(2, (0, 0)).unwrap();
+    let env = as_(&r, WATCHER);
+    assert_eq!(r.submit_as(&env, &ask), Ok(Funds::In(DEMAND)));
+    let env = as_(&r, WATCHER);
+    r.answer_as(&env, 2, (0, 0)).expect("anyone may bring it");
+    assert_eq!(r.moved, paid(SEQUENCER, DEMAND).unwrap());
+    r.finalize();
+    assert_eq!(r.moved, Funds::None);
+    assert_eq!(r.due(), r.locked);
+}
+
+#[test]
+fn the_bond_comes_back_when_nothing_is_waiting() {
+    let (mut r, mut alice, _) = two_users();
+    one_more(&mut r, &mut alice);
+    assert_eq!(
+        r.submit(&Action::Unbond),
+        Err(Rejected("a batch is waiting"))
+    );
+    r.finalize();
+    let env = as_(&r, WATCHER);
+    let a = r.submit_as(&env, &Action::Unbond);
+    assert_eq!(a, Err(Rejected("not the sequencer")));
+    assert_eq!(r.submit(&Action::Unbond), paid(SEQUENCER, BOND));
+    assert_eq!(r.submit(&Action::Unbond), Err(Rejected("no bond")));
+    let less = MIN_AMOUNT - 1;
+    let a = r.submit(&Action::Bond { amount: less });
+    assert_eq!(a, Err(Rejected("bond too small")));
+    assert_eq!(r.due(), r.locked);
+}
+
+#[test]
+fn parameters_that_cannot_work_are_refused() {
+    use tesseract_l2::settlement::Params;
+    let ok = tesseract_l2::sim::params();
+    assert!(ok.sane());
+    let changes: [fn(&mut Params); 7] = [
+        |p| p.bond = 2 * MIN_AMOUNT - 1,
+        |p| p.demand = MIN_AMOUNT - 1,
+        |p| p.window = 0,
+        |p| p.response = 0,
+        |p| p.stale = p.window + p.response,
+        |p| p.quorum = 1,
+        |p| p.attestors[0] = p.attestors[2],
+    ];
+    for f in changes {
+        let mut p = ok.clone();
+        f(&mut p);
+        assert!(!p.sane());
+    }
+}
+
+/// Honest and false batches, by the sequencer and by others, in any order:
+/// the contract always holds what it owes, what is at stake and the
+/// penalties, and every false batch falls.
+#[test]
+fn bonds_and_demands_always_add_up() {
+    let (mut r, mut alice, _) = two_users();
+    let mut seed: Hash = [9; 32];
+    let mut seen = [0; 7];
+    for _ in 0..1500 {
+        seed = h("rng", &[&seed]);
+        let who = [seed[1] % 3 + 1; 28];
+        let honest = r.proof().is_none();
+        match seed[0] % 8 {
+            0 | 1 if honest && r.batches.live.len() < 5 => {
+                if r.l1.bond < BOND {
+                    r.submit(&Action::Bond { amount: BOND }).unwrap();
+                }
+                one_more(&mut r, &mut alice);
+                seen[0] += 1;
+            }
+            2 if honest && seed[6] % 6 == 0 => {
+                let stale = r.l1.progress_at + r.l1.params.stale;
+                let (b, s) = false_batch(&r, seed[2]);
+                let env = if r.now >= stale {
+                    as_(&r, who)
+                } else {
+                    r.env()
+                };
+                if r.post_as(&env, b, s).is_ok() {
+                    seen[1] += 1;
+                    seen[6] += u32::from(matches!(r.moved, Funds::In(_)));
+                }
+            }
+            3 | 4 if !r.batches.live.is_empty() => {
+                let i = seed[3] as usize % r.batches.live.len();
+                let n = r.batches.live[i].tip.number;
+                let record = u64::from(seed[4]) % GROUP as u64;
+                let env = as_(&r, who);
+                seen[2] += u32::from(r.demand_as(&env, n, (0, record)).is_ok());
+            }
+            5 => {
+                if let Some(p) = r.proof() {
+                    let env = as_(&r, who);
+                    r.submit_as(&env, &p).expect("the proof stands");
+                    seen[3] += 1;
+                }
+            }
+            _ => {
+                // Every demand that can be answered is, before time passes.
+                let open: Vec<u64> = r.batches.live.iter().map(|b| b.tip.number).collect();
+                for (n, j) in open
+                    .iter()
+                    .flat_map(|n| (0..GROUP as u64).map(move |j| (*n, j)))
+                {
+                    if r.batches.demanded(n, (0, j)).unwrap().0 != 0 {
+                        let env = as_(&r, who);
+                        seen[4] += u32::from(r.answer_as(&env, n, (0, j)).is_ok());
+                    }
+                }
+                r.now += u64::from(seed[5]) * 10 * MINUTE;
+                let env = as_(&r, who);
+                if honest && r.finalize_as(&env).is_ok() {
+                    seen[5] += 1;
+                }
+            }
+        }
+        assert_eq!(r.due(), r.locked);
+    }
+    assert!(seen.iter().all(|n| *n > 3), "{seen:?}");
 }

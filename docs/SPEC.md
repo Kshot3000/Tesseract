@@ -450,8 +450,14 @@ rejects. The full-vote form is swept at every byte since issue #213
 references plus 13 distinct votes of 1,216 B each, 15,840 B total;
 47,520 mutations (15,840 bytes × 3 masks), 46,827 decoded, none
 accepted, 57.8 s in one standalone run on a Windows i9-11900KF box —
-a machine timing, not an invariant. One deterministic fixture, three
-masks per byte, not each bit individually. Truncations and padding fail
+a machine timing, not an invariant. An extended run also flipped every
+single bit of that same certificate (issue #228, Measured): 126,720
+mutations (15,840 bytes × 8 one-bit masks), 124,858 decoded, each
+re-encoding to its own bytes, none accepted, 202.1 s in release on a
+4-vCPU 2.1 GHz Xeon cloud VM. That test is ignored by default, so CI
+compiles it but does not run it; the three-mask sweep still runs there.
+One deterministic fixture, single-bit flips and the masks above, not
+multi-bit exhaustiveness. Truncations and padding fail
 for the messages pinned that way (headers, standalone registrations, votes,
 short votes, anchors, short plain and support certificates, justifications,
 GRANDPA justifications, lottery and Peras certificates, Substrate headers and AURA seals); a full

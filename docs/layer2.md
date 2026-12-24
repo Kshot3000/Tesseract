@@ -23,7 +23,7 @@ An optimistic rollup that settles on Cardano, with a way to Midnight and back.
 | Settlement contract | `l2/cardano/` (Aiken, Plutus V3) |
 | Midnight contract: paid out there, given back there | `l2/midnight/` (Compact) |
 
-The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 81
+The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 136
 contract cases and a Midnight state, and both contracts are tested against
 them.
 
@@ -52,21 +52,23 @@ waits until it does. **Gap.**
 
 ## 3. A batch
 
-Each step is one record and the state root after it. Records are transfers,
-account openings, withdrawals, key changes, or "consume the next inbox
-message". The state is 96 bytes: three counts, the total sent to
-Midnight, and the roots of the account and withdrawal trees (depth 20).
+A record is a transfer, an account opening, a withdrawal, a key change, or
+"consume the next inbox message". Up to six signed records share a **step**,
+which ends with the state root after them. An inbox message is a step alone.
+
+The state is 96 bytes: three counts, the total sent to Midnight, and the roots
+of the account and withdrawal trees (depth 20).
 
 The sequencer posts every record and root in its Cardano transaction, and the
 contract hashes them itself. So the data cannot be withheld, and anyone can
 rebuild every balance from Cardano alone.
 
-Signatures are **not** posted. They are 752 bytes against 51 for a transfer.
+Signatures are **not** posted. They are 752 bytes against 17 for a transfer.
 Instead:
 
 | Dishonest act | What stops it |
 |---|---|
-| Wrong state root, or a record the rules forbid | **Fraud**: the contract re-runs that one record and reverts the batch and all after it |
+| Wrong state root, or a record the rules forbid | **Fraud**: the contract re-runs that one step and reverts the batch and all after it |
 | A valid-looking transfer its owner never signed | **Demand**: the sequencer must show the signature on Cardano in time, or the batch is reverted |
 | Ignoring a user | **Force**: the user posts the signed record to the inbox, which batches must consume in order |
 | Going silent | After a set time without a finalised batch, anyone may commit |
@@ -74,6 +76,21 @@ Instead:
 
 A batch is final when its window has passed with no demand open. Withdrawals
 are then paid by opening the withdrawal tree, each index once.
+
+Four rules keep a full batch disputable in one transaction:
+
+- **Six records to a step.** That is what a fraud proof has to re-run. The
+  largest one takes 11,271 bytes of the 16,384 a transaction may have.
+- **Only accounts from before the step may send in it.** Then the state before
+  a step says whose key must have signed each record.
+- **Bytes, not values, are signed.** An amount takes as many bytes as the
+  sender's wallet gave it, and the signature covers them.
+- **The contract keeps roots, not lists.** Its record holds the root of the
+  waiting batches, and each batch the root of the demands made of it, so the
+  record stays near 400 bytes. In the first version it held both in full. Only
+  8 batches could then wait at once, and several hundred demands could have
+  made the record too large to spend until they ran out. Now 32,768 batches
+  can wait, a week's worth at one per 20-second block.
 
 ## 4. Midnight
 
@@ -150,26 +167,28 @@ open for voting in August 2026
 | Action | Memory | Steps | Redeemer |
 |---|---|---|---|
 | Deposit | 4.9% | 2.6% | 725 B |
-| Commit, 280 transfers | 41.6% | 25.2% | 14,362 B |
-| Fraud, transfer | 10.6% | 6.1% | 1,912 B |
-| Fraud, forced withdrawal (checks a signature too) | 26.0% | 16.0% | 3,228 B |
-| Demand | 3.1% | 1.7% | 6 B |
-| Answer | 20.5% | 12.4% | 2,690 B |
-| Finalise | 3.1% | 1.6% | 4 B |
+| Commit, 820 transfers | 25.2% | 15.2% | 14,853 B |
+| Fraud, one transfer | 12.2% | 7.2% | 2,656 B |
+| Fraud, step of six records | 40.5% | 23.7% | 9,112 B |
+| Fraud, the largest a step can need | 46.6% | 27.6% | 11,271 B |
+| Fraud, forced withdrawal (checks a signature too) | 27.4% | 17.0% | 3,967 B |
+| Demand | 6.6% | 4.0% | 1,197 B |
+| Answer | 24.0% | 14.8% | 3,883 B |
+| Timeout | 5.3% | 3.1% | 1,209 B |
+| Finalise | 4.1% | 2.4% | 752 B |
 | Claim | 6.8% | 3.7% | 1,409 B |
-| Return, three signatures | 5.7% | 4.7% | 926 B |
+| Return, three signatures | 5.3% | 4.5% | 926 B |
 | Hash chains and key path of the costliest possible signature, alone | 13.9% | 9.8% | |
 
-The script is 12,853 B compiled, so it would be used by reference.
+The script is 14,148 B compiled, so it is used by reference.
 
-**Size (Measured).** 280 transfers take 14,362 bytes, 51.3 each. That leaves
-about 2,000 of the 16,384 bytes a Cardano transaction may have for the rest of
-it. Posting the 752-byte signatures as well would allow about 17.
+**Size (Measured).** 820 transfers of 25 ada take 14,853 bytes, 18.1 each, and
+the whole transaction 15,797. The first version fitted 280. Posting the
+752-byte signatures as well would allow about 19.
 
 **Throughput (Conjectured, arithmetic only).** One full commit per 20-second
-Cardano block is 14 transfers a second. The runs below did not try for that rate. The
-32-byte root after every record is most of the 51 bytes; one root per several
-records would raise the figure and make each fraud proof larger.
+Cardano block is 41 transfers a second. The runs below did not try for that
+rate. Every batch also needs a transaction to finalise it.
 
 **Midnight proofs (Measured).** With compactc 0.37.0 the prover keys are
 360,725,635 B for `claim`, 22,550,735 B for `attest` and 11,277,955 B for
@@ -269,9 +288,7 @@ This one handles plain payments only and keeps its data on Cardano.
 
 ## 8. Next
 
-1. Fewer roots per record.
-2. Decisions that are not technical: bonds and penalties, how the operator is
-   paid, who the attestors are, window lengths.
+@@NEXT@@
 
 ## 9. Running it
 

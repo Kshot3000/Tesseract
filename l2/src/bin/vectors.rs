@@ -13,9 +13,12 @@ use std::process::ExitCode;
 
 use tesseract::wots::{self, Sha256};
 use tesseract_l2::hash::{hex, Hash};
-use tesseract_l2::key::{self, KEY_DEPTH};
+use tesseract_l2::key::{self, AccountKey, KEY_DEPTH};
 use tesseract_l2::plutus;
-use tesseract_l2::settlement::{entry, return_digest, Action, Env, Funds, Settlement, StepOpening};
+use tesseract_l2::settlement::{
+    entry, return_digest, Action, Batches, Env, Funds, Settlement, StepOpening, MAX_ENTRY,
+    MAX_PENDING,
+};
 use tesseract_l2::sim::{cardano_dest, Rollup, User, MINUTE};
 use tesseract_l2::state::*;
 use tesseract_l2::watcher::{self, Built};
@@ -24,7 +27,7 @@ const ADA: u64 = 1_000_000;
 
 /// Transfers in a commit whose redeemer leaves about 2,000 of a Cardano
 /// transaction's 16,384 bytes for everything else.
-const FULL_BATCH: usize = 280;
+const FULL_BATCH: usize = 820;
 
 struct Case {
     name: String,
@@ -64,14 +67,13 @@ fn withdraw(from: u32, chain: u8, dest: Hash, amount: u64) -> Record {
 
 /// Post `entries` unchecked, and give the watcher's proof against them.
 fn convict(r: &mut Rollup, entries: Vec<Vec<u8>>, post: State) -> Action {
-    r.submit(&Action::Commit {
-        entries: entries.clone(),
-        post,
-    })
-    .expect("posting is not checked");
-    let b = r.l1.pending.last().unwrap().clone();
-    *watcher::check(&mut r.final_ledger.clone(), &r.id, &b, &entries, &r.inbox)
-        .expect_err("a bad batch")
+    let b = Built {
+        entries,
+        ..Built::default()
+    };
+    r.post_as(&r.env(), b, post)
+        .expect("posting is not checked");
+    r.proof().expect("a bad batch")
 }
 
 fn two_users(c: &mut Cases) -> (Rollup, User, User) {
@@ -139,15 +141,15 @@ fn cases() -> Cases {
         l.accounts[0].nonce += 1;
     }
     let base = r.ledger.clone();
-    let b = r.build(&txs);
+    let b = singly(&mut r, &txs);
     assert_eq!((b.dropped, b.entries.len()), (0, 10));
-    let commit = watcher::commit(&b, &r.ledger.state);
+    let commit = r.commit_action(&b.entries, &r.ledger.state);
     c.run("commit_mixed", &mut r, &commit);
     r.posted.push_back(b.clone());
 
     // Every step of it, convicted with a true witness: refused, because the
     // step is right. This runs the whole transition for each kind.
-    let batch = r.l1.pending[0].clone();
+    let batch = r.batches.live[0].clone();
     let ctx = Settlement::context(&batch, &r.id);
     let kinds = [
         "inbox_forced",
@@ -165,10 +167,11 @@ fn cases() -> Cases {
     for (i, kind) in kinds.iter().enumerate() {
         let rec = &b.entries[i][32..];
         let honest = Action::Fraud {
-            batch: batch.number,
+            batch: r.batches.open(2).unwrap(),
+            before: None,
             step: i as u64,
             open: Box::new(StepOpening::new(&b.entries, i, l.state.clone())),
-            witness: Box::new(l.witness(&ctx, rec, &r.inbox)),
+            witnesses: vec![l.witness(&ctx, rec, &r.inbox)],
         };
         c.add(&format!("no_fraud_{kind}"), &r, &r.env(), &honest);
         l.apply(&ctx, rec, &r.inbox);
@@ -243,10 +246,15 @@ fn cases() -> Cases {
             }
             .encode(),
         ),
-        ("bad_dest", withdraw(0, 0, [9; 32], 5 * ADA).encode()),
-        ("bad_chain", withdraw(0, 2, [0; 32], 5 * ADA).encode()),
         ("empty_inbox", vec![0]),
         ("malformed", vec![1, 2, 3]),
+        ("cut_short", far.encode()[..10].to_vec()),
+        ("kind_6", vec![6; 36]),
+        ("kind_7", vec![7; 36]),
+        ("wide_inbox", vec![8, 1]),
+        ("wide_rotate", [vec![5 | 8], vec![0; 36]].concat()),
+        ("wide_amount", [vec![1 | 9 << 3], vec![0; 15]].concat()),
+        ("wide_withdraw", [vec![3 | 9 << 3], vec![0; 40]].concat()),
     ] {
         let (mut q, _, _) = two_users(&mut c);
         let post = q.ledger.state.clone();
@@ -279,7 +287,8 @@ fn cases() -> Cases {
         batch: n,
         step,
         open,
-        witness,
+        witnesses,
+        ..
     } =
         &c.0.iter()
             .find(|x| x.name == "no_fraud_transfer")
@@ -288,7 +297,7 @@ fn cases() -> Cases {
     else {
         unreachable!()
     };
-    let (n, step, open, witness) = (*n, *step, open.clone(), witness.clone());
+    let (n, step, open, witness) = (n.clone(), *step, open.clone(), witnesses[0].clone());
     for (name, w) in [
         (
             "poor_sender",
@@ -297,7 +306,7 @@ fn cases() -> Cases {
                     balance: 0,
                     ..witness.from.clone()
                 },
-                ..*witness.clone()
+                ..witness.clone()
             },
         ),
         (
@@ -307,102 +316,104 @@ fn cases() -> Cases {
                     balance: u64::MAX,
                     ..witness.to.clone()
                 },
-                ..*witness.clone()
+                ..witness.clone()
             },
         ),
         (
             "short_path",
             Witness {
                 to_path: witness.to_path[1..].to_vec(),
-                ..*witness.clone()
+                ..witness.clone()
             },
         ),
     ] {
         let a = Action::Fraud {
-            batch: n,
+            batch: n.clone(),
+            before: None,
             step,
             open: open.clone(),
-            witness: Box::new(w),
+            witnesses: vec![w],
         };
         c.add(&format!("no_fraud_{name}"), &r, &r.env(), &a);
     }
 
     // Signatures on demand.
     for step in [4, 7] {
-        c.run(
-            &format!("demand_{step}"),
-            &mut r,
-            &Action::Demand { batch: 2, step },
-        );
+        let a = r.batches.demand(2, (step, 0)).unwrap();
+        let env = r.env();
+        c.add(&format!("demand_{step}"), &r, &env, &a);
+        r.demand_as(&env, 2, (step, 0)).expect("demand");
     }
     let env = r.env();
-    c.add(
-        "demand_twice",
-        &r,
-        &env,
-        &Action::Demand { batch: 2, step: 4 },
-    );
-    c.add(
-        "demand_no_such_step",
-        &r,
-        &env,
-        &Action::Demand { batch: 2, step: 10 },
-    );
-    let b2 = r.l1.pending[0].clone();
-    let ans = |i: usize, sig: &[u8]| {
-        watcher::answer(base.clone(), &r.id, &b2, &b.entries, &r.inbox, i, sig)
-    };
-    let (good, borrowed) = (ans(4, &b.sigs[4]), ans(7, &b.sigs[4]));
-    let mut bent = b.sigs[4].clone();
+    let d = r.batches.clone();
+    let ask = |i, j| d.demand(2, (i, j)).unwrap();
+    c.add("demand_twice", &r, &env, &ask(4, 0));
+    c.add("demand_no_such_step", &r, &env, &ask(10, 0));
+    c.add("demand_no_such_place", &r, &env, &ask(5, GROUP as u64));
+    let ans = |i: u64, sig: &[u8]| r.answer_action(2, (i, 0), sig).unwrap();
+    let (good, borrowed) = (ans(4, &b.sigs[4][0]), ans(7, &b.sigs[4][0]));
+    let mut bent = b.sigs[4][0].clone();
     bent[40] ^= 1;
     let bent = ans(4, &bent);
     c.add("answer_bent", &r, &env, &bent);
     c.add("answer_borrowed", &r, &env, &borrowed);
     let late = Env {
-        to: b2.challenges[1].deadline + 1,
+        to: d.demanded(2, (4, 0)).unwrap().0 + 1,
         ..env.clone()
     };
     c.add("answer_late", &r, &late, &good);
-    c.run("answer", &mut r, &good);
+    // Another deadline than the one demanded.
+    let mut lax = good.clone();
+    if let Action::Answer { deadline, .. } = &mut lax {
+        *deadline += 1;
+    }
+    c.add("answer_lax", &r, &env, &lax);
+    c.add("answer", &r, &env, &good);
+    let first = d.timeout(2, (4, 0)).unwrap();
+    let due = d.demanded(2, (7, 0)).unwrap().0;
+    r.answer_as(&env, 2, (4, 0)).expect("answer");
+    c.add("answer_again", &r, &r.env(), &good);
     let after = |t: u64| Env {
         from: t,
         to: t + MINUTE,
         ..env.clone()
     };
-    let close = b2.committed_at + r.l1.params.window;
+    let close = r.batches.live[0].committed_at + r.l1.params.window;
     c.add(
         "finalize_open_challenge",
         &r,
         &after(close + 1),
-        &Action::Finalize,
+        &r.batches.finalize().unwrap(),
     );
-    let due = b2.challenges[0].deadline;
-    c.add(
-        "timeout_early",
-        &r,
-        &after(due),
-        &Action::Timeout { batch: 2, step: 7 },
-    );
-    c.add(
-        "timeout_answered",
-        &r,
-        &after(due + 1),
-        &Action::Timeout { batch: 2, step: 4 },
-    );
-    c.add(
-        "timeout",
-        &r,
-        &after(due + 1),
-        &Action::Timeout { batch: 2, step: 7 },
-    );
-    let good = ans_owned(&base, &r, &b, 7);
-    c.run("answer_withdraw", &mut r, &good);
-    c.add("finalize_early", &r, &after(close), &Action::Finalize);
+    let d = r.batches.clone();
+    let expire = |i| d.timeout(2, (i, 0)).unwrap();
+    c.add("timeout_early", &r, &after(due), &expire(7));
+    c.add("timeout_answered", &r, &after(due + 1), &expire(4));
+    c.add("timeout_stale_batch", &r, &after(due + 1), &first);
+    c.add("timeout_undemanded", &r, &after(due + 1), &expire(5));
+    let mut hasty = expire(7);
+    if let Action::Timeout { deadline, .. } = &mut hasty {
+        *deadline -= 5;
+    }
+    c.add("timeout_hasty", &r, &after(due - 1), &hasty);
+    c.add("timeout", &r, &after(due + 1), &expire(7));
+    let env = r.env();
+    let before = r.l1.clone();
+    let a = r.answer_as(&env, 2, (7, 0));
+    let a = a.expect("answer");
+    c.0.push(Case {
+        name: "answer_withdraw".into(),
+        before,
+        env,
+        action: a,
+    });
+    let end = r.batches.finalize().unwrap();
+    c.add("finalize_early", &r, &after(close), &end);
     r.now = close + 1;
-    c.run("finalize", &mut r, &Action::Finalize);
-    let done = r.posted.pop_front().unwrap();
-    let f2 = r.l1.finalized.clone();
-    watcher::check(&mut r.final_ledger, &r.id, &f2, &done.entries, &r.inbox).expect("honest");
+    let env = r.env();
+    c.add("finalize", &r, &env, &end);
+    r.finalize_as(&env).expect("finalise");
+    c.add("finalize_again", &r, &env, &end);
 
     // Withdrawal 0 is Bob's forced exit, 1 Alice's, 2 goes to Midnight.
     let claim = r.claim_action(1);
@@ -434,6 +445,9 @@ fn cases() -> Cases {
         },
     );
 
+    groups(&mut c);
+    pending(&mut c);
+    largest_proof(&mut c);
     returns(&mut c);
 
     // As many transfers as fit one Cardano transaction.
@@ -442,10 +456,8 @@ fn cases() -> Cases {
 
     // Who may commit, and the inbox rule.
     let post = r.ledger.state.clone();
-    let any = Action::Commit {
-        entries: vec![entry(&post.root(), &[9])],
-        post: post.clone(),
-    };
+    let es = [entry(&post.root(), &[9])];
+    let any = r.commit_action(&es, &post);
     let nobody = Env {
         signers: vec![],
         ..r.env()
@@ -461,18 +473,12 @@ fn cases() -> Cases {
     c.add("commit_stranger_when_stale", &r, &late, &any);
     r.deposit([0xcb; 32], 3 * ADA);
     c.run("commit_may_skip_once", &mut r, &any);
-    c.add("commit_must_consume", &r, &r.env(), &any);
+    let next = r.commit_action(&es, &post);
+    c.add("commit_must_consume", &r, &r.env(), &next);
     let mut wrong = post.clone();
     wrong.wd_count += 1;
-    c.add(
-        "commit_other_post",
-        &r,
-        &r.env(),
-        &Action::Commit {
-            entries: vec![entry(&post.root(), &[9])],
-            post: wrong,
-        },
-    );
+    let other = r.commit_action(&es, &wrong);
+    c.add("commit_other_post", &r, &r.env(), &other);
     c
 }
 
@@ -572,43 +578,370 @@ fn returns(c: &mut Cases) {
     c.add("return_up_to_the_cap", &r, &env, &rest);
     // The batch that takes it in.
     let b = r.build(&[]);
-    let commit = watcher::commit(&b, &r.ledger.state);
+    let commit = r.commit_action(&b.entries, &r.ledger.state);
     c.run("commit_return", &mut r, &commit);
 }
 
-fn ans_owned(base: &tesseract_l2::ledger::Ledger, r: &Rollup, b: &Built, i: usize) -> Action {
-    watcher::answer(
-        base.clone(),
-        &r.id,
-        &r.l1.pending[0],
-        &b.entries,
-        &r.inbox,
-        i,
-        &b.sigs[i],
-    )
+/// `records` as one step each, where `Rollup::build` would share them.
+fn singly(r: &mut Rollup, records: &[(Vec<u8>, Vec<u8>)]) -> Built {
+    let waiting = r.l1.inbox_len - r.ledger.state.inbox_count;
+    let mut all = vec![(Record::Inbox.encode(), vec![]); waiting as usize];
+    all.extend_from_slice(records);
+    let ctx = r.next_context();
+    let mut out = Built::default();
+    for x in all {
+        let b = watcher::build(&mut r.ledger, &ctx, &r.inbox, &[x]);
+        out.entries.extend(b.entries);
+        out.sigs.extend(b.sigs);
+        out.dropped += b.dropped;
+    }
+    out
 }
 
-/// A commit of `n` transfers. Their roots are made up: the contract hashes the
-/// entries when they are posted and judges them only when challenged.
+/// Steps of several records.
+fn groups(c: &mut Cases) {
+    let (mut r, mut alice, mut bob) = two_users(c);
+    let new = AccountKey::from_seed(&[0x4e; 32]);
+    let pay = |from: u32, amount| Record::Transfer {
+        from,
+        to: 1 - from,
+        amount,
+    };
+    let recs = [
+        pay(0, 10 * ADA),
+        pay(1, 55 * ADA), // more than Bob had before Alice's
+        Record::Rotate {
+            from: 0,
+            key: new.commitment(),
+        },
+        pay(0, 3 * ADA),
+        withdraw(1, CHAIN_MIDNIGHT, [0x3d; 32], 2 * ADA),
+        Record::Open {
+            from: 0,
+            key: [0xda; 32],
+            amount: 4 * ADA,
+        },
+    ];
+    let ctx = r.next_context();
+    let mut l = r.ledger.clone();
+    let mut txs = vec![];
+    let mut old_key = vec![];
+    for (i, rec) in recs.iter().enumerate() {
+        let bytes = rec.encode();
+        if i == 3 {
+            // What Alice's old key would say at this point.
+            old_key = alice.key.sign(&r.id, 0, 2, 2, &bytes).unwrap();
+            alice.key = AccountKey::from_seed(&[0x4e; 32]);
+        }
+        let who = if rec.sender() == Some(0) {
+            &mut alice
+        } else {
+            &mut bob
+        };
+        txs.push(who.sign(&r.id, &l, rec));
+        assert_ne!(l.apply(&ctx, &bytes, &r.inbox), Outcome::Invalid);
+    }
+    let raw = |recs: &[Record]| recs.iter().flat_map(Record::encode).collect::<Vec<u8>>();
+
+    // Steps that are not allowed, each posted alone.
+    let ghost = [
+        recs[5].clone(),
+        Record::Transfer {
+            from: 2,
+            to: 0,
+            amount: ADA,
+        },
+    ];
+    let seven = [&[pay(0, ADA)][..], &recs].concat();
+    for (name, records) in [
+        ("group_overspend_first", raw(&[pay(1, 55 * ADA), pay(0, 9)])),
+        (
+            "group_overspend_last",
+            raw(&[&recs[..5], &[pay(0, 200 * ADA)]].concat()),
+        ),
+        ("group_of_seven", raw(&seven)),
+        ("group_newcomer_sends", raw(&ghost)),
+        ("group_inbox_first", raw(&[Record::Inbox, pay(0, ADA)])),
+        ("group_inbox_last", raw(&[pay(0, ADA), Record::Inbox])),
+        ("group_then_junk", [raw(&recs[..2]), vec![7]].concat()),
+    ] {
+        let (mut q, _, _) = two_users(c);
+        q.deposit([0xcc; 32], 3 * ADA);
+        let post = q.ledger.state.clone();
+        let proof = convict(&mut q, vec![entry(&post.root(), &records)], post);
+        c.run(&format!("fraud_{name}"), &mut q, &proof);
+    }
+    {
+        let (mut q, _, _) = two_users(c);
+        let mut post = q.ledger.state.clone();
+        post.wd_root = [0x66; 32];
+        let proof = convict(&mut q, vec![entry(&post.root(), &raw(&recs))], post);
+        c.run("fraud_group", &mut q, &proof);
+    }
+
+    let base = r.ledger.clone();
+    let b = r.build(&txs);
+    assert_eq!((b.dropped, b.entries.len(), b.sigs[0].len()), (0, 1, GROUP));
+    let post = r.ledger.state.clone();
+    let mut long = b.entries[0].clone();
+    long.resize(MAX_ENTRY + 1, 0);
+    let over = r.commit_action(&[long, b.entries[0].clone()], &post);
+    c.add("commit_long_entry", &r, &r.env(), &over);
+    let mut edge = b.entries[0].clone();
+    edge.resize(MAX_ENTRY, 0);
+    let at = r.commit_action(&[edge, b.entries[0].clone()], &post);
+    c.add("commit_longest_entry", &r, &r.env(), &at);
+    // A second step, of one record.
+    let mut l = r.ledger.clone();
+    let one = alice.sign(&r.id, &l, &pay(0, ADA));
+    l.apply(&ctx, &one.0, &r.inbox);
+    let mut b = b;
+    b.entries.push(entry(&l.state.root(), &one.0));
+    b.sigs.push(vec![one.1]);
+    let commit = r.commit_action(&b.entries, &l.state);
+    c.run("commit_group", &mut r, &commit);
+    r.ledger = l;
+    r.posted.push_back(b.clone());
+
+    let (_, ws) = base.clone().apply_step(&ctx, &b.entries[0][32..], &r.inbox);
+    let opened = r.batches.open(2).unwrap();
+    let fraud = |ws: Vec<Witness>| Action::Fraud {
+        batch: opened.clone(),
+        before: None,
+        step: 0,
+        open: Box::new(StepOpening::new(&b.entries, 0, base.state.clone())),
+        witnesses: ws,
+    };
+    let env = r.env();
+    c.add("no_fraud_group", &r, &env, &fraud(ws.clone()));
+    c.add("no_fraud_group_cut", &r, &env, &fraud(ws[..5].to_vec()));
+    let mut swapped = ws.clone();
+    swapped.swap(0, 3);
+    c.add("no_fraud_group_swapped", &r, &env, &fraud(swapped));
+
+    for at in [(0, 0), (0, 1), (0, 3), (0, 5), (1, 3)] {
+        r.demand(2, at).expect("demand");
+    }
+    let env = r.env();
+    let sigs = &b.sigs[0];
+    for (name, at, sig) in [
+        ("first", (0, 0), &sigs[0]),
+        ("second", (0, 1), &sigs[1]),
+        ("after_rotate", (0, 3), &sigs[3]),
+        ("last", (0, 5), &sigs[5]),
+        ("nothing_there", (1, 3), &vec![]),
+        ("old_key", (0, 3), &old_key),
+        ("neighbour", (0, 1), &sigs[0]),
+        ("earlier_one", (0, 3), &sigs[0]),
+    ] {
+        let a = r.answer_action(2, at, sig).unwrap();
+        c.add(&format!("answer_group_{name}"), &r, &env, &a);
+    }
+    // The right signature for another place than the one demanded.
+    let mut a = r.answer_action(2, (0, 0), &sigs[0]).unwrap();
+    let (due, open) = r.batches.demanded(2, (0, 5)).unwrap();
+    if let Action::Answer { deadline, path, .. } = &mut a {
+        (*deadline, *path) = (due, open);
+    }
+    c.add("answer_group_misplaced", &r, &env, &a);
+
+    // A demand on a step that is not made of records cannot be met.
+    let (mut q, _, _) = two_users(c);
+    let post = q.ledger.state.clone();
+    let junk = Built {
+        entries: vec![entry(&post.root(), &[raw(&recs[..1]), vec![7]].concat())],
+        ..Built::default()
+    };
+    q.post_as(&q.env(), junk, post).unwrap();
+    q.demand(2, (0, 1)).unwrap();
+    let a = q.answer_action(2, (0, 1), &sigs[0]).unwrap();
+    c.add("answer_group_junk", &q, &q.env(), &a);
+}
+
+/// Several batches waiting at once.
+fn pending(c: &mut Cases) {
+    let (mut r, mut alice, _) = two_users(c);
+    // The next batches take the last place and the first ones.
+    r.l1.tip.number = MAX_PENDING - 2;
+    r.l1.finalized.tip.number = MAX_PENDING - 2;
+    let first = MAX_PENDING - 1;
+    let pay = Record::Transfer {
+        from: 0,
+        to: 1,
+        amount: ADA,
+    };
+    for _ in 0..2 {
+        let tx = alice.sign(&r.id, &r.ledger, &pay);
+        r.commit(&[tx]);
+    }
+    let good = r.ledger.state.clone();
+    for i in 1..3 {
+        let bad = State {
+            accounts_root: [i; 32],
+            ..good.clone()
+        };
+        let b = Built {
+            entries: vec![entry(&bad.root(), &pay.encode())],
+            ..Built::default()
+        };
+        r.post_as(&r.env(), b, bad).unwrap();
+    }
+    let proof = r.proof().expect("fraud");
+    let with = |a: &Action, other: Option<u64>| {
+        let mut a = a.clone();
+        if let Action::Fraud { before, .. } | Action::Timeout { before, .. } = &mut a {
+            *before = other.map(|n| r.batches.open(n).unwrap());
+        }
+        a
+    };
+    let env = r.env();
+    c.add("fraud_in_the_middle", &r, &env, &proof);
+    for (name, other) in [
+        ("fraud_before_missing", None),
+        ("fraud_before_too_old", Some(first)),
+        ("fraud_before_itself", Some(first + 2)),
+    ] {
+        c.add(name, &r, &env, &with(&proof, other));
+    }
+    // The oldest was built on a final batch, not on a pending one.
+    let mut q = demanded(&r, first);
+    q.now += q.l1.params.response + 2 * MINUTE;
+    let due = q.batches.timeout(first, (0, 0)).unwrap();
+    c.add("timeout_oldest", &q, &q.env(), &due);
+    let named = with(&due, Some(first + 1));
+    c.add("timeout_before_named", &q, &q.env(), &named);
+    let mut q = demanded(&r, first + 1);
+    q.now += q.l1.params.response + 2 * MINUTE;
+    let due = q.batches.timeout(first + 1, (0, 0)).unwrap();
+    c.add("timeout_second", &q, &q.env(), &due);
+    c.add("timeout_before_missing", &q, &q.env(), &with(&due, None));
+
+    let old = r.batches.clone();
+    let env = Env {
+        from: r.now + r.l1.params.window * 2,
+        to: r.now + r.l1.params.window * 2,
+        ..r.env()
+    };
+    let end = |batches: &Batches, n| Action::Finalize {
+        batch: batches.open(n).unwrap(),
+    };
+    c.add("finalize_first", &r, &env, &end(&old, first));
+    c.add("finalize_second", &r, &env, &end(&old, first + 1));
+    // Another path, and a batch altered on the way.
+    let mut a = old.demand(first, (0, 0)).unwrap();
+    if let Action::Demand { batch, .. } = &mut a {
+        batch.path = old.open(first + 1).unwrap().path;
+    }
+    c.add("demand_other_path", &r, &r.env(), &a);
+    let mut a = old.demand(first, (0, 0)).unwrap();
+    if let Action::Demand { batch, .. } = &mut a {
+        batch.batch.steps += 1;
+    }
+    c.add("demand_altered_batch", &r, &r.env(), &a);
+
+    // Dropped batches are gone, though their leaves are still there.
+    r.submit(&proof).expect("fraud");
+    let ask = |n| old.demand(n, (0, 0)).unwrap();
+    c.add("demand_dropped", &r, &r.env(), &ask(first + 2));
+    r.ledger.state = good.clone();
+    let next = r.commit_action(&[entry(&good.root(), &pay.encode())], &good);
+    let mut empty = next.clone();
+    if let Action::Commit { old, .. } = &mut empty {
+        *old = tesseract_l2::smt::empty_leaf();
+    }
+    c.add("commit_place_not_empty", &r, &r.env(), &empty);
+    c.run("commit_over_dropped", &mut r, &next);
+    c.add("demand_replaced", &r, &r.env(), &ask(first + 2));
+
+    // Every place taken.
+    r.l1.finalized.tip.number = r.l1.tip.number - MAX_PENDING;
+    let next = r.commit_action(&[entry(&good.root(), &pay.encode())], &good);
+    c.add("commit_no_place", &r, &r.env(), &next);
+    r.l1.finalized.tip.number += 1;
+    c.add("commit_last_place", &r, &r.env(), &next);
+}
+
+/// `r` after a demand of the first signature of batch `n`.
+fn demanded(r: &Rollup, n: u64) -> Rollup {
+    let mut q = Rollup {
+        l1: r.l1.clone(),
+        batches: r.batches.clone(),
+        ..Rollup::default()
+    };
+    q.now = r.now;
+    q.demand(n, (0, 0)).unwrap();
+    q
+}
+
+/// The largest fraud proof a step can need: six transfers between accounts
+/// with long numbers, deep in a batch built on a pending one.
+fn largest_proof(c: &mut Cases) {
+    let mut r = Rollup::default();
+    let rich = 4_000_000_000_000_000;
+    let users: Vec<Hash> = (0..12).map(|i| [i + 1; 32]).collect();
+    for k in &users {
+        r.deposit(*k, rich);
+    }
+    r.commit(&[]);
+    r.finalize();
+    let pay = |i: u32| Record::Transfer {
+        from: i,
+        to: i + 6,
+        amount: 1 << 48,
+    };
+    let records: Vec<u8> = (0..6).flat_map(|i| pay(i).encode()).collect();
+    for n in 0..2 {
+        let ctx = r.next_context();
+        let steps = if n < 1 { 1 } else { 257 };
+        let mut entries = vec![];
+        for _ in 0..steps.min(2) {
+            r.ledger.apply_step(&ctx, &records, &r.inbox);
+            entries.push(entry(&r.ledger.state.root(), &records));
+        }
+        let mut post = r.ledger.state.clone();
+        if n == 1 {
+            // Wrong from the second step on.
+            post.accounts_root = [0x66; 32];
+            entries.truncate(1);
+            entries.resize(steps, entry(&post.root(), &records));
+        }
+        let b = Built {
+            entries,
+            ..Built::default()
+        };
+        r.post_as(&r.env(), b, post).unwrap();
+    }
+    let proof = r.proof().expect("fraud");
+    c.run("fraud_largest", &mut r, &proof);
+}
+
+/// A commit of `n` transfers of 25 ada. Their roots are made up: the contract
+/// hashes the entries when they are posted and judges them only when
+/// challenged.
 fn transfers(n: usize) -> (Rollup, Action) {
     let r = Rollup::default();
     let post = State::genesis();
     let rec = |i: usize| Record::Transfer {
         from: i as u32,
         to: i as u32 + 1,
-        amount: ADA,
+        amount: 25 * ADA,
     };
-    let entries = (0..n)
-        .map(|i| {
-            let root = if i + 1 == n {
+    let all: Vec<_> = (0..n).map(|i| rec(i).encode()).collect();
+    let steps = n.div_ceil(GROUP);
+    let entries = all
+        .chunks(GROUP)
+        .enumerate()
+        .map(|(i, records)| {
+            let root = if i + 1 == steps {
                 post.root()
             } else {
                 tesseract_l2::hash::h("t", &[&i.to_le_bytes()])
             };
-            entry(&root, &rec(i).encode())
+            entry(&root, &records.concat())
         })
-        .collect();
-    (r, Action::Commit { entries, post })
+        .collect::<Vec<_>>();
+    let commit = r.commit_action(&entries, &post);
+    (r, commit)
 }
 
 /// The most hash steps a signature can cost its verifier: a digest of zeros.
@@ -750,15 +1083,14 @@ fn verdict(x: &Case) -> Option<Outcome> {
     let Action::Fraud {
         batch,
         open,
-        witness,
+        witnesses,
         ..
     } = &x.action
     else {
         return None;
     };
-    let b = x.before.pending.iter().find(|b| b.number == *batch)?;
-    let ctx = Settlement::context(b, &x.env.rollup);
-    step(&open.pre, &ctx, &open.entry[32..], witness).ok()
+    let ctx = Settlement::context(&batch.batch, &x.env.rollup);
+    step(&open.pre, &ctx, &open.entry[32..], witnesses).ok()
 }
 
 /// A finalised state with withdrawals to both chains, for the Midnight
@@ -783,7 +1115,7 @@ fn midnight() -> String {
     write!(
         o,
         "  \"generated_by\": \"cargo run --release --bin vectors\",\n  \"batch\": {},\n  \"state_root\": \"{}\",\n  \"state\": {{\n    \"accounts_root\": \"{}\",\n    \"account_count\": {},\n    \"wd_root\": \"{}\",\n    \"wd_count\": {},\n    \"inbox_count\": {},\n    \"to_midnight\": {}\n  }},\n  \"withdrawals\": [\n",
-        r.l1.finalized.number,
+        r.l1.finalized.tip.number,
         hex(&s.root()),
         hex(&s.accounts_root),
         s.account_count,

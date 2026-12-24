@@ -288,7 +288,7 @@ const windowOver = async () => {
 
 const to = keyHash(payee);
 await act('Alice deposits 50 ada', `deposit alice ${50n * ADA}`);
-await act('Bob deposits 30 ada', `deposit bob ${30n * ADA}`);
+await act('Bob deposits 200 ada', `deposit bob ${200n * ADA}`);
 await act('batch 1: both deposits', 'commit');
 await windowOver();
 await act('batch 1 is final', 'finalize');
@@ -300,9 +300,9 @@ for (let i = 0; i < 8; i++) {
 await say(`queue alice withdraw midnight ${receiver} ${5n * ADA}`);
 await say(`queue alice withdraw cardano ${to} ${10n * ADA}`);
 await act('batch 2: 16 transfers, a withdrawal to each chain', 'commit');
-await act('someone demands the signature of transfer 3', 'demand 2 3');
-await act('the sequencer shows it', 'answer 2 3');
-await act('batch 3: 280 transfers with made-up balances', 'commit-false 280');
+await act('someone demands the signature of transfer 10', 'demand 2 1 3');
+await act('the sequencer shows it', 'answer 2 1 3');
+await act('batch 3: 820 transfers with made-up balances', `commit-false 820 ${25n * ADA}`);
 await act('a fraud proof reverts batch 3', 'fraud');
 await act('Bob forces an exit through Cardano', `force bob withdraw cardano ${to} ${8n * ADA}`);
 await windowOver();
@@ -362,6 +362,15 @@ if (JSON.stringify(await again.ask('info')) !== JSON.stringify(info)) throw new 
 again.stop();
 state.final = info;
 save();
+if (!live) {
+  // A proof against a full batch, behind more batches than used to fit.
+  for (let i = 0; i < 9; i++) {
+    await say(`queue alice transfer bob ${ADA}`);
+    await act(`filler batch ${i + 1}`, 'commit');
+  }
+  await act('the tenth batch in a row, with made-up balances', `commit-false 820 ${25n * ADA}`);
+  await act('a fraud proof still fits', 'fraud');
+}
 const total = state.txs.reduce((n, t) => n + t.fee, 0);
 console.log(`done: ${state.txs.length} transactions, ${total / 1e6} ada in fees`);
 if (!live) {

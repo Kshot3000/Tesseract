@@ -3,7 +3,7 @@
 //! counted without a node.
 
 use crate::hash::Hash;
-use crate::settlement::{Action, Batch, Settlement, StepOpening};
+use crate::settlement::{Action, Batch, BatchOpening, Settlement, StepOpening, Tip};
 use crate::state::{Account, State, Witness};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,29 +102,46 @@ fn path(p: &[Hash]) -> Data {
     List(p.iter().map(|h| bytes(h)).collect())
 }
 
-fn batch(b: &Batch) -> Data {
+fn tip(t: &Tip) -> Data {
     Constr(
         0,
         vec![
-            Int(b.number),
+            Int(t.number),
+            bytes(&t.post_root),
+            Int(t.inbox_done),
+            Int(t.inbox_len),
+        ],
+    )
+}
+
+pub fn batch(b: &Batch) -> Data {
+    Constr(
+        0,
+        vec![
+            tip(&b.tip),
             bytes(&b.pre_root),
-            bytes(&b.post_root),
             bytes(&b.steps_root),
             Int(b.steps),
             bytes(&b.wd_root),
             Int(b.to_midnight),
-            Int(b.inbox_done),
-            Int(b.inbox_len),
             bytes(&b.inbox_root),
             Int(b.committed_at),
-            List(
-                b.challenges
-                    .iter()
-                    .map(|c| Constr(0, vec![Int(c.step), Int(c.deadline)]))
-                    .collect(),
-            ),
+            bytes(&b.demands_root),
+            Int(b.open_demands),
         ],
     )
+}
+
+fn pending(o: &BatchOpening) -> Data {
+    Constr(0, vec![batch(&o.batch), path(&o.path)])
+}
+
+/// `Option` as Plutus has it.
+fn before(o: &Option<Box<BatchOpening>>) -> Data {
+    match o {
+        Some(o) => Constr(0, vec![pending(o)]),
+        None => Constr(1, vec![]),
+    }
 }
 
 pub fn settlement(s: &Settlement) -> Data {
@@ -149,8 +166,16 @@ pub fn settlement(s: &Settlement) -> Data {
             Int(s.returns),
             Int(s.returned),
             Int(s.progress_at),
-            batch(&s.finalized),
-            List(s.pending.iter().map(batch).collect()),
+            Constr(
+                0,
+                vec![
+                    tip(&s.finalized.tip),
+                    bytes(&s.finalized.wd_root),
+                    Int(s.finalized.to_midnight),
+                ],
+            ),
+            tip(&s.tip),
+            bytes(&s.batches_root),
         ],
     )
 }
@@ -218,38 +243,83 @@ pub fn action(a: &Action) -> Data {
             path: p,
         } => Constr(0, vec![bytes(key), Int(*amount), path(p)]),
         Action::Force { msg, path: p } => Constr(1, vec![bytes(msg), path(p)]),
-        Action::Commit { entries, post } => Constr(
+        Action::Commit {
+            entries,
+            post,
+            old,
+            path: p,
+        } => Constr(
             2,
             vec![
                 List(entries.iter().map(|e| bytes(e)).collect()),
                 state(post),
+                bytes(old),
+                path(p),
             ],
         ),
-        Action::Demand { batch, step } => Constr(3, vec![Int(*batch), Int(*step)]),
+        Action::Demand {
+            batch,
+            step,
+            record,
+            path: p,
+        } => Constr(3, vec![pending(batch), Int(*step), Int(*record), path(p)]),
         Action::Answer {
             batch,
             step,
+            record,
             open,
             witness: w,
             sig,
+            deadline,
+            path: p,
         } => Constr(
             4,
             vec![
-                Int(*batch),
+                pending(batch),
                 Int(*step),
+                Int(*record),
                 opening(open),
                 witness(w),
                 bytes(sig),
+                Int(*deadline),
+                path(p),
             ],
         ),
         Action::Fraud {
             batch,
+            before: b,
             step,
             open,
-            witness: w,
-        } => Constr(5, vec![Int(*batch), Int(*step), opening(open), witness(w)]),
-        Action::Timeout { batch, step } => Constr(6, vec![Int(*batch), Int(*step)]),
-        Action::Finalize => Constr(7, vec![]),
+            witnesses,
+        } => Constr(
+            5,
+            vec![
+                pending(batch),
+                before(b),
+                Int(*step),
+                opening(open),
+                List(witnesses.iter().map(witness).collect()),
+            ],
+        ),
+        Action::Timeout {
+            batch,
+            before: b,
+            step,
+            record,
+            deadline,
+            path: p,
+        } => Constr(
+            6,
+            vec![
+                pending(batch),
+                before(b),
+                Int(*step),
+                Int(*record),
+                Int(*deadline),
+                path(p),
+            ],
+        ),
+        Action::Finalize { batch } => Constr(7, vec![pending(batch)]),
         Action::Claim {
             index,
             dest,

@@ -1,5 +1,5 @@
 //// The state transition, as `l2/src/state.rs`. A fraud proof runs it on one
-//// record.
+//// step.
 ////
 //// `Invalid` means the record is not allowed here, so the batch is
 //// fraudulent. A witness that does not open the commitments says nothing
@@ -22,6 +22,11 @@ pub const half_tree: Int = 524288
 pub const min_amount: Int = 2000000
 
 pub const quota: Int = 16
+
+/// Most records in one step, and the longest record.
+pub const group: Int = 6
+
+pub const max_record: Int = 44
 
 const max_u64: Int = 18446744073709551615
 
@@ -134,48 +139,126 @@ fn int_at(b: ByteArray, at: Int, size: Int) -> Int {
   bytearray_to_integer(False, slice_bytearray(at, size, b))
 }
 
-/// Total: anything that is not exactly one record is `Malformed`.
-pub fn decode(b: ByteArray) -> Record {
+/// The record `b` starts with, and its size. The first byte is the kind, plus
+/// 8 times the width of the amount.
+pub fn parse(b: ByteArray) -> (Record, Int) {
   let len = length_of_bytearray(b)
   if len == 0 {
-    Malformed
+    (Malformed, 0)
   } else {
-    let kind = index_bytearray(b, 0)
-    if kind == 1 && len == 17 {
-      Transfer {
-        from: int_at(b, 1, 4),
-        to: int_at(b, 5, 4),
-        amount: int_at(b, 9, 8),
+    let head = index_bytearray(b, 0)
+    let kind = head % 8
+    let width = head / 8
+    if head == 0 {
+      (Inbox, 1)
+    } else if kind == 1 {
+      let size = 7 + width
+      if width > 8 || size > len {
+        (Malformed, 0)
+      } else {
+        (
+          Transfer {
+            from: int_at(b, 1, 3),
+            to: int_at(b, 4, 3),
+            amount: int_at(b, 7, width),
+          },
+          size,
+        )
       }
-    } else if kind == 0 && len == 1 {
-      Inbox
-    } else if kind == 2 && len == 45 {
-      Open {
-        from: int_at(b, 1, 4),
-        key: slice_bytearray(5, 32, b),
-        amount: int_at(b, 37, 8),
+    } else if kind == 3 {
+      // A payment key hash is 28 bytes. The tree holds 32 for either chain.
+      let size = 32 + width
+      if width > 8 || size > len {
+        (Malformed, 0)
+      } else {
+        (
+          Withdraw {
+            from: int_at(b, 1, 3),
+            chain: 0,
+            dest: append_bytearray(slice_bytearray(4, 28, b), #"00000000"),
+            amount: int_at(b, 32, width),
+          },
+          size,
+        )
       }
-    } else if kind == 3 && len == 46 {
-      Withdraw {
-        from: int_at(b, 1, 4),
-        chain: index_bytearray(b, 5),
-        dest: slice_bytearray(6, 32, b),
-        amount: int_at(b, 38, 8),
-      }
-    } else if kind == 4 && len == 37 {
-      Rotate { from: int_at(b, 1, 4), key: slice_bytearray(5, 32, b) }
     } else {
-      Malformed
+      let size = 36 + width
+      if width > 8 || size > len {
+        (Malformed, 0)
+      } else {
+        let from = int_at(b, 1, 3)
+        let body = slice_bytearray(4, 32, b)
+        if kind == 2 {
+          (Open { from, key: body, amount: int_at(b, 36, width) }, size)
+        } else if kind == 4 {
+          (
+            Withdraw {
+              from,
+              chain: 1,
+              dest: body,
+              amount: int_at(b, 36, width),
+            },
+            size,
+          )
+        } else if head == 5 {
+          (Rotate { from, key: body }, size)
+        } else {
+          (Malformed, 0)
+        }
+      }
     }
   }
 }
 
-/// Run one posted record from `pre`.
-pub fn step(pre: State, ctx: Context, record: ByteArray, w: Witness) -> Outcome {
-  when decode(record) is {
-    Malformed -> Invalid
-    Inbox -> consume_inbox(pre, ctx, w)
-    r -> signed(pre, ctx, r, w, False)
+fn drop(b: ByteArray, n: Int) -> ByteArray {
+  slice_bytearray(n, length_of_bytearray(b) - n, b)
+}
+
+/// Run one posted step from `pre`: an inbox message, or up to `group` signed
+/// records whose senders all had an account in `pre`. (`signed_by` relies on
+/// that.) There is one witness per record.
+pub fn step(
+  pre: State,
+  ctx: Context,
+  records: ByteArray,
+  ws: List<Witness>,
+) -> Outcome {
+  if records == #"00" {
+    expect [w, ..] = ws
+    consume_inbox(pre, ctx, w)
+  } else {
+    run(pre.account_count, pre, ctx, records, ws, group)
+  }
+}
+
+fn run(
+  known: Int,
+  s: State,
+  ctx: Context,
+  records: ByteArray,
+  ws: List<Witness>,
+  left: Int,
+) -> Outcome {
+  if records == "" {
+    Valid(s)
+  } else if left == 0 {
+    Invalid
+  } else {
+    let (r, size) = parse(records)
+    when sender(r) is {
+      None -> Invalid
+      Some(from) ->
+        if from >= known {
+          Invalid
+        } else {
+          expect [w, ..ws] = ws
+          when signed(s, ctx, r, w, False) is {
+            Invalid -> Invalid
+            Valid(next) ->
+              run(known, next, ctx, drop(records, size), ws, left - 1)
+          }
+        }
+    }
   }
 }
 
@@ -210,9 +293,16 @@ fn forced(pre: State, ctx: Context, msg: ByteArray, w: Witness) -> State {
     length_of_bytearray(msg) - 1 - sig_len,
     msg,
   )
-  let r = decode(record)
+  let (r, size) = parse(record)
   let sig = slice_bytearray(1, sig_len, msg)
-  if signature_ok(pre, ctx, r, record, w, sig) {
+  if size == length_of_bytearray(record) && signature_ok(
+    pre,
+    ctx,
+    r,
+    record,
+    w,
+    sig,
+  ) {
     when signed(pre, ctx, r, w, True) is {
       Valid(s) -> s
       Invalid -> pre
@@ -233,7 +323,7 @@ fn sender(r: Record) -> Option<Int> {
 }
 
 /// Does `sig` authorise the record from its sender's account in `pre`?
-pub fn signature_ok(
+fn signature_ok(
   pre: State,
   ctx: Context,
   r: Record,
@@ -250,16 +340,109 @@ pub fn signature_ok(
         let a = w.from
         expect
           fold(account_leaf(a), from, w.from_path, tree_depth) == pre.accounts_root
-        key.verify(
-          a.key,
-          ctx.rollup,
-          from,
-          a.nonce,
-          a.nonce - a.key_start,
-          record,
-          sig,
-        )
+        verify(from, a.key, a.nonce, a.key_start, ctx, record, sig)
       }
+  }
+}
+
+fn verify(
+  from: Int,
+  key: ByteArray,
+  nonce: Int,
+  key_start: Int,
+  ctx: Context,
+  record: ByteArray,
+  sig: ByteArray,
+) -> Bool {
+  key.verify(key, ctx.rollup, from, nonce, nonce - key_start, record, sig)
+}
+
+/// Is record `i` of a step that starts in `pre` one its sender signed, or one
+/// that needs no signature? `w` opens the sender in `pre`. Only the sender's
+/// own records change its key and nonce, so the ones before `i` tell the rest.
+pub fn signed_by(
+  pre: State,
+  ctx: Context,
+  records: ByteArray,
+  i: Int,
+  w: Witness,
+  sig: ByteArray,
+) -> Bool {
+  when pick(records, i) is {
+    Missing -> True
+    Broken -> False
+    Found(from, record) ->
+      if from >= pre.account_count {
+        False
+      } else {
+        let a = w.from
+        expect
+          fold(account_leaf(a), from, w.from_path, tree_depth) == pre.accounts_root
+        let (key, nonce, key_start) = advance(
+          records,
+          i,
+          from,
+          a.key,
+          a.nonce,
+          a.key_start,
+        )
+        verify(from, key, nonce, key_start, ctx, record, sig)
+      }
+  }
+}
+
+type Picked {
+  Found(Int, ByteArray)
+  // An inbox message, which is Cardano's own record, or no record at all.
+  Missing
+  Broken
+}
+
+fn pick(records: ByteArray, i: Int) -> Picked {
+  if records == "" {
+    Missing
+  } else {
+    let (r, size) = parse(records)
+    when sender(r) is {
+      None ->
+        if r == Inbox {
+          Missing
+        } else {
+          Broken
+        }
+      Some(from) ->
+        if i == 0 {
+          Found(from, slice_bytearray(0, size, records))
+        } else {
+          pick(drop(records, size), i - 1)
+        }
+    }
+  }
+}
+
+/// The key, nonce and key start of `from` after the first `i` records.
+fn advance(
+  records: ByteArray,
+  i: Int,
+  from: Int,
+  key: ByteArray,
+  nonce: Int,
+  key_start: Int,
+) -> (ByteArray, Int, Int) {
+  if i == 0 {
+    (key, nonce, key_start)
+  } else {
+    let (r, size) = parse(records)
+    let rest = drop(records, size)
+    if sender(r) != Some(from) {
+      advance(rest, i - 1, from, key, nonce, key_start)
+    } else {
+      when r is {
+        Rotate { key: new, .. } ->
+          advance(rest, i - 1, from, new, nonce + 1, nonce + 1)
+        _ -> advance(rest, i - 1, from, key, nonce + 1, key_start)
+      }
+    }
   }
 }
 
@@ -412,19 +595,13 @@ fn credit(mid: State, r: Record, w: Witness) -> Outcome {
         Valid(open_account(mid, w.to_path, key, amount))
       }
     Withdraw { chain, dest, amount, .. } -> {
-      // A payment key hash is 28 bytes; the rest must be zero.
-      let dest_ok = if chain == 0 {
-        slice_bytearray(28, 4, dest) == #"00000000"
-      } else {
-        chain == 1
-      }
       let i = mid.wd_count
       let to_midnight = if chain == 1 {
         mid.to_midnight + amount
       } else {
         mid.to_midnight
       }
-      if !dest_ok || amount < min_amount || i >= tree_size || to_midnight > max_u64 {
+      if amount < min_amount || i >= tree_size || to_midnight > max_u64 {
         Invalid
       } else {
         expect fold(empty_leaf, i, w.to_path, tree_depth) == mid.wd_root

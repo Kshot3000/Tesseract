@@ -3,32 +3,55 @@
 
 use aiken/builtin.{
   append_bytearray, cons_bytearray, index_bytearray, length_of_bytearray,
-  sha2_256, slice_bytearray, verify_ed25519_signature,
+  serialise_data, sha2_256, slice_bytearray, verify_ed25519_signature,
 }
 use aiken/collection/list
 use tesseract_l2/hash.{h1, prefix, u64}
 use tesseract_l2/key.{sig_len}
 use tesseract_l2/merkle.{depth_for, empty_leaf, fold, root_of}
 use tesseract_l2/state.{
-  Context, Inbox, Invalid, State, Valid, Witness, decode, half_tree, inbox_leaf,
-  min_amount, signature_ok, state_root, step, tree_depth, withdrawal_leaf,
+  Context, Invalid, State, Valid, Witness, group, half_tree, inbox_leaf,
+  max_record, min_amount, signed_by, state_root, step, tree_depth,
+  withdrawal_leaf,
 } as l2
 
 pub const inbox_batch: Int = 64
 
-pub const max_pending: Int = 8
+/// Depth of the tree of batches, and how many can wait for finality at once.
+const batch_depth: Int = 15
+
+const max_pending: Int = 32768
 
 pub const max_validity_ms: Int = 3600000
+
+/// Depth of the tree of demands: `step * 8 + record` is an index in it.
+const demand_depth: Int = 13
+
+const max_steps: Int = 1024
+
+const max_entry: Int = 32 + group * max_record
 
 const step_prefix: ByteArray = prefix("tesseract/l2/step")
 
 const return_prefix: ByteArray = prefix("tesseract/l2/return")
+
+const batch_prefix: ByteArray = prefix("tesseract/l2/batch")
+
+const demand_prefix: ByteArray = prefix("tesseract/l2/demand")
 
 pub const claimed_leaf: ByteArray = sha2_256(prefix("tesseract/l2/claimed"))
 
 /// Root of an empty tree of depth 20.
 pub const empty_root: ByteArray =
   #"8cc7e437f3cc69a464c95485ca117570a993fe572781d3d2f68f733d1d6dccc7"
+
+/// The same, of depth `demand_depth`.
+const no_demands: ByteArray =
+  #"917d4827a77c6ce81d79e16b68da1788d3fbf860056f6ff0a74c3df542982726"
+
+/// The same, of depth `batch_depth`.
+const no_batches: ByteArray =
+  #"ef9d64179e26b908bb5a4cafb9ca9c29a26a7d8709654fbd73e6aff9c1324217"
 
 pub type Params {
   sequencer: ByteArray,
@@ -39,26 +62,43 @@ pub type Params {
   stale: Int,
 }
 
-pub type Challenge {
-  step: Int,
-  deadline: Int,
+/// What the next batch builds on.
+pub type Tip {
+  number: Int,
+  post_root: ByteArray,
+  inbox_done: Int,
+  inbox_len: Int,
 }
 
+/// What is kept of the last final batch.
+pub type Final {
+  tip: Tip,
+  wd_root: ByteArray,
+  to_midnight: Int,
+}
+
+/// A batch waiting for finality.
 pub type Batch {
-  number: Int,
+  tip: Tip,
   pre_root: ByteArray,
-  post_root: ByteArray,
   steps_root: ByteArray,
   steps: Int,
   wd_root: ByteArray,
   to_midnight: Int,
-  inbox_done: Int,
-  inbox_len: Int,
   inbox_root: ByteArray,
   committed_at: Int,
-  challenges: List<Challenge>,
+  /// Root over the demands made of it, and how many are unanswered.
+  demands_root: ByteArray,
+  open_demands: Int,
 }
 
+/// A pending batch, shown to be one.
+pub type BatchOpening {
+  batch: Batch,
+  path: List<ByteArray>,
+}
+
+/// The contract's record. Its size does not depend on what is pending.
 pub type Settlement {
   params: Params,
   inbox_len: Int,
@@ -67,8 +107,12 @@ pub type Settlement {
   returns: Int,
   returned: Int,
   progress_at: Int,
-  finalized: Batch,
-  pending: List<Batch>,
+  finalized: Final,
+  /// The newest batch: `finalized` if none is pending.
+  tip: Tip,
+  /// The pending batches, each at its number modulo `max_pending`. What is at
+  /// other places is left over and cannot be opened.
+  batches_root: ByteArray,
 }
 
 pub type StepOpening {
@@ -82,18 +126,39 @@ pub type StepOpening {
 pub type Action {
   Deposit { key: ByteArray, amount: Int, path: List<ByteArray> }
   Force { msg: ByteArray, path: List<ByteArray> }
-  Commit { entries: List<ByteArray>, post: State }
-  Demand { batch: Int, step: Int }
+  Commit {
+    entries: List<ByteArray>,
+    post: State,
+    old: ByteArray,
+    path: List<ByteArray>,
+  }
+  Demand { batch: BatchOpening, step: Int, record: Int, path: List<ByteArray> }
   Answer {
-    batch: Int,
+    batch: BatchOpening,
     step: Int,
+    record: Int,
     open: StepOpening,
     witness: Witness,
     sig: ByteArray,
+    deadline: Int,
+    path: List<ByteArray>,
   }
-  Fraud { batch: Int, step: Int, open: StepOpening, witness: Witness }
-  Timeout { batch: Int, step: Int }
-  Finalize
+  Fraud {
+    batch: BatchOpening,
+    before: Option<BatchOpening>,
+    step: Int,
+    open: StepOpening,
+    witnesses: List<Witness>,
+  }
+  Timeout {
+    batch: BatchOpening,
+    before: Option<BatchOpening>,
+    step: Int,
+    record: Int,
+    deadline: Int,
+    path: List<ByteArray>,
+  }
+  Finalize { batch: BatchOpening }
   Claim {
     index: Int,
     dest: ByteArray,
@@ -133,7 +198,7 @@ pub fn genesis(params: Params, now: Int) -> Settlement {
   expect list.all(params.attestors, fn(k) { length_of_bytearray(k) == 32 })
   expect a != b && b != c && a != c
   expect params.quorum == 2 || params.quorum == 3
-  let root = state_root(
+  let post_root = state_root(
     State {
       accounts_root: empty_root,
       account_count: 0,
@@ -143,6 +208,7 @@ pub fn genesis(params: Params, now: Int) -> Settlement {
       to_midnight: 0,
     },
   )
+  let tip = Tip { number: 0, post_root, inbox_done: 0, inbox_len: 0 }
   Settlement {
     params,
     inbox_len: 0,
@@ -151,21 +217,9 @@ pub fn genesis(params: Params, now: Int) -> Settlement {
     returns: 0,
     returned: 0,
     progress_at: now,
-    finalized: Batch {
-      number: 0,
-      pre_root: root,
-      post_root: root,
-      steps_root: empty_leaf,
-      steps: 0,
-      wd_root: empty_root,
-      to_midnight: 0,
-      inbox_done: 0,
-      inbox_len: 0,
-      inbox_root: empty_root,
-      committed_at: now,
-      challenges: [],
-    },
-    pending: [],
+    finalized: Final { tip, wd_root: empty_root, to_midnight: 0 },
+    tip,
+    batches_root: no_batches,
   }
 }
 
@@ -173,10 +227,23 @@ fn replace(
   root: ByteArray,
   index: Int,
   path: List<ByteArray>,
-  leaf: ByteArray,
+  old: ByteArray,
+  new: ByteArray,
+  depth: Int,
 ) -> ByteArray {
-  expect fold(empty_leaf, index, path, tree_depth) == root
-  fold(leaf, index, path, tree_depth)
+  expect fold(old, index, path, depth) == root
+  fold(new, index, path, depth)
+}
+
+/// The leaf of a demand to be answered by `deadline`; 0 once answered.
+fn demand_leaf(deadline: Int) -> ByteArray {
+  h1(demand_prefix, u64(deadline))
+}
+
+/// Where a demand for this record sits.
+fn slot(b: Batch, step: Int, record: Int) -> Int {
+  expect step >= 0 && step < b.steps && record >= 0 && record < group
+  step * 8 + record
 }
 
 fn push_inbox(
@@ -188,42 +255,64 @@ fn push_inbox(
   Settlement {
     ..s,
     inbox_len: s.inbox_len + 1,
-    inbox_root: replace(s.inbox_root, s.inbox_len, path, inbox_leaf(msg)),
+    inbox_root: replace(
+      s.inbox_root,
+      s.inbox_len,
+      path,
+      empty_leaf,
+      inbox_leaf(msg),
+      tree_depth,
+    ),
   }
 }
 
-/// Split the pending batches at `number`: the ones before it, and it.
-fn find(pending: List<Batch>, number: Int) -> (List<Batch>, Batch) {
-  expect [b, ..rest] = pending
-  if b.number == number {
-    ([], b)
-  } else {
-    let (before, found) = find(rest, number)
-    ([b, ..before], found)
-  }
+fn batch_leaf(b: Batch) -> ByteArray {
+  h1(batch_prefix, serialise_data(b))
 }
 
-/// Rewrite the pending batch `number` in place.
-fn update(
-  pending: List<Batch>,
+/// Check that `o` is a pending batch.
+fn pending(s: Settlement, o: BatchOpening) -> Batch {
+  let BatchOpening { batch: b, path } = o
+  let n = b.tip.number
+  expect n > s.finalized.tip.number && n <= s.tip.number
+  expect
+    fold(batch_leaf(b), n % max_pending, path, batch_depth) == s.batches_root
+  b
+}
+
+/// Put `new` in the place of the batch `o` opens.
+fn amend(s: Settlement, o: BatchOpening, new: Batch) -> Settlement {
+  let at = new.tip.number % max_pending
+  let batches_root = fold(batch_leaf(new), at, o.path, batch_depth)
+  Settlement { ..s, batches_root }
+}
+
+/// Drop batch `number` and all after it. `before` opens the batch it was
+/// built on, unless that is final.
+fn revert(
+  s: Settlement,
   number: Int,
-  with: fn(Batch) -> Batch,
-) -> List<Batch> {
-  expect [b, ..rest] = pending
-  if b.number == number {
-    [with(b), ..rest]
+  before: Option<BatchOpening>,
+) -> Settlement {
+  let tip = if number - 1 == s.finalized.tip.number {
+    expect before == None
+    s.finalized.tip
   } else {
-    [b, ..update(rest, number, with)]
+    expect Some(o) = before
+    let b = pending(s, o)
+    expect b.tip.number == number - 1
+    b.tip
   }
+  Settlement { ..s, tip }
 }
 
 /// What the record fixes for a batch.
 pub fn context(b: Batch, rollup: ByteArray) -> Context {
   Context {
     rollup,
-    batch: b.number,
+    batch: b.tip.number,
     inbox_root: b.inbox_root,
-    inbox_len: b.inbox_len,
+    inbox_len: b.tip.inbox_len,
   }
 }
 
@@ -235,7 +324,7 @@ fn entry_root(entry: ByteArray) -> ByteArray {
   slice_bytearray(0, 32, entry)
 }
 
-fn entry_record(entry: ByteArray) -> ByteArray {
+fn entry_records(entry: ByteArray) -> ByteArray {
   slice_bytearray(32, length_of_bytearray(entry) - 32, entry)
 }
 
@@ -259,13 +348,6 @@ fn opens(b: Batch, i: Int, o: StepOpening) -> Bool {
 
 fn short(env: Env) -> Bool {
   env.from <= env.to && env.to - env.from <= max_validity_ms
-}
-
-fn last(xs: List<Batch>, default: Batch) -> Batch {
-  when xs is {
-    [] -> default
-    [x, ..rest] -> last(rest, x)
-  }
 }
 
 fn last_entry(xs: List<ByteArray>) -> ByteArray {
@@ -320,16 +402,17 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
     }
     Force { msg, path } -> {
       let len = length_of_bytearray(msg)
-      expect len > 1 + sig_len && len <= 47 + sig_len
+      expect len > 1 + sig_len && len <= 1 + sig_len + max_record
       expect index_bytearray(msg, 0) == 1
       (push_inbox(s, msg, path), Still)
     }
-    Commit { entries, post } -> {
+    Commit { entries, post, old, path } -> {
       expect short(env)
       expect
         list.has(env.signers, s.params.sequencer) || env.from >= s.progress_at + s.params.stale
-      expect list.length(s.pending) < max_pending
-      let tip = last(s.pending, s.finalized)
+      let tip = s.tip
+      expect tip.number - s.finalized.tip.number < max_pending
+      expect length_of_bytearray(old) == 32
       let post_root = state_root(post)
       expect entry_root(last_entry(entries)) == post_root
       expect post.inbox_count <= s.inbox_len
@@ -338,101 +421,109 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
       let leaves = list.map(
         entries,
         fn(e) {
-          expect length_of_bytearray(e) > 32
+          let len = length_of_bytearray(e)
+          expect len > 32 && len <= max_entry
           entry_leaf(e)
         },
       )
+      let steps = list.length(entries)
+      expect steps <= max_steps
       let batch = Batch {
-        number: tip.number + 1,
+        tip: Tip {
+          number: tip.number + 1,
+          post_root,
+          inbox_done: post.inbox_count,
+          inbox_len: s.inbox_len,
+        },
         pre_root: tip.post_root,
-        post_root,
         steps_root: root_of(leaves),
-        steps: list.length(entries),
+        steps,
         wd_root: post.wd_root,
         to_midnight: post.to_midnight,
-        inbox_done: post.inbox_count,
-        inbox_len: s.inbox_len,
         inbox_root: s.inbox_root,
         committed_at: env.to,
-        challenges: [],
+        demands_root: no_demands,
+        open_demands: 0,
       }
-      (Settlement { ..s, pending: list.concat(s.pending, [batch]) }, Still)
+      let batches_root = replace(
+        s.batches_root,
+        batch.tip.number % max_pending,
+        path,
+        old,
+        batch_leaf(batch),
+        batch_depth,
+      )
+      (Settlement { ..s, tip: batch.tip, batches_root }, Still)
     }
-    Demand { batch, step } -> {
+    Demand { batch, step, record, path } -> {
+      let b = pending(s, batch)
       expect short(env)
-      let pending = update(
-        s.pending,
-        batch,
-        fn(b) {
-          expect step >= 0 && step < b.steps
-          expect env.to <= b.committed_at + s.params.window
-          expect list.all(b.challenges, fn(c) { c.step != step })
-          let c = Challenge { step, deadline: env.to + s.params.response }
-          Batch { ..b, challenges: [c, ..b.challenges] }
-        },
+      expect env.to <= b.committed_at + s.params.window
+      let demands_root = replace(
+        b.demands_root,
+        slot(b, step, record),
+        path,
+        empty_leaf,
+        demand_leaf(env.to + s.params.response),
+        demand_depth,
       )
-      (Settlement { ..s, pending }, Still)
+      let b = Batch { ..b, demands_root, open_demands: b.open_demands + 1 }
+      (amend(s, batch, b), Still)
     }
-    Answer { batch, step, open, witness, sig } -> {
-      let pending = update(
-        s.pending,
-        batch,
-        fn(b) {
-          expect opens(b, step, open)
-          let record = entry_record(open.entry)
-          expect
-            when decode(record) is {
-              // Nothing to sign: the inbox is Cardano's own record.
-              Inbox -> True
-              r ->
-                signature_ok(
-                  open.pre,
-                  context(b, env.rollup),
-                  r,
-                  record,
-                  witness,
-                  sig,
-                )
-            }
-          Batch { ..b, challenges: settle(b.challenges, step, env.to) }
-        },
+    Answer { batch, step, record, open, witness, sig, deadline, path } -> {
+      let b = pending(s, batch)
+      expect opens(b, step, open)
+      expect
+        signed_by(
+          open.pre,
+          context(b, env.rollup),
+          entry_records(open.entry),
+          record,
+          witness,
+          sig,
+        )
+      expect deadline != 0 && env.to <= deadline
+      let demands_root = replace(
+        b.demands_root,
+        slot(b, step, record),
+        path,
+        demand_leaf(deadline),
+        demand_leaf(0),
+        demand_depth,
       )
-      (Settlement { ..s, pending }, Still)
+      let b = Batch { ..b, demands_root, open_demands: b.open_demands - 1 }
+      (amend(s, batch, b), Still)
     }
-    Fraud { batch, step: i, open, witness } -> {
-      let (before, b) = find(s.pending, batch)
+    Fraud { batch, before, step: i, open, witnesses } -> {
+      let b = pending(s, batch)
       expect opens(b, i, open)
       let claimed = entry_root(open.entry)
       let ctx = context(b, env.rollup)
       expect
-        when step(open.pre, ctx, entry_record(open.entry), witness) is {
+        when step(open.pre, ctx, entry_records(open.entry), witnesses) is {
           Valid(p) -> state_root(p) != claimed
           Invalid -> True
         }
-      (Settlement { ..s, pending: before }, Still)
+      (revert(s, b.tip.number, before), Still)
     }
-    Timeout { batch, step } -> {
-      let (before, b) = find(s.pending, batch)
+    Timeout { batch, before, step, record, deadline, path } -> {
+      let b = pending(s, batch)
+      expect deadline != 0 && env.from > deadline
       expect
-        list.any(
-          b.challenges,
-          fn(c) { c.step == step && c.deadline != 0 && env.from > c.deadline },
-        )
-      (Settlement { ..s, pending: before }, Still)
+        fold(demand_leaf(deadline), slot(b, step, record), path, demand_depth) == b.demands_root
+      (revert(s, b.tip.number, before), Still)
     }
-    Finalize -> {
-      expect [b, ..rest] = s.pending
+    Finalize { batch } -> {
+      let b = pending(s, batch)
+      expect b.tip.number == s.finalized.tip.number + 1
       expect env.from > b.committed_at + s.params.window
-      expect list.all(b.challenges, fn(c) { c.deadline == 0 })
-      (
-        Settlement {
-          ..s,
-          progress_at: env.from,
-          finalized: Batch { ..b, challenges: [] },
-          pending: rest,
-        },
-        Still,
-      )
+      expect b.open_demands == 0
+      let finalized = Final {
+        tip: b.tip,
+        wd_root: b.wd_root,
+        to_midnight: b.to_midnight,
+      }
+      (Settlement { ..s, progress_at: env.from, finalized }, Still)
     }
     Claim { index, dest, amount, path, claimed_path } -> {
       let leaf = withdrawal_leaf(index, 0, dest, amount)
@@ -444,7 +535,9 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
             s.claimed_root,
             index,
             claimed_path,
+            empty_leaf,
             claimed_leaf,
+            tree_depth,
           ),
         },
         Out { key_hash: slice_bytearray(0, 28, dest), amount },
@@ -472,16 +565,5 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
         Still,
       )
     }
-  }
-}
-
-/// Mark the open challenge of `step` answered.
-fn settle(challenges: List<Challenge>, step: Int, now: Int) -> List<Challenge> {
-  expect [c, ..rest] = challenges
-  if c.step == step {
-    expect c.deadline != 0 && now <= c.deadline
-    [Challenge { step, deadline: 0 }, ..rest]
-  } else {
-    [c, ..settle(rest, step, now)]
   }
 }

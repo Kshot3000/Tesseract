@@ -199,40 +199,6 @@ pub fn verify(pk: &Hash, max_periods: u32, period: u32, msg: &[u8], s: &KesSigna
     vk.verify(msg, &sig, CTX)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sign_verify_across_periods() {
-        let mut k = KesSecret::generate(&[9; 32], 8);
-        let pk = k.public_key();
-        for p in 0..8 {
-            let s = k.sign(b"header");
-            assert!(verify(&pk, 8, p, b"header", &s));
-            assert!(!verify(&pk, 8, p, b"other", &s));
-            if p > 0 {
-                assert!(!verify(&pk, 8, p - 1, b"header", &s));
-            }
-            let more = k.evolve();
-            assert_eq!(more, p < 7);
-        }
-    }
-
-    #[test]
-    fn evolved_key_cannot_sign_for_past_period() {
-        let mut k = KesSecret::generate(&[9; 32], 8);
-        let pk = k.public_key();
-        assert!(k.evolve_to(5));
-        let s = k.sign(b"header");
-        // Relabelling the period does not help: the Merkle path pins it.
-        let mut forged = s.clone();
-        forged.period = 2;
-        assert!(!verify(&pk, 8, 2, b"header", &forged));
-        assert!(!k.evolve_to(2));
-    }
-}
-
 // ------------------------------------------------------------ scheme choice
 
 use crate::hashkes::{self, HashKesSecret, HashKesSignature, HashKesState, PeriodAnchor, SlotSig};
@@ -462,4 +428,38 @@ pub fn verify_anchored(
             msg,
             sig,
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sign_verify_across_periods() {
+        let mut k = KesSecret::generate(&[9; 32], 8);
+        let pk = k.public_key();
+        for p in 0..8 {
+            let s = k.sign(b"header");
+            assert!(verify(&pk, 8, p, b"header", &s));
+            assert!(!verify(&pk, 8, p, b"other", &s));
+            if p > 0 {
+                assert!(!verify(&pk, 8, p - 1, b"header", &s));
+            }
+            let more = k.evolve();
+            assert_eq!(more, p < 7);
+        }
+    }
+
+    #[test]
+    fn evolved_key_cannot_sign_for_past_period() {
+        let mut k = KesSecret::generate(&[9; 32], 8);
+        let pk = k.public_key();
+        assert!(k.evolve_to(5));
+        let s = k.sign(b"header");
+        // Relabelling the period does not help: the Merkle path pins it.
+        let mut forged = s.clone();
+        forged.period = 2;
+        assert!(!verify(&pk, 8, 2, b"header", &forged));
+        assert!(!k.evolve_to(2));
+    }
 }

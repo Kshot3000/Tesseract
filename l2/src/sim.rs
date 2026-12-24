@@ -1,0 +1,231 @@
+//! A rollup in one process: the contract model, the inbox, a sequencer and
+//! users, for the tests, the demo and the vector generator.
+
+use std::collections::VecDeque;
+
+use crate::hash::{h, Hash};
+use crate::key::AccountKey;
+use crate::ledger::{Inbox, Ledger};
+use crate::settlement::{claimed_leaf, Action, Env, Funds, Params, Rejected, Settlement};
+use crate::smt::Smt;
+use crate::state::{deposit_msg, forced_msg, Context, Record, CHAIN_CARDANO, TREE_DEPTH};
+use crate::watcher::{self, Built};
+
+pub const SEQUENCER: [u8; 28] = [0x5e; 28];
+pub const MINUTE: u64 = 60_000;
+
+/// Test parameters, not a recommendation.
+pub fn params() -> Params {
+    Params {
+        sequencer: SEQUENCER,
+        window: 60 * MINUTE,
+        response: 30 * MINUTE,
+        stale: 240 * MINUTE,
+    }
+}
+
+pub struct User {
+    pub key: AccountKey,
+    pub index: u32,
+}
+
+impl User {
+    pub fn new(name: &str, index: u32) -> Self {
+        User {
+            key: AccountKey::from_seed(&h("tesseract/l2/demo-user", &[name.as_bytes()])),
+            index,
+        }
+    }
+
+    /// Sign `r` as this account's next transaction in `ledger`.
+    pub fn sign(&mut self, rollup: &[u8], ledger: &Ledger, r: &Record) -> (Vec<u8>, Vec<u8>) {
+        let a = &ledger.accounts[self.index as usize];
+        let bytes = r.encode();
+        let sig = self
+            .key
+            .sign(rollup, self.index as u64, a.nonce, a.position(), &bytes)
+            .expect("fresh position");
+        (bytes, sig)
+    }
+}
+
+pub struct Rollup {
+    pub id: Vec<u8>,
+    pub now: u64,
+    pub l1: Settlement,
+    /// Lovelace in the contract.
+    pub locked: u64,
+    pub inbox: Inbox,
+    pub claimed: Smt,
+    /// The sequencer's state: after every pending batch.
+    pub ledger: Ledger,
+    /// The state after the last finalised batch.
+    pub final_ledger: Ledger,
+    /// Data and signatures of the pending batches, oldest first.
+    pub posted: VecDeque<Built>,
+}
+
+impl Default for Rollup {
+    fn default() -> Self {
+        let now = 1_800_000_000_000;
+        Rollup {
+            id: vec![0xa1; 28],
+            now,
+            l1: Settlement::genesis(params(), now),
+            locked: 0,
+            inbox: Inbox::default(),
+            claimed: Smt::new(TREE_DEPTH),
+            ledger: Ledger::default(),
+            final_ledger: Ledger::default(),
+            posted: VecDeque::new(),
+        }
+    }
+}
+
+impl Rollup {
+    pub fn env(&self) -> Env {
+        Env {
+            rollup: self.id.clone(),
+            from: self.now,
+            to: self.now + MINUTE,
+            signers: vec![SEQUENCER],
+        }
+    }
+
+    /// Submit an action to the contract as the sequencer.
+    pub fn submit(&mut self, a: &Action) -> Result<Funds, Rejected> {
+        let env = self.env();
+        self.submit_as(&env, a)
+    }
+
+    pub fn submit_as(&mut self, env: &Env, a: &Action) -> Result<Funds, Rejected> {
+        let (next, funds) = self.l1.apply(env, a)?;
+        match &funds {
+            Funds::None => {}
+            Funds::In(x) => self.locked += x,
+            Funds::Out { amount, .. } => {
+                self.locked = self
+                    .locked
+                    .checked_sub(*amount)
+                    .expect("the contract never pays more than it holds")
+            }
+        }
+        self.l1 = next;
+        self.now += MINUTE;
+        Ok(funds)
+    }
+
+    pub fn deposit_action(&self, key: Hash, amount: u64) -> Action {
+        Action::Deposit {
+            key,
+            amount,
+            path: self.inbox.tree.path(self.inbox.msgs.len() as u64),
+        }
+    }
+
+    pub fn deposit(&mut self, key: Hash, amount: u64) {
+        let a = self.deposit_action(key, amount);
+        self.submit(&a).expect("deposit");
+        self.inbox.push(deposit_msg(&key, amount));
+    }
+
+    pub fn force_action(&self, record: &[u8], sig: &[u8]) -> Action {
+        Action::Force {
+            msg: forced_msg(sig, record),
+            path: self.inbox.tree.path(self.inbox.msgs.len() as u64),
+        }
+    }
+
+    pub fn force(&mut self, record: &[u8], sig: &[u8]) {
+        let a = self.force_action(record, sig);
+        self.submit(&a).expect("force");
+        self.inbox.push(forced_msg(sig, record));
+    }
+
+    /// Context of the next batch.
+    pub fn next_context(&self) -> Context {
+        Context {
+            rollup: self.id.clone(),
+            batch: self.l1.tip().number + 1,
+            inbox_root: self.l1.inbox_root,
+            inbox_len: self.l1.inbox_len,
+        }
+    }
+
+    /// Consume the whole inbox, then `records`.
+    pub fn build(&mut self, records: &[(Vec<u8>, Vec<u8>)]) -> Built {
+        let waiting = self.l1.inbox_len - self.ledger.state.inbox_count;
+        let mut all = vec![(Record::Inbox.encode(), vec![]); waiting as usize];
+        all.extend_from_slice(records);
+        let ctx = self.next_context();
+        watcher::build(&mut self.ledger, &ctx, &self.inbox, &all)
+    }
+
+    pub fn commit(&mut self, records: &[(Vec<u8>, Vec<u8>)]) -> usize {
+        let b = self.build(records);
+        let dropped = b.dropped;
+        let a = watcher::commit(&b, &self.ledger.state);
+        self.submit(&a).expect("commit");
+        self.posted.push_back(b);
+        dropped
+    }
+
+    /// Wait out the oldest batch's window and finalise it.
+    pub fn finalize(&mut self) {
+        self.now += self.l1.params.window + MINUTE;
+        self.submit(&Action::Finalize).expect("finalise");
+        let b = self.posted.pop_front().expect("a posted batch");
+        watcher::check(
+            &mut self.final_ledger,
+            &self.id,
+            &self.l1.finalized.clone(),
+            &b.entries,
+            &self.inbox,
+        )
+        .expect("a finalised batch is correct");
+    }
+
+    pub fn claim_action(&self, index: u64) -> Action {
+        let w = &self.final_ledger.withdrawals[index as usize];
+        Action::Claim {
+            index,
+            dest: w.dest,
+            amount: w.amount,
+            path: self.final_ledger.withdrawal_path(index),
+            claimed_path: self.claimed.path(index),
+        }
+    }
+
+    pub fn claim(&mut self, index: u64) -> Result<Funds, Rejected> {
+        let a = self.claim_action(index);
+        let f = self.submit(&a)?;
+        self.claimed.set(index, claimed_leaf());
+        Ok(f)
+    }
+
+    /// What the contract owes: balances, withdrawals not yet paid on
+    /// Cardano, and deposits not yet consumed.
+    pub fn owed(&self) -> u64 {
+        let balances: u64 = self.ledger.accounts.iter().map(|a| a.balance).sum();
+        let withdrawals: u64 = self
+            .ledger
+            .withdrawals
+            .iter()
+            .filter(|w| w.chain != CHAIN_CARDANO || self.claimed.is_unset(w.index))
+            .map(|w| w.amount)
+            .sum();
+        let waiting: u64 = self.inbox.msgs[self.ledger.state.inbox_count as usize..]
+            .iter()
+            .filter(|m| m[0] == 0)
+            .map(|m| u64::from_le_bytes(m[33..41].try_into().unwrap()))
+            .sum();
+        balances + withdrawals + waiting
+    }
+}
+
+/// A Cardano payment key hash as a withdrawal destination.
+pub fn cardano_dest(key_hash: [u8; 28]) -> Hash {
+    let mut d = [0; 32];
+    d[..28].copy_from_slice(&key_hash);
+    d
+}

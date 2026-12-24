@@ -1,0 +1,16 @@
+name = "kshot3000/tesseract-l2"
+version = "0.1.0"
+compiler = "v1.1.24"
+plutus = "v3"
+license = "Apache-2.0"
+description = "Research prototype: Cardano settlement for the Tesseract layer 2. Not audited, not deployed."
+
+[repository]
+user = "Kshot3000"
+project = "Tesseract"
+platform = "github"
+
+[[dependencies]]
+name = "aiken-lang/stdlib"
+version = "v3.1.0"
+source = "github"

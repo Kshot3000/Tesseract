@@ -1,0 +1,264 @@
+//! Plutus `Data` for the contract's record and actions, with the CBOR that
+//! cardano-node and `serialiseData` produce, so transaction sizes can be
+//! counted without a node.
+
+use crate::hash::Hash;
+use crate::settlement::{Action, Batch, Settlement, StepOpening};
+use crate::state::{Account, State, Witness};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Data {
+    Constr(u64, Vec<Data>),
+    List(Vec<Data>),
+    Int(u64),
+    Bytes(Vec<u8>),
+}
+
+use Data::{Constr, Int, List};
+
+fn head(major: u8, n: u64, out: &mut Vec<u8>) {
+    let m = major << 5;
+    match n {
+        0..=23 => out.push(m | n as u8),
+        24..=0xff => out.extend_from_slice(&[m | 24, n as u8]),
+        0x100..=0xffff => {
+            out.push(m | 25);
+            out.extend_from_slice(&(n as u16).to_be_bytes());
+        }
+        0x1_0000..=0xffff_ffff => {
+            out.push(m | 26);
+            out.extend_from_slice(&(n as u32).to_be_bytes());
+        }
+        _ => {
+            out.push(m | 27);
+            out.extend_from_slice(&n.to_be_bytes());
+        }
+    }
+}
+
+impl Data {
+    pub fn cbor(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.write(&mut out);
+        out
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Constr(tag, fields) => {
+                match tag {
+                    0..=6 => head(6, 121 + tag, out),
+                    _ => head(6, 1280 + tag - 7, out),
+                }
+                list(fields, out);
+            }
+            List(xs) => list(xs, out),
+            Int(n) => head(0, *n, out),
+            Data::Bytes(b) if b.len() <= 64 => {
+                head(2, b.len() as u64, out);
+                out.extend_from_slice(b);
+            }
+            // Longer strings go in chunks of 64.
+            Data::Bytes(b) => {
+                out.push(0x5f);
+                for c in b.chunks(64) {
+                    head(2, c.len() as u64, out);
+                    out.extend_from_slice(c);
+                }
+                out.push(0xff);
+            }
+        }
+    }
+
+    /// The same value as an Aiken expression of type `Data`.
+    pub fn aiken(&self) -> String {
+        let all = |xs: &[Data]| xs.iter().map(Data::aiken).collect::<Vec<_>>().join(", ");
+        match self {
+            Constr(tag, f) => format!("c({tag}, [{}])", all(f)),
+            List(xs) => format!("l([{}])", all(xs)),
+            Int(n) => format!("i({n})"),
+            Data::Bytes(b) => format!("b(#\"{}\")", crate::hash::hex(b)),
+        }
+    }
+}
+
+/// Non-empty lists are indefinite-length, empty ones are not.
+fn list(xs: &[Data], out: &mut Vec<u8>) {
+    if xs.is_empty() {
+        return out.push(0x80);
+    }
+    out.push(0x9f);
+    for x in xs {
+        x.write(out);
+    }
+    out.push(0xff);
+}
+
+fn bytes(b: &[u8]) -> Data {
+    Data::Bytes(b.to_vec())
+}
+
+fn path(p: &[Hash]) -> Data {
+    List(p.iter().map(|h| bytes(h)).collect())
+}
+
+fn batch(b: &Batch) -> Data {
+    Constr(
+        0,
+        vec![
+            Int(b.number),
+            bytes(&b.pre_root),
+            bytes(&b.post_root),
+            bytes(&b.steps_root),
+            Int(b.steps),
+            bytes(&b.wd_root),
+            Int(b.inbox_done),
+            Int(b.inbox_len),
+            bytes(&b.inbox_root),
+            Int(b.committed_at),
+            List(
+                b.challenges
+                    .iter()
+                    .map(|c| Constr(0, vec![Int(c.step), Int(c.deadline)]))
+                    .collect(),
+            ),
+        ],
+    )
+}
+
+pub fn settlement(s: &Settlement) -> Data {
+    let p = &s.params;
+    Constr(
+        0,
+        vec![
+            Constr(
+                0,
+                vec![
+                    bytes(&p.sequencer),
+                    Int(p.window),
+                    Int(p.response),
+                    Int(p.stale),
+                ],
+            ),
+            Int(s.inbox_len),
+            bytes(&s.inbox_root),
+            bytes(&s.claimed_root),
+            Int(s.progress_at),
+            batch(&s.finalized),
+            List(s.pending.iter().map(batch).collect()),
+        ],
+    )
+}
+
+fn state(s: &State) -> Data {
+    Constr(
+        0,
+        vec![
+            bytes(&s.accounts_root),
+            Int(s.account_count),
+            bytes(&s.wd_root),
+            Int(s.wd_count),
+            Int(s.inbox_count),
+        ],
+    )
+}
+
+fn account(a: &Account) -> Data {
+    Constr(
+        0,
+        vec![
+            bytes(&a.key),
+            Int(a.balance),
+            Int(a.nonce),
+            Int(a.key_start),
+            Int(a.window),
+            Int(a.used),
+        ],
+    )
+}
+
+fn witness(w: &Witness) -> Data {
+    Constr(
+        0,
+        vec![
+            bytes(&w.msg),
+            path(&w.msg_path),
+            account(&w.from),
+            path(&w.from_path),
+            account(&w.to),
+            path(&w.to_path),
+        ],
+    )
+}
+
+fn opening(o: &StepOpening) -> Data {
+    Constr(
+        0,
+        vec![
+            bytes(&o.entry),
+            path(&o.path),
+            bytes(&o.prev_entry),
+            path(&o.prev_path),
+            state(&o.pre),
+        ],
+    )
+}
+
+pub fn action(a: &Action) -> Data {
+    match a {
+        Action::Deposit {
+            key,
+            amount,
+            path: p,
+        } => Constr(0, vec![bytes(key), Int(*amount), path(p)]),
+        Action::Force { msg, path: p } => Constr(1, vec![bytes(msg), path(p)]),
+        Action::Commit { entries, post } => Constr(
+            2,
+            vec![
+                List(entries.iter().map(|e| bytes(e)).collect()),
+                state(post),
+            ],
+        ),
+        Action::Demand { batch, step } => Constr(3, vec![Int(*batch), Int(*step)]),
+        Action::Answer {
+            batch,
+            step,
+            open,
+            witness: w,
+            sig,
+        } => Constr(
+            4,
+            vec![
+                Int(*batch),
+                Int(*step),
+                opening(open),
+                witness(w),
+                bytes(sig),
+            ],
+        ),
+        Action::Fraud {
+            batch,
+            step,
+            open,
+            witness: w,
+        } => Constr(5, vec![Int(*batch), Int(*step), opening(open), witness(w)]),
+        Action::Timeout { batch, step } => Constr(6, vec![Int(*batch), Int(*step)]),
+        Action::Finalize => Constr(7, vec![]),
+        Action::Claim {
+            index,
+            dest,
+            amount,
+            path: p,
+            claimed_path,
+        } => Constr(
+            8,
+            vec![
+                Int(*index),
+                bytes(dest),
+                Int(*amount),
+                path(p),
+                path(claimed_path),
+            ],
+        ),
+    }
+}

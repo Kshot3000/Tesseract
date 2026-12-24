@@ -1,0 +1,116 @@
+// The Midnight side of the Tesseract layer 2 (docs/layer2.md): pays a layer 2
+// withdrawal to a Midnight address, as a token backed one for one by lovelace
+// locked in the Cardano settlement contract.
+//
+// Midnight cannot read Cardano. What this contract knows about the layer 2
+// is one value, the withdrawal root of a batch that is final on Cardano, and
+// it takes the word of a quorum of attestors for it. That is a trust
+// assumption the Cardano side does not have: a dishonest quorum can mint
+// tokens nothing backs. It cannot touch the lovelace.
+//
+// Anyone may call `claim`: the amount and the receiver come from the Merkle
+// tree. So whoever holds DUST can pay for it, and the receiver needs none.
+//
+// Prototype. Not audited, not deployed, and the proofs are Midnight's
+// classical SNARKs.
+
+pragma language_version >= 0.29.0;
+
+import CompactStandardLibrary;
+
+// Attestor ids, and how many of them must agree.
+export ledger attestors: Set<Bytes<32>>;
+export ledger quorum: Uint<8>;
+
+// The newest accepted batch and its withdrawal root.
+export ledger batch: Uint<64>;
+export ledger withdrawalRoot: Bytes<32>;
+
+// (batch, root) -> attestors for it; (attestor, batch) -> has spoken.
+export ledger votes: Map<Bytes<32>, Uint<8>>;
+export ledger spoken: Set<Bytes<32>>;
+
+// Indices of the withdrawals already paid.
+export ledger claimed: Set<Uint<64>>;
+
+witness attestorSecret(): Bytes<32>;
+
+export pure circuit attestorId(secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "tesseract/l2/attestor"), secret]);
+}
+
+constructor(a: Bytes<32>, b: Bytes<32>, c: Bytes<32>, needed: Uint<8>) {
+  // More than half, so two quorums always share an attestor.
+  assert(needed == 2 || needed == 3, "quorum must be 2 or 3 of 3");
+  assert(a != b && b != c && a != c, "attestors must differ");
+  attestors.insert(disclose(a));
+  attestors.insert(disclose(b));
+  attestors.insert(disclose(c));
+  quorum = disclose(needed);
+}
+
+// One attestor states that batch `number`, final on Cardano, left the
+// withdrawal tree at `root`. An attestor speaks once per batch.
+export circuit attest(number: Uint<64>, root: Bytes<32>): [] {
+  const me = disclose(attestorId(attestorSecret()));
+  const n = disclose(number);
+  const r = disclose(root);
+  assert(attestors.member(me), "not an attestor");
+  assert(n > batch, "batch is not newer");
+  const turn = persistentHash<[Bytes<32>, Bytes<32>, Uint<64>]>(
+    [pad(32, "tesseract/l2/spoken"), me, n]);
+  assert(!spoken.member(turn), "already attested this batch");
+  spoken.insert(turn);
+  const what = persistentHash<[Bytes<32>, Uint<64>, Bytes<32>]>(
+    [pad(32, "tesseract/l2/vote"), n, r]);
+  const count = votes.member(what) ? votes.lookup(what) : 0;
+  const next = (count + 1) as Uint<8>;
+  votes.insert(what, next);
+  if (next >= quorum) {
+    batch = n;
+    withdrawalRoot = r;
+  }
+}
+
+// h("tesseract/l2/withdrawal", [u64le(index) || 1 || dest || u64le(amount)])
+// of l2/src/state.rs, for chain 1, Midnight.
+export pure circuit withdrawalLeaf(index: Uint<64>, dest: Bytes<32>,
+                                   amount: Uint<64>): Bytes<32> {
+  return persistentHash<[Uint<32>, Bytes<23>, Uint<64>,
+                         Uint<64>, Uint<8>, Bytes<32>, Uint<64>]>(
+    [23, pad(23, "tesseract/l2/withdrawal"), 49, index, 1, dest, amount]);
+}
+
+// h("tesseract/l2/node", [l, r]) of l2/src/smt.rs.
+export pure circuit merkleNode(l: Bytes<32>, r: Bytes<32>): Bytes<32> {
+  return persistentHash<[Uint<32>, Bytes<17>, Uint<64>, Bytes<32>, Uint<64>, Bytes<32>]>(
+    [17, pad(17, "tesseract/l2/node"), 32, l, 32, r]);
+}
+
+export struct Sibling {
+  hash: Bytes<32>,
+  // Is the sibling the left one? Bit of the index, lowest level first.
+  left: Boolean,
+}
+
+pure circuit up(acc: Bytes<32>, s: Sibling): Bytes<32> {
+  return s.left ? merkleNode(s.hash, acc) : merkleNode(acc, s.hash);
+}
+
+export pure circuit rootOf(leaf: Bytes<32>, path: Vector<20, Sibling>): Bytes<32> {
+  return fold(up, leaf, path);
+}
+
+// Mint `amount` to `dest` for the layer 2 withdrawal `index`. The path's
+// directions need no check against `index`: the leaf holds the index, and the
+// layer 2 puts each index in the tree once.
+export circuit claim(index: Uint<64>, dest: Bytes<32>, amount: Uint<64>,
+                     path: Vector<20, Sibling>): [] {
+  const i = disclose(index);
+  assert(!claimed.member(i), "already claimed");
+  assert(disclose(rootOf(withdrawalLeaf(index, dest, amount), path)) == withdrawalRoot,
+         "not a final withdrawal to Midnight");
+  claimed.insert(i);
+  mintUnshieldedToken(pad(32, "tesseract/l2/ada"), disclose(amount),
+                      right<ContractAddress, UserAddress>(UserAddress { bytes: disclose(dest) }));
+}

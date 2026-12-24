@@ -81,7 +81,7 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
 | [`ffi/`](ffi/README.md) | C ABI for hash KES, the iVRF, the leader check and SLH-DSA opcerts, with Haskell bindings, for a node written in another language |
 | `src/genesis.rs` | A chain's genesis as public data, so any client can rebuild the genesis ledger |
 | [`wasm/`](wasm/README.md) | Verify-only light client for WebAssembly: validates every block in a browser or Node |
-| [`l2/`](docs/layer2.md) | Layer 2 prototype for Cardano and Midnight: hash-based accounts, a Cardano settlement contract with one-transaction fraud proofs, a Midnight exit. One test run each on Cardano Preprod and Midnight Preview, not audited, and separate from the consensus protocol |
+| [`l2/`](docs/layer2.md) | Layer 2 prototype for Cardano and Midnight: hash-based accounts, a Cardano settlement contract with one-transaction fraud proofs, a way to Midnight and back. Test runs on Cardano Preprod and Midnight Preview only, not audited, and separate from the consensus protocol |
 
 ## Migration plan
 

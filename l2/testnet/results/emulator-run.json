@@ -1,6 +1,6 @@
 {
   "note": "Lucid's emulator, not a network: the real contract, its default protocol parameters, made-up time.",
-  "refused": 82,
+  "refused": 88,
   "txs": [
     {
       "what": "create the rollup",
@@ -213,7 +213,21 @@
       "bytes": 1624
     },
     {
-      "what": "the eighth batch in a row, with made-up balances",
+      "what": "filler batch 8",
+      "fee": 492067,
+      "mem": 604892,
+      "steps": 239747528,
+      "bytes": 1624
+    },
+    {
+      "what": "filler batch 9",
+      "fee": 492067,
+      "mem": 604892,
+      "steps": 239747528,
+      "bytes": 1624
+    },
+    {
+      "what": "the tenth batch in a row, with made-up balances",
       "fee": 1369321,
       "mem": 3590006,
       "steps": 1363868398,

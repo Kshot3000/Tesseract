@@ -23,7 +23,7 @@ An optimistic rollup that settles on Cardano, with a way to Midnight and back.
 | Settlement contract | `l2/cardano/` (Aiken, Plutus V3) |
 | Midnight contract: paid out there, given back there | `l2/midnight/` (Compact) |
 
-The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 136
+The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 139
 contract cases and a Midnight state, and both contracts are tested against
 them.
 
@@ -197,9 +197,9 @@ rate. Every batch also needs a transaction to finalise it.
 (`l2/testnet/results/local-proving.json`).
 
 **On Cardano Preprod (Measured, 24 December 2026).** `l2/testnet` ran the
-prototype against the contract at `addr_test1wr8s358qcpe0fmda60meaf73d50vvufnvwh958x7flz4mlg9lk2vs`: 23
-transactions, 12.76 test ada in fees, listed in
-`l2/testnet/results/preprod-run.json`. A batch of 280 transfers with made-up
+prototype against the contract at `addr_test1wq58vfn5letmmvwgcvthdqsxynmdgfzg9nu09dw4vr3yj0qdq5jfn`: 23
+transactions, 14.39 test ada in fees, listed in
+`l2/testnet/results/preprod-run.json`. A batch of 820 transfers with made-up
 balances was accepted, as it has to be, and one fraud proof then reverted it.
 A user forced an exit past the sequencer and was paid. Then 4 ada came back
 from Midnight into a new account, and that account withdrew them to Cardano.
@@ -207,28 +207,28 @@ At the end the contract held exactly what the layer 2 owed.
 
 | Transaction | Bytes | Fee (ada) | Memory | Steps |
 |---|---|---|---|---|
-| [Create the rollup](https://preprod.cardanoscan.io/transaction/f3d01262f19d88132d54ec910ca82e2df1c7425649fbffae0b8f770d0ba85f06) | 13,830 | 0.78 | 1.4% | 0.9% |
-| [Publish the script](https://preprod.cardanoscan.io/transaction/bd5c1f0e21696bb3ae4620a10a7778e2c22b0229729b8e9ca69b050328c3a5d3) | 13,160 | 0.73 |  |  |
-| [Deposit](https://preprod.cardanoscan.io/transaction/f38154c2cfa1a6b3c15b74d9461fcbe9d55c9c45874c0e1ccf8967123489623f) | 1,712 | 0.47 | 3.6% | 2.1% |
-| [Commit, 16 transfers and 2 withdrawals](https://preprod.cardanoscan.io/transaction/39778ed549a58b17b66adccb807dfff04db9ab77407351187328f8a079808dbd) | 2,249 | 0.51 | 4.3% | 2.7% |
-| [Commit, 280 transfers](https://preprod.cardanoscan.io/transaction/6f9d5c9cb41e8dd6af6f192104a25f40d7b8a2aef2ad4f075f61fc0107306e5b) | 15,749 | 1.55 | 36.4% | 22.8% |
-| [Fraud, transfer](https://preprod.cardanoscan.io/transaction/83542ec2db3b3080b61ce96395ce1cad1e603f82cc70865346923ce167863df6) | 3,103 | 0.61 | 8.6% | 5.3% |
-| [Demand](https://preprod.cardanoscan.io/transaction/f2a76e4d86aee9d974142ee024dc8e76bde447cf5fa227dc06245600377dc706) | 1,202 | 0.43 | 1.7% | 1.1% |
-| [Answer](https://preprod.cardanoscan.io/transaction/5cf51d5a55756d3f63a7c7f6f60aa9a9c4ee59d672df880200abdab903189b4d) | 3,962 | 0.76 | 17.0% | 10.8% |
-| [Force an exit](https://preprod.cardanoscan.io/transaction/7f14d62a830bda94da84e39dd8bfd67ccc270074f99f7c34203e0b539334d15d) | 2,701 | 0.52 | 3.6% | 2.1% |
-| [Finalise](https://preprod.cardanoscan.io/transaction/d850c2baf4de3f6408cb262f054354cfe0acab32131c438301bf34cfbacfe482) | 995 | 0.42 | 1.7% | 1.0% |
-| [Claim](https://preprod.cardanoscan.io/transaction/162196fec439e8346fcb1336ceb4ce76eaff0ca0e8a05da8c767e259ad06345a) | 2,485 | 0.53 | 5.2% | 3.0% |
-| [Return](https://preprod.cardanoscan.io/transaction/5112a5b271f9c45e74744720c67768ce8f5982dfb6ae3f062842adcc31d6892b) | 1,856 | 0.49 | 3.9% | 3.3% |
-| [Claim, by the account the return opened](https://preprod.cardanoscan.io/transaction/7a65d869cd10bb7701827fbc3a6d7bce1ddf23f3628c64e023a3b202cc604ce8) | 2,489 | 0.53 | 5.2% | 3.0% |
+| [Create the rollup](https://preprod.cardanoscan.io/transaction/fdde19da0c09806959f192acf065d9d5c9233ae19b26912d13a344af2253e1bd) | 15,089 | 0.84 | 1.4% | 0.9% |
+| [Publish the script](https://preprod.cardanoscan.io/transaction/efea1cb6a81d11883f4e7f58ebdd5f79e3e45f1194e96bdeea2727ab643bebef) | 14,454 | 0.79 |  |  |
+| [Deposit](https://preprod.cardanoscan.io/transaction/e6317b50653d1e9cca5d9d68b006fb212334d6fa3e8216adc89af697609ac48d) | 1,677 | 0.49 | 3.6% | 2.1% |
+| [Commit, 16 transfers and 2 withdrawals](https://preprod.cardanoscan.io/transaction/85540188c9210be81c712766226789e0c064bcc0eaa6dc0c2b40cd3a369a8318) | 1,933 | 0.51 | 4.0% | 2.6% |
+| [Commit, 820 transfers](https://preprod.cardanoscan.io/transaction/75011c49cfe26a2e9efc48cb6f4fc3ba16438feee9a8351bfdf3da8a15d8921b) | 15,809 | 1.37 | 21.8% | 13.6% |
+| [Fraud, step of six transfers](https://preprod.cardanoscan.io/transaction/ad9dee987626a927f1446743393ac2134974d61d5610a1b1b2a9c2b755671fd3) | 11,706 | 1.43 | 39.2% | 24.3% |
+| [Demand](https://preprod.cardanoscan.io/transaction/addc0d4ca3edc6611f07a6740becb0efc8ee6c90cf3c1480bb931939e05058f4) | 2,149 | 0.53 | 5.0% | 3.3% |
+| [Answer](https://preprod.cardanoscan.io/transaction/ad48481e7b2ea5599622c693a680fea94e3feae65fd4ddd2a5fd368e2a7e0fe4) | 4,816 | 0.87 | 20.8% | 13.4% |
+| [Force an exit](https://preprod.cardanoscan.io/transaction/a8ae631eb47af4b0647dd450cf6925aefa6ba3f4dae564015a2de1b739fe8cac) | 2,453 | 0.52 | 3.4% | 2.0% |
+| [Finalise](https://preprod.cardanoscan.io/transaction/fbc8cb16678c11dcab364007d991f3d4d11ba2487e68b55eb3e891d9cb33d54b) | 1,708 | 0.48 | 2.7% | 1.8% |
+| [Claim](https://preprod.cardanoscan.io/transaction/4dbd438082d6802d432236d8bbc551bd70c2de512d04e7c40159167cb6572411) | 2,450 | 0.55 | 5.2% | 3.0% |
+| [Return](https://preprod.cardanoscan.io/transaction/9a3518a366d66293a886ca9454b52b80e205b67713308efcfd60aeabe4b4f40c) | 1,821 | 0.51 | 3.9% | 3.3% |
+| [Claim, by the account the return opened](https://preprod.cardanoscan.io/transaction/e56a095c5202bac9ad3ced167af31d5bba4788c5d4e92fcab7f246efdc60c73d) | 2,454 | 0.55 | 5.2% | 3.0% |
 
-A full commit works out at about 0.0055 ada a transfer, before finalising. The
+A full commit works out at about 0.0017 ada a transfer, before finalising. The
 same run in Lucid's emulator, which CI repeats, also tries altered versions of
 these transactions: a lovelace missing, the old state kept, no sequencer
 signature, a payout short or tagged for another claim, a return with one
-signature or for another amount or key. The contract refused all 57.
+signature or for another amount or key. The contract refused all 88.
 
 **On Midnight Preview (Measured, the same day).** The contract
-`596db7170d7d5a4f01ea7b6fae5002a833183b1a61953a12924db02aeb385dc1`
+`f241433ae65751e18ff849b3eb99005d5d8a95c80684eda12487e14cf495ff50`
 took the withdrawal root of that run's batch 3 from two of three attestors,
 then paid the layer 2 withdrawal of 5 ada to a wallet that holds no NIGHT and
 no DUST. That wallet then gave 4 of them back. It signed for the tokens, and
@@ -238,13 +238,13 @@ sent to the chain.
 
 | Transaction | Bytes | Fee (DUST) | Proof | Id |
 |---|---|---|---|---|
-| Deploy | 10,942 | 4.92 | none | `00233d210ce0893b52a2423a9050b9223106fab34b383f4f016e99ade2dc7bc252` |
-| First attestation | 9,455 | 0.42 | 2.9 s | `002665439f0ba94fdbb5866d0084b184f1e96def2814ff165b0f588c1ecfea745b` |
-| Second attestation | 9,619 | 0.44 | 2.9 s | `00156c1b47cec2a9bf7357c8fc828c02ea91b706df1857477fb8b924159911eb3a` |
-| Claim | 9,909 | 0.38 | 41.1 s | `00d50256905e2a3dd6517d6c177680e6afa2169ad66ac1d8dbd19bffb6efc49c37` |
-| Give back | 9,865 | 0.38 | 1.4 s | `00a08dfb2ac27f381e235a66265ee79d0ca45a3fa570a4407bce1760797fc44be2` |
+| Deploy | 10,942 | 4.92 | none | `00e80a29fb36b04e53a17c29e47ad51ab1a4d7c208f344224d1bab95b39e00d057` |
+| First attestation | 9,454 | 0.42 | 8.5 s | `006f85ad9772bb20c1a001010e6ffeacf3efd8a3d07653f177d2035dccdcb2b765` |
+| Second attestation | 9,618 | 0.44 | 7.3 s | `00eb22c7d9c3208c573b806bbffee1ece4ef64cc7a3f67a39c6cbf61afcfa2e4e8` |
+| Claim | 9,911 | 0.38 | 106.4 s | `005aa469f358c8f2761dd268998c2e378f009426d3d68c2707ae5fde7340da2e3f` |
+| Give back | 9,865 | 0.38 | 4.2 s | `0032ea0fb27ff7df86784e419af2620f3e9a2be69ed7b5176c2bf11dd2dd6f70d2` |
 
-These proofs shared the machine with the wallet's syncing.
+These proofs shared the machine with other tests, which made them slower.
 
 These runs show that the transactions work and what they cost. They do not
 test the trust assumptions: one operator played every part, the three
@@ -288,7 +288,9 @@ This one handles plain payments only and keeps its data on Cardano.
 
 ## 8. Next
 
-@@NEXT@@
+1. Bonds and penalties, who pays the operator, who the attestors are and how
+   long the windows are. Defaults for the test networks are in
+   [issue 616](https://github.com/Kshot3000/Tesseract/issues/616).
 
 ## 9. Running it
 

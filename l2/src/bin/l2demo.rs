@@ -70,10 +70,11 @@ fn main() {
     };
     r.post_as(&r.env(), b, bad).unwrap();
     println!("The sequencer posts a batch with a made-up state.");
-    let proof = r.proof().unwrap();
-    r.submit(&proof).unwrap();
+    let proof = r.noticed_proof([0x3a; 28]).unwrap();
+    let reward = r.submit(&proof).unwrap();
     println!(
-        "A watcher's fraud proof ({} bytes) reverts it. Pending batches: {}.",
+        "A watcher's fraud proof ({} bytes) reverts it, an hour after their notice, \
+         and pays them {reward:?}. Pending batches: {}.",
         plutus::action(&proof).cbor().len(),
         r.batches.live.len()
     );

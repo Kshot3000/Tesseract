@@ -10,8 +10,8 @@ use aiken/builtin.{
   length_of_bytearray, slice_bytearray,
 }
 use tesseract_l2/hash.{h1, prefix, u64}
-use tesseract_l2/key.{key_slots, sig_len}
-use tesseract_l2/merkle.{empty_leaf, fold}
+use tesseract_l2/key.{key_slots, sig_len, verify}
+use tesseract_l2/merkle.{Path, empty_leaf, fold}
 
 pub const tree_depth: Int = 20
 
@@ -74,11 +74,11 @@ pub type Context {
 
 pub type Witness {
   msg: ByteArray,
-  msg_path: List<ByteArray>,
+  msg_path: Path,
   from: Account,
-  from_path: List<ByteArray>,
+  from_path: Path,
   to: Account,
-  to_path: List<ByteArray>,
+  to_path: Path,
 }
 
 pub type Outcome {
@@ -142,69 +142,43 @@ fn int_at(b: ByteArray, at: Int, size: Int) -> Int {
 /// The record `b` starts with, and its size. The first byte is the kind, plus
 /// 8 times the width of the amount.
 pub fn parse(b: ByteArray) -> (Record, Int) {
-  let len = length_of_bytearray(b)
-  if len == 0 {
+  if b == "" {
     (Malformed, 0)
   } else {
     let head = index_bytearray(b, 0)
     let kind = head % 8
     let width = head / 8
+    // Where the amount starts.
+    let at = if kind == 1 {
+      7
+    } else if kind == 3 {
+      32
+    } else {
+      36
+    }
+    let size = at + width
     if head == 0 {
       (Inbox, 1)
-    } else if kind == 1 {
-      let size = 7 + width
-      if width > 8 || size > len {
-        (Malformed, 0)
-      } else {
-        (
-          Transfer {
-            from: int_at(b, 1, 3),
-            to: int_at(b, 4, 3),
-            amount: int_at(b, 7, width),
-          },
-          size,
-        )
-      }
-    } else if kind == 3 {
-      // A payment key hash is 28 bytes. The tree holds 32 for either chain.
-      let size = 32 + width
-      if width > 8 || size > len {
-        (Malformed, 0)
-      } else {
-        (
-          Withdraw {
-            from: int_at(b, 1, 3),
-            chain: 0,
-            dest: append_bytearray(slice_bytearray(4, 28, b), #"00000000"),
-            amount: int_at(b, 32, width),
-          },
-          size,
-        )
-      }
+    } else if width > 8 || size > length_of_bytearray(b) {
+      (Malformed, 0)
     } else {
-      let size = 36 + width
-      if width > 8 || size > len {
-        (Malformed, 0)
+      let from = int_at(b, 1, 3)
+      let body = slice_bytearray(4, 32, b)
+      let amount = int_at(b, at, width)
+      if kind == 1 {
+        (Transfer { from, to: int_at(b, 4, 3), amount }, size)
+      } else if kind == 2 {
+        (Open { from, key: body, amount }, size)
+      } else if kind == 3 {
+        // A payment key hash is 28 bytes. The tree holds 32 for either chain.
+        let dest = append_bytearray(slice_bytearray(4, 28, b), #"00000000")
+        (Withdraw { from, chain: 0, dest, amount }, size)
+      } else if kind == 4 {
+        (Withdraw { from, chain: 1, dest: body, amount }, size)
+      } else if head == 5 {
+        (Rotate { from, key: body }, size)
       } else {
-        let from = int_at(b, 1, 3)
-        let body = slice_bytearray(4, 32, b)
-        if kind == 2 {
-          (Open { from, key: body, amount: int_at(b, 36, width) }, size)
-        } else if kind == 4 {
-          (
-            Withdraw {
-              from,
-              chain: 1,
-              dest: body,
-              amount: int_at(b, 36, width),
-            },
-            size,
-          )
-        } else if head == 5 {
-          (Rotate { from, key: body }, size)
-        } else {
-          (Malformed, 0)
-        }
+        (Malformed, 0)
       }
     }
   }
@@ -295,11 +269,11 @@ fn forced(pre: State, ctx: Context, msg: ByteArray, w: Witness) -> State {
   )
   let (r, size) = parse(record)
   let sig = slice_bytearray(1, sig_len, msg)
-  if size == length_of_bytearray(record) && signature_ok(
+  if size == length_of_bytearray(record) && signed_by(
     pre,
     ctx,
-    r,
     record,
+    0,
     w,
     sig,
   ) {
@@ -320,50 +294,6 @@ fn sender(r: Record) -> Option<Int> {
     Rotate { from, .. } -> Some(from)
     Inbox | Malformed -> None
   }
-}
-
-/// Does `sig` authorise the record from its sender's account in `pre`?
-fn signature_ok(
-  pre: State,
-  ctx: Context,
-  r: Record,
-  record: ByteArray,
-  w: Witness,
-  sig: ByteArray,
-) -> Bool {
-  when sender(r) is {
-    None -> False
-    Some(from) ->
-      if from >= pre.account_count {
-        False
-      } else {
-        let a = w.from
-        expect
-          fold(account_leaf(a), from, w.from_path, tree_depth) == pre.accounts_root
-        verify(from, a.key, a.nonce, a.key_start, ctx, record, sig)
-      }
-  }
-}
-
-fn verify(
-  from: Int,
-  key: ByteArray,
-  nonce: Int,
-  key_start: Int,
-  ctx: Context,
-  record: ByteArray,
-  sig: ByteArray,
-) -> Bool {
-  let pos = nonce - key_start
-  length_of_bytearray(sig) == sig_len && pos < key_slots && key.verify(
-    key,
-    ctx.rollup,
-    from,
-    nonce,
-    pos,
-    record,
-    sig,
-  )
 }
 
 /// Is record `i` of a step that starts in `pre` one its sender signed, or one
@@ -395,7 +325,16 @@ pub fn signed_by(
           a.nonce,
           a.key_start,
         )
-        verify(from, key, nonce, key_start, ctx, record, sig)
+        let pos = nonce - key_start
+        length_of_bytearray(sig) == sig_len && verify(
+          key,
+          ctx.rollup,
+          from,
+          nonce,
+          pos,
+          record,
+          sig,
+        )
       }
   }
 }
@@ -455,12 +394,7 @@ fn advance(
   }
 }
 
-fn open_account(
-  pre: State,
-  path: List<ByteArray>,
-  key: ByteArray,
-  amount: Int,
-) -> State {
+fn open_account(pre: State, path: Path, key: ByteArray, amount: Int) -> State {
   let i = pre.account_count
   expect fold(empty_leaf, i, path, tree_depth) == pre.accounts_root
   let leaf = account_leaf(
@@ -485,51 +419,33 @@ pub fn debit(
   } else {
     0
   }
-  let pos = a.nonce - a.key_start
+  let nonce = a.nonce + 1
+  let pos = nonce - a.key_start
+  let next = Account { ..a, nonce, window: ctx.batch, used: used + 1 }
+  // The last one-time key may only install a new key, so an account can never
+  // run out of keys with funds in it.
+  let spend = fn(amount) {
+    if pos >= key_slots || amount == 0 || amount > a.balance {
+      None
+    } else {
+      Some(Account { ..next, balance: a.balance - amount })
+    }
+  }
   if !is_forced && used >= quota {
     None
   } else {
-    let nonce = a.nonce + 1
-    let window = ctx.batch
-    let used = used + 1
     when r is {
       Rotate { key, .. } ->
-        if pos >= key_slots || key == a.key {
+        if pos > key_slots || key == a.key {
           None
         } else {
-          Some(
-            Account {
-              key,
-              balance: a.balance,
-              nonce,
-              key_start: nonce,
-              window,
-              used,
-            },
-          )
+          Some(Account { ..next, key, key_start: nonce })
         }
-      Transfer { amount, .. } -> spend(a, pos, amount, nonce, window, used)
-      Open { amount, .. } -> spend(a, pos, amount, nonce, window, used)
-      Withdraw { amount, .. } -> spend(a, pos, amount, nonce, window, used)
+      Transfer { amount, .. } -> spend(amount)
+      Open { amount, .. } -> spend(amount)
+      Withdraw { amount, .. } -> spend(amount)
       Inbox | Malformed -> None
     }
-  }
-}
-
-/// The last one-time key may only install a new key, so an account can never
-/// run out of keys with funds in it.
-fn spend(
-  a: Account,
-  pos: Int,
-  amount: Int,
-  nonce: Int,
-  window: Int,
-  used: Int,
-) -> Option<Account> {
-  if pos >= key_slots - 1 || amount == 0 || amount > a.balance {
-    None
-  } else {
-    Some(Account { ..a, balance: a.balance - amount, nonce, window, used })
   }
 }
 

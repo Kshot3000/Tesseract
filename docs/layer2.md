@@ -23,7 +23,7 @@ An optimistic rollup that settles on Cardano, with a way to Midnight and back.
 | Settlement contract | `l2/cardano/` (Aiken, Plutus V3) |
 | Midnight contract: paid out there, given back there | `l2/midnight/` (Compact) |
 
-The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 164
+The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 192
 contract cases and a Midnight state, and both contracts are tested against
 them.
 
@@ -82,18 +82,38 @@ are then paid by opening the withdrawal tree, each index once.
 - The sequencer cannot post without a **bond** in the contract. It covers all
   its waiting batches, because reverting one reverts every later one, and it
   comes back when none is waiting.
-- A reverted batch costs its author one bond. **Half goes to whoever reverted
-  it and half stays in the contract for good.** If all of it went to the
-  reverter, a dishonest sequencer could revert its own batch and lose nothing.
+- A reverted batch costs its author one bond. **Half is the reward for whoever
+  found the fault, and half stays in the contract for good.** If all of it went
+  to the finder, a dishonest sequencer could revert its own batch and lose
+  nothing.
 - Whoever steps in for a silent sequencer puts the same bond in with the batch
   and has it back when the batch is final.
 - A demand has a **price**. It goes to the batch's author for answering, or
-  back to whoever reverts the batch if nobody can answer.
+  back to whoever paid it if nobody can answer.
+
+**Only the finder gets the reward.** A proof waiting to land is public, and
+anyone could put their own name in a copy. So the reward needs a **notice**
+given before.
+
+- A watcher who has a proof first mints a token. Its name is a hash of the time
+  and of `hash(watcher, batch's steps, step or record, salt)`, so it shows that
+  someone has something, but not what. A small policy of its own keeps the time
+  from being in the past. The token can lie anywhere and does not touch the
+  contract's UTxO.
+- The proof opens the notice. If it is an hour old, the contract pays the
+  watcher it names, whoever sends the transaction.
+- A copier learns what the notice was about only from the proof, and their own
+  notice is then too young. They would have to keep the original off the chain
+  for that hour.
+- **Safety never waits for this.** A proof without a notice reverts the batch
+  at once. It pays nobody, and the whole bond stays in the contract.
+- A demand works the same way: with a notice of it, whoever demanded gets the
+  reward and the price back, and without one the price only.
 
 Four rules keep a full batch disputable in one transaction:
 
 - **Six records to a step.** That is what a fraud proof has to re-run. The
-  largest one takes 11,331 bytes of the 16,384 a transaction may have.
+  largest one takes 11,412 bytes of the 16,384 a transaction may have.
 - **Only accounts from before the step may send in it.** Then the state before
   a step says whose key must have signed each record.
 - **Bytes, not values, are signed.** An amount takes as many bytes as the
@@ -206,26 +226,27 @@ open for voting in August 2026
 
 | Action | Memory | Steps | Redeemer |
 |---|---|---|---|
-| Deposit | 5.0% | 2.7% | 725 B |
-| Commit, 820 transfers | 25.3% | 15.3% | 14,853 B |
-| Fraud, one transfer | 12.9% | 7.7% | 2,686 B |
-| Fraud, step of six records | 41.2% | 24.1% | 9,142 B |
-| Fraud, the largest a step can need | 47.4% | 28.1% | 11,331 B |
-| Fraud, forced withdrawal (checks a signature too) | 28.2% | 17.4% | 3,997 B |
-| Demand | 7.0% | 4.2% | 1,227 B |
-| Answer | 24.7% | 15.2% | 3,913 B |
-| Timeout | 6.1% | 3.5% | 1,239 B |
-| Finalise | 4.3% | 2.5% | 782 B |
-| Claim | 6.9% | 3.7% | 1,409 B |
-| Return, two signatures | 32.6% | 21.0% | 2,581 B |
-| Return, three signatures | 46.0% | 29.7% | 3,506 B |
-| Lock a bond | 2.6% | 1.4% | 10 B |
-| Take a bond back | 3.0% | 1.7% | 4 B |
+| Deposit | 4.5% | 2.5% | 725 B |
+| Commit, 820 transfers | 25.0% | 15.2% | 14,853 B |
+| Fraud, one transfer | 10.7% | 6.7% | 2,689 B |
+| Fraud, step of six records | 33.6% | 21.1% | 9,145 B |
+| Fraud, the largest a step can need, with a notice | 39.4% | 25.2% | 11,412 B |
+| Fraud, forced withdrawal (checks a signature too) | 25.8% | 16.4% | 4,000 B |
+| Demand, with a notice | 7.3% | 4.6% | 1,304 B |
+| Answer | 22.7% | 14.5% | 3,950 B |
+| Timeout | 6.5% | 3.8% | 1,272 B |
+| Finalise | 4.0% | 2.4% | 782 B |
+| Claim | 5.9% | 3.3% | 1,409 B |
+| Return, two signatures | 32.1% | 20.8% | 2,581 B |
+| Return, three signatures | 45.5% | 29.5% | 3,506 B |
+| Lock a bond | 2.7% | 1.5% | 10 B |
+| Take a bond back | 3.2% | 1.7% | 4 B |
 | Hash chains and key path of the costliest possible signature, alone | 13.9% | 9.8% | |
 
-The script is 15,249 B compiled, so it is used by reference. Creating a rollup
-carries it whole, in a transaction of 16,203 B. There is little room left for
-more rules in one script.
+The script is 15,661 B compiled, so it is used by reference. It is published
+before the rollup exists, in a transaction of 16,003 B, and every transaction
+that uses it refers to it. That leaves room for about 380 B more. The policy of
+notices is a script of 339 B.
 
 **Size (Measured).** 820 transfers of 25 ada take 14,853 bytes, 18.1 each, and
 the whole transaction 15,812. The first version fitted 280. Posting the
@@ -242,11 +263,12 @@ rate. Every batch also needs a transaction to finalise it.
 (`l2/testnet/results/local-proving.json`).
 
 **On Cardano Preprod (Measured, 25 December 2026).** `l2/testnet` ran the
-prototype against the contract at `addr_test1wpahqlc2axj79z6psrkkzuuh0qf8m3uwmkk9vxljs77wzcsxmmlay`: 26
-transactions, 16.70 test ada in fees, listed in
+prototype against the contract at `addr_test1wz3y06efw6486yjvh3z0lm9k8rmxg5zhz38hh9ax6et53esf783eg`: 28
+transactions, 16.66 test ada in fees, listed in
 `l2/testnet/results/preprod-run.json`. A batch of 820 transfers with made-up
-balances was accepted, as it has to be. A watcher's fraud proof then reverted
-it and was paid 50 ada, half of the sequencer's bond.
+balances was accepted, as it has to be. A watcher gave notice of a fraud proof.
+Once the notice was old enough (a minute in this run), the proof reverted the
+batch and paid the watcher 50 ada, half of the sequencer's bond.
 A user forced an exit past the sequencer and was paid. Then 4 ada came back
 from Midnight into a new account, and that account withdrew them to Cardano.
 At the end the contract held exactly what the layer 2 owed and the other half of
@@ -254,32 +276,35 @@ that bond.
 
 | Transaction | Bytes | Fee (ada) | Memory | Steps |
 |---|---|---|---|---|
-| [Create the rollup](https://preprod.cardanoscan.io/transaction/3c553f18a28732d1938465f7dc7de4ea844fe5e8f4405fb65cb59c3f1accf203) | 16,203 | 0.89 | 1.5% | 1.0% |
-| [Publish the script](https://preprod.cardanoscan.io/transaction/064d1d4a06b43ec0eadf2869ab2bdaf26e50457709c36c097d9a9746c09b9180) | 15,557 | 0.84 |  |  |
-| [Deposit](https://preprod.cardanoscan.io/transaction/8960ef55a423e20673006015d6b204be43be817364079de4d8978af1be3e3c4a) | 1,692 | 0.51 | 3.6% | 2.1% |
-| [Commit, 16 transfers and 2 withdrawals](https://preprod.cardanoscan.io/transaction/71e6c7c9c5b2d38640d997ca1c535214f77b18475cd18c8c72ef13745cd2d642) | 1,948 | 0.53 | 4.1% | 2.7% |
-| [Commit, 820 transfers](https://preprod.cardanoscan.io/transaction/6284636d8da68d813913d9a6d5d447b02b506b8f96ad791325efd5a481548c67) | 15,824 | 1.39 | 21.9% | 13.7% |
-| [Lock the bond](https://preprod.cardanoscan.io/transaction/e2c73e3fb8bcb15cc94430060c506a0c58f794615ac01672ff3b3a35ffd73add) | 977 | 0.45 | 1.5% | 0.9% |
-| [Fraud, step of six transfers](https://preprod.cardanoscan.io/transaction/363aa276323062b6f833813581e196f9463241d7388ac8de7bb107d3e2928952) | 11,963 | 1.47 | 39.8% | 24.7% |
-| [Demand](https://preprod.cardanoscan.io/transaction/ab164c26bd4d0fa60c9c248699cc410aada9df037cace88e6dc31ab3516bbd2b) | 2,194 | 0.56 | 5.2% | 3.5% |
-| [Answer](https://preprod.cardanoscan.io/transaction/e57aa009ab03b85661469f30a43ba2ab76f66a6dd3516bb9f070b001989e5518) | 4,946 | 0.91 | 21.8% | 14.3% |
-| [Force an exit](https://preprod.cardanoscan.io/transaction/7d4da710a86bf6737fa4ad662dd6279528c2e47ab746a4e74845cedb078ebade) | 2,468 | 0.54 | 3.4% | 2.0% |
-| [Finalise](https://preprod.cardanoscan.io/transaction/dab0eec02b87cc18b8abe29b53dccba3c7609b8227dcd9478d69f3ac4c24f52f) | 1,753 | 0.50 | 2.8% | 1.8% |
-| [Claim](https://preprod.cardanoscan.io/transaction/6fc16268fa315fd2c473eaf7f1f8b2f3119ac8d5be7cae9ab461335b2417e8b3) | 2,465 | 0.56 | 5.2% | 3.0% |
-| [Return](https://preprod.cardanoscan.io/transaction/14a40c2d48df08edb8116d88fb6a4a0b9ed04cb5af4d788040d94825c80f9343) | 3,556 | 0.95 | 28.7% | 18.8% |
-| [Claim, by the account the return opened](https://preprod.cardanoscan.io/transaction/41decbccc505418d6a3ab0c4700bc9cd346c9518c4eb3c5f43ebe778ff0f6d19) | 2,469 | 0.56 | 5.2% | 3.0% |
-| [Take the bond back](https://preprod.cardanoscan.io/transaction/ed99a52bd8199a1b4f2868091ac02f2ffed949280dcab35077cdb1f2994f872c) | 1,060 | 0.46 | 1.8% | 1.1% |
+| [Publish the script](https://preprod.cardanoscan.io/transaction/dda85c8e346abd9a5196bcac542d90a9e55c50c892e904b3f9681b5e5119afcc) | 16,003 | 0.86 |  |  |
+| [Create the rollup](https://preprod.cardanoscan.io/transaction/7dc3ba65e48da1b6841f512b1067ebb252c2c316f2dda5820a29c54226e86504) | 981 | 0.46 | 1.5% | 1.0% |
+| [Deposit](https://preprod.cardanoscan.io/transaction/962485ab23192153b28111a03c0192fcd50c66c4165c21f956d8180356c31a6c) | 1,695 | 0.51 | 3.3% | 2.0% |
+| [Commit, 16 transfers and 2 withdrawals](https://preprod.cardanoscan.io/transaction/625a67c27ae8ed5562f0ec2fd6acec94f41056eec45ddacc217152ff5947b46d) | 1,951 | 0.53 | 3.9% | 2.6% |
+| [Commit, 820 transfers](https://preprod.cardanoscan.io/transaction/aa1dc134e7942869a6396cb878b507781dd613c64a420d2c93a85fe9b05ec426) | 15,827 | 1.39 | 21.7% | 13.7% |
+| [Lock the bond](https://preprod.cardanoscan.io/transaction/2289d28ab51e01d97845317b7a77aa4c4c2cadf3b8affe63a8d1d651fef2bf3a) | 980 | 0.46 | 1.6% | 0.9% |
+| [Give notice of a fraud proof](https://preprod.cardanoscan.io/transaction/55595d2f0ab2ad7cd3e870d93192215bd6e084f7182794d0208bf90b36b484ce) | 905 | 0.20 | 0.2% | 0.1% |
+| [Fraud, step of six transfers](https://preprod.cardanoscan.io/transaction/4f3e16be6acc435473672d7311debfdd56d22c172d5c1b93b74ce528b86a6726) | 11,982 | 1.41 | 34.2% | 22.7% |
+| [Demand](https://preprod.cardanoscan.io/transaction/547dce7d8367d33ea62accd5fbab52b27f646811ae06392e9fc202c0a1d631a4) | 2,301 | 0.56 | 4.8% | 3.4% |
+| [Answer](https://preprod.cardanoscan.io/transaction/9dcb83b56ec8969e7c3e6c454e3b70fab4bd1755946d02929675ed93de0d2e7f) | 4,986 | 0.90 | 20.3% | 13.5% |
+| [Force an exit](https://preprod.cardanoscan.io/transaction/464e342286c4389cf3672009eb557eff3b5a2e1b2d7209a938474ad4811e7132) | 2,471 | 0.54 | 3.1% | 1.9% |
+| [Finalise](https://preprod.cardanoscan.io/transaction/80579c53e5fc16fc19b968f7c0229f22d1842496865ce3953548e2154a216dca) | 1,756 | 0.51 | 2.6% | 1.8% |
+| [Claim](https://preprod.cardanoscan.io/transaction/c401dd211b475d8eae6dc76fdb4073a41e01616a16dcde9f47ed1343a4f63c12) | 2,468 | 0.56 | 4.5% | 2.7% |
+| [Return](https://preprod.cardanoscan.io/transaction/a827e06969f41486ac3b23e0d836262db672a195e566c895243ba07c34a20cb3) | 3,559 | 0.95 | 28.0% | 18.3% |
+| [Claim, by the account the return opened](https://preprod.cardanoscan.io/transaction/6574d8490a584615fe91cf07d3926978b4d326501b26b8fefd82b779749b7945) | 2,472 | 0.56 | 4.5% | 2.7% |
+| [Take the bond back](https://preprod.cardanoscan.io/transaction/a592c21bd2cb264e363f311109b9f486845352b6efb59b44434f13fd43648243) | 1,063 | 0.47 | 2.0% | 1.2% |
 
 A full commit works out at about 0.0017 ada a transfer, before finalising. The
 same run in Lucid's emulator, which CI repeats, also tries altered versions of
 these transactions: a lovelace missing, the old state kept, no sequencer
 signature, a payout short or tagged for another action, a return with one
-signature or for another amount or key. The contract refused all 120.
+signature or for another amount or key, and a copied fraud proof with the
+copier's own name, with no notice or with one too new. The contract refused all
+134.
 Only the emulator run has someone step in for a silent sequencer, and a demand
 that nobody answers.
 
 **On Midnight Preview (Measured, the same day).** The contract
-`6b012586cb07e8d512d68d2e1b61f39d86abf0cab3f494bae5a06f38c5254a15`
+`a231e4d7dccb5d32578c1e7c68006c7519a1ba9a74f620ac6bef0a80345144ab`
 took the withdrawal root of that run's batch 3 from two of three attestors,
 then paid the layer 2 withdrawal of 5 ada to a wallet that holds no NIGHT and
 no DUST. That wallet then gave 4 of them back. It signed for the tokens, and
@@ -289,11 +314,11 @@ sent to the chain.
 
 | Transaction | Bytes | Fee (DUST) | Proof | Id |
 |---|---|---|---|---|
-| Deploy | 10,942 | 4.92 | none | `00714d46c236533b5e96d0de1de1ed69c558f9acd410c5856378cdc916a4a41e65` |
-| First attestation | 9,454 | 0.42 | 8.8 s | `000e566f5f4e43bf9f32596774a98fb4338c6fdfb8a3b79637a8e4b1160e41e3ea` |
-| Second attestation | 9,619 | 0.44 | 9.4 s | `00cad0d1688883a9081b9e594cde3eff12cecb4b576069d8b0ac4348693e9f92d4` |
-| Claim | 9,910 | 0.38 | 160.9 s | `003e64c798a3126c4530dca4b6405aabdc8d70830528098701ae7baeb8858e41af` |
-| Give back | 9,872 | 0.38 | 5.1 s | `003240e953c9b28db3a01789988bf91f1dff9e090491060c34de521947d4c9e084` |
+| Deploy | 10,942 | 4.92 | none | `009a85999f849144ed2a1ebaad3dbe96dec8aa31f37748b47f398381823a3d29e7` |
+| First attestation | 9,455 | 0.42 | 4.7 s | `00f3f919bc86beaadee7580bec4e120dec9d9a2ee4e30b02c439a8205482585222` |
+| Second attestation | 9,619 | 0.44 | 4.4 s | `000a5341ff66e0d1346e4be18ed08c5538fd2f21a1deb0238760869ba30cb74b62` |
+| Claim | 9,911 | 0.38 | 69.0 s | `0070594d0df497fe6eac56f18b30e3d0b1e75d3cb845879d5a8a00d089a06f68b3` |
+| Give back | 9,865 | 0.38 | 2.2 s | `00428e879f06af975376cb3399305dc206b508b2ed51e45be590c9ec6812c05f0b` |
 
 These proofs shared the machine with the wallet's syncing.
 
@@ -329,8 +354,17 @@ Known weaknesses, all **Gap**:
 - **The bond does not cover a loss.** It pays for watching and makes a false
   batch cost something. A fraud nobody notices can still take everything in the
   contract. After the bond is gone, reverting the rest pays nothing.
-- **A reward can be taken by someone else.** Whoever sees a fraud proof or a
-  timeout waiting to land can send it with their own name in it.
+- **A reward can be spoiled, not taken.** Whoever sees a proof waiting to land
+  can send it first without a notice. The batch falls all the same, but nobody
+  is paid. The same goes for a demand. It costs the spoiler a fee and earns
+  them nothing.
+- **A dishonest author can win its own reward back.** It knows the fault before
+  anyone else, so it can give notice first and send the proof when it sees that
+  a watcher has something. It still loses half the bond, which is why half is
+  never paid out, but a watcher cannot count on the reward.
+- **The hour of notice fits this bond.** Keeping a proof off the chain for an
+  hour takes about 180 transactions, or 80 ada at 0.45 ada each, against a
+  reward of 50 (**Conjectured**, arithmetic only). A larger bond needs longer.
 - **Building on a false batch costs too.** When it falls, a stand-in's bond in
   a later batch and the price of demands still open stay in the contract.
 - **Stepping in needs a bond.** A user without one can force an exit into the
@@ -362,6 +396,7 @@ from the record that creates the rollup.
 | Time to dispute a batch | 24 hours | Someone who looks once a day still has time. Withdrawals wait this long |
 | Time to answer a demand | 12 hours | A night's failure should not cost the operator a bond |
 | Silence before others may post | 72 hours | One reverted batch is not yet silence |
+| Age of a notice | 1 hour | Longer than a copier can afford to keep a proof off the chain |
 | Attestors | 2 of 3 | One lost key does not stop returns, one dishonest key does nothing |
 
 **Attestors, by role:** the operator, a watcher, and someone who only uses the
@@ -369,12 +404,11 @@ layer 2. No one party should hold two of the keys. On the test networks all
 three are throwaway keys.
 
 The scripted run of §6 uses these values except for the times, which it cuts
-to 5 minutes, 5 minutes and 1 hour.
+to 5 minutes, 5 minutes, 1 hour and, for a notice, 1 minute.
 
 **Still to decide before any real use:** who the attestors are, what the bond
 should be next to the funds at stake, and whether staking pays the operator.
-Also next: a way to claim a reward that nobody can copy, and staking support
-in the contract.
+Also next: staking support in the contract.
 
 ## 9. Running it
 

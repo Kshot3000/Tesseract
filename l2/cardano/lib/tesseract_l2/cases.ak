@@ -103,6 +103,10 @@ test no_fraud_inbox_longer() fail {
   refuses(vectors.no_fraud_inbox_longer())
 }
 
+test no_fraud_inbox_longer_than_signed() fail {
+  refuses(vectors.no_fraud_inbox_longer_than_signed())
+}
+
 test fraud_overspend() {
   accepts(vectors.fraud_overspend())
 }
@@ -387,6 +391,18 @@ test answer_deep_key() fail {
   refuses(vectors.answer_deep_key())
 }
 
+test no_fraud_last_but_one_pays() fail {
+  refuses(vectors.no_fraud_last_but_one_pays())
+}
+
+test fraud_last_pays() {
+  accepts(vectors.fraud_last_pays())
+}
+
+test no_fraud_last_rotates() fail {
+  refuses(vectors.no_fraud_last_rotates())
+}
+
 test fraud_in_the_middle() {
   accepts(vectors.fraud_in_the_middle())
 }
@@ -511,12 +527,52 @@ test fraud_more_bond_left() {
   accepts(vectors.fraud_more_bond_left())
 }
 
-test fraud_unsigned() fail {
-  refuses(vectors.fraud_unsigned())
+test fraud_unsigned() {
+  accepts(vectors.fraud_unsigned())
 }
 
-test fraud_two_signers() {
-  accepts(vectors.fraud_two_signers())
+test fraud_no_notice() {
+  accepts(vectors.fraud_no_notice())
+}
+
+test fraud_notice_just_old_enough() {
+  accepts(vectors.fraud_notice_just_old_enough())
+}
+
+test fraud_notice_too_new() fail {
+  refuses(vectors.fraud_notice_too_new())
+}
+
+test fraud_notice_not_shown() fail {
+  refuses(vectors.fraud_notice_not_shown())
+}
+
+test fraud_other_owner() fail {
+  refuses(vectors.fraud_other_owner())
+}
+
+test fraud_other_time() fail {
+  refuses(vectors.fraud_other_time())
+}
+
+test fraud_other_salt() fail {
+  refuses(vectors.fraud_other_salt())
+}
+
+test fraud_copied() fail {
+  refuses(vectors.fraud_copied())
+}
+
+test fraud_notice_other_step() fail {
+  refuses(vectors.fraud_notice_other_step())
+}
+
+test fraud_notice_of_demand() fail {
+  refuses(vectors.fraud_notice_of_demand())
+}
+
+test fraud_notice_other_batch() fail {
+  refuses(vectors.fraud_notice_other_batch())
 }
 
 test fraud_stand_in() {
@@ -527,8 +583,64 @@ test fraud_stand_in_alone() {
   accepts(vectors.fraud_stand_in_alone())
 }
 
-test timeout_stand_in() {
-  accepts(vectors.timeout_stand_in())
+test fraud_no_notice_stand_in() {
+  accepts(vectors.fraud_no_notice_stand_in())
+}
+
+test demand_noticed() {
+  accepts(vectors.demand_noticed())
+}
+
+test demand_no_notice() {
+  accepts(vectors.demand_no_notice())
+}
+
+test demand_unsigned() fail {
+  refuses(vectors.demand_unsigned())
+}
+
+test demand_notice_too_new() fail {
+  refuses(vectors.demand_notice_too_new())
+}
+
+test demand_notice_other_record() fail {
+  refuses(vectors.demand_notice_other_record())
+}
+
+test demand_notice_of_fraud() fail {
+  refuses(vectors.demand_notice_of_fraud())
+}
+
+test timeout_noticed() {
+  accepts(vectors.timeout_noticed())
+}
+
+test timeout_noticed_unsigned() {
+  accepts(vectors.timeout_noticed_unsigned())
+}
+
+test timeout_noticed_other_payee() fail {
+  refuses(vectors.timeout_noticed_other_payee())
+}
+
+test timeout_noticed_other_reward() fail {
+  refuses(vectors.timeout_noticed_other_reward())
+}
+
+test timeout_no_notice() {
+  accepts(vectors.timeout_no_notice())
+}
+
+test timeout_no_notice_unsigned() {
+  accepts(vectors.timeout_no_notice_unsigned())
+}
+
+test timeout_no_notice_other_payee() fail {
+  refuses(vectors.timeout_no_notice_other_payee())
+}
+
+test timeout_no_notice_other_reward() fail {
+  refuses(vectors.timeout_no_notice_other_reward())
 }
 
 test commit_stand_in() {
@@ -749,4 +861,8 @@ test invalid_group_inbox_last() {
 
 test invalid_group_then_junk() {
   is_invalid(vectors.fraud_group_then_junk())
+}
+
+test invalid_last_pays() {
+  is_invalid(vectors.fraud_last_pays())
 }

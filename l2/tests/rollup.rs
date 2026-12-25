@@ -6,8 +6,8 @@ use tesseract_l2::hash::{h, Hash};
 use tesseract_l2::key::{AccountKey, KEY_SLOTS};
 use tesseract_l2::plutus;
 use tesseract_l2::settlement::{
-    entry, Action, Env, Funds, Rejected, Settlement, StepOpening, INBOX_BATCH, MAX_ENTRY,
-    MAX_PENDING, MAX_STEPS,
+    demand_place, entry, fraud_place, Action, Env, Funds, Rejected, Settlement, StepOpening,
+    INBOX_BATCH, MAX_ENTRY, MAX_PENDING, MAX_STEPS,
 };
 use tesseract_l2::sim::{cardano_dest, Rollup, User, MINUTE, SEQUENCER};
 use tesseract_l2::state::*;
@@ -244,9 +244,12 @@ fn a_theft_without_a_signature_is_reverted() {
     let end = r.batches.finalize().unwrap();
     assert_eq!(r.submit(&end), Err(Rejected("open demand")));
     assert_eq!(r.submit(&expired), Err(Rejected("not the batch")));
-    let answered = r.batches.timeout(2, (0, 0)).unwrap();
-    assert_eq!(r.submit(&answered), Err(Rejected("not expired")));
     let due = r.batches.timeout(2, (1, 0)).unwrap();
+    let mut answered = due.clone();
+    if let Action::Timeout { step, path, .. } = &mut answered {
+        (*step, *path) = (0, r.batches.place(2, (0, 0)).unwrap());
+    }
+    assert_eq!(r.submit(&answered), Err(Rejected("no such open demand")));
     r.submit(&due).expect("unanswered");
     assert!(r.batches.live.is_empty());
 }
@@ -346,6 +349,7 @@ fn an_honest_batch_cannot_be_convicted() {
                     step: i as u64,
                     open: Box::new(StepOpening::new(&d.entries, open_at, pre.clone())),
                     witnesses: witnesses.clone(),
+                    notice: None,
                 };
                 assert!(r.l1.apply(&r.env(), &a).is_err(), "step {i}");
                 tried += 1;
@@ -538,8 +542,9 @@ fn time_rules() {
         from,
         to,
         signers: vec![SEQUENCER],
+        notices: vec![],
     };
-    let c = r.batches.demand(2, (0, 0)).unwrap();
+    let c = r.batches.demand(2, (0, 0), None).unwrap();
     let fin = r.batches.finalize().unwrap();
     assert!(r.l1.apply(&at(end - 5, end), &c).is_ok());
     assert!(r.l1.apply(&at(end - 5, end + 1), &c).is_err());
@@ -984,7 +989,7 @@ fn a_dropped_batch_stays_dropped() {
     r.submit(&proof).expect("the proof stands");
     assert_eq!((r.l1.tip.number, r.batches.live.len()), (2, 1));
     assert_eq!(r.l1.tip.post_root, good.state.root());
-    let ask = |n| old.demand(n, (0, 0)).unwrap();
+    let ask = |n| old.demand(n, (0, 0), None).unwrap();
     for n in 3..6 {
         let why = Rejected("no such pending batch");
         assert_eq!(r.submit(&ask(n)), Err(why));
@@ -1008,6 +1013,7 @@ fn a_dropped_batch_stays_dropped() {
 }
 
 const WATCHER: [u8; 28] = [0x3a; 28];
+const COPIER: [u8; 28] = [0xc0; 28];
 
 /// `r`'s next transaction, signed by `who` alone.
 fn as_(r: &Rollup, who: [u8; 28]) -> Env {
@@ -1051,14 +1057,15 @@ fn a_wrong_batch_costs_its_author_a_bond_and_pays_the_watcher() {
     let mut l = r.final_ledger.clone();
     let fault = watcher::check(&mut l, &r.id, &third.batch, &r.posted[2].entries, &r.inbox);
     assert!(fault.is_err());
-    r.demand(4, (0, 0)).unwrap();
+    let notice = r.notice(WATCHER, (4, demand_place(0, 0)));
+    r.demand_as(&as_(&r, WATCHER), 4, (0, 0), Some(notice))
+        .unwrap();
     r.now += r.l1.params.response + 2 * MINUTE;
     let expired = r.batches.timeout(4, (0, 0)).unwrap();
-    let env = as_(&r, WATCHER);
-    let got = r.submit_as(&env, &expired);
+    let got = r.submit_as(&as_(&r, COPIER), &expired);
     assert_eq!(got, paid(WATCHER, BOND / 2 + DEMAND));
     assert_eq!((r.l1.bond, r.forfeited), (0, BOND / 2));
-    let proof = r.proof().expect("fraud");
+    let proof = r.noticed_proof(WATCHER).expect("fraud");
     let env = as_(&r, WATCHER);
     assert_eq!(r.submit_as(&env, &proof), Ok(Funds::None), "nothing left");
     assert_eq!(r.l1.tip.number, 1);
@@ -1073,10 +1080,67 @@ fn a_wrong_batch_costs_its_author_a_bond_and_pays_the_watcher() {
     assert_eq!(a, Err(Rejected("no bond")));
     r.submit(&Action::Bond { amount: BOND }).unwrap();
     r.post_as(&r.env(), b, post).unwrap();
-    let proof = r.proof().expect("fraud");
-    let env = as_(&r, WATCHER);
+    let proof = r.noticed_proof(WATCHER).expect("fraud");
+    let env = as_(&r, COPIER);
     assert_eq!(r.submit_as(&env, &proof), paid(WATCHER, BOND / 2));
     assert_eq!(r.l1.bond, BOND - 1);
+    assert_eq!(r.due(), r.locked);
+}
+
+/// Everything in a waiting proof is there for a copier to use, but not the
+/// time at which the watcher gave notice.
+#[test]
+fn a_copied_proof_pays_only_the_watcher() {
+    let (mut r, _, _) = two_users();
+    let (b, post) = false_batch(&r, 1);
+    r.post_as(&r.env(), b, post).unwrap();
+    let proof = r.noticed_proof(WATCHER).expect("fraud");
+    // The copier sees it now, and gives notice of the same at once.
+    let (n, fault) = r.fault().expect("fraud");
+    let place = (n, fraud_place(fault.step));
+    let seen = as_(&r, COPIER);
+    let (notice, _) = r.notice_as(&seen, COPIER, place, [1; 32]).unwrap();
+    let mine = fault.proof(&r.batches, n, Some(notice.clone())).unwrap();
+    let take = |r: &Rollup, a: &Action| r.l1.apply(&as_(r, COPIER), a).map(|(_, f)| f);
+    let late = Err(Rejected("the notice is too new"));
+    assert_eq!(take(&r, &mine), late);
+    // It counts from when the notice's own transaction may at the latest
+    // have landed.
+    r.now = notice.at + r.l1.params.notice - 1;
+    assert_eq!(take(&r, &mine), late);
+    // Until then, all the copier can do is spoil the reward for both.
+    assert_eq!(take(&r, &r.proof().unwrap()), Ok(Funds::None));
+    // To put their own name to the watcher's notice changes its token.
+    let mut stolen = proof.clone();
+    if let Action::Fraud { notice, .. } = &mut stolen {
+        notice.as_mut().unwrap().owner = COPIER;
+    }
+    assert_eq!(take(&r, &stolen), Err(Rejected("no such notice")));
+    // Whoever sends the watcher's proof, the watcher is paid.
+    assert_eq!(take(&r, &proof), paid(WATCHER, BOND / 2));
+    // Had the watcher waited that long to send it, the copier's would do.
+    r.now += 1;
+    assert_eq!(take(&r, &mine), paid(COPIER, BOND / 2));
+}
+
+/// A demand without notice gets its price back, and the reward stays.
+#[test]
+fn a_demand_is_rewarded_only_with_notice() {
+    let (mut r, _, _) = two_users();
+    let (b, post) = false_batch(&r, 1);
+    r.post_as(&r.env(), b, post).unwrap();
+    let place = (2, demand_place(0, 0));
+    let env = as_(&r, COPIER);
+    let (early, _) = r.notice_as(&env, COPIER, place, [1; 32]).unwrap();
+    let env = as_(&r, COPIER);
+    let a = r.demand_as(&env, 2, (0, 0), Some(early));
+    assert_eq!(a, Err(Rejected("the notice is too new")));
+    r.demand_as(&env, 2, (0, 0), None).unwrap();
+    r.now += r.l1.params.response + 2 * MINUTE;
+    let expired = r.batches.timeout(2, (0, 0)).unwrap();
+    let env = as_(&r, WATCHER);
+    assert_eq!(r.submit_as(&env, &expired), paid(COPIER, DEMAND));
+    assert_eq!((r.l1.bond, r.forfeited), (0, BOND));
     assert_eq!(r.due(), r.locked);
 }
 
@@ -1092,7 +1156,7 @@ fn whoever_steps_in_risks_their_own_bond() {
     };
     let bad = false_batch(&r, 1);
     post(&mut r, bad);
-    let proof = r.proof().expect("fraud");
+    let proof = r.noticed_proof(WATCHER).expect("fraud");
     let env = as_(&r, WATCHER);
     assert_eq!(r.submit_as(&env, &proof), paid(WATCHER, BOND / 2));
     assert_eq!((r.l1.bond, r.forfeited), (bond, BOND / 2));
@@ -1114,7 +1178,7 @@ fn whoever_steps_in_risks_their_own_bond() {
 fn a_demand_pays_whoever_answers_it() {
     let (mut r, mut alice, _) = two_users();
     one_more(&mut r, &mut alice);
-    let ask = r.batches.demand(2, (0, 0)).unwrap();
+    let ask = r.batches.demand(2, (0, 0), None).unwrap();
     let env = as_(&r, WATCHER);
     assert_eq!(r.submit_as(&env, &ask), Ok(Funds::In(DEMAND)));
     let env = as_(&r, WATCHER);
@@ -1150,13 +1214,15 @@ fn parameters_that_cannot_work_are_refused() {
     use tesseract_l2::settlement::Params;
     let ok = tesseract_l2::sim::params();
     assert!(ok.sane());
-    let changes: [fn(&mut Params); 7] = [
+    let changes: [fn(&mut Params); 9] = [
         |p| p.bond = 2 * MIN_AMOUNT - 1,
         |p| p.demand = MIN_AMOUNT - 1,
         |p| p.window = 0,
         |p| p.response = 0,
         |p| p.stale = p.window + p.response,
         |p| p.quorum = 1,
+        |p| p.notice = 0,
+        |p| p.notice = p.window,
         |p| p.attestors[0] = p.attestors[2],
     ];
     for f in changes {
@@ -1204,11 +1270,26 @@ fn bonds_and_demands_always_add_up() {
                 let n = r.batches.live[i].tip.number;
                 let record = u64::from(seed[4]) % GROUP as u64;
                 let env = as_(&r, who);
-                seen[2] += u32::from(r.demand_as(&env, n, (0, record)).is_ok());
+                let notice = (seed[7] % 2 == 0).then(|| {
+                    // Not waiting would make it useless.
+                    r.notice(who, (n, demand_place(0, record)))
+                });
+                let env = Env {
+                    from: r.now,
+                    to: r.now + MINUTE,
+                    notices: r.notices.clone(),
+                    ..env
+                };
+                seen[2] += u32::from(r.demand_as(&env, n, (0, record), notice).is_ok());
             }
             5 => {
-                if let Some(p) = r.proof() {
-                    let env = as_(&r, who);
+                let p = if seed[7] % 2 == 0 {
+                    r.proof()
+                } else {
+                    r.noticed_proof(who)
+                };
+                if let Some(p) = p {
+                    let env = as_(&r, COPIER);
                     r.submit_as(&env, &p).expect("the proof stands");
                     seen[3] += 1;
                 }
@@ -1220,7 +1301,7 @@ fn bonds_and_demands_always_add_up() {
                     .iter()
                     .flat_map(|n| (0..GROUP as u64).map(move |j| (*n, j)))
                 {
-                    if r.batches.demanded(n, (0, j)).unwrap().0 != 0 {
+                    if r.batches.asked(n, (0, j)).is_ok() {
                         let env = as_(&r, who);
                         seen[4] += u32::from(r.answer_as(&env, n, (0, j)).is_ok());
                     }

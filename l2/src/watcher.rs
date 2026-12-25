@@ -2,7 +2,7 @@
 
 use crate::hash::Hash;
 use crate::ledger::{Inbox, Ledger};
-use crate::settlement::{entry, Action, Batch, Batches, Rejected, Settlement, StepOpening};
+use crate::settlement::{entry, Action, Batch, Batches, Notice, Rejected, Settlement, StepOpening};
 use crate::state::{self, Context, Outcome, Record, Witness, GROUP};
 
 /// A batch ready to post, and the signatures its author must be able to show:
@@ -78,13 +78,19 @@ pub struct Fault {
 
 impl Fault {
     /// The proof against pending batch `number`.
-    pub fn proof(self, batches: &Batches, number: u64) -> Result<Action, Rejected> {
+    pub fn proof(
+        self,
+        batches: &Batches,
+        number: u64,
+        notice: Option<Notice>,
+    ) -> Result<Action, Rejected> {
         Ok(Action::Fraud {
             batch: batches.open(number)?,
             before: batches.before(number),
             step: self.step,
             open: self.open,
             witnesses: self.witnesses,
+            notice,
         })
     }
 }

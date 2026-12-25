@@ -8,7 +8,7 @@ use aiken/builtin.{
 use aiken/collection/list
 use tesseract_l2/hash.{h1, prefix, u64}
 use tesseract_l2/key.{sig_len, verify}
-use tesseract_l2/merkle.{depth_for, empty_leaf, fold, root_of}
+use tesseract_l2/merkle.{Path, depth_for, empty_leaf, fold, root_of}
 use tesseract_l2/state.{
   Context, Invalid, State, Valid, Witness, group, half_tree, inbox_leaf,
   max_record, min_amount, signed_by, state_root, step, tree_depth, tree_size,
@@ -32,6 +32,10 @@ const max_steps: Int = 1024
 const max_entry: Int = 32 + group * max_record
 
 const step_prefix: ByteArray = prefix("tesseract/l2/step")
+
+const notice_prefix: ByteArray = prefix("tesseract/l2/notice")
+
+const notice_token_prefix: ByteArray = prefix("tesseract/l2/notice-token")
 
 const batch_prefix: ByteArray = prefix("tesseract/l2/batch")
 
@@ -62,6 +66,8 @@ pub type Params {
   /// goes unanswered, in lovelace.
   bond: Int,
   demand: Int,
+  /// How long before a proof its notice must have been given, in ms.
+  notice: Int,
 }
 
 /// What the next batch builds on.
@@ -99,7 +105,7 @@ pub type Batch {
 /// A pending batch, shown to be one.
 pub type BatchOpening {
   batch: Batch,
-  path: List<ByteArray>,
+  path: Path,
 }
 
 /// The contract's record. Its size does not depend on what is pending.
@@ -121,24 +127,42 @@ pub type Settlement {
   batches_root: ByteArray,
 }
 
+/// An unanswered demand: until when it can be answered, who is paid if it is
+/// not, and whether they gave notice and so get the reward too.
+pub type Asked {
+  deadline: Int,
+  by: ByteArray,
+  noticed: Bool,
+}
+
+/// Shows that `owner` said at time `at` that they had a proof, without saying
+/// against what. Without one a proof works, but pays nothing: anyone can copy
+/// it out of a waiting transaction, and a copier's notice comes too late.
+pub type Notice {
+  owner: ByteArray,
+  at: Int,
+  salt: ByteArray,
+}
+
 pub type StepOpening {
   entry: ByteArray,
-  path: List<ByteArray>,
+  path: Path,
   prev_entry: ByteArray,
-  prev_path: List<ByteArray>,
+  prev_path: Path,
   pre: State,
 }
 
 pub type Action {
-  Deposit { key: ByteArray, amount: Int, path: List<ByteArray> }
-  Force { msg: ByteArray, path: List<ByteArray> }
-  Commit {
-    entries: List<ByteArray>,
-    post: State,
-    old: ByteArray,
-    path: List<ByteArray>,
+  Deposit { key: ByteArray, amount: Int, path: Path }
+  Force { msg: ByteArray, path: Path }
+  Commit { entries: List<ByteArray>, post: State, old: ByteArray, path: Path }
+  Demand {
+    batch: BatchOpening,
+    step: Int,
+    record: Int,
+    notice: Option<Notice>,
+    path: Path,
   }
-  Demand { batch: BatchOpening, step: Int, record: Int, path: List<ByteArray> }
   Answer {
     batch: BatchOpening,
     step: Int,
@@ -146,8 +170,8 @@ pub type Action {
     open: StepOpening,
     witness: Witness,
     sig: ByteArray,
-    deadline: Int,
-    path: List<ByteArray>,
+    asked: Asked,
+    path: Path,
   }
   Fraud {
     batch: BatchOpening,
@@ -155,29 +179,25 @@ pub type Action {
     step: Int,
     open: StepOpening,
     witnesses: List<Witness>,
+    notice: Option<Notice>,
   }
   Timeout {
     batch: BatchOpening,
     before: Option<BatchOpening>,
     step: Int,
     record: Int,
-    deadline: Int,
-    path: List<ByteArray>,
+    asked: Asked,
+    path: Path,
   }
   Finalize { batch: BatchOpening }
   Claim {
     index: Int,
     dest: ByteArray,
     amount: Int,
-    path: List<ByteArray>,
-    claimed_path: List<ByteArray>,
+    path: Path,
+    claimed_path: Path,
   }
-  Return {
-    key: ByteArray,
-    amount: Int,
-    path: List<ByteArray>,
-    sigs: List<ByteArray>,
-  }
+  Return { key: ByteArray, amount: Int, path: Path, sigs: List<ByteArray> }
   Bond { amount: Int }
   Unbond
 }
@@ -188,6 +208,8 @@ pub type Env {
   from: Int,
   to: Int,
   signers: List<ByteArray>,
+  /// Names of the notice tokens it shows.
+  notices: List<ByteArray>,
 }
 
 /// Lovelace the action moves: into the contract, or out to a key hash.
@@ -208,6 +230,7 @@ pub fn genesis(params: Params, now: Int) -> Settlement {
   expect params.quorum == 2 || params.quorum == 3
   // Every payout is large enough for an output.
   expect params.bond >= 2 * min_amount && params.demand >= min_amount
+  expect params.notice > 0 && params.notice < params.window
   let post_root = state_root(
     State {
       accounts_root: empty_root,
@@ -237,7 +260,7 @@ pub fn genesis(params: Params, now: Int) -> Settlement {
 fn replace(
   root: ByteArray,
   index: Int,
-  path: List<ByteArray>,
+  path: Path,
   old: ByteArray,
   new: ByteArray,
   depth: Int,
@@ -246,22 +269,21 @@ fn replace(
   fold(new, index, path, depth)
 }
 
-/// The leaf of a demand to be answered by `deadline`; 0 once answered.
-fn demand_leaf(deadline: Int) -> ByteArray {
-  h1(demand_prefix, u64(deadline))
+/// The leaf of a demand.
+fn demand_leaf(open: Asked) -> ByteArray {
+  h1(demand_prefix, serialise_data(open))
 }
 
-/// Where a demand for this record sits.
+/// The leaf of one that was answered.
+const answered_leaf: ByteArray = h1(demand_prefix, "")
+
+/// Where a demand for this record sits, and what a notice of it names.
 fn slot(b: Batch, step: Int, record: Int) -> Int {
   expect step >= 0 && step < b.steps && record >= 0 && record < group
   step * 8 + record
 }
 
-fn push_inbox(
-  s: Settlement,
-  msg: ByteArray,
-  path: List<ByteArray>,
-) -> Settlement {
+fn push_inbox(s: Settlement, msg: ByteArray, path: Path) -> Settlement {
   expect s.inbox_len < half_tree
   Settlement {
     ..s,
@@ -298,16 +320,47 @@ fn amend(s: Settlement, o: BatchOpening, new: Batch) -> Settlement {
   Settlement { ..s, batches_root }
 }
 
-/// Drop `b` and all after it. `before` opens the batch it was built on, unless
-/// that is final. The author loses a bond, and half of that goes to whoever
-/// shows it: `extra` more than that is what they get.
-fn revert(
+/// The name of the token that carries notice `hash`, given at time `at`.
+pub fn notice_token(at: Int, hash: ByteArray) -> ByteArray {
+  h1(notice_token_prefix, append_bytearray(u64(at), hash))
+}
+
+/// Who gave notice, in time, of a proof against `place` in `b`: a demand's is
+/// its `slot`, and a wrong step's one that no demand can have.
+fn noticed(
   s: Settlement,
   env: Env,
   b: Batch,
+  place: Int,
+  notice: Option<Notice>,
+) -> Option<ByteArray> {
+  when notice is {
+    None -> None
+    Some(Notice { owner, at, salt }) -> {
+      let said: Data = [
+        builtin.b_data(owner),
+        builtin.b_data(b.steps_root),
+        builtin.i_data(place),
+        builtin.b_data(salt),
+      ]
+      expect
+        list.has(
+          env.notices,
+          notice_token(at, h1(notice_prefix, serialise_data(said))),
+        )
+      expect env.from >= at + s.params.notice
+      Some(owner)
+    }
+  }
+}
+
+/// Drop `b` and all after it. `before` opens the batch it was built on, unless
+/// that is final. The author loses a bond, and half of that is the `reward`.
+fn revert(
+  s: Settlement,
+  b: Batch,
   before: Option<BatchOpening>,
-  extra: Int,
-) -> (Settlement, Funds) {
+) -> (Settlement, Int) {
   let tip = if b.tip.number - 1 == s.finalized.tip.number {
     expect before == None
     s.finalized.tip
@@ -325,14 +378,7 @@ fn revert(
   } else {
     (s.params.bond, s.bond)
   }
-  let amount = lost / 2 + extra
-  let funds = if amount == 0 {
-    Still
-  } else {
-    expect [key_hash, ..] = env.signers
-    Out { key_hash, amount }
-  }
-  (Settlement { ..s, tip, bond }, funds)
+  (Settlement { ..s, tip, bond }, lost / 2)
 }
 
 /// What the record fixes for a batch.
@@ -494,22 +540,31 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
       )
       (Settlement { ..s, tip: batch.tip, batches_root }, funds)
     }
-    Demand { batch, step, record, path } -> {
+    Demand { batch, step, record, notice, path } -> {
       let b = pending(s, batch)
       expect short(env)
       expect env.to <= b.committed_at + s.params.window
+      let place = slot(b, step, record)
+      let deadline = env.to + s.params.response
+      let asked = when noticed(s, env, b, place, notice) is {
+        Some(by) -> Asked { deadline, by, noticed: True }
+        None -> {
+          expect [by, ..] = env.signers
+          Asked { deadline, by, noticed: False }
+        }
+      }
       let demands_root = replace(
         b.demands_root,
-        slot(b, step, record),
+        place,
         path,
         empty_leaf,
-        demand_leaf(env.to + s.params.response),
+        demand_leaf(asked),
         demand_depth,
       )
       let b = Batch { ..b, demands_root, open_demands: b.open_demands + 1 }
       (amend(s, batch, b), In(s.params.demand))
     }
-    Answer { batch, step, record, open, witness, sig, deadline, path } -> {
+    Answer { batch, step, record, open, witness, sig, asked, path } -> {
       let b = pending(s, batch)
       expect opens(b, step, open)
       expect
@@ -521,19 +576,19 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
           witness,
           sig,
         )
-      expect deadline != 0 && env.to <= deadline
+      expect env.to <= asked.deadline
       let demands_root = replace(
         b.demands_root,
         slot(b, step, record),
         path,
-        demand_leaf(deadline),
-        demand_leaf(0),
+        demand_leaf(asked),
+        answered_leaf,
         demand_depth,
       )
       let b = Batch { ..b, demands_root, open_demands: b.open_demands - 1 }
       (amend(s, batch, b), Out { key_hash: b.by, amount: s.params.demand })
     }
-    Fraud { batch, before, step: i, open, witnesses } -> {
+    Fraud { batch, before, step: i, open, witnesses, notice } -> {
       let b = pending(s, batch)
       expect opens(b, i, open)
       let claimed = entry_root(open.entry)
@@ -543,14 +598,32 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
           Valid(p) -> state_root(p) != claimed
           Invalid -> True
         }
-      revert(s, env, b, before, 0)
+      let (next, amount) = revert(s, b, before)
+      (
+        next,
+        when noticed(s, env, b, i * 8 + 7, notice) is {
+          Some(key_hash) ->
+            if amount == 0 {
+              Still
+            } else {
+              Out { key_hash, amount }
+            }
+          None -> Still
+        },
+      )
     }
-    Timeout { batch, before, step, record, deadline, path } -> {
+    Timeout { batch, before, step, record, asked, path } -> {
       let b = pending(s, batch)
-      expect deadline != 0 && env.from > deadline
+      expect env.from > asked.deadline
       expect
-        fold(demand_leaf(deadline), slot(b, step, record), path, demand_depth) == b.demands_root
-      revert(s, env, b, before, s.params.demand)
+        fold(demand_leaf(asked), slot(b, step, record), path, demand_depth) == b.demands_root
+      let (next, reward) = revert(s, b, before)
+      let amount = if asked.noticed {
+        s.params.demand + reward
+      } else {
+        s.params.demand
+      }
+      (next, Out { key_hash: asked.by, amount })
     }
     Finalize { batch } -> {
       let b = pending(s, batch)

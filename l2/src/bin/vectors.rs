@@ -13,12 +13,13 @@ use std::process::ExitCode;
 
 use tesseract::wots::{self, Sha256};
 use tesseract_l2::hash::{hex, Hash};
-use tesseract_l2::key::{self, AccountKey, KEY_DEPTH};
+use tesseract_l2::key::{self, AccountKey, KEY_DEPTH, KEY_SLOTS};
 use tesseract_l2::plutus;
 use tesseract_l2::settlement::{
-    entry, Action, Batches, Env, Funds, Settlement, StepOpening, MAX_ENTRY, MAX_PENDING,
+    demand_place, entry, fraud_place, Action, Asked, Batches, Env, Funds, Notice, Settlement,
+    StepOpening, MAX_ENTRY, MAX_PENDING,
 };
-use tesseract_l2::sim::{cardano_dest, Rollup, User, MINUTE};
+use tesseract_l2::sim::{cardano_dest, Rollup, User, MINUTE, SEQUENCER};
 use tesseract_l2::state::*;
 use tesseract_l2::watcher::{self, Built};
 
@@ -171,6 +172,7 @@ fn cases() -> Cases {
             step: i as u64,
             open: Box::new(StepOpening::new(&b.entries, i, l.state.clone())),
             witnesses: vec![l.witness(&ctx, rec, &r.inbox)],
+            notice: None,
         };
         c.add(&format!("no_fraud_{kind}"), &r, &r.env(), &honest);
         l.apply(&ctx, rec, &r.inbox);
@@ -193,8 +195,9 @@ fn cases() -> Cases {
         c.run(&format!("fraud_{kind}"), &mut q, &proof);
     }
 
-    {
-        // A forced record with a byte too many is a no-op, signed or not.
+    // A forced record with a byte too many is a no-op, whether or not that byte
+    // is signed.
+    for (name, signs_all) in [("longer", true), ("longer_than_signed", false)] {
         let (mut q, mut alice, _) = two_users(&mut c);
         let short = Record::Transfer {
             from: 0,
@@ -204,7 +207,10 @@ fn cases() -> Cases {
         .encode();
         let mut long = short.clone();
         long.push(0);
-        let sig = alice.key.sign(&q.id, 0, 0, 0, &long).unwrap();
+        let sig = alice
+            .key
+            .sign(&q.id, 0, 0, 0, if signs_all { &long } else { &short });
+        let sig = sig.unwrap();
         q.force(&long, &sig);
         let pre = q.ledger.clone();
         q.commit(&[]);
@@ -220,8 +226,9 @@ fn cases() -> Cases {
             step: 0,
             open: Box::new(StepOpening::new(&q.posted[0].entries, 0, pre.state.clone())),
             witnesses: vec![w],
+            notice: None,
         };
-        c.add("no_fraud_inbox_longer", &q, &q.env(), &a);
+        c.add(&format!("no_fraud_inbox_{name}"), &q, &q.env(), &a);
     }
 
     // Records that are not allowed: convicted whatever root they claim.
@@ -363,20 +370,21 @@ fn cases() -> Cases {
             step,
             open: open.clone(),
             witnesses: vec![w],
+            notice: None,
         };
         c.add(&format!("no_fraud_{name}"), &r, &r.env(), &a);
     }
 
     // Signatures on demand.
     for step in [4, 7] {
-        let a = r.batches.demand(2, (step, 0)).unwrap();
+        let a = r.batches.demand(2, (step, 0), None).unwrap();
         let env = r.env();
         c.add(&format!("demand_{step}"), &r, &env, &a);
-        r.demand_as(&env, 2, (step, 0)).expect("demand");
+        r.demand_as(&env, 2, (step, 0), None).expect("demand");
     }
     let env = r.env();
     let d = r.batches.clone();
-    let ask = |i, j| d.demand(2, (i, j)).unwrap();
+    let ask = |i, j| d.demand(2, (i, j), None).unwrap();
     c.add("demand_twice", &r, &env, &ask(4, 0));
     c.add("demand_no_such_step", &r, &env, &ask(10, 0));
     c.add("demand_no_such_place", &r, &env, &ask(5, GROUP as u64));
@@ -388,19 +396,19 @@ fn cases() -> Cases {
     c.add("answer_bent", &r, &env, &bent);
     c.add("answer_borrowed", &r, &env, &borrowed);
     let late = Env {
-        to: d.demanded(2, (4, 0)).unwrap().0 + 1,
+        to: d.asked(2, (4, 0)).unwrap().deadline + 1,
         ..env.clone()
     };
     c.add("answer_late", &r, &late, &good);
     // Another deadline than the one demanded.
     let mut lax = good.clone();
-    if let Action::Answer { deadline, .. } = &mut lax {
-        *deadline += 1;
+    if let Action::Answer { asked, .. } = &mut lax {
+        asked.deadline += 1;
     }
     c.add("answer_lax", &r, &env, &lax);
     c.add("answer", &r, &env, &good);
     let first = d.timeout(2, (4, 0)).unwrap();
-    let due = d.demanded(2, (7, 0)).unwrap().0;
+    let due = d.asked(2, (7, 0)).unwrap().deadline;
     r.answer_as(&env, 2, (4, 0)).expect("answer");
     c.add("answer_again", &r, &r.env(), &good);
     let after = |t: u64| Env {
@@ -416,14 +424,21 @@ fn cases() -> Cases {
         &r.batches.finalize().unwrap(),
     );
     let d = r.batches.clone();
-    let expire = |i| d.timeout(2, (i, 0)).unwrap();
+    // Only step 7 has an open one, so the others are made up from it.
+    let expire = |i| {
+        let mut a = d.timeout(2, (7, 0)).unwrap();
+        if let Action::Timeout { step, path, .. } = &mut a {
+            (*step, *path) = (i, d.place(2, (i, 0)).unwrap());
+        }
+        a
+    };
     c.add("timeout_early", &r, &after(due), &expire(7));
     c.add("timeout_answered", &r, &after(due + 1), &expire(4));
     c.add("timeout_stale_batch", &r, &after(due + 1), &first);
     c.add("timeout_undemanded", &r, &after(due + 1), &expire(5));
     let mut hasty = expire(7);
-    if let Action::Timeout { deadline, .. } = &mut hasty {
-        *deadline -= 5;
+    if let Action::Timeout { asked, .. } = &mut hasty {
+        asked.deadline -= 5;
     }
     c.add("timeout_hasty", &r, &after(due - 1), &hasty);
     c.add("timeout", &r, &after(due + 1), &expire(7));
@@ -449,7 +464,7 @@ fn cases() -> Cases {
         "demand_final",
         &r,
         &after(close - MINUTE),
-        &last.demand(2, (5, 0)).unwrap(),
+        &last.demand(2, (5, 0), None).unwrap(),
     );
 
     // Withdrawal 0 is Bob's forced exit, 1 Alice's, 2 goes to Midnight.
@@ -484,6 +499,7 @@ fn cases() -> Cases {
 
     groups(&mut c);
     deep_key(&mut c);
+    last_key(&mut c);
     pending(&mut c);
     bonds(&mut c);
     largest_proof(&mut c);
@@ -772,6 +788,7 @@ fn groups(c: &mut Cases) {
         step: 0,
         open: Box::new(StepOpening::new(&b.entries, 0, base.state.clone())),
         witnesses: ws,
+        notice: None,
     };
     let env = r.env();
     c.add("no_fraud_group", &r, &env, &fraud(ws.clone()));
@@ -800,9 +817,10 @@ fn groups(c: &mut Cases) {
     }
     // The right signature for another place than the one demanded.
     let mut a = r.answer_action(2, (0, 0), &sigs[0]).unwrap();
-    let (due, open) = r.batches.demanded(2, (0, 5)).unwrap();
-    if let Action::Answer { deadline, path, .. } = &mut a {
-        (*deadline, *path) = (due, open);
+    let there = (0, 5);
+    if let Action::Answer { asked, path, .. } = &mut a {
+        *asked = r.batches.asked(2, there).unwrap();
+        *path = r.batches.place(2, there).unwrap();
     }
     c.add("answer_group_misplaced", &r, &env, &a);
 
@@ -817,6 +835,60 @@ fn groups(c: &mut Cases) {
     q.demand(2, (0, 1)).unwrap();
     let a = q.answer_action(2, (0, 1), &sigs[0]).unwrap();
     c.add("answer_group_junk", &q, &q.env(), &a);
+}
+
+/// The last one-time key of an account may only install a new key.
+fn last_key(c: &mut Cases) {
+    let (mut r, mut alice, _) = two_users(c);
+    let pay = Record::Transfer {
+        from: 0,
+        to: 1,
+        amount: 1,
+    };
+    let last = KEY_SLOTS - 1;
+    while r.ledger.accounts[0].nonce < last - 1 {
+        let mut l = r.ledger.clone();
+        let left = last - 1 - l.accounts[0].nonce;
+        let mut txs = vec![];
+        for _ in 0..left.min(QUOTA) {
+            txs.push(alice.sign(&r.id, &l, &pay));
+            l.accounts[0].nonce += 1;
+        }
+        assert_eq!(r.commit(&txs), 0);
+        r.finalize();
+    }
+    let rotate = Record::Rotate {
+        from: 0,
+        key: [0xee; 32],
+    };
+    for (name, rec) in [("last_but_one_pays", &pay), ("last_rotates", &rotate)] {
+        let mut l = r.ledger.clone();
+        assert_eq!(r.commit(&[alice.sign(&r.id, &l, rec)]), 0);
+        let ctx = Settlement::context(r.batches.live.last().unwrap(), &r.id);
+        let n = r.l1.tip.number;
+        let (_, witnesses) = l.clone().apply_step(&ctx, &rec.encode(), &r.inbox);
+        let honest = Action::Fraud {
+            batch: r.batches.open(n).unwrap(),
+            before: None,
+            step: 0,
+            open: Box::new(StepOpening::new(&r.posted[0].entries, 0, l.state.clone())),
+            witnesses,
+            notice: None,
+        };
+        let why = r.l1.apply(&r.env(), &honest).unwrap_err();
+        assert_eq!(why.0, "the step is correct");
+        c.add(&format!("no_fraud_{name}"), &r, &r.env(), &honest);
+        l = r.ledger.clone();
+        r.finalize();
+        if l.accounts[0].nonce == last {
+            let mut q = twin(&r);
+            (q.ledger, q.final_ledger) = (l.clone(), l.clone());
+            q.inbox = r.inbox.clone();
+            let bad = vec![entry(&l.state.root(), &pay.encode())];
+            let proof = convict(&mut q, bad, l.state);
+            c.run("fraud_last_pays", &mut q, &proof);
+        }
+    }
 }
 
 /// An account whose key has a level more than accounts' keys do.
@@ -920,12 +992,12 @@ fn pending(c: &mut Cases) {
     c.add("finalize_first", &r, &env, &end(&old, first));
     c.add("finalize_second", &r, &env, &end(&old, first + 1));
     // Another path, and a batch altered on the way.
-    let mut a = old.demand(first, (0, 0)).unwrap();
+    let mut a = old.demand(first, (0, 0), None).unwrap();
     if let Action::Demand { batch, .. } = &mut a {
         batch.path = old.open(first + 1).unwrap().path;
     }
     c.add("demand_other_path", &r, &r.env(), &a);
-    let mut a = old.demand(first, (0, 0)).unwrap();
+    let mut a = old.demand(first, (0, 0), None).unwrap();
     if let Action::Demand { batch, .. } = &mut a {
         batch.batch.steps += 1;
     }
@@ -933,7 +1005,7 @@ fn pending(c: &mut Cases) {
 
     // Dropped batches are gone, though their leaves are still there.
     r.submit(&proof).expect("fraud");
-    let ask = |n| old.demand(n, (0, 0)).unwrap();
+    let ask = |n| old.demand(n, (0, 0), None).unwrap();
     c.add("demand_dropped", &r, &r.env(), &ask(first + 2));
     r.ledger.state = good.clone();
     let next = r.commit_action(&[entry(&good.root(), &pay.encode())], &good);
@@ -1003,22 +1075,18 @@ fn bonds(c: &mut Cases) {
     r.l1.bond = bond;
     r.post_as(&env, wrong.clone(), bad.clone()).unwrap();
     c.add("unbond_waiting", &r, &r.env(), &Action::Unbond);
-    let proof = r.proof().expect("fraud");
+    let proof = r.noticed_proof(WATCHER).expect("fraud");
     for (name, bond) in [
         ("fraud_no_bond_left", 0),
         ("fraud_some_bond_left", bond - 3),
         ("fraud_more_bond_left", bond + 3),
     ] {
         r.l1.bond = bond;
-        c.add(name, &r, &by(&r, &[WATCHER]), &proof);
+        c.add(name, &r, &by(&r, &[STAND_IN]), &proof);
     }
+    r.l1.bond = bond;
     c.add("fraud_unsigned", &r, &by(&r, &[]), &proof);
-    c.add(
-        "fraud_two_signers",
-        &r,
-        &by(&r, &[STAND_IN, WATCHER]),
-        &proof,
-    );
+    notices(c, &r, &proof);
 
     // The same by someone who steps in for a silent sequencer.
     let (mut r, _, _) = two_users(c);
@@ -1026,15 +1094,18 @@ fn bonds(c: &mut Cases) {
     let env = by(&r, &[STAND_IN]);
     r.post_as(&env, wrong, bad).unwrap();
     r.posted[0].sigs = vec![vec![vec![]]];
-    let proof = r.proof().expect("fraud");
-    c.add("fraud_stand_in", &r, &by(&r, &[WATCHER]), &proof);
+    let proof = r.noticed_proof(WATCHER).expect("fraud");
+    c.add("fraud_stand_in", &r, &by(&r, &[STAND_IN]), &proof);
     r.l1.bond = 0;
     c.add("fraud_stand_in_alone", &r, &by(&r, &[WATCHER]), &proof);
     r.l1.bond = bond;
-    r.demand(2, (0, 0)).unwrap();
-    r.now += r.l1.params.response + 2 * MINUTE;
-    let due = r.batches.timeout(2, (0, 0)).unwrap();
-    c.add("timeout_stand_in", &r, &by(&r, &[WATCHER]), &due);
+    c.add(
+        "fraud_no_notice_stand_in",
+        &r,
+        &r.env(),
+        &r.proof().unwrap(),
+    );
+    demand_notices(c, r);
 
     let (mut r, _, _) = two_users(c);
     r.now += r.l1.params.stale;
@@ -1055,14 +1126,148 @@ fn bonds(c: &mut Cases) {
     c.add("finalize_stand_in", &r, &by(&r, &[WATCHER]), &end);
 }
 
-/// `r` after a demand of the first signature of batch `n`.
-fn demanded(r: &Rollup, n: u64) -> Rollup {
-    let mut q = Rollup {
+/// What a proof with a notice pays, and which notices are good for nothing.
+/// `r` waits with batch 2 wrong in step 0, and `proof` is `WATCHER`'s.
+fn notices(c: &mut Cases, r: &Rollup, proof: &Action) {
+    let env = r.env();
+    let with = |f: &dyn Fn(&mut Notice)| {
+        let mut a = proof.clone();
+        let Action::Fraud { notice, .. } = &mut a else {
+            unreachable!()
+        };
+        f(notice.as_mut().unwrap());
+        (a, notice_of(proof).at + r.l1.params.notice)
+    };
+    let (same, from) = with(&|_| {});
+    let at = |from| Env {
+        from,
+        to: from + MINUTE,
+        ..env.clone()
+    };
+    c.add("fraud_no_notice", r, &env, &r.proof().unwrap());
+    c.add("fraud_notice_just_old_enough", r, &at(from), &same);
+    c.add("fraud_notice_too_new", r, &at(from - 1), &same);
+    let hidden = Env {
+        notices: vec![],
+        ..env.clone()
+    };
+    c.add("fraud_notice_not_shown", r, &hidden, &same);
+    // A copier can change none of it.
+    c.add(
+        "fraud_other_owner",
+        r,
+        &env,
+        &with(&|n| n.owner = STAND_IN).0,
+    );
+    c.add("fraud_other_time", r, &env, &with(&|n| n.at -= 1).0);
+    c.add("fraud_other_salt", r, &env, &with(&|n| n.salt[0] ^= 1).0);
+    // One who gives notice on seeing the proof is too late.
+    let mut q = twin(r);
+    let copied = Notice::hash(
+        &STAND_IN,
+        &q.batches.live[0].steps_root,
+        fraud_place(0),
+        &[7; 32],
+    );
+    let copy = with(&|n| {
+        *n = Notice {
+            owner: STAND_IN,
+            at: env.to,
+            salt: [7; 32],
+        }
+    });
+    q.notices.push(Notice::token(env.to, &copied));
+    q.now += MINUTE;
+    c.add("fraud_copied", &q, &q.env(), &copy.0);
+    // Notice of another step, of a demand, or of another batch.
+    for (name, place, root) in [
+        ("fraud_notice_other_step", fraud_place(1), None),
+        ("fraud_notice_of_demand", demand_place(0, 0), None),
+        ("fraud_notice_other_batch", fraud_place(0), Some([1; 32])),
+    ] {
+        let mut q = twin(r);
+        let root = root.unwrap_or(q.batches.live[0].steps_root);
+        let n = notice_of(proof);
+        let hash = Notice::hash(&n.owner, &root, place, &n.salt);
+        q.notices.push(Notice::token(n.at, &hash));
+        q.notices.remove(0);
+        c.add(name, &q, &q.env(), proof);
+    }
+}
+
+fn notice_of(a: &Action) -> Notice {
+    let (Action::Fraud { notice, .. } | Action::Demand { notice, .. }) = a else {
+        panic!("no notice goes with this");
+    };
+    notice.clone().expect("it has one")
+}
+
+/// The same for demands. `r` waits with batch 2.
+fn demand_notices(c: &mut Cases, mut r: Rollup) {
+    let notice = r.notice(WATCHER, (2, demand_place(0, 0)));
+    let by = |r: &Rollup, who: &[[u8; 28]]| Env {
+        signers: who.to_vec(),
+        ..r.env()
+    };
+    let ask = |r: &Rollup, n: Option<&Notice>| r.batches.demand(2, (0, 0), n.cloned()).unwrap();
+    let env = by(&r, &[STAND_IN]);
+    c.add("demand_noticed", &r, &env, &ask(&r, Some(&notice)));
+    c.add("demand_no_notice", &r, &env, &ask(&r, None));
+    c.add("demand_unsigned", &r, &by(&r, &[]), &ask(&r, None));
+    let early = Env {
+        from: notice.at + r.l1.params.notice - 1,
+        to: notice.at + r.l1.params.notice,
+        ..env.clone()
+    };
+    c.add("demand_notice_too_new", &r, &early, &ask(&r, Some(&notice)));
+    let other = r.batches.demand(2, (0, 1), Some(notice.clone())).unwrap();
+    c.add("demand_notice_other_record", &r, &env, &other);
+    let fraud = r.notice(WATCHER, (2, fraud_place(0)));
+    c.add(
+        "demand_notice_of_fraud",
+        &r,
+        &r.env(),
+        &ask(&r, Some(&fraud)),
+    );
+
+    for (name, notice) in [
+        ("timeout_noticed", Some(notice)),
+        ("timeout_no_notice", None),
+    ] {
+        let mut q = twin(&r);
+        q.demand_as(&by(&r, &[STAND_IN]), 2, (0, 0), notice)
+            .unwrap();
+        q.now += q.l1.params.response + 2 * MINUTE;
+        let due = q.batches.timeout(2, (0, 0)).unwrap();
+        c.add(name, &q, &q.env(), &due);
+        c.add(&format!("{name}_unsigned"), &q, &by(&q, &[]), &due);
+        for (what, f) in [
+            ("other_payee", (|a| a.by = SEQUENCER) as fn(&mut Asked)),
+            ("other_reward", |a| a.noticed = !a.noticed),
+        ] {
+            let mut a = due.clone();
+            if let Action::Timeout { asked, .. } = &mut a {
+                f(asked);
+            }
+            c.add(&format!("{name}_{what}"), &q, &q.env(), &a);
+        }
+    }
+}
+
+/// `r` again, to go another way from here.
+fn twin(r: &Rollup) -> Rollup {
+    Rollup {
+        now: r.now,
         l1: r.l1.clone(),
         batches: r.batches.clone(),
+        notices: r.notices.clone(),
         ..Rollup::default()
-    };
-    q.now = r.now;
+    }
+}
+
+/// `r` after a demand of the first signature of batch `n`.
+fn demanded(r: &Rollup, n: u64) -> Rollup {
+    let mut q = twin(r);
     q.demand(n, (0, 0)).unwrap();
     q
 }
@@ -1105,7 +1310,7 @@ fn largest_proof(c: &mut Cases) {
         };
         r.post_as(&r.env(), b, post).unwrap();
     }
-    let proof = r.proof().expect("fraud");
+    let proof = r.noticed_proof(WATCHER).expect("fraud");
     c.run("fraud_largest", &mut r, &proof);
 }
 
@@ -1208,15 +1413,22 @@ fn aiken(cases: &Cases) -> String {
             .iter()
             .map(|s| format!("#\"{}\"", hex(s)))
             .collect();
+        let notices: Vec<String> = x
+            .env
+            .notices
+            .iter()
+            .map(|n| format!("#\"{}\"", hex(n)))
+            .collect();
         writeln!(
             o,
-            "pub fn {}() -> Case {{\n  Case {{\n    before: {},\n    env: Env {{ rollup: #\"{}\", from: {}, to: {}, signers: [{}] }},\n    action: {},\n    after: {after},\n  }}\n}}\n",
+            "pub fn {}() -> Case {{\n  Case {{\n    before: {},\n    env: Env {{ rollup: #\"{}\", from: {}, to: {}, signers: [{}], notices: [{}] }},\n    action: {},\n    after: {after},\n  }}\n}}\n",
             x.name,
             plutus::settlement(&x.before).aiken(),
             hex(&x.env.rollup),
             x.env.from,
             x.env.to,
             signers.join(", "),
+            notices.join(", "),
             plutus::action(&x.action).aiken(),
         )
         .unwrap();

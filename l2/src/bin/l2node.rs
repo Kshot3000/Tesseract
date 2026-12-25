@@ -7,7 +7,7 @@
 //! name and a secret, both of which the driver supplies.
 //!
 //!     init <policy> <sequencer> <attestor> <attestor> <attestor> <quorum>
-//!          <window> <response> <stale> <bond> <demand> <now> <secret>
+//!          <window> <response> <stale> <bond> <demand> <notice> <now> <secret>
 //!     defaults                           the values for those, before init
 //!     bond <from> <to> <lovelace>
 //!     unbond <from> <to>
@@ -19,10 +19,14 @@
 //!     step-in <from> <to> <key hash>     the same, for a silent sequencer
 //!     commit-false <from> <to> <n> <lovelace>
 //!                                        n transfers with made-up roots
-//!     demand <from> <to> <batch> <step> <record>
+//!     notice <from> <to> <key hash> fraud
+//!     notice <from> <to> <key hash> demand <batch> <step> <record>
+//!                                        of what this key hash is about to do;
+//!                                        its next such proof or demand uses it
+//!     demand <from> <to> <key hash> <batch> <step> <record>
 //!     answer <from> <to> <batch> <step> <record>
 //!     fraud <from> <to> <key hash>       against the first wrong pending step
-//!     timeout <from> <to> <key hash> <batch> <step> <record>
+//!     timeout <from> <to> <batch> <step> <record>
 //!     finalize <from> <to>
 //!     claim <from> <to> <index>
 //!     key <user>                         a new user's layer 2 key
@@ -40,13 +44,17 @@ use tesseract_l2::hash::{fixed, h, hex, unhex, Hash};
 use tesseract_l2::key::AccountKey;
 use tesseract_l2::ledger::Ledger;
 use tesseract_l2::plutus;
-use tesseract_l2::settlement::{entry, Action, Env, Funds, Params, Settlement};
+use tesseract_l2::settlement::{
+    demand_place, entry, fraud_place, Action, Env, Funds, Notice, Params, Settlement,
+};
 use tesseract_l2::sim::{cardano_dest, Rollup, User};
 use tesseract_l2::state::{Outcome, Record, State, CHAIN_CARDANO, CHAIN_MIDNIGHT, GROUP};
 use tesseract_l2::watcher::Built;
 
 type Res<T> = Result<T, String>;
 type Signed = (Vec<u8>, Vec<u8>);
+
+const CORRECT: &str = "every pending batch is correct";
 
 struct Node {
     r: Rollup,
@@ -56,6 +64,8 @@ struct Node {
     queue: Vec<Signed>,
     /// The state after the queue, for signing.
     ahead: Ledger,
+    /// Notices given, and the batch and place each is about.
+    notices: Vec<((u64, u64), Notice)>,
 }
 
 fn num(s: &str) -> Res<u64> {
@@ -64,10 +74,10 @@ fn num(s: &str) -> Res<u64> {
 
 impl Node {
     fn init(a: &[&str]) -> Res<(Node, String)> {
-        let [policy, sequencer, a1, a2, a3, quorum, window, response, stale, bond, demand, now, secret] =
+        let [policy, sequencer, a1, a2, a3, quorum, window, response, stale, bond, demand, notice, now, secret] =
             a
         else {
-            return Err("init takes 13 arguments".into());
+            return Err("init takes 14 arguments".into());
         };
         let params = Params {
             sequencer: fixed(sequencer)?,
@@ -78,6 +88,7 @@ impl Node {
             stale: num(stale)?,
             bond: num(bond)?,
             demand: num(demand)?,
+            notice: num(notice)?,
         };
         if !params.sane() {
             return Err("unsafe parameters".into());
@@ -98,6 +109,7 @@ impl Node {
             users: HashMap::new(),
             names: vec![],
             queue: vec![],
+            notices: vec![],
         };
         Ok((node, format!("{{\"datum\":\"{datum}\"}}")))
     }
@@ -108,6 +120,7 @@ impl Node {
             from: num(from)?,
             to: num(to)?,
             signers: vec![self.r.l1.params.sequencer],
+            notices: self.r.notices.clone(),
         })
     }
 
@@ -116,6 +129,14 @@ impl Node {
             signers: vec![fixed(signer)?],
             ..self.env(from, to)?
         })
+    }
+
+    /// The notice `owner` gave about this place, if any.
+    fn given(&self, owner: [u8; 28], at: (u64, u64)) -> Option<Notice> {
+        let mut given = self.notices.iter().rev();
+        given
+            .find(|(about, n)| *about == at && n.owner == owner)
+            .map(|(_, n)| n.clone())
     }
 
     /// Post the inbox and the queue.
@@ -311,10 +332,36 @@ impl Node {
                 let a = self.r.post_as(&env, b, post);
                 Ok(self.reply(&a.map_err(|e| e.0.to_string())?))
             }
-            ["demand", from, to, batch, step, record] => {
+            ["notice", from, to, who, what @ ..] => {
                 let env = self.env(from, to)?;
-                let at = (num(step)?, num(record)?);
-                let a = self.r.demand_as(&env, num(batch)?, at);
+                let at = match what {
+                    ["fraud"] => {
+                        let (n, f) = self.r.fault().ok_or(CORRECT)?;
+                        (n, fraud_place(f.step))
+                    }
+                    ["demand", batch, step, record] => {
+                        (num(batch)?, demand_place(num(step)?, num(record)?))
+                    }
+                    _ => return Err("notice of what?".into()),
+                };
+                let salt = h(
+                    "tesseract/l2/testnet-salt",
+                    &[self.secret.as_bytes(), &env.to.to_le_bytes()],
+                );
+                let given = self.r.notice_as(&env, fixed(who)?, at, salt);
+                let (notice, hash) = given.map_err(|e| e.0.to_string())?;
+                let token = hex(&Notice::token(notice.at, &hash));
+                self.notices.push((at, notice));
+                Ok(format!(
+                    "{{\"hash\":\"{}\",\"token\":\"{token}\"}}",
+                    hex(&hash)
+                ))
+            }
+            ["demand", from, to, who, batch, step, record] => {
+                let env = self.env_of(from, to, who)?;
+                let (n, at) = (num(batch)?, (num(step)?, num(record)?));
+                let notice = self.given(fixed(who)?, (n, demand_place(at.0, at.1)));
+                let a = self.r.demand_as(&env, n, at, notice);
                 Ok(self.reply(&a.map_err(|e| e.0.to_string())?))
             }
             ["answer", from, to, batch, step, record] => {
@@ -325,11 +372,13 @@ impl Node {
             }
             ["fraud", from, to, who] => {
                 let env = self.env_of(from, to, who)?;
-                let p = self.r.proof().ok_or("every pending batch is correct")?;
-                self.submit(&env, p)
+                let (n, f) = self.r.fault().ok_or(CORRECT)?;
+                let notice = self.given(fixed(who)?, (n, fraud_place(f.step)));
+                let p = f.proof(&self.r.batches, n, notice);
+                self.submit(&env, p.map_err(|e| e.0.to_string())?)
             }
-            ["timeout", from, to, who, batch, step, record] => {
-                let env = self.env_of(from, to, who)?;
+            ["timeout", from, to, batch, step, record] => {
+                let env = self.env(from, to)?;
                 let at = (num(step)?, num(record)?);
                 let a = self.r.batches.timeout(num(batch)?, at);
                 self.submit(&env, a.map_err(|e| e.0.to_string())?)
@@ -410,12 +459,13 @@ impl Node {
 
 fn defaults() -> String {
     format!(
-        "{{\"window\":{},\"response\":{},\"stale\":{},\"bond\":{},\"demand\":{},\"quorum\":{}}}",
+        "{{\"window\":{},\"response\":{},\"stale\":{},\"bond\":{},\"demand\":{},\"notice\":{},\"quorum\":{}}}",
         defaults::WINDOW,
         defaults::RESPONSE,
         defaults::STALE,
         defaults::BOND,
         defaults::DEMAND,
+        defaults::NOTICE,
         defaults::QUORUM
     )
 }

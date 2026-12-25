@@ -231,7 +231,6 @@ fn account(a: &Account) -> Data {
             bytes(&a.key),
             Int(a.balance),
             Int(a.nonce),
-            Int(a.key_start),
             Int(a.window),
             Int(a.used),
         ],
@@ -303,7 +302,6 @@ pub fn action(a: &Action) -> Data {
             record,
             open,
             witness: w,
-            sig,
             asked: a,
             path: p,
         } => Constr(
@@ -314,7 +312,6 @@ pub fn action(a: &Action) -> Data {
                 Int(*record),
                 opening(open),
                 witness(w),
-                bytes(sig),
                 asked(a),
                 path(p),
             ],

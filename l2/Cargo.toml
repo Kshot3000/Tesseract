@@ -3,12 +3,16 @@ name = "tesseract-l2"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
-description = "Research prototype: a layer 2 for Cardano and Midnight with hash-based accounts, settled on Cardano by one-transaction fraud proofs"
+description = "Research prototype: a layer 2 for Cardano and Midnight with ML-DSA accounts, settled on Cardano by one-transaction fraud proofs"
 license = "Apache-2.0"
 publish = false
 
 [dependencies]
 tesseract = { path = ".." }
+fips204 = { version = "0.5", default-features = false, features = ["ml-dsa-44"] }
+# For what a contract is shown of an ML-DSA check: `fips204` keeps it inside.
+keccak = "0.1"
+sha3 = { version = "0.10", default-features = false }
 
 # Its own workspace, so the Tesseract crate and its CI stay as they are.
 [workspace]

@@ -3,13 +3,13 @@
 
 use tesseract_l2::defaults::{BOND, DEMAND};
 use tesseract_l2::hash::{h, Hash};
-use tesseract_l2::key::{AccountKey, KEY_SLOTS};
+use tesseract_l2::mldsa::{self, AccountKey};
 use tesseract_l2::plutus;
 use tesseract_l2::settlement::{
     demand_place, entry, fraud_place, Action, Env, Funds, Rejected, Settlement, StepOpening,
     INBOX_BATCH, MAX_ENTRY, MAX_PENDING, MAX_STEPS,
 };
-use tesseract_l2::sim::{cardano_dest, Rollup, User, MINUTE, SEQUENCER};
+use tesseract_l2::sim::{cardano_dest, Forced, Rollup, User, MINUTE, SEQUENCER};
 use tesseract_l2::state::*;
 use tesseract_l2::watcher::{self, Built};
 
@@ -51,7 +51,7 @@ fn post_raw(r: &mut Rollup, entries: Vec<Vec<u8>>, post: State) {
 
 #[test]
 fn deposit_pay_open_withdraw_claim() {
-    let (mut r, mut alice, mut bob) = two_users();
+    let (mut r, alice, bob) = two_users();
     let carol = User::new("carol", 2);
     let t1 = alice.sign(&r.id, &r.ledger, &transfer(&alice, 1, 10 * ADA));
     let t2 = bob.sign(
@@ -112,7 +112,7 @@ fn deposit_pay_open_withdraw_claim() {
 #[test]
 fn a_wrong_root_is_reverted_at_every_position() {
     for bad in 0..3 {
-        let (mut r, mut alice, _) = two_users();
+        let (mut r, alice, _) = two_users();
         let txs: Vec<_> = (0..3)
             .map(|i| {
                 let mut l = r.ledger.clone();
@@ -150,11 +150,6 @@ fn an_invalid_record_is_fraud() {
         transfer(&alice, 1, 0).encode(),
         transfer(&alice, 2, ADA).encode(), // nobody there
         transfer(&User::new("ghost", 9), 1, ADA).encode(),
-        Record::Rotate {
-            from: 0,
-            key: alice.key.commitment(),
-        }
-        .encode(),
         Record::Open {
             from: 0,
             key: [1; 32],
@@ -199,7 +194,7 @@ fn an_invalid_record_is_fraud() {
 
 #[test]
 fn a_theft_without_a_signature_is_reverted() {
-    let (mut r, mut alice, bob) = two_users();
+    let (mut r, alice, bob) = two_users();
     let t0 = alice.sign(&r.id, &r.ledger, &transfer(&alice, 1, ADA));
     let theft = transfer(&bob, 0, 50 * ADA).encode();
     // An honest sequencer leaves out what nobody signed.
@@ -229,16 +224,14 @@ fn a_theft_without_a_signature_is_reverted() {
         r.demand(2, (step, 0)).unwrap();
     }
     assert!(r.demand(2, (1, 0)).is_err(), "already demanded");
-    let sig = r.posted[0].sigs[0][0].clone();
     let expired = r.batches.timeout(2, (0, 0)).unwrap();
     let env = r.env();
     r.answer_as(&env, 2, (0, 0))
         .expect("the honest step has a signature");
-    let borrowed = r.answer_action(2, (1, 0), &sig).unwrap();
-    assert_eq!(
-        r.submit(&borrowed),
-        Err(Rejected("signature does not verify"))
-    );
+    // Every signature shown so far, and a theft is still a theft.
+    assert_eq!(r.tokens.len(), 1);
+    let (borrowed, _) = r.answer_action(2, (1, 0)).unwrap();
+    assert_eq!(r.submit(&borrowed), Err(Rejected("no such signature")));
     // Finality waits for the answer, then the batch falls.
     r.now += r.l1.params.window + MINUTE;
     let end = r.batches.finalize().unwrap();
@@ -256,7 +249,7 @@ fn a_theft_without_a_signature_is_reverted() {
 
 #[test]
 fn reverting_a_batch_drops_the_ones_built_on_it() {
-    let (mut r, mut alice, _) = two_users();
+    let (mut r, alice, _) = two_users();
     let bad = State {
         accounts_root: [1; 32],
         ..r.ledger.state.clone()
@@ -289,8 +282,8 @@ fn reverting_a_batch_drops_the_ones_built_on_it() {
 
 #[test]
 fn an_honest_batch_cannot_be_convicted() {
-    let (mut r, mut alice, mut bob) = two_users();
-    let forced = alice.sign(
+    let (mut r, alice, bob) = two_users();
+    let forced = alice.force(
         &r.id,
         &r.ledger,
         &Record::Withdraw {
@@ -300,9 +293,9 @@ fn an_honest_batch_cannot_be_convicted() {
             amount: 5 * ADA,
         },
     );
-    r.force(&forced.0, &forced.1);
-    r.force(&forced.0, &forced.1); // spent nonce: a no-op
-    r.force(&[1, 2, 3], &forced.1); // not a record: a no-op
+    r.force(&forced);
+    r.force(&forced); // spent nonce: a no-op
+    r.force(&Forced::new(&alice.key, &r.id, 0, &[1, 2, 3])); // not a record: a no-op
     r.deposit([3; 32], 9 * ADA);
     let t = bob.sign(&r.id, &r.ledger, &transfer(&bob, 0, ADA));
     let mut l = r.ledger.clone();
@@ -361,8 +354,8 @@ fn an_honest_batch_cannot_be_convicted() {
 
 #[test]
 fn a_censored_user_gets_out() {
-    let (mut r, _, mut bob) = two_users();
-    let exit = bob.sign(
+    let (mut r, _, bob) = two_users();
+    let exit = bob.force(
         &r.id,
         &r.ledger,
         &Record::Withdraw {
@@ -372,7 +365,7 @@ fn a_censored_user_gets_out() {
             amount: 50 * ADA,
         },
     );
-    r.force(&exit.0, &exit.1);
+    r.force(&exit);
     // The first batch after it may still leave it out, the next may not.
     let (post, junk) = (r.ledger.state.clone(), transfer(&bob, 0, 1).encode());
     let es = [entry(&post.root(), &junk)];
@@ -382,8 +375,8 @@ fn a_censored_user_gets_out() {
     assert_eq!(r.submit(&skip), Err(Rejected("inbox not consumed")));
 
     // Start over with a sequencer that stops altogether.
-    let (mut r, _, mut bob) = two_users();
-    let exit = bob.sign(
+    let (mut r, _, bob) = two_users();
+    let exit = bob.force(
         &r.id,
         &r.ledger,
         &Record::Withdraw {
@@ -393,7 +386,7 @@ fn a_censored_user_gets_out() {
             amount: 50 * ADA,
         },
     );
-    r.force(&exit.0, &exit.1);
+    r.force(&exit);
     let b = r.build(&[]);
     let a = r.commit_action(&b.entries, &r.ledger.state);
     let anyone = |r: &Rollup| Env {
@@ -441,7 +434,7 @@ fn a_full_inbox_cannot_block_the_next_batch() {
 
 #[test]
 fn the_quota_limits_free_transactions_per_batch() {
-    let (mut r, mut alice, _) = two_users();
+    let (mut r, alice, _) = two_users();
     let mut txs = vec![];
     let mut l = r.ledger.clone();
     for i in 0..QUOTA + 1 {
@@ -454,75 +447,87 @@ fn the_quota_limits_free_transactions_per_batch() {
 }
 
 #[test]
-fn the_last_one_time_key_only_rotates() {
-    let ctx = Context {
-        rollup: vec![],
-        batch: 1,
-        inbox_root: [0; 32],
-        inbox_len: 0,
-    };
-    let a = |pos| Account {
-        nonce: 500 + pos,
-        key_start: 500,
-        ..Account::open([1; 32], 9 * ADA)
-    };
-    let pay = Record::Transfer {
-        from: 0,
-        to: 0,
-        amount: ADA,
-    };
-    let rotate = Record::Rotate {
-        from: 0,
-        key: [2; 32],
-    };
-    assert!(debit(&a(KEY_SLOTS - 2), &ctx, &pay, false).is_some());
-    assert!(debit(&a(KEY_SLOTS - 1), &ctx, &pay, false).is_none());
-    let b = debit(&a(KEY_SLOTS - 1), &ctx, &rotate, false).unwrap();
-    assert_eq!(
-        (b.key, b.position(), b.nonce),
-        ([2; 32], 0, 500 + KEY_SLOTS)
-    );
-    assert!(debit(&a(KEY_SLOTS), &ctx, &rotate, false).is_none());
+fn an_account_can_go_back_to_a_key_it_had() {
+    let (mut r, alice, _) = two_users();
+    let (first, second) = (alice.key, AccountKey::from_seed(&h("t", &[b"new"])));
+    let user = |seed: &AccountKey| seed.commitment();
+    let (a, b) = (user(&first), user(&second));
+    let mut who = [
+        User {
+            key: first,
+            index: 0,
+        },
+        User {
+            key: second,
+            index: 0,
+        },
+    ];
+    // What Alice signs with a key while it is hers does not work later, though
+    // the key is hers again: the nonce never comes back.
+    let pay = transfer(&who[0], 1, ADA);
+    let early = who[0].sign(&r.id, &r.ledger, &pay);
+    for to in [b, a] {
+        let rot = who[0].sign(&r.id, &r.ledger, &Record::Rotate { from: 0, key: to });
+        // The other key cannot sign for it.
+        let other = who[1].sign(&r.id, &r.ledger, &pay);
+        assert_eq!(r.commit(&[other, rot]), 1);
+        assert_eq!(r.ledger.accounts[0].key, to);
+        who.swap(0, 1);
+    }
+    let now = who[0].sign(&r.id, &r.ledger, &pay);
+    assert_ne!(now.1, early.1);
+    assert_eq!(r.commit(&[early, now]), 1);
+    assert_eq!(r.ledger.accounts[0].nonce, 3);
 }
 
 #[test]
-fn a_rotated_key_signs_and_the_old_one_does_not() {
-    let (mut r, mut alice, _) = two_users();
-    let new = AccountKey::from_seed(&h("t", &[b"new"]));
-    let rot = alice.sign(
-        &r.id,
-        &r.ledger,
-        &Record::Rotate {
-            from: 0,
-            key: new.commitment(),
-        },
-    );
-    r.commit(&[rot]);
-    let old = alice.key;
-    let mut old = User { key: old, index: 0 };
-    let mut now = User { key: new, index: 0 };
-    let pay = transfer(&now, 1, ADA);
-    let bytes = pay.encode();
-    let a = r.ledger.accounts[0].clone();
-    assert_eq!((a.nonce, a.position()), (1, 0));
-    // The old key has a one-time key left at position 1, not a right to use it.
-    let stale = old.key.sign(&r.id, 0, 1, 1, &bytes).unwrap();
-    let good = now.sign(&r.id, &r.ledger, &pay);
-    let ctx = r.next_context();
-    let w = r.ledger.witness(&ctx, &bytes, &r.inbox);
-    assert_eq!(
-        signed_by(&r.ledger.state, &ctx, &bytes, 0, &w, &good.1),
-        Ok(true)
-    );
-    assert_eq!(
-        signed_by(&r.ledger.state, &ctx, &bytes, 0, &w, &stale),
-        Ok(false)
-    );
+fn a_restored_backup_is_safe() {
+    // Two copies of one wallet sign different payments for the same place.
+    // Either can land, not both, and nobody can sign a third.
+    let (mut r, alice, _) = two_users();
+    let copy = User::new("alice", 0);
+    let x = alice.sign(&r.id, &r.ledger, &transfer(&alice, 1, ADA));
+    let y = copy.sign(&r.id, &r.ledger, &transfer(&copy, 1, 2 * ADA));
+    let mut third = (transfer(&alice, 1, 3 * ADA).encode(), x.1.clone());
+    assert_eq!(r.build(&[third.clone()]).dropped, 1);
+    third.1 = y.1.clone();
+    assert_eq!(r.commit(&[third, y, x]), 2);
+    assert_eq!(r.ledger.accounts[0].nonce, 1);
+}
+
+#[test]
+fn a_forced_transaction_needs_its_signature() {
+    let (mut r, alice, bob) = two_users();
+    let out = |amount| Record::Withdraw {
+        from: 0,
+        chain: 0,
+        dest: cardano_dest([1; 28]),
+        amount,
+    };
+    let refused = Err(Rejected("no such signature"));
+    let mut t = alice.force(&r.id, &r.ledger, &out(5 * ADA));
+    // Bob changes where it goes, or signs it himself.
+    let good = t.clone();
+    t.msg[45] ^= 1;
+    let env = r.env();
+    assert_eq!(r.force_as(&env, &t).map(|_| ()), refused);
+    // Under his own key it gets in, and does nothing.
+    let his = Forced::new(&bob.key, &r.id, 0, &out(5 * ADA).encode());
+    r.force(&his);
+    r.commit(&[]);
+    assert_eq!(r.ledger.accounts[0].nonce, 0);
+    // One that fails can be sent again by anyone, but has one effect at most.
+    r.force(&alice.force(&r.id, &r.ledger, &out(500 * ADA)));
+    r.force(&good);
+    r.force(&good);
+    r.commit(&[]);
+    assert_eq!(r.ledger.accounts[0].nonce, 1);
+    assert_eq!(r.ledger.withdrawals.len(), 1);
 }
 
 #[test]
 fn time_rules() {
-    let (mut r, mut alice, _) = two_users();
+    let (mut r, alice, _) = two_users();
     let t = alice.sign(&r.id, &r.ledger, &transfer(&alice, 1, ADA));
     let b = r.build(&[t]);
     let a = r.commit_action(&b.entries, &r.ledger.state);
@@ -542,7 +547,7 @@ fn time_rules() {
         from,
         to,
         signers: vec![SEQUENCER],
-        notices: vec![],
+        shown: vec![],
     };
     let c = r.batches.demand(2, (0, 0), None).unwrap();
     let fin = r.batches.finalize().unwrap();
@@ -558,7 +563,7 @@ fn time_rules() {
 #[test]
 fn funds_are_conserved() {
     let mut r = Rollup::default();
-    let mut users: Vec<User> = (0..4).map(|i| User::new(&format!("u{i}"), i)).collect();
+    let users: Vec<User> = (0..4).map(|i| User::new(&format!("u{i}"), i)).collect();
     for u in &users {
         r.deposit(u.key.commitment(), 1000 * ADA);
     }
@@ -664,7 +669,7 @@ fn a_return_from_midnight_can_be_spent_and_paid_out() {
     let locked = r.locked;
 
     // Carol got the tokens on Midnight and has never been on this layer 2.
-    let mut carol = User::new("carol", 2);
+    let carol = User::new("carol", 2);
     let back = r.return_action(carol.key.commitment(), 15 * ADA, &[0, 1]);
     let env = Env {
         signers: vec![],
@@ -731,7 +736,7 @@ fn a_dishonest_quorum_gets_no_more_than_went_to_midnight() {
 
 #[test]
 fn a_batch_cannot_overstate_what_went_to_midnight() {
-    let (mut r, mut alice, _) = two_users();
+    let (mut r, alice, _) = two_users();
     // A withdrawal to Cardano posted as if it had gone to Midnight.
     let out = Record::Withdraw {
         from: 0,
@@ -791,11 +796,9 @@ fn records_share_steps_and_newcomers_wait_for_the_next() {
             let at = (i as u64, j as u64);
             r.demand(2, at).expect("demand");
             let env = r.env();
-            let a = r.answer_as(&env, 2, at).expect("answer");
-            let Action::Answer { sig, .. } = a else {
-                unreachable!()
-            };
-            assert_eq!(sig.is_empty(), j >= *n);
+            let shown = r.tokens.len();
+            r.answer_as(&env, 2, at).expect("answer");
+            assert_eq!(r.tokens.len() == shown, j >= *n);
         }
     }
     r.finalize();
@@ -803,7 +806,7 @@ fn records_share_steps_and_newcomers_wait_for_the_next() {
 
 #[test]
 fn demands_do_not_grow_the_contract() {
-    let (mut r, mut alice, _) = two_users();
+    let (mut r, alice, _) = two_users();
     let mut l = r.ledger.clone();
     let mut txs = vec![];
     for i in 0..QUOTA {
@@ -896,7 +899,7 @@ fn records_are_read_back_as_written() {
 
 #[test]
 fn a_signature_covers_the_exact_bytes() {
-    let (r, mut alice, _) = two_users();
+    let (r, alice, _) = two_users();
     let pay = transfer(&alice, 1, ADA);
     let (short, sig) = alice.sign(&r.id, &r.ledger, &pay);
     // The same transfer with a needless zero in the amount.
@@ -907,10 +910,11 @@ fn a_signature_covers_the_exact_bytes() {
     let ctx = r.next_context();
     let w = r.ledger.witness(&ctx, &short, &r.inbox);
     for (bytes, ok) in [(short, true), (long, false)] {
-        assert_eq!(
-            signed_by(&r.ledger.state, &ctx, &bytes, 0, &w, &sig),
-            Ok(ok)
-        );
+        let Ok(Needs::Signature { key, digest }) = needs(&r.ledger.state, &ctx, &bytes, 0, &w)
+        else {
+            panic!("a payment needs a signature");
+        };
+        assert_eq!(mldsa::signer(&digest, &sig) == Some(key), ok);
     }
 }
 
@@ -1277,7 +1281,7 @@ fn bonds_and_demands_always_add_up() {
                 let env = Env {
                     from: r.now,
                     to: r.now + MINUTE,
-                    notices: r.notices.clone(),
+                    shown: r.tokens.clone(),
                     ..env
                 };
                 seen[2] += u32::from(r.demand_as(&env, n, (0, record), notice).is_ok());

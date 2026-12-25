@@ -6,14 +6,17 @@ use std::sync::{LazyLock, Mutex};
 
 use crate::defaults;
 use crate::hash::{h, Hash};
-use crate::key::{AccountKey, AttestorKey};
+use crate::key::AttestorKey;
 use crate::ledger::{Inbox, Ledger};
+use crate::mldsa::{self, AccountKey};
 use crate::settlement::{
     claimed_leaf, fraud_place, Action, Batches, Env, Funds, Notice, Params, Rejected, Settlement,
     StepOpening,
 };
 use crate::smt::Smt;
-use crate::state::{deposit_msg, forced_msg, Context, Record, State, CHAIN_CARDANO, TREE_DEPTH};
+use crate::state::{
+    deposit_msg, forced_msg, needs, Context, Needs, Record, State, CHAIN_CARDANO, TREE_DEPTH,
+};
 use crate::watcher::{self, Built, Fault};
 
 pub const SEQUENCER: [u8; 28] = [0x5e; 28];
@@ -58,14 +61,34 @@ impl User {
     }
 
     /// Sign `r` as this account's next transaction in `ledger`.
-    pub fn sign(&mut self, rollup: &[u8], ledger: &Ledger, r: &Record) -> (Vec<u8>, Vec<u8>) {
-        let a = &ledger.accounts[self.index as usize];
-        let bytes = r.encode();
-        let sig = self
-            .key
-            .sign(rollup, self.index as u64, a.nonce, a.position(), &bytes)
-            .expect("fresh position");
-        (bytes, sig)
+    pub fn sign(&self, rollup: &[u8], ledger: &Ledger, r: &Record) -> (Vec<u8>, Vec<u8>) {
+        let t = self.force(rollup, ledger, r);
+        (r.encode(), t.sig)
+    }
+
+    /// The same, to go through Cardano.
+    pub fn force(&self, rollup: &[u8], ledger: &Ledger, r: &Record) -> Forced {
+        let nonce = ledger.accounts[self.index as usize].nonce;
+        Forced::new(&self.key, rollup, nonce, &r.encode())
+    }
+}
+
+/// A transaction to post on Cardano, and what its signature is over.
+#[derive(Clone, Debug)]
+pub struct Forced {
+    pub msg: Vec<u8>,
+    pub digest: Hash,
+    pub sig: Vec<u8>,
+}
+
+impl Forced {
+    pub fn new(key: &AccountKey, rollup: &[u8], nonce: u64, record: &[u8]) -> Self {
+        let digest = mldsa::digest(rollup, nonce, record);
+        Forced {
+            msg: forced_msg(&key.commitment(), nonce, record),
+            sig: key.sign(&digest),
+            digest,
+        }
     }
 }
 
@@ -88,8 +111,8 @@ pub struct Rollup {
     pub final_ledger: Ledger,
     /// Data and signatures of the pending batches, oldest first.
     pub posted: VecDeque<Built>,
-    /// Names of the notice tokens minted.
-    pub notices: Vec<Hash>,
+    /// Names of the notice and signature tokens minted.
+    pub tokens: Vec<Hash>,
 }
 
 /// Empty, with the sequencer's bond in place.
@@ -111,7 +134,7 @@ impl Default for Rollup {
             ledger: Ledger::default(),
             final_ledger: Ledger::default(),
             posted: VecDeque::new(),
-            notices: vec![],
+            tokens: vec![],
         }
     }
 }
@@ -123,7 +146,17 @@ impl Rollup {
             from: self.now,
             to: self.now + MINUTE,
             signers: vec![SEQUENCER],
-            notices: self.notices.clone(),
+            shown: self.tokens.clone(),
+        }
+    }
+
+    /// Mint the token that says who signed `digest`, if `sig` does, and show it
+    /// in `env`.
+    fn prove(&mut self, env: &mut Env, digest: &Hash, sig: &[u8]) {
+        if let Some(key) = mldsa::signer(digest, sig) {
+            let fact = mldsa::fact(&key, digest);
+            self.tokens.push(fact);
+            env.shown.push(fact);
         }
     }
 
@@ -138,7 +171,7 @@ impl Rollup {
     ) -> Result<(Notice, Hash), Rejected> {
         let b = &self.batches.live[self.batches.find(n)?];
         let hash = Notice::hash(&owner, &b.steps_root, place, &salt);
-        self.notices.push(Notice::token(env.to, &hash));
+        self.tokens.push(Notice::token(env.to, &hash));
         self.now += MINUTE;
         let at = env.to;
         Ok((Notice { owner, at, salt }, hash))
@@ -240,21 +273,24 @@ impl Rollup {
         Ok(())
     }
 
-    pub fn force_action(&self, record: &[u8], sig: &[u8]) -> Action {
+    pub fn force_action(&self, t: &Forced) -> Action {
         Action::Force {
-            msg: forced_msg(sig, record),
+            msg: t.msg.clone(),
             path: self.inbox.tree.path(self.inbox.msgs.len() as u64),
         }
     }
 
-    pub fn force(&mut self, record: &[u8], sig: &[u8]) {
-        self.force_as(&self.env(), record, sig).expect("force");
+    pub fn force(&mut self, t: &Forced) {
+        self.force_as(&self.env(), t).expect("force");
     }
 
-    pub fn force_as(&mut self, env: &Env, record: &[u8], sig: &[u8]) -> Result<Action, Rejected> {
-        let a = self.force_action(record, sig);
-        self.submit_as(env, &a)?;
-        self.inbox.push(forced_msg(sig, record));
+    /// Prove the signature, then force the transaction.
+    pub fn force_as(&mut self, env: &Env, t: &Forced) -> Result<Action, Rejected> {
+        let mut env = env.clone();
+        self.prove(&mut env, &t.digest, &t.sig);
+        let a = self.force_action(t);
+        self.submit_as(&env, &a)?;
+        self.inbox.push(t.msg.clone());
         Ok(a)
     }
 
@@ -351,8 +387,8 @@ impl Rollup {
         self.demand_as(&self.env(), n, at, None)
     }
 
-    /// The answer to that demand with `sig`.
-    pub fn answer_action(&self, n: u64, at: (u64, u64), sig: &[u8]) -> Result<Action, Rejected> {
+    /// The answer to that demand, and whose signature it has to show.
+    pub fn answer_action(&self, n: u64, at: (u64, u64)) -> Result<(Action, Needs), Rejected> {
         let i = self.batches.find(n)?;
         let mut l = self.final_ledger.clone();
         for (b, d) in self.batches.live[..i].iter().zip(&self.posted) {
@@ -372,27 +408,45 @@ impl Rollup {
             rest = &rest[Record::parse(rest).map_or(rest.len(), |(_, n)| n)..];
         }
         let size = Record::parse(rest).map_or(0, |(_, n)| n);
-        Ok(Action::Answer {
+        let witness = Box::new(l.witness(&ctx, &rest[..size], &seen));
+        let needs = needs(
+            &l.state,
+            &ctx,
+            &entries[at.0 as usize][32..],
+            at.1,
+            &witness,
+        );
+        let a = Action::Answer {
             batch,
             step: at.0,
             record: at.1,
-            witness: Box::new(l.witness(&ctx, &rest[..size], &seen)),
+            witness,
             open: Box::new(StepOpening::new(entries, at.0 as usize, l.state)),
-            sig: sig.to_vec(),
             asked: self.batches.asked(n, at)?,
             path: self.batches.place(n, at)?,
-        })
+        };
+        Ok((a, needs.expect("a witness that opens")))
     }
 
-    /// Answer it with the signature the sequencer kept.
-    pub fn answer_as(&mut self, env: &Env, n: u64, (i, j): (u64, u64)) -> Result<Action, Rejected> {
-        let sigs = self.posted[self.batches.find(n)?].sigs.get(i as usize);
-        let sig = sigs
-            .and_then(|s| s.get(j as usize))
-            .cloned()
-            .unwrap_or_default();
-        let a = self.answer_action(n, (i, j), &sig)?;
-        self.submit_as(env, &a)?;
+    /// The signature that answer has to show, if it is of the sequencer's
+    /// keeping, and what it is over.
+    pub fn evidence(&self, n: u64, (i, j): (u64, u64)) -> Result<(Hash, Vec<u8>), Rejected> {
+        let sigs = &self.posted[self.batches.find(n)?].sigs;
+        let sig = sigs.get(i as usize).and_then(|s| s.get(j as usize));
+        match (self.answer_action(n, (i, j))?.1, sig) {
+            (Needs::Signature { digest, .. }, Some(sig)) => Ok((digest, sig.clone())),
+            _ => Err(Rejected("no signature to show")),
+        }
+    }
+
+    /// Prove the signature the sequencer kept, if one is needed, and answer.
+    pub fn answer_as(&mut self, env: &Env, n: u64, at: (u64, u64)) -> Result<Action, Rejected> {
+        let mut env = env.clone();
+        if let Ok((digest, sig)) = self.evidence(n, at) {
+            self.prove(&mut env, &digest, &sig);
+        }
+        let (a, _) = self.answer_action(n, at)?;
+        self.submit_as(&env, &a)?;
         Ok(a)
     }
 

@@ -10,8 +10,8 @@ use aiken/builtin.{
   length_of_bytearray, slice_bytearray,
 }
 use tesseract_l2/hash.{h1, prefix, u64}
-use tesseract_l2/key.{key_slots, sig_len, verify}
 use tesseract_l2/merkle.{Path, empty_leaf, fold}
+use tesseract_l2/mldsa.{digest}
 
 pub const tree_depth: Int = 20
 
@@ -42,7 +42,6 @@ pub type Account {
   key: ByteArray,
   balance: Int,
   nonce: Int,
-  key_start: Int,
   window: Int,
   used: Int,
 }
@@ -94,7 +93,6 @@ pub fn account_leaf(a: Account) -> ByteArray {
     a.key
       |> append_bytearray(u64(a.balance))
       |> append_bytearray(u64(a.nonce))
-      |> append_bytearray(u64(a.key_start))
       |> append_bytearray(u64(a.window))
       |> append_bytearray(u64(a.used)),
   )
@@ -189,7 +187,7 @@ fn drop(b: ByteArray, n: Int) -> ByteArray {
 }
 
 /// Run one posted step from `pre`: an inbox message, or up to `group` signed
-/// records whose senders all had an account in `pre`. (`signed_by` relies on
+/// records whose senders all had an account in `pre`. (`needs` relies on
 /// that.) There is one witness per record.
 pub fn step(
   pre: State,
@@ -226,7 +224,7 @@ fn run(
           Invalid
         } else {
           expect [w, ..ws] = ws
-          when signed(s, ctx, r, w, False) is {
+          when signed(s, ctx, r, w, "") is {
             Invalid -> Invalid
             Valid(next) ->
               run(known, next, ctx, drop(records, size), ws, left - 1)
@@ -258,32 +256,25 @@ fn consume_inbox(pre: State, ctx: Context, w: Witness) -> Outcome {
   }
 }
 
-/// A forced transaction: the same rules as any other, except the quota, and
-/// a failure does nothing, since its sender and not the sequencer put it
-/// here.
+/// A forced transaction. The same rules as any other, except the quota, and a
+/// failure does nothing, since its sender and not the sequencer put it here.
 fn forced(pre: State, ctx: Context, msg: ByteArray, w: Witness) -> State {
-  let record = slice_bytearray(
-    1 + sig_len,
-    length_of_bytearray(msg) - 1 - sig_len,
-    msg,
-  )
+  let record = drop(msg, 41)
   let (r, size) = parse(record)
-  let sig = slice_bytearray(1, sig_len, msg)
-  if size == length_of_bytearray(record) && signed_by(
-    pre,
-    ctx,
-    record,
-    0,
-    w,
-    sig,
-  ) {
-    when signed(pre, ctx, r, w, True) is {
-      Valid(s) -> s
-      Invalid -> pre
-    }
+  let r = if size == length_of_bytearray(record) {
+    r
   } else {
-    pre
+    Malformed
   }
+  when signed(pre, ctx, r, w, msg) is {
+    Valid(s) -> s
+    Invalid -> pre
+  }
+}
+
+/// Is `w.from` account `from` in `s`?
+fn opened(s: State, from: Int, w: Witness) -> Bool {
+  fold(account_leaf(w.from), from, w.from_path, tree_depth) == s.accounts_root
 }
 
 fn sender(r: Record) -> Option<Int> {
@@ -296,45 +287,35 @@ fn sender(r: Record) -> Option<Int> {
   }
 }
 
-/// Is record `i` of a step that starts in `pre` one its sender signed, or one
-/// that needs no signature? `w` opens the sender in `pre`. Only the sender's
-/// own records change its key and nonce, so the ones before `i` tell the rest.
-pub fn signed_by(
+/// Whose signature a record needs.
+pub type Needs {
+  /// It is Cardano's own, or there is no such record.
+  Nothing
+  /// No signature makes it right.
+  Everything
+  Signature { key: ByteArray, digest: ByteArray }
+}
+
+/// What record `i` of a step that starts in `pre` needs. `w` opens the sender
+/// in `pre`. Only the sender's own records change its key and nonce, so the
+/// ones before `i` tell the rest.
+pub fn needs(
   pre: State,
   ctx: Context,
   records: ByteArray,
   i: Int,
   w: Witness,
-  sig: ByteArray,
-) -> Bool {
+) -> Needs {
   when pick(records, i) is {
-    Missing -> True
-    Broken -> False
+    Missing -> Nothing
+    Broken -> Everything
     Found(from, record) ->
       if from >= pre.account_count {
-        False
+        Everything
       } else {
-        let a = w.from
-        expect
-          fold(account_leaf(a), from, w.from_path, tree_depth) == pre.accounts_root
-        let (key, nonce, key_start) = advance(
-          records,
-          i,
-          from,
-          a.key,
-          a.nonce,
-          a.key_start,
-        )
-        let pos = nonce - key_start
-        length_of_bytearray(sig) == sig_len && verify(
-          key,
-          ctx.rollup,
-          from,
-          nonce,
-          pos,
-          record,
-          sig,
-        )
+        expect opened(pre, from, w)
+        let (key, nonce) = advance(records, i, from, w.from.key, w.from.nonce)
+        Signature { key, digest: digest(ctx.rollup, nonce, record) }
       }
   }
 }
@@ -368,27 +349,25 @@ fn pick(records: ByteArray, i: Int) -> Picked {
   }
 }
 
-/// The key, nonce and key start of `from` after the first `i` records.
+/// The key and nonce of `from` after the first `i` records.
 fn advance(
   records: ByteArray,
   i: Int,
   from: Int,
   key: ByteArray,
   nonce: Int,
-  key_start: Int,
-) -> (ByteArray, Int, Int) {
+) -> (ByteArray, Int) {
   if i == 0 {
-    (key, nonce, key_start)
+    (key, nonce)
   } else {
     let (r, size) = parse(records)
     let rest = drop(records, size)
     if sender(r) != Some(from) {
-      advance(rest, i - 1, from, key, nonce, key_start)
+      advance(rest, i - 1, from, key, nonce)
     } else {
       when r is {
-        Rotate { key: new, .. } ->
-          advance(rest, i - 1, from, new, nonce + 1, nonce + 1)
-        _ -> advance(rest, i - 1, from, key, nonce + 1, key_start)
+        Rotate { key: new, .. } -> advance(rest, i - 1, from, new, nonce + 1)
+        _ -> advance(rest, i - 1, from, key, nonce + 1)
       }
     }
   }
@@ -398,7 +377,7 @@ fn open_account(pre: State, path: Path, key: ByteArray, amount: Int) -> State {
   let i = pre.account_count
   expect fold(empty_leaf, i, path, tree_depth) == pre.accounts_root
   let leaf = account_leaf(
-    Account { key, balance: amount, nonce: 0, key_start: 0, window: 0, used: 0 },
+    Account { key, balance: amount, nonce: 0, window: 0, used: 0 },
   )
   State {
     ..pre,
@@ -407,40 +386,43 @@ fn open_account(pre: State, path: Path, key: ByteArray, amount: Int) -> State {
   }
 }
 
-/// The sender's account after it sends `r`, or `None` if it may not.
+/// The sender's account after it sends `r`, or `None` if it may not. For a
+/// forced transaction `msg` is its message: the contract saw its signature, but
+/// not whether the key and nonce it is for are the sender's.
 pub fn debit(
   a: Account,
   ctx: Context,
   r: Record,
-  is_forced: Bool,
+  msg: ByteArray,
 ) -> Option<Account> {
   let used = if a.window == ctx.batch {
     a.used
   } else {
     0
   }
-  let nonce = a.nonce + 1
-  let pos = nonce - a.key_start
-  let next = Account { ..a, nonce, window: ctx.batch, used: used + 1 }
-  // The last one-time key may only install a new key, so an account can never
-  // run out of keys with funds in it.
+  let next = Account {
+    ..a,
+    nonce: a.nonce + 1,
+    window: ctx.batch,
+    used: used + 1,
+  }
   let spend = fn(amount) {
-    if pos >= key_slots || amount == 0 || amount > a.balance {
+    if amount == 0 || amount > a.balance {
       None
     } else {
       Some(Account { ..next, balance: a.balance - amount })
     }
   }
-  if !is_forced && used >= quota {
+  let allowed = if msg == "" {
+    used < quota
+  } else {
+    a.key == slice_bytearray(1, 32, msg) && a.nonce == int_at(msg, 33, 8)
+  }
+  if !allowed {
     None
   } else {
     when r is {
-      Rotate { key, .. } ->
-        if pos > key_slots || key == a.key {
-          None
-        } else {
-          Some(Account { ..next, key, key_start: nonce })
-        }
+      Rotate { key, .. } -> Some(Account { ..next, key })
       Transfer { amount, .. } -> spend(amount)
       Open { amount, .. } -> spend(amount)
       Withdraw { amount, .. } -> spend(amount)
@@ -454,7 +436,7 @@ fn signed(
   ctx: Context,
   r: Record,
   w: Witness,
-  is_forced: Bool,
+  msg: ByteArray,
 ) -> Outcome {
   when sender(r) is {
     None -> Invalid
@@ -463,9 +445,8 @@ fn signed(
         Invalid
       } else {
         // Open the sender before judging anything that depends on it.
-        expect
-          fold(account_leaf(w.from), from, w.from_path, tree_depth) == pre.accounts_root
-        when debit(w.from, ctx, r, is_forced) is {
+        expect opened(pre, from, w)
+        when debit(w.from, ctx, r, msg) is {
           None -> Invalid
           Some(b) ->
             credit(

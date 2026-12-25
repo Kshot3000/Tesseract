@@ -1,9 +1,9 @@
 {
   "generated_by": "cargo run --release --bin vectors",
   "batch": 2,
-  "state_root": "496e06108b72efca3b75ad8dabcfbd86c24c38899c75a0acdbb22be94f121331",
+  "state_root": "d9f69b7538b3e69db9a63f45aec93ff43cd96b55739b0e2272ca5ac7058029d4",
   "state": {
-    "accounts_root": "28600bda35ca6e50b1e8c17f487db8ac7168cd0553718ffa4d47679d0937bd13",
+    "accounts_root": "0514a6ed3325b0c09fedb0b010eb024c9c925d83de66639f108522574a35777c",
     "account_count": 2,
     "wd_root": "97a5c951a1ed1f242dd24403d425248c347ef6735ee66e6e99ab70f1e9f52a44",
     "wd_count": 3,

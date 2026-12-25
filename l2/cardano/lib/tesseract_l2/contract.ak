@@ -10,6 +10,7 @@ use cardano/assets.{PolicyId, Value}
 use cardano/transaction.{
   InlineDatum, Input, Output, OutputReference, Transaction, ValidityRange,
 }
+use tesseract_l2/mldsa.{Half}
 use tesseract_l2/settlement.{
   Action, Env, In, Out, Settlement, Still, apply, genesis, notice_token,
 }
@@ -85,9 +86,31 @@ pub fn notice(hash: ByteArray, policy: PolicyId, self: Transaction) -> Bool {
   quantity < 0 || name == notice_token(to, hash)
 }
 
+/// Mint the token of half a signature check. The second half has to show the
+/// first one's. Whoever holds a token may burn it.
+pub fn signature(half: Data, policy: PolicyId, self: Transaction) -> Bool {
+  let tokens = dict.to_pairs(assets.tokens(self.mint, policy))
+  if list.all(tokens, fn(token) { token.2nd < 0 }) {
+    True
+  } else {
+    expect half: Half = half
+    expect [Pair(name, _)] = tokens
+    let (earned, needed) = mldsa.check(half)
+    name == earned && when needed is {
+      None -> True
+      Some(first) ->
+        list.any(
+          self.reference_inputs,
+          fn(i) { assets.quantity_of(i.output.value, policy, first) > 0 },
+        )
+    }
+  }
+}
+
 /// Spend and recreate the settlement UTxO.
 pub fn spend(
   notices: PolicyId,
+  signatures: PolicyId,
   datum: Option<Data>,
   redeemer: Data,
   own_ref: OutputReference,
@@ -110,9 +133,15 @@ pub fn spend(
     from,
     to,
     signers: self.extra_signatories,
-    notices: list.flat_map(
+    // What a name says tells which of the two made it.
+    shown: list.flat_map(
       self.reference_inputs,
-      fn(i) { dict.keys(assets.tokens(i.output.value, notices)) },
+      fn(i) {
+        let names = fn(policy) {
+          dict.keys(assets.tokens(i.output.value, policy))
+        }
+        list.concat(names(notices), names(signatures))
+      },
     ),
   }
   let (next, funds) = apply(s, env, action)

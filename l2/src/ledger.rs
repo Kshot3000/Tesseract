@@ -4,11 +4,10 @@
 //! [`state::step`] and mirrors the result into its trees.
 
 use crate::hash::Hash;
-use crate::key::SIG_LEN;
 use crate::smt::Smt;
 use crate::state::{
     self, inbox_leaf, withdrawal_leaf, Account, BadWitness, Context, Outcome, Record, State,
-    Witness, GROUP, TREE_DEPTH,
+    Witness, FORCED, GROUP, TREE_DEPTH,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,7 +99,7 @@ impl Ledger {
                 return w;
             }
             forced = true;
-            signed = Record::decode(&w.msg[1 + SIG_LEN..]);
+            signed = Record::decode(&w.msg[FORCED..]);
         }
         let Some((r, from)) = signed.and_then(|r| r.sender().map(|f| (r, f as u64))) else {
             return w;
@@ -188,7 +187,7 @@ impl Ledger {
                 return;
             }
             forced = true;
-            r = Record::decode(&w.msg[1 + SIG_LEN..]).expect("it had an effect");
+            r = Record::decode(&w.msg[FORCED..]).expect("it had an effect");
         }
         let from = r.sender().expect("signed record") as u64;
         let sender = state::debit(&w.from, ctx, &r, forced).expect("it was valid");

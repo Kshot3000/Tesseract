@@ -85,8 +85,8 @@ fn main() {
         dest: cardano_dest([0xb0; 28]),
         amount: 40 * ADA,
     };
-    let (rec, sig) = bob.sign(&r.id, &honest, &out);
-    r.force(&rec, &sig);
+    let exit = bob.force(&r.id, &honest, &out);
+    r.force(&exit);
     r.now += r.l1.params.stale;
     let b = r.build(&[]);
     let mut env = r.env();

@@ -16,8 +16,7 @@ use tesseract_l2::hash::{hex, Hash};
 use tesseract_l2::key::{self, AccountKey, KEY_DEPTH};
 use tesseract_l2::plutus;
 use tesseract_l2::settlement::{
-    entry, return_digest, Action, Batches, Env, Funds, Settlement, StepOpening, MAX_ENTRY,
-    MAX_PENDING,
+    entry, Action, Batches, Env, Funds, Settlement, StepOpening, MAX_ENTRY, MAX_PENDING,
 };
 use tesseract_l2::sim::{cardano_dest, Rollup, User, MINUTE};
 use tesseract_l2::state::*;
@@ -484,6 +483,7 @@ fn cases() -> Cases {
     );
 
     groups(&mut c);
+    deep_key(&mut c);
     pending(&mut c);
     bonds(&mut c);
     largest_proof(&mut c);
@@ -553,6 +553,15 @@ fn returns(c: &mut Cases) {
     let blank = Vec::new;
     let mut bent = sigs.clone();
     bent[2][5] ^= 1;
+    // A path of another length than the attestor's tree has levels.
+    let path = |f: &dyn Fn(&mut Vec<u8>)| {
+        let mut sigs = sigs.clone();
+        f(&mut sigs[2]);
+        with(sigs)
+    };
+    let shorter = path(&|s| s.truncate(s.len() - 16));
+    let longer = path(&|s| s.extend([0; 16]));
+    let ragged = path(&|s| s.push(0));
     let mut elsewhere = env.clone();
     elsewhere.rollup = vec![0xa2; 28];
     for (name, env, a) in [
@@ -602,6 +611,9 @@ fn returns(c: &mut Cases) {
             with(vec![sigs[0].clone(), sigs[2].clone()]),
         ),
         ("return_bent", &env, with(bent)),
+        ("return_path_shorter", &env, shorter),
+        ("return_path_longer", &env, longer),
+        ("return_path_ragged", &env, ragged),
         (
             "return_other_amount",
             &env,
@@ -805,6 +817,32 @@ fn groups(c: &mut Cases) {
     q.demand(2, (0, 1)).unwrap();
     let a = q.answer_action(2, (0, 1), &sigs[0]).unwrap();
     c.add("answer_group_junk", &q, &q.env(), &a);
+}
+
+/// An account whose key has a level more than accounts' keys do.
+fn deep_key(c: &mut Cases) {
+    let (mut r, _, _) = two_users(c);
+    let pay = Record::Transfer {
+        from: 2,
+        to: 0,
+        amount: ADA,
+    };
+    // Any bytes of the right length sign under some key.
+    let sig = vec![0x5c; key::sig_len(KEY_DEPTH + 1)];
+    let deep = key::implied(&r.id, 2, 0, 0, &pay.encode(), &sig).unwrap();
+    r.deposit(deep, 3 * ADA);
+    r.commit(&[]);
+    let ctx = r.next_context();
+    r.ledger.apply(&ctx, &pay.encode(), &r.inbox);
+    let post = r.ledger.state.clone();
+    let b = Built {
+        entries: vec![entry(&post.root(), &pay.encode())],
+        ..Built::default()
+    };
+    r.post_as(&r.env(), b, post).unwrap();
+    r.demand(3, (0, 0)).unwrap();
+    let a = r.answer_action(3, (0, 0), &sig).unwrap();
+    c.add("answer_deep_key", &r, &r.env(), &a);
 }
 
 /// Several batches waiting at once.
@@ -1306,11 +1344,9 @@ fn midnight() -> String {
     let (key, amount) = ([0xce; 32], 3 * ADA);
     write!(
         o,
-        "{}\n  ],\n  \"return\": {{\n    \"rollup\": \"{}\",\n    \"index\": 1,\n    \"key\": \"{}\",\n    \"amount\": {amount},\n    \"digest\": \"{}\"\n  }}\n}}\n",
+        "{}\n  ],\n  \"return\": {{\n    \"index\": 1,\n    \"key\": \"{}\",\n    \"amount\": {amount}\n  }}\n}}\n",
         ws.join(",\n"),
-        hex(&r.id),
         hex(&key),
-        hex(&return_digest(&r.id, 1, &key, amount)),
     )
     .unwrap();
     o

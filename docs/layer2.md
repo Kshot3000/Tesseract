@@ -11,8 +11,8 @@ one. Labels are the repository's: Proven, Cited, Measured, Conjectured, Gap.
 
 An optimistic rollup that settles on Cardano, with a way to Midnight and back.
 
-- **Hash-based ownership.** Moving funds inside the layer 2 needs a WOTS+
-  signature, never an elliptic-curve one.
+- **Hash-based signatures.** Moving funds inside the layer 2 needs a WOTS+
+  signature, never an elliptic-curve one. So does a return from Midnight.
 - **No fee for the user.** The operator pays both chains. A quota limits spam.
 - **No trust in the operator for safety.** A wrong batch is reverted by one
   Cardano transaction, and a user can force an exit through Cardano.
@@ -23,7 +23,7 @@ An optimistic rollup that settles on Cardano, with a way to Midnight and back.
 | Settlement contract | `l2/cardano/` (Aiken, Plutus V3) |
 | Midnight contract: paid out there, given back there | `l2/midnight/` (Compact) |
 
-The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 160
+The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 164
 contract cases and a Midnight state, and both contracts are tested against
 them.
 
@@ -116,10 +116,28 @@ to Midnight. The lovelace behind it stays locked on Cardano.
 
 **Back.** The holder gives tokens to the Midnight contract (`giveBack`),
 naming the key of a layer 2 account to open. The contract numbers these
-returns and cannot send the tokens on. The attestors sign each entry with
-Ed25519, and anyone may take the signatures to Cardano (`Return`). From there
-it is an ordinary deposit: the next batch must take it in, and it opens a new
-account. Nothing moves on Cardano, because the lovelace never left.
+returns and cannot send the tokens on. The attestors sign each entry, and
+anyone may take the signatures to Cardano (`Return`). From there it is an
+ordinary deposit: the next batch must take it in, and it opens a new account.
+Nothing moves on Cardano, because the lovelace never left.
+
+**The attestors' keys are hash-based**, built like an account's (§2) but
+deeper. The Cardano contract checks them with the same code.
+
+- Return number `i` takes one-time key `i`. The contract takes each number
+  once and in order, so it needs no other record of which keys are used.
+- A key has 2^19 one-time keys, as many as the deposits and returns a rollup
+  can ever take. Making one takes about 14 seconds on 4 cores (**Measured**).
+- The signature covers the rollup, the number, the new account's key and the
+  amount. Where an account's signature has its account, this one has a number
+  that no account can have, so neither passes for the other.
+- **Signing two different returns with one number lets anyone forge a third
+  for that number.** The signing tool, `l2attestor`, writes down what it signs
+  first and refuses a second. An attestor needs one key for each rollup and
+  must never sign from two machines. Two attestors who break this let anyone
+  make up that one return. **Gap.**
+- On Midnight an attestor shows that it knows the secret behind a hash. That
+  proof is as strong as Midnight's proof system, which is classical.
 
 What the attestors are trusted with:
 
@@ -199,13 +217,14 @@ open for voting in August 2026
 | Timeout | 6.1% | 3.5% | 1,239 B |
 | Finalise | 4.3% | 2.5% | 782 B |
 | Claim | 6.9% | 3.7% | 1,409 B |
-| Return, three signatures | 5.4% | 4.5% | 926 B |
+| Return, two signatures | 32.6% | 21.0% | 2,581 B |
+| Return, three signatures | 46.0% | 29.7% | 3,506 B |
 | Lock a bond | 2.6% | 1.4% | 10 B |
 | Take a bond back | 3.0% | 1.7% | 4 B |
 | Hash chains and key path of the costliest possible signature, alone | 13.9% | 9.8% | |
 
-The script is 15,258 B compiled, so it is used by reference. Creating a rollup
-carries it whole, in a transaction of 16,211 B. There is little room left for
+The script is 15,249 B compiled, so it is used by reference. Creating a rollup
+carries it whole, in a transaction of 16,203 B. There is little room left for
 more rules in one script.
 
 **Size (Measured).** 820 transfers of 25 ada take 14,853 bytes, 18.1 each, and
@@ -222,9 +241,9 @@ rate. Every batch also needs a transaction to finalise it.
 37.1 to 47.8 s, 2.4 to 2.8 s and 1.3 to 1.6 s, 5,420 B each
 (`l2/testnet/results/local-proving.json`).
 
-**On Cardano Preprod (Measured, 24 December 2026).** `l2/testnet` ran the
-prototype against the contract at `addr_test1wpy8j2xm6ye6se6j2dygr7x6eykr5462ly5avuf6qf3pnmgrtddyx`: 26
-transactions, 16.27 test ada in fees, listed in
+**On Cardano Preprod (Measured, 25 December 2026).** `l2/testnet` ran the
+prototype against the contract at `addr_test1wpahqlc2axj79z6psrkkzuuh0qf8m3uwmkk9vxljs77wzcsxmmlay`: 26
+transactions, 16.70 test ada in fees, listed in
 `l2/testnet/results/preprod-run.json`. A batch of 820 transfers with made-up
 balances was accepted, as it has to be. A watcher's fraud proof then reverted
 it and was paid 50 ada, half of the sequencer's bond.
@@ -235,21 +254,21 @@ that bond.
 
 | Transaction | Bytes | Fee (ada) | Memory | Steps |
 |---|---|---|---|---|
-| [Create the rollup](https://preprod.cardanoscan.io/transaction/f00e4d7e91d164bf639592c96734ba1172edfc032ee44a24ef5ddeb309504c97) | 16,211 | 0.89 | 1.5% | 1.0% |
-| [Publish the script](https://preprod.cardanoscan.io/transaction/dc31a40bf682c4b7333e524a655b7083b3d6a87193de098d81041269ec4143ca) | 15,565 | 0.84 |  |  |
-| [Deposit](https://preprod.cardanoscan.io/transaction/28ae86b8fe7017144eb9eb3a859a269ca7aecf3a3028724373e48e794015a474) | 1,692 | 0.51 | 3.6% | 2.1% |
-| [Commit, 16 transfers and 2 withdrawals](https://preprod.cardanoscan.io/transaction/547fa7c0d56ca6c8fbbf3a7db64bcb6d1a8651e7bc9e7217578cec57dd23347d) | 1,948 | 0.53 | 4.1% | 2.7% |
-| [Commit, 820 transfers](https://preprod.cardanoscan.io/transaction/b5c7324aaf182f7beb52794fa709804359757e7fc4cd0b8232fa9a4137a2e5de) | 15,824 | 1.39 | 21.9% | 13.7% |
-| [Lock the bond](https://preprod.cardanoscan.io/transaction/11516b9bb22482127402420080338a29db8a7c2edfac18b174659a8f9b5515f3) | 977 | 0.45 | 1.5% | 0.9% |
-| [Fraud, step of six transfers](https://preprod.cardanoscan.io/transaction/06b3497c445840760cf99c8e4c71fa9e04bc9ba801a578a58bef24e1084cd823) | 11,963 | 1.47 | 39.8% | 24.7% |
-| [Demand](https://preprod.cardanoscan.io/transaction/b4d1b64f9ff61095763084302daab5c494178ac21c28dc109b74ddbe099459a3) | 2,194 | 0.56 | 5.2% | 3.5% |
-| [Answer](https://preprod.cardanoscan.io/transaction/f7a9c5de351f7b63ad2e8b7af6e3d9a92d1f61dcda31e828c91b6c4535c573f8) | 4,946 | 0.90 | 21.3% | 13.7% |
-| [Force an exit](https://preprod.cardanoscan.io/transaction/5d0b06631fcd98db02321de1bd346a6744ab17afc53c9ba139da242f94683fc1) | 2,468 | 0.54 | 3.4% | 2.0% |
-| [Finalise](https://preprod.cardanoscan.io/transaction/a1cdf0ecfc3f6c055fdd0fb58667c466211acef66cb187a7114b6cb28c7d77ee) | 1,753 | 0.50 | 2.8% | 1.8% |
-| [Claim](https://preprod.cardanoscan.io/transaction/492d208f333a179e8231cb59974421490a0d58bd25887f1dbcf4e586210c5389) | 2,465 | 0.56 | 5.2% | 3.0% |
-| [Return](https://preprod.cardanoscan.io/transaction/8ddd0e7d5f87028402878163a54735b2231d7a7eaad76cf46f874aca818ae900) | 1,836 | 0.53 | 3.9% | 3.3% |
-| [Claim, by the account the return opened](https://preprod.cardanoscan.io/transaction/4ed1ea3a37cdef83067173caa57bccd8900e319a91a0a3030c68d6ac8e61d310) | 2,469 | 0.56 | 5.2% | 3.0% |
-| [Take the bond back](https://preprod.cardanoscan.io/transaction/493046b14e074f3fb80dbcd4e1d2c6ecc0b174252494367c89ee3b8fd0259d66) | 1,060 | 0.46 | 1.8% | 1.1% |
+| [Create the rollup](https://preprod.cardanoscan.io/transaction/3c553f18a28732d1938465f7dc7de4ea844fe5e8f4405fb65cb59c3f1accf203) | 16,203 | 0.89 | 1.5% | 1.0% |
+| [Publish the script](https://preprod.cardanoscan.io/transaction/064d1d4a06b43ec0eadf2869ab2bdaf26e50457709c36c097d9a9746c09b9180) | 15,557 | 0.84 |  |  |
+| [Deposit](https://preprod.cardanoscan.io/transaction/8960ef55a423e20673006015d6b204be43be817364079de4d8978af1be3e3c4a) | 1,692 | 0.51 | 3.6% | 2.1% |
+| [Commit, 16 transfers and 2 withdrawals](https://preprod.cardanoscan.io/transaction/71e6c7c9c5b2d38640d997ca1c535214f77b18475cd18c8c72ef13745cd2d642) | 1,948 | 0.53 | 4.1% | 2.7% |
+| [Commit, 820 transfers](https://preprod.cardanoscan.io/transaction/6284636d8da68d813913d9a6d5d447b02b506b8f96ad791325efd5a481548c67) | 15,824 | 1.39 | 21.9% | 13.7% |
+| [Lock the bond](https://preprod.cardanoscan.io/transaction/e2c73e3fb8bcb15cc94430060c506a0c58f794615ac01672ff3b3a35ffd73add) | 977 | 0.45 | 1.5% | 0.9% |
+| [Fraud, step of six transfers](https://preprod.cardanoscan.io/transaction/363aa276323062b6f833813581e196f9463241d7388ac8de7bb107d3e2928952) | 11,963 | 1.47 | 39.8% | 24.7% |
+| [Demand](https://preprod.cardanoscan.io/transaction/ab164c26bd4d0fa60c9c248699cc410aada9df037cace88e6dc31ab3516bbd2b) | 2,194 | 0.56 | 5.2% | 3.5% |
+| [Answer](https://preprod.cardanoscan.io/transaction/e57aa009ab03b85661469f30a43ba2ab76f66a6dd3516bb9f070b001989e5518) | 4,946 | 0.91 | 21.8% | 14.3% |
+| [Force an exit](https://preprod.cardanoscan.io/transaction/7d4da710a86bf6737fa4ad662dd6279528c2e47ab746a4e74845cedb078ebade) | 2,468 | 0.54 | 3.4% | 2.0% |
+| [Finalise](https://preprod.cardanoscan.io/transaction/dab0eec02b87cc18b8abe29b53dccba3c7609b8227dcd9478d69f3ac4c24f52f) | 1,753 | 0.50 | 2.8% | 1.8% |
+| [Claim](https://preprod.cardanoscan.io/transaction/6fc16268fa315fd2c473eaf7f1f8b2f3119ac8d5be7cae9ab461335b2417e8b3) | 2,465 | 0.56 | 5.2% | 3.0% |
+| [Return](https://preprod.cardanoscan.io/transaction/14a40c2d48df08edb8116d88fb6a4a0b9ed04cb5af4d788040d94825c80f9343) | 3,556 | 0.95 | 28.7% | 18.8% |
+| [Claim, by the account the return opened](https://preprod.cardanoscan.io/transaction/41decbccc505418d6a3ab0c4700bc9cd346c9518c4eb3c5f43ebe778ff0f6d19) | 2,469 | 0.56 | 5.2% | 3.0% |
+| [Take the bond back](https://preprod.cardanoscan.io/transaction/ed99a52bd8199a1b4f2868091ac02f2ffed949280dcab35077cdb1f2994f872c) | 1,060 | 0.46 | 1.8% | 1.1% |
 
 A full commit works out at about 0.0017 ada a transfer, before finalising. The
 same run in Lucid's emulator, which CI repeats, also tries altered versions of
@@ -260,7 +279,7 @@ Only the emulator run has someone step in for a silent sequencer, and a demand
 that nobody answers.
 
 **On Midnight Preview (Measured, the same day).** The contract
-`3a90b5980a16360e580bf371e4f5955fe1540d09270ab4b73a6d6ba6c31aafd7`
+`6b012586cb07e8d512d68d2e1b61f39d86abf0cab3f494bae5a06f38c5254a15`
 took the withdrawal root of that run's batch 3 from two of three attestors,
 then paid the layer 2 withdrawal of 5 ada to a wallet that holds no NIGHT and
 no DUST. That wallet then gave 4 of them back. It signed for the tokens, and
@@ -270,11 +289,11 @@ sent to the chain.
 
 | Transaction | Bytes | Fee (DUST) | Proof | Id |
 |---|---|---|---|---|
-| Deploy | 10,942 | 4.92 | none | `00c5ec470f3bffde2493cb2c1aab52edf846fe26cb6172785464e36e67239e3641` |
-| First attestation | 9,455 | 0.42 | 3.9 s | `00dd612266f4041ce5a732165bb7390d34a9262593e05cdc06478d458f25811838` |
-| Second attestation | 9,618 | 0.44 | 3.7 s | `00cdedc6453090e8d29ec7099527a679c600c9836b889aa9e1513fc2aced9f02cb` |
-| Claim | 9,911 | 0.38 | 52.7 s | `0077de1222a63812112ad3420e54b9a879b066751557a1cc853fdc57828f6f8886` |
-| Give back | 9,865 | 0.38 | 1.9 s | `00b8577cb3afc2e25f40e21047bc35aeef21b9721af0788b70d176072e9d0169d7` |
+| Deploy | 10,942 | 4.92 | none | `00714d46c236533b5e96d0de1de1ed69c558f9acd410c5856378cdc916a4a41e65` |
+| First attestation | 9,454 | 0.42 | 8.8 s | `000e566f5f4e43bf9f32596774a98fb4338c6fdfb8a3b79637a8e4b1160e41e3ea` |
+| Second attestation | 9,619 | 0.44 | 9.4 s | `00cad0d1688883a9081b9e594cde3eff12cecb4b576069d8b0ac4348693e9f92d4` |
+| Claim | 9,910 | 0.38 | 160.9 s | `003e64c798a3126c4530dca4b6405aabdc8d70830528098701ae7baeb8858e41af` |
+| Give back | 9,872 | 0.38 | 5.1 s | `003240e953c9b28db3a01789988bf91f1dff9e090491060c34de521947d4c9e084` |
 
 These proofs shared the machine with the wallet's syncing.
 
@@ -291,11 +310,16 @@ a transaction into Cardano within the window. There is no written proof.
 
 Not claimed:
 
-- **Not quantum-safe end to end.** Hash-based keys protect ownership inside
-  the layer 2. Cardano's and Midnight's signatures, Midnight's proofs and the
-  attestors' signatures are classical, deposits come from classical wallets and
-  exits go to classical addresses. An attacker who can rewrite Cardano can
-  rewrite this.
+- **Not quantum-safe end to end.** Every signature the layer 2 itself relies
+  on is hash-based: its users' and, for returns, its attestors'. The chains
+  under it are not. Cardano's and Midnight's signatures and Midnight's proofs
+  are classical, deposits come from classical wallets and exits go to classical
+  addresses. An attacker who can rewrite Cardano can rewrite this, and only
+  those networks can change that.
+- **Not the largest hash size.** Keys use 16-byte hashes, as the smallest
+  parameter sets of NIST's hash-based standard do (**Cited**:
+  [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final)). Larger ones would
+  make every signature and proof bigger and have not been tried.
 - **Not decentralised.** There is one sequencer. Choosing sequencers with
   Tesseract's private leader election is a possible later step, and would
   bring its proof Gaps with it.

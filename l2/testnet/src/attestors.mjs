@@ -1,20 +1,16 @@
-// The three attestors of the testnet run: keys of one test wallet, not three
-// parties. Each has a Midnight id and an Ed25519 key for the way back, both
-// from the same secret.
-import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto';
-import { returnDigest } from '../../midnight/src/return.mjs';
+// The three attestors of the testnet run: keys on one machine, not three
+// parties. `l2attestor` (../src/bin/l2attestor.rs) keeps each one's hash-based
+// key for the way back. The ids they have on Midnight are in wallets.mjs.
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 
-const ed25519 = (secret) => {
-  const seed = createHash('sha256').update('tesseract/l2/testnet-attestor').update(Buffer.from(secret, 'hex')).digest();
-  // The fixed PKCS #8 header of an Ed25519 key.
-  const der = Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]);
-  return createPrivateKey({ key: der, format: 'der', type: 'pkcs8' });
-};
+const tool = new URL('../../target/release/l2attestor', import.meta.url).pathname;
+const run = (base, i, ...args) =>
+  execFileSync(tool, [join(base, `attestor-${i + 1}`), ...args.map(String)], { encoding: 'utf8' }).trim();
 
-/** The attestor's Ed25519 key, as the Cardano contract holds it. */
-export const verifyingKey = (secret) =>
-  createPublicKey(ed25519(secret)).export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
+/** What the Cardano contract holds for attestor `i` of `rollup`. */
+export const attestorKey = (base, i, rollup) => run(base, i, 'key', rollup);
 
 /** Its signature on entry `index` of the Midnight contract's `returns`. */
-export const signReturn = (secret, rollup, { index, key, amount }) =>
-  sign(null, returnDigest(rollup, index, key, amount), ed25519(secret)).toString('hex');
+export const signReturn = (base, i, rollup, { index, key, amount }) =>
+  run(base, i, 'sign', rollup, index, key, amount);

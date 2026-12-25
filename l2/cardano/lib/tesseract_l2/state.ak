@@ -354,7 +354,16 @@ fn verify(
   record: ByteArray,
   sig: ByteArray,
 ) -> Bool {
-  key.verify(key, ctx.rollup, from, nonce, nonce - key_start, record, sig)
+  let pos = nonce - key_start
+  length_of_bytearray(sig) == sig_len && pos < key_slots && key.verify(
+    key,
+    ctx.rollup,
+    from,
+    nonce,
+    pos,
+    record,
+    sig,
+  )
 }
 
 /// Is record `i` of a step that starts in `pre` one its sender signed, or one

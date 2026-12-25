@@ -2,16 +2,14 @@
 //! users, for the tests, the demo and the vector generator.
 
 use std::collections::VecDeque;
-
-use ed25519_dalek::{Signer, SigningKey};
+use std::sync::{LazyLock, Mutex};
 
 use crate::defaults;
 use crate::hash::{h, Hash};
-use crate::key::AccountKey;
+use crate::key::{AccountKey, AttestorKey};
 use crate::ledger::{Inbox, Ledger};
 use crate::settlement::{
-    claimed_leaf, return_digest, Action, Batches, Env, Funds, Params, Rejected, Settlement,
-    StepOpening,
+    claimed_leaf, Action, Batches, Env, Funds, Params, Rejected, Settlement, StepOpening,
 };
 use crate::smt::Smt;
 use crate::state::{deposit_msg, forced_msg, Context, Record, State, CHAIN_CARDANO, TREE_DEPTH};
@@ -20,15 +18,21 @@ use crate::watcher::{self, Built};
 pub const SEQUENCER: [u8; 28] = [0x5e; 28];
 pub const MINUTE: u64 = 60_000;
 
-/// Attestor `i` of the tests.
-pub fn attestor(i: u8) -> SigningKey {
-    SigningKey::from_bytes(&h("tesseract/l2/demo-attestor", &[&[i]]))
-}
+/// The script hash of the simulated rollup.
+pub const ROLLUP: [u8; 28] = [0xa1; 28];
+
+/// The attestors, with keys for as many returns as a simulation makes.
+static ATTESTORS: LazyLock<Mutex<[AttestorKey; 3]>> = LazyLock::new(|| {
+    Mutex::new([0u8, 1, 2].map(|i| {
+        let secret = h("tesseract/l2/demo-attestor", &[&[i]]);
+        AttestorKey::partial(&secret, &ROLLUP, defaults::ATTESTOR_DEPTH, 256)
+    }))
+});
 
 pub fn params() -> Params {
     Params {
         sequencer: SEQUENCER,
-        attestors: [0, 1, 2].map(|i| attestor(i).verifying_key().to_bytes()),
+        attestors: ATTESTORS.lock().unwrap().each_ref().map(|a| a.commitment()),
         quorum: defaults::QUORUM,
         window: defaults::WINDOW,
         response: defaults::RESPONSE,
@@ -91,7 +95,7 @@ impl Default for Rollup {
         let mut l1 = Settlement::genesis(params(), now);
         l1.bond = l1.params.bond;
         Rollup {
-            id: vec![0xa1; 28],
+            id: ROLLUP.to_vec(),
             now,
             locked: l1.bond,
             forfeited: 0,
@@ -172,11 +176,13 @@ impl Rollup {
 
     /// The next return from Midnight, signed by the attestors in `who`.
     pub fn return_action(&self, key: Hash, amount: u64, who: &[u8]) -> Action {
-        let digest = return_digest(&self.id, self.l1.returns, &key, amount);
-        let sigs = (0..3)
-            .map(|i| {
+        let mut attestors = ATTESTORS.lock().unwrap();
+        let sigs = (0..)
+            .zip(attestors.iter_mut())
+            .map(|(i, a)| {
                 if who.contains(&i) {
-                    attestor(i).sign(&digest).to_vec()
+                    a.forget();
+                    a.sign(self.l1.returns, &key, amount).expect("a live key")
                 } else {
                     vec![]
                 }

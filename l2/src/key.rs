@@ -1,5 +1,6 @@
-//! Account keys: a Merkle tree of `2^KEY_DEPTH` WOTS+ one-time keys, the
-//! SHA-256 instance of `tesseract::wots`.
+//! Account and attestor keys: a Merkle tree of WOTS+ one-time keys, the
+//! SHA-256 instance of `tesseract::wots`. An account's tree has depth
+//! `KEY_DEPTH`; an attestor picks its own.
 //!
 //! The ledger's nonce picks the one-time key (`state::Account::position`),
 //! so a position is consumed once on chain. Signing two different records at
@@ -16,12 +17,18 @@ use std::collections::HashMap;
 use tesseract::wots::{self, Node, Sha256, LEN, N};
 
 use crate::hash::{h, Hash};
+use crate::state::TREE_DEPTH;
 
 pub const KEY_DEPTH: usize = 10;
 /// One-time keys per account key.
 pub const KEY_SLOTS: u64 = 1 << KEY_DEPTH;
 /// `pub_seed || r || 35 chain values || KEY_DEPTH path nodes`.
-pub const SIG_LEN: usize = N * (2 + LEN + KEY_DEPTH);
+pub const SIG_LEN: usize = sig_len(KEY_DEPTH);
+
+/// Length of a signature under a tree of depth `depth`.
+pub const fn sig_len(depth: usize) -> usize {
+    N * (2 + LEN + depth)
+}
 
 /// WOTS+ address of the one-time key at `pos`. Layers 0 and 1 are the hash
 /// KES's; layer 2 is this one.
@@ -69,14 +76,32 @@ pub struct AccountKey {
 
 impl AccountKey {
     pub fn from_seed(seed: &Hash) -> Self {
+        Self::with_depth(seed, KEY_DEPTH, 1 << KEY_DEPTH)
+    }
+
+    /// A tree of depth `depth` over `live` one-time keys, and nothing at the
+    /// other places. Each key takes about 560 hashes; this uses all cores.
+    fn with_depth(seed: &Hash, depth: usize, live: usize) -> Self {
         let secret = h("tesseract/l2/key-secret", &[seed]);
         let ps: Node = h("tesseract/l2/key-pub-seed", &[seed])[..N]
             .try_into()
             .unwrap();
-        let mut levels = vec![(0..KEY_SLOTS)
-            .map(|p| wots::public_key::<Sha256>(&secret, &ps, &addr(p)))
-            .collect::<Vec<_>>()];
-        for l in 0..KEY_DEPTH {
+        let mut leaves = vec![[0; N]; 1 << depth];
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let share = live.div_ceil(cores);
+        std::thread::scope(|s| {
+            for (t, part) in leaves[..live].chunks_mut(share).enumerate() {
+                let (secret, ps) = (&secret, &ps);
+                s.spawn(move || {
+                    for (i, leaf) in part.iter_mut().enumerate() {
+                        let pos = (t * share + i) as u64;
+                        *leaf = wots::public_key::<Sha256>(secret, ps, &addr(pos));
+                    }
+                });
+            }
+        });
+        let mut levels = vec![leaves];
+        for l in 0..depth {
             let next = levels[l]
                 .chunks(2)
                 .enumerate()
@@ -93,7 +118,7 @@ impl AccountKey {
     }
 
     pub fn commitment(&self) -> Hash {
-        commitment(&self.ps, &self.levels[KEY_DEPTH][0])
+        commitment(&self.ps, &self.levels.last().unwrap()[0])
     }
 
     /// Sign `record` at `pos` as transaction `nonce` of `account`. Signing
@@ -106,7 +131,7 @@ impl AccountKey {
         pos: u64,
         record: &[u8],
     ) -> Result<Vec<u8>, SignError> {
-        if pos >= KEY_SLOTS {
+        if pos >= self.levels[0].len() as u64 {
             return Err(SignError::Exhausted);
         }
         let r: Node = h(
@@ -125,17 +150,96 @@ impl AccountKey {
         if *self.signed.entry(pos).or_insert(d) != d {
             return Err(SignError::PositionUsed);
         }
-        let mut out = Vec::with_capacity(SIG_LEN);
+        let mut out = Vec::with_capacity(sig_len(self.levels.len() - 1));
         out.extend_from_slice(&self.ps);
         out.extend_from_slice(&r);
         for x in wots::sign::<Sha256>(&self.secret, &self.ps, &addr(pos), &d) {
             out.extend_from_slice(&x);
         }
-        for l in 0..KEY_DEPTH {
-            out.extend_from_slice(&self.levels[l][(pos >> l) as usize ^ 1]);
+        for (l, level) in self.levels.iter().rev().skip(1).rev().enumerate() {
+            out.extend_from_slice(&level[(pos >> l) as usize ^ 1]);
         }
         Ok(out)
     }
+}
+
+/// Stands in the signed digest where an account's signature has the account:
+/// the first number no account can have.
+const ATTESTOR: u64 = 1 << TREE_DEPTH;
+
+/// An attestor's key for one rollup. Return number `index` from Midnight takes
+/// the one-time key at `index`, so nothing on chain has to say which are used,
+/// and an attestor must never sign two returns with one number: that lets
+/// anyone forge a third. Two rollups need two keys for the same reason.
+pub struct AttestorKey {
+    key: AccountKey,
+    live: u64,
+    rollup: Vec<u8>,
+}
+
+impl AttestorKey {
+    /// The key of depth `depth`, for `2^depth` returns, that `secret` has for
+    /// `rollup`.
+    pub fn new(secret: &Hash, rollup: &[u8], depth: usize) -> Self {
+        Self::partial(secret, rollup, depth, 1 << depth)
+    }
+
+    /// The same, good for the first `live` returns only and that much quicker
+    /// to make: for simulations.
+    pub fn partial(secret: &Hash, rollup: &[u8], depth: usize, live: usize) -> Self {
+        let seed = h("tesseract/l2/attestor-key", &[secret, rollup]);
+        AttestorKey {
+            key: AccountKey::with_depth(&seed, depth, live),
+            live: live as u64,
+            rollup: rollup.to_vec(),
+        }
+    }
+
+    /// Forget what was signed. A simulation tries returns the contract
+    /// refuses; a real key must never do this.
+    pub(crate) fn forget(&mut self) {
+        self.key.signed.clear();
+    }
+
+    pub fn commitment(&self) -> Hash {
+        self.key.commitment()
+    }
+
+    /// Sign return number `index`: `amount` lovelace for a new account under
+    /// `key`.
+    pub fn sign(&mut self, index: u64, key: &Hash, amount: u64) -> Result<Vec<u8>, SignError> {
+        if index >= self.live {
+            return Err(SignError::Exhausted);
+        }
+        let record = return_record(key, amount);
+        self.key.sign(&self.rollup, ATTESTOR, index, index, &record)
+    }
+}
+
+/// What an attestor signs for a return, besides the rollup and its number.
+fn return_record(key: &Hash, amount: u64) -> Vec<u8> {
+    [&key[..], &amount.to_le_bytes()].concat()
+}
+
+/// Does `sig` sign return number `index` under the attestor key committed to
+/// by `attestor`? The signature says how deep the tree is. That is safe: a
+/// node's hash holds its level, so a tree has one depth for its root.
+pub fn verify_return(
+    attestor: &Hash,
+    rollup: &[u8],
+    index: u64,
+    key: &Hash,
+    amount: u64,
+    sig: &[u8],
+) -> bool {
+    implied(
+        rollup,
+        ATTESTOR,
+        index,
+        index,
+        &return_record(key, amount),
+        sig,
+    ) == Some(*attestor)
 }
 
 /// Does `sig` sign `record` as transaction `nonce` of `account`, with the
@@ -149,21 +253,34 @@ pub fn verify(
     record: &[u8],
     sig: &[u8],
 ) -> bool {
-    if sig.len() != SIG_LEN || pos >= KEY_SLOTS {
-        return false;
+    sig.len() == SIG_LEN && implied(rollup, account, nonce, pos, record, sig) == Some(*key)
+}
+
+/// The key commitment under which `sig` signs `record` with the one-time key
+/// at `pos`, or `None` if it has no such length.
+pub fn implied(
+    rollup: &[u8],
+    account: u64,
+    nonce: u64,
+    pos: u64,
+    record: &[u8],
+    sig: &[u8],
+) -> Option<Hash> {
+    let depth = (sig.len() / N).checked_sub(2 + LEN)?;
+    if sig.len() != sig_len(depth) {
+        return None;
     }
     let n: Vec<Node> = sig.chunks(N).map(|c| c.try_into().unwrap()).collect();
     let (ps, r) = (&n[0], &n[1]);
     let d = digest(ps, r, rollup, account, nonce, record);
-    let Some(mut acc) = wots::pk_from_sig::<Sha256>(&n[2..2 + LEN], ps, &addr(pos), &d) else {
-        return false;
-    };
+    let mut acc = wots::pk_from_sig::<Sha256>(&n[2..2 + LEN], ps, &addr(pos), &d)?;
+    let mut i = pos;
     for (l, sib) in n[2 + LEN..].iter().enumerate() {
-        let i = pos >> l;
         let (a, b) = if i & 1 == 0 { (&acc, sib) } else { (sib, &acc) };
-        acc = key_node(ps, l as u64 + 1, i >> 1, a, b);
+        i >>= 1;
+        acc = key_node(ps, l as u64 + 1, i, a, b);
     }
-    commitment(ps, &acc) == *key
+    Some(commitment(ps, &acc))
 }
 
 #[cfg(test)]
@@ -196,6 +313,40 @@ mod tests {
             k.sign(b"roll", 7, 0, KEY_SLOTS, b"record"),
             Err(SignError::Exhausted)
         );
+    }
+
+    #[test]
+    fn attestors_sign_each_return_once() {
+        let who = [3; 32];
+        for depth in [0, 1, 4] {
+            let mut a = AttestorKey::new(&who, b"roll", depth);
+            let key = a.commitment();
+            for i in 0..1 << depth {
+                let s = a.sign(i, &[7; 32], 5).unwrap();
+                assert_eq!(s.len(), sig_len(depth));
+                assert!(verify_return(&key, b"roll", i, &[7; 32], 5, &s));
+                assert!(!verify_return(&key, b"rolm", i, &[7; 32], 5, &s));
+                assert!(!verify_return(&key, b"roll", i + 1, &[7; 32], 5, &s));
+                assert!(!verify_return(&key, b"roll", i, &[8; 32], 5, &s));
+                assert!(!verify_return(&key, b"roll", i, &[7; 32], 6, &s));
+                assert!(!verify_return(&[0; 32], b"roll", i, &[7; 32], 5, &s));
+                // Nor as anything an account signs.
+                let record = return_record(&[7; 32], 5);
+                assert!(!verify(&key, b"roll", 0, i, i, &record, &s));
+                // Another depth, or bytes too many or too few.
+                for (n, cut) in [(16, 0), (0, 16), (1, 0), (0, 1), (0, s.len())] {
+                    let t = [&s[..s.len() - cut], &vec![0; n]].concat();
+                    assert!(!verify_return(&key, b"roll", i, &[7; 32], 5, &t));
+                }
+                // Twice is the same bytes, but never two returns.
+                assert_eq!(a.sign(i, &[7; 32], 5), Ok(s));
+                assert_eq!(a.sign(i, &[7; 32], 6), Err(SignError::PositionUsed));
+            }
+            let next = a.sign(1 << depth, &[7; 32], 5);
+            assert_eq!(next, Err(SignError::Exhausted));
+            let other = AttestorKey::new(&who, b"rolm", depth);
+            assert_ne!(other.commitment(), key, "a key for each rollup");
+        }
     }
 
     #[test]

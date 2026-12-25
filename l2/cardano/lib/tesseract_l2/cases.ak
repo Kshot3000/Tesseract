@@ -383,6 +383,10 @@ test answer_group_junk() fail {
   refuses(vectors.answer_group_junk())
 }
 
+test answer_deep_key() fail {
+  refuses(vectors.answer_deep_key())
+}
+
 test fraud_in_the_middle() {
   accepts(vectors.fraud_in_the_middle())
 }
@@ -581,6 +585,18 @@ test return_missing_blank() fail {
 
 test return_bent() fail {
   refuses(vectors.return_bent())
+}
+
+test return_path_shorter() fail {
+  refuses(vectors.return_path_shorter())
+}
+
+test return_path_longer() fail {
+  refuses(vectors.return_path_longer())
+}
+
+test return_path_ragged() fail {
+  refuses(vectors.return_path_ragged())
 }
 
 test return_other_amount() fail {

@@ -4,7 +4,6 @@
 //
 //     npm run compile && npm run simulate
 import { readFileSync } from 'node:fs';
-import { returnDigest } from './return.mjs';
 import * as RT from '@midnight-ntwrk/compact-runtime';
 import { Contract, ledger, pureCircuits } from '../managed/exit/contract/index.js';
 
@@ -123,10 +122,6 @@ const kept = L().returns.lookup(BigInt(back.index));
 check(
   L().returnCount === 2n && hex(kept.key) === back.key && kept.amount === BigInt(back.amount),
   'returns are numbered in order',
-);
-check(
-  hex(returnDigest(back.rollup, back.index, hex(kept.key), kept.amount)) === back.digest,
-  'attestors sign what the Rust reference signs',
 );
 
 console.log(failures === 0 ? 'all checks passed' : `${failures} checks FAILED`);

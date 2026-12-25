@@ -100,10 +100,8 @@
     }
   ],
   "return": {
-    "rollup": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
     "index": 1,
     "key": "cececececececececececececececececececececececececececececececece",
-    "amount": 3000000,
-    "digest": "942746c7266da88f831887520985bd9fbfd60ae79fddea1aa2642680a59fa166"
+    "amount": 3000000
   }
 }

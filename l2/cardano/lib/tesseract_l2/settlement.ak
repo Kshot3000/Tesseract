@@ -3,15 +3,15 @@
 
 use aiken/builtin.{
   append_bytearray, cons_bytearray, index_bytearray, length_of_bytearray,
-  serialise_data, sha2_256, slice_bytearray, verify_ed25519_signature,
+  serialise_data, sha2_256, slice_bytearray,
 }
 use aiken/collection/list
 use tesseract_l2/hash.{h1, prefix, u64}
-use tesseract_l2/key.{sig_len}
+use tesseract_l2/key.{sig_len, verify}
 use tesseract_l2/merkle.{depth_for, empty_leaf, fold, root_of}
 use tesseract_l2/state.{
   Context, Invalid, State, Valid, Witness, group, half_tree, inbox_leaf,
-  max_record, min_amount, signed_by, state_root, step, tree_depth,
+  max_record, min_amount, signed_by, state_root, step, tree_depth, tree_size,
   withdrawal_leaf,
 } as l2
 
@@ -32,8 +32,6 @@ const max_steps: Int = 1024
 const max_entry: Int = 32 + group * max_record
 
 const step_prefix: ByteArray = prefix("tesseract/l2/step")
-
-const return_prefix: ByteArray = prefix("tesseract/l2/return")
 
 const batch_prefix: ByteArray = prefix("tesseract/l2/batch")
 
@@ -397,11 +395,13 @@ fn min(a: Int, b: Int) -> Int {
   }
 }
 
-/// How many attestors signed. There is one signature per attestor, in order,
+/// How many attestors signed return number `index`. There is one signature per attestor, in order,
 /// empty if there is none; one that is there must verify.
 fn attested(
   attestors: List<ByteArray>,
-  digest: ByteArray,
+  rollup: ByteArray,
+  index: Int,
+  payload: ByteArray,
   sigs: List<ByteArray>,
 ) -> Int {
   when attestors is {
@@ -411,11 +411,12 @@ fn attested(
     }
     [key, ..others] -> {
       expect [sig, ..rest] = sigs
-      let n = attested(others, digest, rest)
+      let n = attested(others, rollup, index, payload, rest)
       if sig == "" {
         n
       } else {
-        expect verify_ed25519_signature(key, digest, sig)
+        // No account has the number `tree_size`, so this is not an account's.
+        expect verify(key, rollup, tree_size, index, index, payload, sig)
         n + 1
       }
     }
@@ -596,11 +597,8 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
       let returned = s.returned + amount
       expect returned <= s.finalized.to_midnight
       let payload = append_bytearray(key, u64(amount))
-      let digest = h1(
-        return_prefix,
-        append_bytearray(env.rollup, append_bytearray(u64(s.returns), payload)),
-      )
-      expect attested(s.params.attestors, digest, sigs) >= s.params.quorum
+      expect
+        attested(s.params.attestors, env.rollup, s.returns, payload, sigs) >= s.params.quorum
       (
         Settlement {
           ..push_inbox(s, cons_bytearray(0, payload), path),

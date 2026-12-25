@@ -2,7 +2,7 @@
 //! model, the generated contract cases and the test runs all follow. They are
 //! not a recommendation for real funds.
 
-use crate::state::MIN_AMOUNT;
+use crate::state::{MIN_AMOUNT, TREE_DEPTH};
 
 const ADA: u64 = 1_000_000;
 const HOUR: u64 = 3_600_000;
@@ -35,3 +35,8 @@ pub const STALE: u64 = 72 * HOUR;
 /// keys. By role: the operator, a watcher, and someone who only uses the
 /// layer 2. Two, so that one lost key does not stop returns from Midnight.
 pub const QUORUM: u64 = 2;
+
+/// Depth of an attestor's key, which has a one-time key for each return from
+/// Midnight. 2^19 is as many deposits and returns as a rollup can ever take,
+/// so a key never runs out. Making one takes about a minute of processor time.
+pub const ATTESTOR_DEPTH: usize = TREE_DEPTH - 1;

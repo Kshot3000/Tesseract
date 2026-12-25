@@ -49,12 +49,15 @@ Behind an HTTPS proxy, set `NODE_USE_ENV_PROXY=1`.
    nothing there, DUST included.
 7. The receiver gives 4 of the 5 ada back for Carol, who is new to the layer 2.
    The receiver signs for the tokens and the operator's DUST pays the fee. Two
-   attestors sign the return for Cardano.
+   attestors sign the return for Cardano with their hash-based keys.
 8. The return is posted on Cardano and the next batch opens Carol's account.
 9. Carol withdraws to Cardano and is paid. The sequencer takes its bond back.
 
 The emulator goes on: someone steps in for a silent sequencer with a bond of
 their own, a demand nobody can answer reverts a batch, and a false batch falls
 behind nine others.
+
+Each attestor's Cardano key is made for this rollup and kept in
+`~/.tesseract-testnet/attestor-1` to `-3`, with a note of what it has signed.
 
 One operator plays every part here, attestors included.

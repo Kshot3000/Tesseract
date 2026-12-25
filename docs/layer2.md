@@ -11,8 +11,8 @@ one. Labels are the repository's: Proven, Cited, Measured, Conjectured, Gap.
 
 An optimistic rollup that settles on Cardano, with a way to Midnight and back.
 
-- **Hash-based ownership.** Moving funds inside the layer 2 needs a WOTS+
-  signature, never an elliptic-curve one.
+- **Hash-based signatures.** Moving funds inside the layer 2 needs a WOTS+
+  signature, never an elliptic-curve one. So does a return from Midnight.
 - **No fee for the user.** The operator pays both chains. A quota limits spam.
 - **No trust in the operator for safety.** A wrong batch is reverted by one
   Cardano transaction, and a user can force an exit through Cardano.
@@ -23,7 +23,7 @@ An optimistic rollup that settles on Cardano, with a way to Midnight and back.
 | Settlement contract | `l2/cardano/` (Aiken, Plutus V3) |
 | Midnight contract: paid out there, given back there | `l2/midnight/` (Compact) |
 
-The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 160
+The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 164
 contract cases and a Midnight state, and both contracts are tested against
 them.
 
@@ -116,10 +116,28 @@ to Midnight. The lovelace behind it stays locked on Cardano.
 
 **Back.** The holder gives tokens to the Midnight contract (`giveBack`),
 naming the key of a layer 2 account to open. The contract numbers these
-returns and cannot send the tokens on. The attestors sign each entry with
-Ed25519, and anyone may take the signatures to Cardano (`Return`). From there
-it is an ordinary deposit: the next batch must take it in, and it opens a new
-account. Nothing moves on Cardano, because the lovelace never left.
+returns and cannot send the tokens on. The attestors sign each entry, and
+anyone may take the signatures to Cardano (`Return`). From there it is an
+ordinary deposit: the next batch must take it in, and it opens a new account.
+Nothing moves on Cardano, because the lovelace never left.
+
+**The attestors' keys are hash-based**, built like an account's (§2) but
+deeper. The Cardano contract checks them with the same code.
+
+- Return number `i` takes one-time key `i`. The contract takes each number
+  once and in order, so it needs no other record of which keys are used.
+- A key has 2^19 one-time keys, as many as the deposits and returns a rollup
+  can ever take. Making one takes about 14 seconds on 4 cores (**Measured**).
+- The signature covers the rollup, the number, the new account's key and the
+  amount. Where an account's signature has its account, this one has a number
+  that no account can have, so neither passes for the other.
+- **Signing two different returns with one number lets anyone forge a third
+  for that number.** The signing tool, `l2attestor`, writes down what it signs
+  first and refuses a second. An attestor needs one key for each rollup and
+  must never sign from two machines. Two attestors who break this let anyone
+  make up that one return. **Gap.**
+- On Midnight an attestor shows that it knows the secret behind a hash. That
+  proof is as strong as Midnight's proof system, which is classical.
 
 What the attestors are trusted with:
 
@@ -199,13 +217,14 @@ open for voting in August 2026
 | Timeout | 6.1% | 3.5% | 1,239 B |
 | Finalise | 4.3% | 2.5% | 782 B |
 | Claim | 6.9% | 3.7% | 1,409 B |
-| Return, three signatures | 5.4% | 4.5% | 926 B |
+| Return, two signatures | 32.6% | 21.0% | 2,581 B |
+| Return, three signatures | 46.0% | 29.7% | 3,506 B |
 | Lock a bond | 2.6% | 1.4% | 10 B |
 | Take a bond back | 3.0% | 1.7% | 4 B |
 | Hash chains and key path of the costliest possible signature, alone | 13.9% | 9.8% | |
 
-The script is 15,258 B compiled, so it is used by reference. Creating a rollup
-carries it whole, in a transaction of 16,211 B. There is little room left for
+The script is 15,249 B compiled, so it is used by reference. Creating a rollup
+carries it whole, in a transaction of 16,203 B. There is little room left for
 more rules in one script.
 
 **Size (Measured).** 820 transfers of 25 ada take 14,853 bytes, 18.1 each, and
@@ -291,11 +310,16 @@ a transaction into Cardano within the window. There is no written proof.
 
 Not claimed:
 
-- **Not quantum-safe end to end.** Hash-based keys protect ownership inside
-  the layer 2. Cardano's and Midnight's signatures, Midnight's proofs and the
-  attestors' signatures are classical, deposits come from classical wallets and
-  exits go to classical addresses. An attacker who can rewrite Cardano can
-  rewrite this.
+- **Not quantum-safe end to end.** Every signature the layer 2 itself relies
+  on is hash-based: its users' and, for returns, its attestors'. The chains
+  under it are not. Cardano's and Midnight's signatures and Midnight's proofs
+  are classical, deposits come from classical wallets and exits go to classical
+  addresses. An attacker who can rewrite Cardano can rewrite this, and only
+  those networks can change that.
+- **Not the largest hash size.** Keys use 16-byte hashes, as the smallest
+  parameter sets of NIST's hash-based standard do (**Cited**:
+  [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final)). Larger ones would
+  make every signature and proof bigger and have not been tried.
 - **Not decentralised.** There is one sequencer. Choosing sequencers with
   Tesseract's private leader election is a possible later step, and would
   bring its proof Gaps with it.

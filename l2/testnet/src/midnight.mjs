@@ -364,7 +364,7 @@ async function preview() {
   if (now.returnCount !== 1n || back.key !== l2.returnKey || entry.amount !== amount)
     throw new Error('the ledger does not show the return');
   results.return = {
-    ...back, sigs: s.attestors.map((x, i) => (i === 1 ? '-' : signReturn(x, results.rollup, back))),
+    ...back, sigs: [0, 1, 2].map((i) => (i === 1 ? '-' : signReturn(DIR, i, results.rollup, back))),
   };
   results.finished = new Date().toISOString();
   write('preview-run.json', results);

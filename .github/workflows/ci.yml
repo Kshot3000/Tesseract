@@ -93,7 +93,7 @@ jobs:
       - name: The whole Cardano run in an emulator
         run: |
           export PATH="/tmp/aiken/node_modules/.bin:$PATH"
-          cargo build --locked --release --manifest-path l2/Cargo.toml --bin l2node
+          cargo build --locked --release --manifest-path l2/Cargo.toml --bins
           (cd l2/cardano && aiken build -t silent)
           cd l2/testnet
           npm ci

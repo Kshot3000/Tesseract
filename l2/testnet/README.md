@@ -19,7 +19,7 @@ Before any of them:
 
 ```sh
 npm ci
-cargo build --release --manifest-path ../Cargo.toml --bin l2node
+cargo build --release --manifest-path ../Cargo.toml --bins
 (cd ../cardano && aiken build -t silent)     # Aiken 1.1.24
 npm run compile                              # compactc 0.37.0, for Midnight
 docker run -d -p 127.0.0.1:6300:6300 midnightntwrk/proof-server:9.0.2

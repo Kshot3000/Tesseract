@@ -9,7 +9,6 @@ publish = false
 
 [dependencies]
 tesseract = { path = ".." }
-ed25519-dalek = "2"
 
 # Its own workspace, so the Tesseract crate and its CI stay as they are.
 [workspace]

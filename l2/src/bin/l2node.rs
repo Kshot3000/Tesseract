@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 
 use tesseract_l2::defaults;
-use tesseract_l2::hash::{h, hex, Hash};
+use tesseract_l2::hash::{fixed, h, hex, unhex, Hash};
 use tesseract_l2::key::AccountKey;
 use tesseract_l2::ledger::Ledger;
 use tesseract_l2::plutus;
@@ -56,22 +56,6 @@ struct Node {
     queue: Vec<Signed>,
     /// The state after the queue, for signing.
     ahead: Ledger,
-}
-
-fn unhex(s: &str) -> Res<Vec<u8>> {
-    if s.len() % 2 != 0 || !s.is_ascii() {
-        return Err(format!("not hex: {s}"));
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|e| e.to_string()))
-        .collect()
-}
-
-fn fixed<const N: usize>(s: &str) -> Res<[u8; N]> {
-    unhex(s)?
-        .try_into()
-        .map_err(|_| format!("expected {N} bytes: {s}"))
 }
 
 fn num(s: &str) -> Res<u64> {

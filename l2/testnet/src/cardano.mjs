@@ -9,19 +9,22 @@
 // A Preprod run that stops can be started again: it replays the steps whose
 // transactions landed and goes on. Results: results/preprod-run.json.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import {
   CML, Constr, Data, Emulator, Koios, Lucid, applyDoubleCborEncoding, applyParamsToScript, credentialToAddress,
   getAddressDetails, validatorToAddress, validatorToScriptHash,
 } from '@lucid-evolution/lucid';
-import { signReturn, verifyingKey } from './attestors.mjs';
+import { attestorKey, signReturn } from './attestors.mjs';
 import { DIR, cardanoAddress, midnightKeys, secrets } from './wallets.mjs';
 
 const mode = process.argv[2];
 if (mode !== 'emulator' && mode !== 'preprod') throw new Error('usage: cardano.mjs <emulator|preprod>');
 const live = mode === 'preprod';
+// Emulated rollups all have one id, so their attestors start afresh.
+const ATTESTORS = live ? DIR : mkdtempSync(join(tmpdir(), 'tesseract-attestors-'));
 const here = (p) => new URL(p, import.meta.url).pathname;
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -193,7 +196,7 @@ const payeeHolds = async () => (await lucid.utxosAt(payee)).reduce((n, u) => n +
 if (!state.init) {
   const seed = await fetchOne(state.seed, operator);
   const [from, to] = interval();
-  const init = `init ${policy} ${keyHash(operator)} ${s.attestors.map(verifyingKey).join(' ')} ${PARAMS.quorum} ${PARAMS.window} ${PARAMS.response} ${PARAMS.stale} ${PARAMS.bond} ${PARAMS.demand} ${to} ${s.l2Users}`;
+  const init = `init ${policy} ${keyHash(operator)} ${[0, 1, 2].map((i) => attestorKey(ATTESTORS, i, policy)).join(' ')} ${PARAMS.quorum} ${PARAMS.window} ${PARAMS.response} ${PARAMS.stale} ${PARAMS.bond} ${PARAMS.demand} ${to} ${s.l2Users}`;
   const { datum } = await ask(init);
   const tx = await lucid.newTx()
     .collectFrom([seed])
@@ -340,7 +343,7 @@ const PREVIEW = here('../results/preview-run.json');
 let back;
 if (!live) {
   back = { index: 0, key: returnKey, amount: 4n * ADA };
-  back.sigs = [0, 2].reduce((l, i) => l.with(i, signReturn(s.attestors[i], policy, back)), ['-', '-', '-']);
+  back.sigs = [0, 2].reduce((l, i) => l.with(i, signReturn(ATTESTORS, i, policy, back)), ['-', '-', '-']);
 } else {
   const midnight = existsSync(PREVIEW) ? JSON.parse(readFileSync(PREVIEW, 'utf8')) : {};
   if (midnight.settlement !== address || !midnight.return) {

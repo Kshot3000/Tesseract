@@ -1,13 +1,12 @@
-//// Account signatures: one WOTS+ one-time key (n = 16, w = 16, 35 chains)
-//// under a Merkle tree of 1,024, as `l2/src/key.rs`.
+//// Account and attestor signatures: one WOTS+ one-time key (n = 16, w = 16,
+//// 35 chains) under a Merkle tree, as `l2/src/key.rs`. An account's tree has
+//// 1,024 of them.
 
 use aiken/builtin.{
   append_bytearray, index_bytearray, length_of_bytearray, sha2_256,
   slice_bytearray,
 }
 use tesseract_l2/hash.{prefix, u64}
-
-pub const key_depth: Int = 10
 
 pub const key_slots: Int = 1024
 
@@ -128,10 +127,11 @@ fn climb(
   index: Int,
   acc: ByteArray,
 ) -> ByteArray {
-  if level == key_depth {
+  let at = 592 + 16 * level
+  if at >= length_of_bytearray(sig) {
     acc
   } else {
-    let sib = slice_bytearray(592 + 16 * level, 16, sig)
+    let sib = slice_bytearray(at, 16, sig)
     let addr = append_bytearray(u64(level + 1), u64(index / 2))
     let pair = if index % 2 == 0 {
       append_bytearray(acc, append_bytearray(len16, sib))
@@ -156,7 +156,9 @@ fn climb(
 }
 
 /// Does `sig` sign `record` as transaction `nonce` of `account`, with the
-/// one-time key at `pos` of the key committed to by `key`?
+/// one-time key at `pos` of the key committed to by `key`? The signature says
+/// how deep the key's tree is. That is safe: a node's hash holds its level, so
+/// a tree has one depth for its root.
 pub fn verify(
   key: ByteArray,
   rollup: ByteArray,
@@ -166,27 +168,23 @@ pub fn verify(
   record: ByteArray,
   sig: ByteArray,
 ) -> Bool {
-  if length_of_bytearray(sig) != sig_len || pos >= key_slots {
-    False
-  } else {
-    let ps = slice_bytearray(0, 16, sig)
-    let digest = trunc(
-      sha2_256(
-        msg_prefix
-          |> append_bytearray(ps)
-          |> append_bytearray(len16)
-          |> append_bytearray(u64(account))
-          |> append_bytearray(u64(nonce))
-          |> append_bytearray(len16)
-          |> append_bytearray(slice_bytearray(16, 16, sig))
-          |> append_bytearray(u64(length_of_bytearray(rollup)))
-          |> append_bytearray(rollup)
-          |> append_bytearray(u64(length_of_bytearray(record)))
-          |> append_bytearray(record),
-      ),
-    )
-    key == implied_key(sig, ps, digest, pos)
-  }
+  let ps = slice_bytearray(0, 16, sig)
+  let digest = trunc(
+    sha2_256(
+      msg_prefix
+        |> append_bytearray(ps)
+        |> append_bytearray(len16)
+        |> append_bytearray(u64(account))
+        |> append_bytearray(u64(nonce))
+        |> append_bytearray(len16)
+        |> append_bytearray(slice_bytearray(16, 16, sig))
+        |> append_bytearray(u64(length_of_bytearray(rollup)))
+        |> append_bytearray(rollup)
+        |> append_bytearray(u64(length_of_bytearray(record)))
+        |> append_bytearray(record),
+    ),
+  )
+  key == implied_key(sig, ps, digest, pos)
 }
 
 /// The key commitment under which `sig` signs `digest` at `pos`.

@@ -7,10 +7,8 @@
 
 use std::collections::HashMap;
 
-use ed25519_dalek::{Signature, VerifyingKey};
-
 use crate::hash::{h, Hash};
-use crate::key::SIG_LEN;
+use crate::key::{verify_return, SIG_LEN};
 use crate::plutus;
 use crate::smt::{self, empty_leaf, node, Smt};
 use crate::state::{
@@ -31,9 +29,9 @@ pub const MAX_VALIDITY_MS: u64 = 3_600_000;
 pub struct Params {
     /// Payment key hash that may commit while the rollup makes progress.
     pub sequencer: [u8; 28],
-    /// Ed25519 keys whose word is taken for what happened on Midnight, and
+    /// `AttestorKey` commitments of those whose word is taken for what happened on Midnight, and
     /// how many of them must agree.
-    pub attestors: [[u8; 32]; 3],
+    pub attestors: [Hash; 3],
     pub quorum: u64,
     /// How long a batch can have its signatures demanded, in ms.
     pub window: u64,
@@ -155,27 +153,26 @@ pub fn steps_root(entries: &[Vec<u8>]) -> Hash {
     level[0]
 }
 
-/// What an attestor signs for return number `index` from Midnight.
-pub fn return_digest(rollup: &[u8], index: u64, key: &Hash, amount: u64) -> Hash {
-    h(
-        "tesseract/l2/return",
-        &[&[rollup, &index.to_le_bytes(), key, &amount.to_le_bytes()].concat()],
-    )
-}
-
-/// How many attestors signed. `sigs[i]` belongs to attestor `i`, and is empty
-/// if there is none; one that is there must verify.
-fn attested(attestors: &[[u8; 32]; 3], digest: &Hash, sigs: &[Vec<u8>]) -> Result<u64, Rejected> {
+/// How many attestors signed return number `index` from Midnight. `sigs[i]`
+/// belongs to attestor `i`, and is empty if there is none; one that is there
+/// must verify.
+fn attested(
+    attestors: &[Hash; 3],
+    rollup: &[u8],
+    index: u64,
+    (key, amount): (&Hash, u64),
+    sigs: &[Vec<u8>],
+) -> Result<u64, Rejected> {
     ensure(sigs.len() == 3, "one signature or blank per attestor")?;
     let mut n = 0;
-    for (key, sig) in attestors.iter().zip(sigs) {
+    for (attestor, sig) in attestors.iter().zip(sigs) {
         if sig.is_empty() {
             continue;
         }
-        let ok = VerifyingKey::from_bytes(key)
-            .and_then(|k| k.verify_strict(digest, &Signature::from_slice(sig)?))
-            .is_ok();
-        ensure(ok, "attestor signature does not verify")?;
+        ensure(
+            verify_return(attestor, rollup, index, key, amount, sig),
+            "attestor signature does not verify",
+        )?;
         n += 1;
     }
     Ok(n)
@@ -761,11 +758,14 @@ impl Settlement {
                         <= u128::from(self.finalized.to_midnight),
                     "more than went to Midnight",
                 )?;
-                let digest = return_digest(&env.rollup, self.returns, key, *amount);
-                ensure(
-                    attested(&self.params.attestors, &digest, sigs)? >= self.params.quorum,
-                    "no quorum",
+                let signed = attested(
+                    &self.params.attestors,
+                    &env.rollup,
+                    self.returns,
+                    (key, *amount),
+                    sigs,
                 )?;
+                ensure(signed >= self.params.quorum, "no quorum")?;
                 s.push_inbox(&deposit_msg(key, *amount), path)?;
                 s.returns += 1;
                 s.returned += amount;

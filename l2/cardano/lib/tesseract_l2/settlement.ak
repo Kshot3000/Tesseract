@@ -7,12 +7,13 @@ use aiken/builtin.{
 }
 use aiken/collection/list
 use tesseract_l2/hash.{h1, prefix, u64}
-use tesseract_l2/key.{sig_len, verify}
+use tesseract_l2/key.{verify}
 use tesseract_l2/merkle.{Path, depth_for, empty_leaf, fold, root_of}
+use tesseract_l2/mldsa.{fact, signed_digest}
 use tesseract_l2/state.{
-  Context, Invalid, State, Valid, Witness, group, half_tree, inbox_leaf,
-  max_record, min_amount, signed_by, state_root, step, tree_depth, tree_size,
-  withdrawal_leaf,
+  Context, Everything, Invalid, Nothing, Signature, State, Valid, Witness, group,
+  half_tree, inbox_leaf, max_record, min_amount, needs, state_root, step,
+  tree_depth, withdrawal_leaf,
 } as l2
 
 pub const inbox_batch: Int = 64
@@ -169,7 +170,6 @@ pub type Action {
     record: Int,
     open: StepOpening,
     witness: Witness,
-    sig: ByteArray,
     asked: Asked,
     path: Path,
   }
@@ -208,8 +208,8 @@ pub type Env {
   from: Int,
   to: Int,
   signers: List<ByteArray>,
-  /// Names of the notice tokens it shows.
-  notices: List<ByteArray>,
+  /// Names of the notice and signature tokens it shows.
+  shown: List<ByteArray>,
 }
 
 /// Lovelace the action moves: into the contract, or out to a key hash.
@@ -345,7 +345,7 @@ fn noticed(
       ]
       expect
         list.has(
-          env.notices,
+          env.shown,
           notice_token(at, h1(notice_prefix, serialise_data(said))),
         )
       expect env.from >= at + s.params.notice
@@ -461,8 +461,7 @@ fn attested(
       if sig == "" {
         n
       } else {
-        // No account has the number `tree_size`, so this is not an account's.
-        expect verify(key, rollup, tree_size, index, index, payload, sig)
+        expect verify(key, rollup, index, payload, sig)
         n + 1
       }
     }
@@ -480,8 +479,19 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
     }
     Force { msg, path } -> {
       let len = length_of_bytearray(msg)
-      expect len > 1 + sig_len && len <= 1 + sig_len + max_record
+      expect len > 41 && len <= 41 + max_record
       expect index_bytearray(msg, 0) == 1
+      expect
+        list.has(
+          env.shown,
+          fact(
+            slice_bytearray(1, 32, msg),
+            // The nonce and the record follow the key.
+            signed_digest(
+              append_bytearray(env.rollup, slice_bytearray(33, len, msg)),
+            ),
+          ),
+        )
       (push_inbox(s, msg, path), Still)
     }
     Commit { entries, post, old, path } -> {
@@ -564,18 +574,23 @@ pub fn apply(s: Settlement, env: Env, action: Action) -> (Settlement, Funds) {
       let b = Batch { ..b, demands_root, open_demands: b.open_demands + 1 }
       (amend(s, batch, b), In(s.params.demand))
     }
-    Answer { batch, step, record, open, witness, sig, asked, path } -> {
+    Answer { batch, step, record, open, witness, asked, path } -> {
       let b = pending(s, batch)
       expect opens(b, step, open)
       expect
-        signed_by(
-          open.pre,
-          context(b, env.rollup),
-          entry_records(open.entry),
-          record,
-          witness,
-          sig,
-        )
+        when
+          needs(
+            open.pre,
+            context(b, env.rollup),
+            entry_records(open.entry),
+            record,
+            witness,
+          )
+        is {
+          Nothing -> True
+          Everything -> False
+          Signature { key, digest } -> list.has(env.shown, fact(key, digest))
+        }
       expect env.to <= asked.deadline
       let demands_root = replace(
         b.demands_root,

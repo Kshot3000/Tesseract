@@ -2,8 +2,9 @@
 
 use crate::hash::Hash;
 use crate::ledger::{Inbox, Ledger};
+use crate::mldsa;
 use crate::settlement::{entry, Action, Batch, Batches, Notice, Rejected, Settlement, StepOpening};
-use crate::state::{self, Context, Outcome, Record, Witness, GROUP};
+use crate::state::{self, Context, Needs, Outcome, Record, Witness, GROUP};
 
 /// A batch ready to post, and the signatures its author must be able to show:
 /// `sigs[i][j]` belongs to record `j` of step `i`, empty for inbox messages.
@@ -27,7 +28,11 @@ pub fn authorised(
 ) -> bool {
     let w = ledger.witness(ctx, record, inbox);
     Record::decode(record).is_some()
-        && state::signed_by(&ledger.state, ctx, record, 0, &w, sig) == Ok(true)
+        && match state::needs(&ledger.state, ctx, record, 0, &w) {
+            Ok(Needs::Nothing) => true,
+            Ok(Needs::Signature { key, digest }) => mldsa::signer(&digest, sig) == Some(key),
+            _ => false,
+        }
 }
 
 /// Apply `records` (with their signatures) to `ledger` as one batch, leaving

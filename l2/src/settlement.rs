@@ -8,12 +8,13 @@
 use std::collections::HashMap;
 
 use crate::hash::{h, Hash};
-use crate::key::{verify_return, SIG_LEN};
+use crate::key::verify_return;
+use crate::mldsa;
 use crate::plutus;
 use crate::smt::{self, empty_leaf, node, Smt};
 use crate::state::{
-    self, deposit_msg, inbox_leaf, withdrawal_leaf, Context, Outcome, State, Witness,
-    CHAIN_CARDANO, GROUP, HALF_TREE, MAX_RECORD, MIN_AMOUNT, TREE_DEPTH,
+    self, deposit_msg, inbox_leaf, withdrawal_leaf, Context, Needs, Outcome, State, Witness,
+    CHAIN_CARDANO, FORCED, GROUP, HALF_TREE, MAX_RECORD, MIN_AMOUNT, TREE_DEPTH,
 };
 
 /// Inbox messages a batch must consume when that many are waiting.
@@ -281,7 +282,8 @@ pub enum Action {
         amount: u64,
         path: Vec<Hash>,
     },
-    /// Post a signed transaction the sequencer must include.
+    /// Post a transaction the sequencer must include. `Env::shown` has the
+    /// token that says it is signed.
     Force { msg: Vec<u8>, path: Vec<Hash> },
     /// Post a batch: every entry, and the state it ends in. `old` is what is
     /// left over in its place.
@@ -299,14 +301,13 @@ pub enum Action {
         notice: Option<Notice>,
         path: Vec<Hash>,
     },
-    /// Give it.
+    /// Show it: `Env::shown` has the token that says so.
     Answer {
         batch: Box<BatchOpening>,
         step: u64,
         record: u64,
         open: Box<StepOpening>,
         witness: Box<Witness>,
-        sig: Vec<u8>,
         asked: Asked,
         path: Vec<Hash>,
     },
@@ -363,8 +364,8 @@ pub struct Env {
     pub to: u64,
     /// Key hashes the transaction names as signers.
     pub signers: Vec<[u8; 28]>,
-    /// Names of the notice tokens it shows.
-    pub notices: Vec<Hash>,
+    /// Names of the notice and signature tokens it shows.
+    pub shown: Vec<Hash>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -407,6 +408,14 @@ impl Env {
             .first()
             .copied()
             .ok_or(Rejected("nobody signed"))
+    }
+
+    /// Does it show that `key` signed `digest`?
+    fn signed(&self, key: &Hash, digest: &Hash) -> Result<(), Rejected> {
+        ensure(
+            self.shown.contains(&mldsa::fact(key, digest)),
+            "no such signature",
+        )
     }
 }
 
@@ -517,7 +526,7 @@ impl Settlement {
         };
         let hash = Notice::hash(owner, &b.steps_root, place, salt);
         ensure(
-            env.notices.contains(&Notice::token(*at, &hash)),
+            env.shown.contains(&Notice::token(*at, &hash)),
             "no such notice",
         )?;
         ensure(
@@ -617,9 +626,12 @@ impl Settlement {
             Action::Force { msg, path } => {
                 ensure(msg.first() == Some(&1), "not a forced transaction")?;
                 ensure(
-                    msg.len() > 1 + SIG_LEN && msg.len() <= 1 + SIG_LEN + MAX_RECORD,
+                    msg.len() > FORCED && msg.len() <= FORCED + MAX_RECORD,
                     "wrong length",
                 )?;
+                let nonce = u64::from_le_bytes(msg[33..FORCED].try_into().unwrap());
+                let digest = mldsa::digest(&env.rollup, nonce, &msg[FORCED..]);
+                env.signed(msg[1..33].try_into().unwrap(), &digest)?;
                 s.push_inbox(msg, path)?;
             }
             Action::Commit {
@@ -721,16 +733,18 @@ impl Settlement {
                 record,
                 open,
                 witness,
-                sig,
                 asked,
                 path,
             } => {
                 let mut b = self.pending(batch)?.clone();
                 let (_, records) = Self::open(&b, *step, open)?;
                 let ctx = Self::context(&b, &env.rollup);
-                let ok = state::signed_by(&open.pre, &ctx, records, *record, witness, sig)
-                    .map_err(|_| Rejected("bad witness"))?;
-                ensure(ok, "signature does not verify")?;
+                match state::needs(&open.pre, &ctx, records, *record, witness) {
+                    Err(_) => return Err(Rejected("bad witness")),
+                    Ok(Needs::Nothing) => {}
+                    Ok(Needs::Everything) => return Err(Rejected("nobody can sign it")),
+                    Ok(Needs::Signature { key, digest }) => env.signed(&key, &digest)?,
+                }
                 ensure(env.to <= asked.deadline, "too late")?;
                 b.demands_root = replace(
                     &b.demands_root,

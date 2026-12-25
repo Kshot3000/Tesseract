@@ -129,8 +129,21 @@ const settle = async () => {
   return true;
 };
 const send = async (what, built, expires, changes, command, key) => {
-  const signing = built.sign.withWallet();
-  const signed = await (key ? signing.sign.withPrivateKey(key) : signing).complete();
+  // The wallet signs only for the outputs Koios says it has, and Koios can be
+  // behind. So check that the operator's signature is there.
+  const signs = (tx) => {
+    const w = tx.toTransaction().witness_set().vkeywitnesses();
+    return Array.from({ length: w?.len() ?? 0 }, (_, i) => w.get(i).vkey().hash().to_hex());
+  };
+  let signed;
+  for (let i = 0; ; i++) {
+    const signing = built.sign.withWallet();
+    signed = await (key ? signing.sign.withPrivateKey(key) : signing).complete();
+    if (signs(signed).includes(keyHash(operator))) break;
+    if (i === 4) throw new Error(`${what}: the wallet did not sign`);
+    console.log('  the wallet did not sign, trying again');
+    await sleep(10 * SECOND);
+  }
   const hash = signed.toHash();
   const m = { ...measure(signed), bytes: signed.toCBOR().length / 2 };
   console.log(`${what}\n  ${hash}  ${m.bytes} B, fee ${m.fee}, mem ${m.mem}, steps ${m.steps}`);
@@ -178,6 +191,8 @@ const code = (name) =>
   applyDoubleCborEncoding(blueprint.validators.find((v) => v.title === `rollup.${name}`).compiledCode);
 const noticeScript = { type: 'PlutusV3', script: code('notice.mint') };
 const notices = validatorToScriptHash(noticeScript);
+const signatureScript = { type: 'PlutusV3', script: code('signature.mint') };
+const signatures = validatorToScriptHash(signatureScript);
 if (!state.seed) {
   if (!(await lucid.wallet().getUtxos()).length) throw new Error(`nothing to spend: fund ${operator}`);
   const [from, to] = interval();
@@ -189,7 +204,7 @@ if (!state.seed) {
 }
 const script = {
   type: 'PlutusV3',
-  script: applyParamsToScript(code('rollup.spend'), [new Constr(0, [state.seed.txHash, BigInt(state.seed.outputIndex)]), notices]),
+  script: applyParamsToScript(code('rollup.spend'), [new Constr(0, [state.seed.txHash, BigInt(state.seed.outputIndex)]), notices, signatures]),
 };
 const policy = validatorToScriptHash(script);
 const address = validatorToAddress(live ? 'Preprod' : 'Custom', script);
@@ -199,19 +214,24 @@ console.log(`settlement contract ${address}`);
 
 const payeeHolds = async () => (await lucid.utxosAt(payee)).reduce((n, u) => n + u.assets.lovelace, 0n);
 
-// Publish the script, without spending the output it is named by. It is too
-// long to go along with anything else.
-if (!state.script) {
+// Publish the scripts, without spending the output the rollup is named by. Each
+// is too long to go along with anything else.
+for (const [name, what, published] of [
+  ['signatureScript', 'publish the check of a signature', signatureScript],
+  ['script', 'publish the settlement script', script],
+]) {
+  if (state[name]) continue;
   const [from, to] = interval();
   const others = (await lucid.wallet().getUtxos()).filter(
     (u) => u.txHash !== state.seed.txHash || u.outputIndex !== state.seed.outputIndex);
   const tx = await lucid.newTx()
-    .pay.ToAddressWithData(vault, undefined, {}, script)
+    .pay.ToAddressWithData(vault, undefined, {}, published)
     .validFrom(from).validTo(to)
     .complete({ presetWalletInputs: others });
-  await send('publish the script', tx, to, (script) => ({ script }));
+  await send(what, tx, to, (at) => ({ [name]: at }));
 }
 const scriptUtxo = await fetchOne(state.script, vault);
+const signatureUtxo = await fetchOne(state.signatureScript, vault);
 
 // Mint the token with the genesis record.
 if (!state.init) {
@@ -273,6 +293,43 @@ const notice = async (what, line) => {
   // It counts from the end of its transaction's interval.
   if (skip === 0) await until(state.notice.to + PARAMS.notice + (live ? BEHIND : 0));
 };
+// The two halves of the check of the signature that `line` needs. Each makes a
+// token, the second one only if it sees the first's.
+const check = async (what, line) => {
+  const full = `prove ${line}`;
+  for (const [half, order] of [['first', 'first'], ['second', 'other']]) {
+    if (done()) continue;
+    const proof = await ask(full);
+    const name = { first: proof.half, second: proof.fact }[half];
+    const seen = half === 'second' ? [await fetchOne(state.half, vault)] : [];
+    const [from, to] = interval();
+    const build = ({ redeemer = proof[half], token = name, show = seen } = {}) => {
+      const assets = { [signatures + token]: 1n };
+      return lucid.newTx()
+        .mintAssets(assets, redeemer)
+        .readFrom([signatureUtxo, ...show])
+        .pay.ToAddress(vault, assets)
+        .validFrom(from).validTo(to)
+        .complete({ localUPLCEval: true });
+    };
+    if (!live) {
+      // One bit of each of its fields.
+      const { index, fields } = Data.from(proof[half]);
+      for (const [i, field] of fields.entries()) {
+        if (typeof field !== 'string') continue;
+        const bent = (parseInt(field[1], 16) ^ 1).toString(16);
+        await refused(`field ${i} of the ${half} half with a bit turned`, () => build({
+          redeemer: Data.to(new Constr(index, fields.with(i, field[0] + bent + field.slice(2)))),
+        }));
+      }
+      await refused('a token of another signature', () => build({ token: 'ee'.repeat(32) }));
+      if (half === 'first') await refused('half a check for the whole', () => build({ token: proof.fact }));
+      else await refused('the second half without the first', () => build({ show: [] }));
+    }
+    await send(`${what}: the ${order} half of its check`, await build(), to,
+      (at) => ({ [half === 'first' ? 'half' : 'signed']: at }), full);
+  }
+};
 const act = async (what, line) => {
   if (done()) return;
   const [from, to] = interval();
@@ -289,7 +346,9 @@ const act = async (what, line) => {
   const action = Data.from(reply.redeemer);
   const noticeAt = { demand: 3, fraud: 5 }[verb];
   const noticed = noticeAt !== undefined && action.fields[noticeAt].index === 0;
-  const shown = noticed ? [await fetchOne(state.notice.at, watcher)] : [];
+  const signed = ['force', 'answer'].includes(verb);
+  const shown = noticed ? [await fetchOne(state.notice.at, watcher)]
+    : signed ? [await fetchOne(state.signed, vault)] : [];
   const paidTo = reply.out && credentialToAddress(live ? 'Preprod' : 'Custom', { type: 'Key', hash: reply.key_hash });
   const build = ({
     datum = reply.datum, redeemer = reply.redeemer, kept = 0n, short = 0n, signer = author.address, tagged = state.at,
@@ -319,6 +378,11 @@ const act = async (what, line) => {
       await other(key, amount, path, [sigs[0], sigs[0], '']);
       await other(key, amount + 1n, path, sigs);
       await other('ee'.repeat(32), amount, path, sigs);
+    }
+    if (signed) {
+      await refused('a signature nobody checked', () => build({ seen: [] }));
+      const half = await fetchOne(state.half, vault);
+      await refused('a signature that is half checked', () => build({ seen: [half] }));
     }
     if (noticed) {
       const told = (n) => Data.to(new Constr(action.index, action.fields.with(noticeAt, n)));
@@ -359,11 +423,13 @@ await say(`queue alice withdraw midnight ${receiver} ${5n * ADA}`);
 await say(`queue alice withdraw cardano ${to} ${10n * ADA}`);
 await act('batch 2: 16 transfers, a withdrawal to each chain', 'commit');
 await act('someone demands the signature of transfer 10', `demand ${keyHash(standIn)} 2 1 3`);
+await check('Bob\'s signature of it', 'answer 2 1 3');
 await act('the sequencer shows it', 'answer 2 1 3');
 await act('batch 3: 820 transfers with made-up balances', `commit-false 820 ${25n * ADA}`);
 await notice('a watcher gives notice of a proof', 'fraud');
 await act('the watcher\'s fraud proof reverts batch 3', `fraud ${keyHash(watcher)}`);
 await act('the sequencer locks another bond', `bond ${PARAMS.bond}`);
+await check('Bob\'s signature of an exit', `force bob withdraw cardano ${to} ${8n * ADA}`);
 await act('Bob forces an exit through Cardano', `force bob withdraw cardano ${to} ${8n * ADA}`);
 await windowOver();
 await act('batch 2 is final', 'finalize');

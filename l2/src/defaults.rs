@@ -2,7 +2,7 @@
 //! model, the generated contract cases and the test runs all follow. They are
 //! not a recommendation for real funds.
 
-use crate::state::{MIN_AMOUNT, TREE_DEPTH};
+use crate::state::TREE_DEPTH;
 
 const ADA: u64 = 1_000_000;
 const HOUR: u64 = 3_600_000;
@@ -13,10 +13,10 @@ const HOUR: u64 = 3_600_000;
 /// fraud could take, which no bond of a fixed size can.
 pub const BOND: u64 = 100 * ADA;
 
-/// What demanding a signature costs unless nobody can show it. An answer
-/// costs about 0.8 ada in fees, so this pays for it, and it is the least a
-/// payout can be.
-pub const DEMAND: u64 = MIN_AMOUNT;
+/// What demanding a signature costs unless nobody can show it. An answer takes
+/// three transactions, two of them to check an ML-DSA signature, which cost
+/// about 3 ada in fees together, so this pays for it.
+pub const DEMAND: u64 = 5 * ADA;
 
 /// How long a batch can be disputed, in ms. Long enough for someone who looks
 /// once a day, and for one who is crowded out of the contract for some hours.

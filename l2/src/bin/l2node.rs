@@ -15,6 +15,10 @@
 //!     queue <user> transfer <user> <lovelace>
 //!     queue <user> withdraw <cardano|midnight> <dest hex> <lovelace>
 //!     force <from> <to> <user> withdraw <cardano|midnight> <dest hex> <lovelace>
+//!     prove force <user> withdraw <cardano|midnight> <dest hex> <lovelace>
+//!     prove answer <batch> <step> <record>
+//!                                        what mints the token that `force` or
+//!                                        `answer` has to show, in two halves
 //!     commit <from> <to>                 inbox and queue, honestly
 //!     step-in <from> <to> <key hash>     the same, for a silent sequencer
 //!     commit-false <from> <to> <n> <lovelace>
@@ -41,13 +45,13 @@ use std::io::{self, BufRead, Write};
 
 use tesseract_l2::defaults;
 use tesseract_l2::hash::{fixed, h, hex, unhex, Hash};
-use tesseract_l2::key::AccountKey;
 use tesseract_l2::ledger::Ledger;
+use tesseract_l2::mldsa::{AccountKey, Proof};
 use tesseract_l2::plutus;
 use tesseract_l2::settlement::{
     demand_place, entry, fraud_place, Action, Env, Funds, Notice, Params, Settlement,
 };
-use tesseract_l2::sim::{cardano_dest, Rollup, User};
+use tesseract_l2::sim::{cardano_dest, Forced, Rollup, User};
 use tesseract_l2::state::{Outcome, Record, State, CHAIN_CARDANO, CHAIN_MIDNIGHT, GROUP};
 use tesseract_l2::watcher::Built;
 
@@ -55,6 +59,18 @@ type Res<T> = Result<T, String>;
 type Signed = (Vec<u8>, Vec<u8>);
 
 const CORRECT: &str = "every pending batch is correct";
+
+/// What the signature policy is given, and the names of the tokens it makes.
+fn proof(digest: &Hash, sig: &[u8]) -> Res<String> {
+    let p = Proof::new(digest, sig).ok_or("it does not sign that")?;
+    Ok(format!(
+        "{{\"first\":\"{}\",\"half\":\"{}\",\"second\":\"{}\",\"fact\":\"{}\"}}",
+        hex(&p.first.cbor()),
+        hex(&p.half),
+        hex(&p.second.cbor()),
+        hex(&p.fact)
+    ))
+}
 
 struct Node {
     r: Rollup,
@@ -120,7 +136,7 @@ impl Node {
             from: num(from)?,
             to: num(to)?,
             signers: vec![self.r.l1.params.sequencer],
-            notices: self.r.notices.clone(),
+            shown: self.r.tokens.clone(),
         })
     }
 
@@ -220,16 +236,29 @@ impl Node {
         })
     }
 
-    /// Sign as `name` on top of what is queued.
-    fn sign(&mut self, name: &str, a: &[&str]) -> Res<Signed> {
+    /// What `name` wants to send.
+    fn wish(&mut self, name: &str, a: &[&str]) -> Res<Record> {
         let from = self.user(name)?.index;
-        let rec = self.record(from, a)?;
-        let id = self.r.id.clone();
-        let ahead = self.ahead.clone();
-        if ahead.accounts.len() <= from as usize {
+        if self.ahead.accounts.len() <= from as usize {
             return Err(format!("{name}'s deposit is not in a batch yet"));
         }
+        self.record(from, a)
+    }
+
+    /// Sign as `name` on top of what is queued.
+    fn sign(&mut self, name: &str, a: &[&str]) -> Res<Signed> {
+        let rec = self.wish(name, a)?;
+        let id = self.r.id.clone();
+        let ahead = self.ahead.clone();
         Ok(self.user(name)?.sign(&id, &ahead, &rec))
+    }
+
+    /// The same, to go through Cardano.
+    fn forced(&mut self, name: &str, a: &[&str]) -> Res<Forced> {
+        let rec = self.wish(name, a)?;
+        let id = self.r.id.clone();
+        let ahead = self.ahead.clone();
+        Ok(self.user(name)?.force(&id, &ahead, &rec))
     }
 
     fn run(&mut self, line: &[&str]) -> Res<String> {
@@ -276,12 +305,19 @@ impl Node {
             }
             ["force", from, to, name, rest @ ..] => {
                 let env = self.env(from, to)?;
-                let (rec, sig) = self.sign(name, rest)?;
-                let a = self
-                    .r
-                    .force_as(&env, &rec, &sig)
-                    .map_err(|e| e.0.to_string())?;
+                let t = self.forced(name, rest)?;
+                let a = self.r.force_as(&env, &t).map_err(|e| e.0.to_string())?;
                 Ok(self.reply(&a))
+            }
+            ["prove", "force", name, rest @ ..] => {
+                let t = self.forced(name, rest)?;
+                proof(&t.digest, &t.sig)
+            }
+            ["prove", "answer", batch, step, record] => {
+                let at = (num(step)?, num(record)?);
+                let shown = self.r.evidence(num(batch)?, at);
+                let (digest, sig) = shown.map_err(|e| e.0.to_string())?;
+                proof(&digest, &sig)
             }
             ["commit", from, to] => {
                 let env = self.env(from, to)?;

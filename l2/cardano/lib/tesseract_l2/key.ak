@@ -1,6 +1,5 @@
-//// Account and attestor signatures: one WOTS+ one-time key (n = 16, w = 16,
-//// 35 chains) under a Merkle tree, as `l2/src/key.rs`. An account's tree has
-//// 1,024 of them.
+//// Attestor signatures: one WOTS+ one-time key (n = 16, w = 16, 35 chains)
+//// under a Merkle tree, as `l2/src/key.rs`.
 
 use aiken/builtin.{
   append_bytearray, index_bytearray, length_of_bytearray, sha2_256,
@@ -8,13 +7,12 @@ use aiken/builtin.{
 }
 use tesseract_l2/hash.{prefix, u64}
 
-pub const key_slots: Int = 1024
-
-pub const sig_len: Int = 752
-
 const len16: ByteArray = u64(16)
 
-/// The address of every account key: layer 2, period 0.
+/// Says in the digest that an attestor signs: 2^20.
+const attestor: ByteArray = u64(1048576)
+
+/// The address of every key: layer 2, period 0.
 const layer: ByteArray = append_bytearray(u64(2), u64(0))
 
 const f_prefix: ByteArray = append_bytearray(prefix("tesseract/hkes/f"), len16)
@@ -155,16 +153,14 @@ fn climb(
   }
 }
 
-/// Does `sig` sign `record` as transaction `nonce` of `account`, with the
-/// one-time key at `pos` of the key committed to by `key`? The signature says
+/// Does `sig` sign `record` as return number `index`, with the one-time key at
+/// that place of the key committed to by `key`? The signature says
 /// how deep the key's tree is. That is safe: a node's hash holds its level, so
 /// a tree has one depth for its root.
 pub fn verify(
   key: ByteArray,
   rollup: ByteArray,
-  account: Int,
-  nonce: Int,
-  pos: Int,
+  index: Int,
   record: ByteArray,
   sig: ByteArray,
 ) -> Bool {
@@ -174,8 +170,8 @@ pub fn verify(
       msg_prefix
         |> append_bytearray(ps)
         |> append_bytearray(len16)
-        |> append_bytearray(u64(account))
-        |> append_bytearray(u64(nonce))
+        |> append_bytearray(attestor)
+        |> append_bytearray(u64(index))
         |> append_bytearray(len16)
         |> append_bytearray(slice_bytearray(16, 16, sig))
         |> append_bytearray(u64(length_of_bytearray(rollup)))
@@ -184,7 +180,7 @@ pub fn verify(
         |> append_bytearray(record),
     ),
   )
-  key == implied_key(sig, ps, digest, pos)
+  key == implied_key(sig, ps, digest, index)
 }
 
 /// The key commitment under which `sig` signs `digest` at `pos`.

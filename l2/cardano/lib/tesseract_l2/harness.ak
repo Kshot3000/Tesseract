@@ -12,11 +12,12 @@ use cardano/transaction.{
 use tesseract_l2/contract
 use tesseract_l2/key
 use tesseract_l2/merkle.{empty_leaf, fold}
+use tesseract_l2/mldsa.{First, Half}
 use tesseract_l2/settlement.{
   Fraud, Funds, In, Out, Settlement, Still, genesis, notice_token,
 }
-use tesseract_l2/state.{Account, Context, Invalid, Rotate, debit, step}
-use tesseract_l2/vectors.{Case}
+use tesseract_l2/state.{Invalid, step}
+use tesseract_l2/vectors.{Case, Proof}
 
 const locked: Int = 500000000
 
@@ -32,9 +33,13 @@ const own_ref =
     output_index: 1,
   }
 
-/// The policy of notices, which the contract is told when it is made.
+/// The policies of notices and signatures, which the contract is told when it
+/// is made.
 const notices: ByteArray =
   #"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+
+const signatures: ByteArray =
+  #"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
 
 fn holding(policy: ByteArray, lovelace: Int) -> Value {
   assets.from_asset(policy, contract.token_name, 1)
@@ -91,9 +96,10 @@ fn build(case: Case, after: Data, funds: Funds) -> Transaction {
         ),
       },
     ],
+    // The contract looks for a name with either policy.
     reference_inputs: list.map(
-      case.env.notices,
-      fn(name) { shown(notices, name) },
+      case.env.shown,
+      fn(name) { shown(token_policy(case), name) },
     ),
     outputs,
     validity_range: interval.between(case.env.from, case.env.to),
@@ -101,8 +107,25 @@ fn build(case: Case, after: Data, funds: Funds) -> Transaction {
   }
 }
 
+/// Who makes the tokens this action asks for.
+fn token_policy(case: Case) -> ByteArray {
+  let tag = builtin.fst_pair(builtin.un_constr_data(case.action))
+  if tag == 1 || tag == 4 {
+    signatures
+  } else {
+    notices
+  }
+}
+
 fn run(case: Case, tx: Transaction) -> Bool {
-  contract.spend(notices, Some(case.before), case.action, own_ref, tx)
+  contract.spend(
+    notices,
+    signatures,
+    Some(case.before),
+    case.action,
+    own_ref,
+    tx,
+  )
 }
 
 pub fn accepts(case: Case) -> Bool {
@@ -461,7 +484,7 @@ test notice_as_built() {
 
 test notice_of_another_policy() fail {
   let case = vectors.fraud_more_bond_left()
-  expect [name] = case.env.notices
+  expect [name] = case.env.shown
   noticed_with(
     fn(tx) {
       Transaction { ..tx, reference_inputs: [shown(case.env.rollup, name)] }
@@ -532,9 +555,413 @@ test burn_notice() {
 }
 
 // ---------------------------------------------------------------------------
+// Signatures.
+
+test answer_with_a_token_of_another_policy() fail {
+  let case = vectors.answer()
+  expect Some((after, funds)) = case.after
+  expect [name] = case.env.shown
+  let tx = build(case, after, funds)
+  run(case, Transaction { ..tx, reference_inputs: [shown(policy, name)] })
+}
+
+fn proof(i: Int) -> Proof {
+  expect Some(p) = list.at(vectors.proofs(), i)
+  p
+}
+
+/// Mint the token `name` for `half` of a check, showing the token `other`.
+fn signs(half: Data, other: ByteArray, name: ByteArray) -> Bool {
+  contract.signature(
+    half,
+    signatures,
+    Transaction {
+      ..placeholder,
+      reference_inputs: [shown(signatures, other)],
+      mint: assets.from_asset(signatures, name, 1),
+    },
+  )
+}
+
+fn first(i: Int) -> Bool {
+  let p = proof(i)
+  signs(p.first, "", p.half)
+}
+
+fn second(i: Int) -> Bool {
+  let p = proof(i)
+  signs(p.second, p.half, p.fact)
+}
+
+test signature_first_0() {
+  first(0)
+}
+
+test signature_second_0() {
+  second(0)
+}
+
+test signature_first_1() {
+  first(1)
+}
+
+test signature_second_1() {
+  second(1)
+}
+
+test signature_first_2() {
+  first(2)
+}
+
+test signature_second_2() {
+  second(2)
+}
+
+test signature_first_3() {
+  first(3)
+}
+
+test signature_second_3() {
+  second(3)
+}
+
+test signature_half_missing() fail {
+  let p = proof(0)
+  signs(p.second, proof(1).half, p.fact)
+}
+
+test signature_half_of_another_policy() fail {
+  let p = proof(0)
+  contract.signature(
+    p.second,
+    signatures,
+    Transaction {
+      ..placeholder,
+      reference_inputs: [shown(notices, p.half)],
+      mint: assets.from_asset(signatures, p.fact, 1),
+    },
+  )
+}
+
+test signature_first_for_the_whole() fail {
+  let p = proof(0)
+  signs(p.first, p.half, p.fact)
+}
+
+/// It sorts after every other name.
+const max_name: ByteArray =
+  #"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+
+test signature_with_another_token() fail {
+  let p = proof(0)
+  contract.signature(
+    p.first,
+    signatures,
+    Transaction {
+      ..placeholder,
+      mint: assets.from_asset(signatures, p.half, 1)
+        |> assets.add(signatures, max_name, 1),
+    },
+  )
+}
+
+test signature_burned() {
+  contract.signature(
+    0,
+    signatures,
+    Transaction {
+      ..placeholder,
+      mint: assets.from_asset(signatures, "old", -1)
+        |> assets.add(signatures, "older", -2),
+    },
+  )
+}
+
+test signature_burned_and_minted() fail {
+  contract.signature(
+    0,
+    signatures,
+    Transaction {
+      ..placeholder,
+      mint: assets.from_asset(signatures, "old", -1)
+        |> assets.add(signatures, "new", 1),
+    },
+  )
+}
+
+/// `b` with one bit of byte `at` turned.
+fn bend(b: ByteArray, at: Int) -> ByteArray {
+  let x = builtin.index_bytearray(b, at)
+  let x = if x % 2 == 0 {
+    x + 1
+  } else {
+    x - 1
+  }
+  builtin.slice_bytearray(0, at, b)
+    |> builtin.append_bytearray(builtin.cons_bytearray(x, ""))
+    |> builtin.append_bytearray(builtin.slice_bytearray(at + 1, 9999, b))
+}
+
+/// `half` with its field number `field` changed.
+fn changed(half: Data, field: Int, change: fn(ByteArray) -> ByteArray) -> Data {
+  let Pair(tag, fields) = builtin.un_constr_data(half)
+  let fields = list.indexed_map(
+    fields,
+    fn(i, f) {
+      if i == field {
+        builtin.b_data(change(builtin.un_b_data(f)))
+      } else {
+        f
+      }
+    },
+  )
+  builtin.constr_data(tag, fields)
+}
+
+fn bent(half: Data, field: Int, at: Int) -> Data {
+  changed(half, field, fn(b) { bend(b, at) })
+}
+
+/// The first half of a signature whose `z` has `u`, which stands for
+/// 2^17 - u, in the first or the last of its 1,024 places.
+fn with_z(u: Int, last: Bool) -> Bool {
+  expect half: Half = proof(0).first
+  expect First { side, tail, c } = half
+  let part = fn(at, size) { builtin.slice_bytearray(at, size, tail) }
+  let number = fn(n) { builtin.integer_to_bytearray(False, 3, n) }
+  let old = fn(at) { builtin.bytearray_to_integer(False, part(at, 3)) }
+  let tail = if last {
+    part(0, 2301)
+      |> builtin.append_bytearray(number(old(2301) % 64 + u * 64))
+      |> builtin.append_bytearray(part(2304, 84))
+  } else {
+    number(old(0) / 262144 * 262144 + u)
+      |> builtin.append_bytearray(part(3, 2385))
+  }
+  mldsa.check(First { side, tail, c }).2nd == None
+}
+
+test z_as_large_as_allowed() {
+  with_z(79, False) && with_z(79, True)
+}
+
+test z_as_small_as_allowed() {
+  with_z(262065, False) && with_z(262065, True)
+}
+
+test z_too_large_first() fail {
+  with_z(78, False)
+}
+
+test z_too_large_last() fail {
+  with_z(78, True)
+}
+
+test z_too_small_first() fail {
+  with_z(262066, False)
+}
+
+test z_too_small_last() fail {
+  with_z(262066, True)
+}
+
+/// The first half with these hints: their places, then how many are in the
+/// first row and in both.
+fn with_hints(places: ByteArray, first: Int, both: Int) -> Bool {
+  expect half: Half = proof(0).first
+  expect First { side, tail, c } = half
+  let tail = builtin.slice_bytearray(0, 2304, tail)
+    |> builtin.append_bytearray(places)
+    |> builtin.append_bytearray(
+        builtin.replicate_byte(80 - builtin.length_of_bytearray(places), 0),
+      )
+    |> builtin.append_bytearray(
+        builtin.cons_bytearray(first, builtin.cons_bytearray(both, #"5050")),
+      )
+  mldsa.check(First { side, tail, c }).2nd == None
+}
+
+test hints_in_order() {
+  with_hints(#"0001ff000203", 3, 6)
+}
+
+test hints_none() {
+  with_hints("", 0, 0)
+}
+
+test hints_eighty() {
+  with_hints("", 0, 1) && with_hints(
+    #"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+    80,
+    80,
+  )
+}
+
+test hints_twice_the_same() fail {
+  with_hints(#"0505", 2, 2)
+}
+
+test hints_twice_the_first_place() fail {
+  with_hints(#"0000", 2, 2)
+}
+
+test hints_out_of_order() fail {
+  with_hints(#"0703", 2, 2)
+}
+
+test hints_counted_down() fail {
+  with_hints(#"0102", 2, 1)
+}
+
+test hints_too_many() fail {
+  with_hints(
+    #"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+    80,
+    81,
+  )
+}
+
+/// Check the second half with field `field` longer by a zero byte, before
+/// or after, whatever token it earns.
+fn second_longer(field: Int, before: Bool) -> Bool {
+  let half = changed(
+    proof(0).second,
+    field,
+    fn(b) {
+      if before {
+        builtin.cons_bytearray(0, b)
+      } else {
+        builtin.append_bytearray(b, #"00")
+      }
+    },
+  )
+  expect half: Half = half
+  mldsa.check(half).2nd != None
+}
+
+test signature_second_tr_longer() fail {
+  second_longer(2, False)
+}
+
+test signature_second_tr_longer_in_front() fail {
+  second_longer(2, True)
+}
+
+test signature_second_low_longer() fail {
+  second_longer(4, False)
+}
+
+test signature_second_low_longer_in_front() fail {
+  second_longer(4, True)
+}
+
+test signature_second_digest_longer() fail {
+  second_longer(5, True)
+}
+
+test signature_second_runs_longer() fail {
+  second_longer(6, False)
+}
+
+/// Both bends undone, so what refuses the others is the bend.
+test signature_bent_and_back() {
+  let p = proof(0)
+  signs(bent(bent(p.first, 0, 5), 0, 5), "", p.half) && signs(
+    bent(bent(p.second, 6, 900), 6, 900),
+    p.half,
+    p.fact,
+  )
+}
+
+test signature_first_bent_matrix() fail {
+  let p = proof(0)
+  signs(bent(p.first, 0, 5), "", p.half)
+}
+
+test signature_first_bent_t1() fail {
+  let p = proof(0)
+  signs(bent(p.first, 0, 6200), "", p.half)
+}
+
+test signature_first_bent_z() fail {
+  let p = proof(0)
+  signs(bent(p.first, 1, 40), "", p.half)
+}
+
+test signature_first_bent_hint() fail {
+  let p = proof(0)
+  signs(bent(p.first, 1, 2304), "", p.half)
+}
+
+test signature_first_bent_challenge() fail {
+  let p = proof(0)
+  signs(bent(p.first, 2, 9), "", p.half)
+}
+
+test signature_second_bent_matrix() fail {
+  let p = proof(0)
+  signs(bent(p.second, 0, 5), p.half, p.fact)
+}
+
+test signature_second_bent_t1() fail {
+  let p = proof(0)
+  signs(bent(p.second, 0, 6200), p.half, p.fact)
+}
+
+test signature_second_bent_z() fail {
+  let p = proof(0)
+  signs(bent(p.second, 1, 40), p.half, p.fact)
+}
+
+test signature_second_bent_hint() fail {
+  let p = proof(0)
+  signs(bent(p.second, 1, 2304), p.half, p.fact)
+}
+
+test signature_second_bent_tr() fail {
+  let p = proof(0)
+  signs(bent(p.second, 2, 0), p.half, p.fact)
+}
+
+test signature_second_bent_other() fail {
+  let p = proof(0)
+  signs(bent(p.second, 3, 3), p.half, p.fact)
+}
+
+test signature_second_bent_low() fail {
+  let p = proof(0)
+  signs(bent(p.second, 4, 300), p.half, p.fact)
+}
+
+test signature_second_bent_digest() fail {
+  let p = proof(0)
+  signs(bent(p.second, 5, 31), p.half, p.fact)
+}
+
+test signature_second_bent_mu() fail {
+  let p = proof(0)
+  signs(bent(p.second, 6, 150), p.half, p.fact)
+}
+
+test signature_second_bent_run() fail {
+  let p = proof(0)
+  signs(bent(p.second, 6, 900), p.half, p.fact)
+}
+
+test signature_second_bent_unused() fail {
+  let p = proof(0)
+  signs(bent(p.second, 6, 1650), p.half, p.fact)
+}
+
+test signature_second_bent_draws() fail {
+  let p = proof(0)
+  signs(bent(p.second, 6, 1791), p.half, p.fact)
+}
+
+// ---------------------------------------------------------------------------
 // Bounds.
 
-// Two rules no valid state puts to the test, since other ones hold first.
+// No valid state puts this rule to the test, since another holds first.
 
 fn folds(length: Int) -> Bool {
   let path: Data = list.repeat(empty_leaf, length)
@@ -551,20 +978,6 @@ test path_too_long() fail {
 
 test path_as_long_as_the_tree() {
   !folds(20)
-}
-
-test no_key_past_the_last() {
-  let ctx = Context { rollup: "", batch: 1, inbox_root: "", inbox_len: 0 }
-  let account = fn(nonce) {
-    Account { key: "", balance: 9, nonce, key_start: 0, window: 0, used: 0 }
-  }
-  let change = Rotate { from: 0, key: "new" }
-  debit(account(1023), ctx, change, True) != None && debit(
-    account(1024),
-    ctx,
-    change,
-    True,
-  ) == None
 }
 
 /// The most hash steps a signature can cost, alone.

@@ -12,7 +12,7 @@
 //!   nothing about the record, and must never count as fraud.
 
 use crate::hash::{h, Hash};
-use crate::key::{self, KEY_SLOTS, SIG_LEN};
+use crate::mldsa;
 use crate::smt::{self, empty_leaf};
 
 /// Depth of the account, inbox and withdrawal trees.
@@ -38,13 +38,11 @@ pub const CHAIN_MIDNIGHT: u8 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Account {
-    /// `key::commitment` of the account's key.
+    /// `mldsa::AccountKey::commitment` of the account's key.
     pub key: Hash,
     pub balance: u64,
     /// Transactions sent so far. Never reset, not even by a new key.
     pub nonce: u64,
-    /// The nonce at which `key` came into force.
-    pub key_start: u64,
     /// Last batch this account sent in, and how many it sent there.
     pub window: u64,
     pub used: u64,
@@ -59,21 +57,10 @@ impl Account {
         }
     }
 
-    /// One-time key position the next transaction must use.
-    pub fn position(&self) -> u64 {
-        self.nonce - self.key_start
-    }
-
     pub fn leaf(&self) -> Hash {
-        let mut b = Vec::with_capacity(72);
+        let mut b = Vec::with_capacity(64);
         b.extend_from_slice(&self.key);
-        for x in [
-            self.balance,
-            self.nonce,
-            self.key_start,
-            self.window,
-            self.used,
-        ] {
+        for x in [self.balance, self.nonce, self.window, self.used] {
             b.extend_from_slice(&x.to_le_bytes());
         }
         h("tesseract/l2/account", &[&b])
@@ -294,11 +281,15 @@ pub fn deposit_msg(key: &Hash, amount: u64) -> Vec<u8> {
     b
 }
 
-/// Inbox message `1 || signature || record`: a transaction its sender posts
-/// on Cardano because the sequencer will not take it.
-pub fn forced_msg(sig: &[u8], record: &[u8]) -> Vec<u8> {
-    [&[1], sig, record].concat()
+/// Inbox message `1 || key || nonce || record`: a transaction its sender posts
+/// on Cardano because the sequencer will not take it. The contract has seen
+/// that `key` signed the rest.
+pub fn forced_msg(key: &Hash, nonce: u64, record: &[u8]) -> Vec<u8> {
+    [&[1], &key[..], &nonce.to_le_bytes(), record].concat()
 }
+
+/// Where the record of a forced message starts.
+pub const FORCED: usize = 41;
 
 /// What the settlement contract fixes for a batch.
 #[derive(Clone, Debug)]
@@ -351,7 +342,7 @@ fn update(
 }
 
 /// Run one posted step from `pre`: an inbox message, or up to `GROUP` signed
-/// records whose senders all had an account in `pre`. (`signed_by` relies on
+/// records whose senders all had an account in `pre`. (`needs` relies on
 /// that.) There is one witness per record.
 pub fn step(
     pre: &State,
@@ -387,23 +378,34 @@ pub fn run(pre: &State, ctx: &Context, record: &[u8], w: &Witness) -> Result<Out
     step(pre, ctx, record, std::slice::from_ref(w))
 }
 
-/// Is record `i` of a step that starts in `pre` one its sender signed, or one
-/// that needs no signature? `w` opens the sender in `pre`. Only the sender's
-/// own records change its key and nonce, so the ones before `i` tell the rest.
-pub fn signed_by(
+/// Whose signature a record needs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Needs {
+    /// It is Cardano's own, or there is no such record.
+    Nothing,
+    /// No signature makes it right.
+    Everything,
+    Signature {
+        key: Hash,
+        digest: Hash,
+    },
+}
+
+/// What record `i` of a step that starts in `pre` needs. `w` opens the sender
+/// in `pre`. Only the sender's own records change its key and nonce, so the
+/// ones before `i` tell the rest.
+pub fn needs(
     pre: &State,
     ctx: &Context,
     records: &[u8],
     i: u64,
     w: &Witness,
-    sig: &[u8],
-) -> Result<bool, BadWitness> {
+) -> Result<Needs, BadWitness> {
     let (mut rest, mut before) = (records, vec![]);
     let (r, bytes) = loop {
         let (r, size) = match Record::parse(rest) {
-            None => return Ok(false),
-            // Cardano's own record.
-            Some((Record::Inbox, _)) => return Ok(true),
+            None => return Ok(Needs::Everything),
+            Some((Record::Inbox, _)) => return Ok(Needs::Nothing),
             Some(x) => x,
         };
         if before.len() as u64 == i {
@@ -412,20 +414,21 @@ pub fn signed_by(
         before.push(r);
         rest = &rest[size..];
         if rest.is_empty() {
-            return Ok(true); // there is no record `i`
+            return Ok(Needs::Nothing);
         }
     };
-    let Some(from) = open_sender(pre, &r, w)? else {
-        return Ok(false);
-    };
-    let mut a = w.from.clone();
+    if open_sender(pre, &r, w)?.is_none() {
+        return Ok(Needs::Everything);
+    }
+    let (mut key, mut nonce) = (w.from.key, w.from.nonce);
     for b in before.iter().filter(|b| b.sender() == r.sender()) {
-        a.nonce += 1;
-        if let Record::Rotate { key, .. } = b {
-            (a.key, a.key_start) = (*key, a.nonce);
+        nonce += 1;
+        if let Record::Rotate { key: new, .. } = b {
+            key = *new;
         }
     }
-    Ok(verify(&a, from, ctx, bytes, sig))
+    let digest = mldsa::digest(&ctx.rollup, nonce, bytes);
+    Ok(Needs::Signature { key, digest })
 }
 
 /// The sender's index once `w` opens its account, or `None` if it has none.
@@ -440,18 +443,6 @@ fn open_sender(pre: &State, r: &Record, w: &Witness) -> Result<Option<u64>, BadW
         return Err(BadWitness);
     }
     Ok(Some(from))
-}
-
-fn verify(a: &Account, from: u64, ctx: &Context, record: &[u8], sig: &[u8]) -> bool {
-    key::verify(
-        &a.key,
-        &ctx.rollup,
-        from,
-        a.nonce,
-        a.position(),
-        record,
-        sig,
-    )
 }
 
 fn consume_inbox(pre: &State, ctx: &Context, w: &Witness) -> Result<Outcome, BadWitness> {
@@ -474,16 +465,17 @@ fn consume_inbox(pre: &State, ctx: &Context, w: &Witness) -> Result<Outcome, Bad
         let amount = u64::from_le_bytes(w.msg[33..41].try_into().unwrap());
         return after(open_account(pre, &w.to_path, key, amount)?);
     }
-    // A forced transaction: the same rules as any other, except the quota,
-    // and a failure is a no-op instead of fraud, since its sender and not
-    // the sequencer put it here.
-    let (sig, record) = w.msg[1..].split_at(SIG_LEN);
-    let r = match Record::decode(record) {
+    // A forced transaction. The contract saw its signature, but not whether
+    // the key and nonce are its sender's. The same rules as any other, except
+    // the quota, and a failure is a no-op instead of fraud, since its sender
+    // and not the sequencer put it here.
+    let nonce = u64::from_le_bytes(w.msg[33..FORCED].try_into().unwrap());
+    let r = match Record::decode(&w.msg[FORCED..]) {
         None | Some(Record::Inbox) => return after(pre.clone()),
         Some(r) => r,
     };
-    let ok = open_sender(pre, &r, w)?.is_some_and(|from| verify(&w.from, from, ctx, record, sig));
-    if !ok {
+    let known = open_sender(pre, &r, w)?.is_some();
+    if !known || w.from.key[..] != w.msg[1..33] || w.from.nonce != nonce {
         return after(pre.clone());
     }
     match signed(pre, ctx, &r, w, true)? {
@@ -518,27 +510,14 @@ pub fn debit(a: &Account, ctx: &Context, r: &Record, forced: bool) -> Option<Acc
         used: used + 1,
         ..a.clone()
     };
-    let last = KEY_SLOTS - 1;
     let amount = match r {
         Record::Inbox => return None,
-        Record::Rotate { key, .. } => {
-            // Restarting the same key's positions would reuse one-time keys.
-            if a.position() > last || *key == a.key {
-                return None;
-            }
-            return Some(Account {
-                key: *key,
-                key_start: sent.nonce,
-                ..sent
-            });
-        }
+        Record::Rotate { key, .. } => return Some(Account { key: *key, ..sent }),
         Record::Transfer { amount, .. }
         | Record::Open { amount, .. }
         | Record::Withdraw { amount, .. } => *amount,
     };
-    // The last one-time key may only install a new key, so an account can
-    // never run out of keys with funds in it.
-    if a.position() >= last || amount == 0 || amount > a.balance {
+    if amount == 0 || amount > a.balance {
         return None;
     }
     Some(Account {

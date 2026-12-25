@@ -11,8 +11,9 @@ one. Labels are the repository's: Proven, Cited, Measured, Conjectured, Gap.
 
 An optimistic rollup that settles on Cardano, with a way to Midnight and back.
 
-- **Hash-based signatures.** Moving funds inside the layer 2 needs a WOTS+
-  signature, never an elliptic-curve one. So does a return from Midnight.
+- **Post-quantum signatures.** Moving funds inside the layer 2 needs an
+  ML-DSA-44 signature (FIPS 204), never an elliptic-curve one. A return from
+  Midnight needs hash-based WOTS+ signatures from its attestors.
 - **No fee for the user.** The operator pays both chains. A quota limits spam.
 - **No trust in the operator for safety.** A wrong batch is reverted by one
   Cardano transaction, and a user can force an exit through Cardano.
@@ -23,32 +24,60 @@ An optimistic rollup that settles on Cardano, with a way to Midnight and back.
 | Settlement contract | `l2/cardano/` (Aiken, Plutus V3) |
 | Midnight contract: paid out there, given back there | `l2/midnight/` (Compact) |
 
-The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 192
+The Rust code is the reference. `l2/src/bin/vectors.rs` turns it into 197
 contract cases and a Midnight state, and both contracts are tested against
 them.
 
 ## 2. Accounts and signatures
 
-An account key is a Merkle tree of 1,024 WOTS+ one-time keys, the SHA-256
-instance of `src/wots.rs` (n = 16, w = 16, 35 chains). SHA-256 because Plutus
-and Midnight's Compact both compute it and Compact has no BLAKE2b.
+An account key is an **ML-DSA-44** key (FIPS 204, NIST's lattice signature
+standard, security category 2). It signs as many transactions as it likes, so
+nothing about a key is used up.
 
-- The account's **nonce picks the one-time key**. The ledger consumes each
-  position once, so an old signature cannot be replayed.
-- The **last position may only install a new key**, so an account cannot run
-  out of keys with funds in it. The nonce never restarts.
-- The digest binds the rollup, the account, the nonce, the record and a
-  16-byte value derived from the signer's secret. Without that value, someone
-  who chooses what a user signs could prepare two records with the same
-  16-byte digest in about 2^64 work.
-- A signature is 752 bytes.
+- The account stores a 32-byte **commitment** to its key, made by the wallet.
+- The digest it signs binds the rollup, the account's nonce and the record,
+  which names the account. Signing uses the context string "tesseract/l2" and
+  is deterministic.
+- What a user hands the sequencer is the public key and the signature: 1,312
+  and 2,420 bytes.
+- The nonce rises by one with each transaction, so an old signature cannot be
+  replayed. A user may sign another record for the same nonce, for example
+  after a batch is reverted, and whichever goes in first counts.
+- A key change may go to any key, an old one included.
 
-**The wallet's duty.** Signing two different records at one position lets
-anyone forge a third for that position. `AccountKey::sign` refuses, but it
-must remember what it signed, across restarts and restored backups. The same
-problem is open for consensus keys (SPEC §12). It has a cost here too: if a
-batch is reverted and a signed record no longer fits the balance, that account
-waits until it does. **Gap.**
+The first version used one-time WOTS+ keys, 1,024 to an account. Those must
+never sign twice at one position, so a wallet had to remember what it signed
+across restarts and restored backups, and a forced exit that failed left its
+signature public. None of that applies to ML-DSA (tests
+`a_restored_backup_is_safe` and `an_account_can_go_back_to_a_key_it_had`).
+
+**Checking one on Cardano.** Plutus has no ML-DSA built-in. One is proposed
+(**Cited**: [CIP-0206](https://github.com/cardano-foundation/CIPs/pull/1300),
+open, not merged), and would make all of this one cheap call. Until then a
+policy of its own, `signature`, checks a signature in two halves, each in its
+own transaction:
+
+- The first half computes the high bits of two of the four rows of
+  `Az - c·t1·2^13`, and mints a token named by a hash of what it used and what
+  it found.
+- The second half computes the other two rows, runs the nine Keccak
+  permutations the check needs, all at once, and looks for the first half's
+  token among its reference inputs. It mints a token named
+  `hash(key commitment, digest)`.
+- The settlement contract never checks a signature itself. Where it needs one,
+  it looks for that token among the transaction's reference inputs. Tokens can
+  lie anywhere, and anyone may burn the ones they hold.
+
+Two tricks make it fit. A polynomial is one large integer with 7 bytes for each
+coefficient, so a product is one multiplication. And the Keccak states are
+byte strings that hold one bit of sixteen states in each two bytes, so the
+permutation is mostly slicing.
+
+**The matrix `A` is not derived on chain.** Expanding it from its seed would
+cost more than the rest of the check. The commitment covers `A` itself, already
+expanded, so a wallet that computes its own commitment gets the standard
+scheme. Only the account's owner could commit to some other `A`, and that would
+make only their own account forgeable.
 
 ## 3. A batch
 
@@ -63,14 +92,14 @@ The sequencer posts every record and root in its Cardano transaction, and the
 contract hashes them itself. So the data cannot be withheld, and anyone can
 rebuild every balance from Cardano alone.
 
-Signatures are **not** posted. They are 752 bytes against 17 for a transfer.
-Instead:
+Signatures are **not** posted. With its public key one is 3,732 bytes, against
+17 for a transfer. Instead:
 
 | Dishonest act | What stops it |
 |---|---|
 | Wrong state root, or a record the rules forbid | **Fraud**: the contract re-runs that one step and reverts the batch and all after it |
-| A valid-looking transfer its owner never signed | **Demand**: the sequencer must show the signature on Cardano in time, or the batch is reverted |
-| Ignoring a user | **Force**: the user posts the signed record to the inbox, which batches must consume in order |
+| A valid-looking transfer its owner never signed | **Demand**: the sequencer must show on Cardano that the owner's key signed it, in time, or the batch is reverted |
+| Ignoring a user | **Force**: the user has their signature checked on Cardano, then posts the record, with the key and nonce it was signed for, to the inbox, which batches must consume in order. If that key and nonce are no longer the account's, it does nothing |
 | Going silent | After a set time without a finalised batch, anyone may commit |
 | A false accusation | A witness that does not open the commitments fails the script. It never counts as fraud |
 
@@ -141,16 +170,18 @@ anyone may take the signatures to Cardano (`Return`). From there it is an
 ordinary deposit: the next batch must take it in, and it opens a new account.
 Nothing moves on Cardano, because the lovelace never left.
 
-**The attestors' keys are hash-based**, built like an account's (§2) but
-deeper. The Cardano contract checks them with the same code.
+**The attestors' keys are hash-based**: a Merkle tree of 2^19 WOTS+ one-time
+keys, the SHA-256 instance of `src/wots.rs` (n = 16, w = 16, 35 chains).
+SHA-256 because Plutus and Midnight's Compact both compute it and Compact has
+no BLAKE2b. A signature is 752 bytes or less, and the settlement contract checks
+it itself.
 
 - Return number `i` takes one-time key `i`. The contract takes each number
   once and in order, so it needs no other record of which keys are used.
 - A key has 2^19 one-time keys, as many as the deposits and returns a rollup
   can ever take. Making one takes about 14 seconds on 4 cores (**Measured**).
 - The signature covers the rollup, the number, the new account's key and the
-  amount. Where an account's signature has its account, this one has a number
-  that no account can have, so neither passes for the other.
+  amount. Accounts sign with ML-DSA, so neither passes for the other.
 - **Signing two different returns with one number lets anyone forge a third
   for that number.** The signing tool, `l2attestor`, writes down what it signs
   first and refuses a second. An attestor needs one key for each rollup and
@@ -219,7 +250,8 @@ not built.
 ## 6. Measurements
 
 **Measured** with Aiken 1.1.24, one test per case, running the contract inside
-a whole transaction (`aiken check`, trace messages included). Shares are of
+a whole transaction (`aiken check`, trace messages included). The two halves of an ML-DSA check
+are each the worst of four signatures. Shares are of
 16.5M memory units and 10B steps per transaction. A raise to 17.5M memory was
 open for voting in August 2026
 (**Cited**: [Intersect](https://intersectmbo.org/news/lowering-minpoolcost-and-completing-smart-contract-capacity-increases)).
@@ -228,29 +260,38 @@ open for voting in August 2026
 |---|---|---|---|
 | Deposit | 4.5% | 2.5% | 725 B |
 | Commit, 820 transfers | 25.0% | 15.2% | 14,853 B |
-| Fraud, one transfer | 10.7% | 6.7% | 2,689 B |
-| Fraud, step of six records | 33.6% | 21.1% | 9,145 B |
-| Fraud, the largest a step can need, with a notice | 39.4% | 25.2% | 11,412 B |
-| Fraud, forced withdrawal (checks a signature too) | 25.8% | 16.4% | 4,000 B |
-| Demand, with a notice | 7.3% | 4.6% | 1,304 B |
-| Answer | 22.7% | 14.5% | 3,950 B |
-| Timeout | 6.5% | 3.8% | 1,272 B |
-| Finalise | 4.0% | 2.4% | 782 B |
-| Claim | 5.9% | 3.3% | 1,409 B |
+| Fraud, one transfer | 10.5% | 6.6% | 2,687 B |
+| Fraud, step of six records | 32.8% | 20.4% | 9,133 B |
+| Fraud, the largest a step can need, with a notice | 38.7% | 24.4% | 11,400 B |
+| Fraud, forced withdrawal | 11.2% | 6.9% | 3,264 B |
+| Demand, with a notice | 7.6% | 4.8% | 1,304 B |
+| Answer, given the token of its signature | 11.7% | 7.1% | 3,170 B |
+| Timeout | 7.5% | 4.3% | 1,276 B |
+| Finalise | 6.4% | 3.6% | 782 B |
+| Claim | 8.3% | 4.5% | 1,409 B |
 | Return, two signatures | 32.1% | 20.8% | 2,581 B |
-| Return, three signatures | 45.5% | 29.5% | 3,506 B |
-| Lock a bond | 2.7% | 1.5% | 10 B |
+| Return, three signatures | 45.5% | 29.4% | 3,506 B |
+| Lock a bond | 2.8% | 1.5% | 10 B |
 | Take a bond back | 3.2% | 1.7% | 4 B |
-| Hash chains and key path of the costliest possible signature, alone | 13.9% | 9.8% | |
+| An attestor's costliest possible signature, alone | 13.9% | 9.8% | |
+| ML-DSA check, first half (signature policy) | 32.5% | 32.0% | 9,733 B |
+| ML-DSA check, second half (signature policy) | 56.9% | 46.1% | 11,858 B |
 
-The script is 15,661 B compiled, so it is used by reference. It is published
-before the rollup exists, in a transaction of 16,003 B, and every transaction
-that uses it refers to it. That leaves room for about 380 B more. The policy of
+These include building the test transaction around the contract. In this
+version that costs up to 0.4M memory more than before, so small actions read up
+to 2.5 points higher than the same transactions on Preprod below, which show
+the contract's own cost.
+
+The settlement script is 15,874 B compiled, so it is used by reference. It is
+published before the rollup exists, in a transaction of 16,251 B, and every
+transaction that uses it refers to it. That leaves room for about 130 B more.
+The signature policy is 14,683 B and is published the same way. The policy of
 notices is a script of 339 B.
 
 **Size (Measured).** 820 transfers of 25 ada take 14,853 bytes, 18.1 each, and
 the whole transaction 15,812. The first version fitted 280. Posting the
-752-byte signatures as well would allow about 19.
+signatures and public keys as well, 3,732 bytes each, would allow about 4. A
+batch carries none, so the larger ML-DSA signatures leave this unchanged.
 
 **Throughput (Conjectured, arithmetic only).** One full commit per 20-second
 Cardano block is 41 transfers a second. The runs below did not try for that
@@ -263,48 +304,56 @@ rate. Every batch also needs a transaction to finalise it.
 (`l2/testnet/results/local-proving.json`).
 
 **On Cardano Preprod (Measured, 25 December 2026).** `l2/testnet` ran the
-prototype against the contract at `addr_test1wz3y06efw6486yjvh3z0lm9k8rmxg5zhz38hh9ax6et53esf783eg`: 28
-transactions, 16.66 test ada in fees, listed in
+prototype against the contract at `addr_test1wqk3mmjd7v6z5wtxf5kxajgthay3h7rntc27vy94lfrhpest68v6r`: 33
+transactions, 23.64 test ada in fees, listed in
 `l2/testnet/results/preprod-run.json`. A batch of 820 transfers with made-up
 balances was accepted, as it has to be. A watcher gave notice of a fraud proof.
 Once the notice was old enough (a minute in this run), the proof reverted the
 batch and paid the watcher 50 ada, half of the sequencer's bond.
-A user forced an exit past the sequencer and was paid. Then 4 ada came back
+The demand was answered with a real ML-DSA-44 signature, checked in two
+transactions. A user forced an exit past the sequencer and was paid, after
+having the signature of that exit checked the same way. Then 4 ada came back
 from Midnight into a new account, and that account withdrew them to Cardano.
 At the end the contract held exactly what the layer 2 owed and the other half of
 that bond.
 
 | Transaction | Bytes | Fee (ada) | Memory | Steps |
 |---|---|---|---|---|
-| [Publish the script](https://preprod.cardanoscan.io/transaction/dda85c8e346abd9a5196bcac542d90a9e55c50c892e904b3f9681b5e5119afcc) | 16,003 | 0.86 |  |  |
-| [Create the rollup](https://preprod.cardanoscan.io/transaction/7dc3ba65e48da1b6841f512b1067ebb252c2c316f2dda5820a29c54226e86504) | 981 | 0.46 | 1.5% | 1.0% |
-| [Deposit](https://preprod.cardanoscan.io/transaction/962485ab23192153b28111a03c0192fcd50c66c4165c21f956d8180356c31a6c) | 1,695 | 0.51 | 3.3% | 2.0% |
-| [Commit, 16 transfers and 2 withdrawals](https://preprod.cardanoscan.io/transaction/625a67c27ae8ed5562f0ec2fd6acec94f41056eec45ddacc217152ff5947b46d) | 1,951 | 0.53 | 3.9% | 2.6% |
-| [Commit, 820 transfers](https://preprod.cardanoscan.io/transaction/aa1dc134e7942869a6396cb878b507781dd613c64a420d2c93a85fe9b05ec426) | 15,827 | 1.39 | 21.7% | 13.7% |
-| [Lock the bond](https://preprod.cardanoscan.io/transaction/2289d28ab51e01d97845317b7a77aa4c4c2cadf3b8affe63a8d1d651fef2bf3a) | 980 | 0.46 | 1.6% | 0.9% |
-| [Give notice of a fraud proof](https://preprod.cardanoscan.io/transaction/55595d2f0ab2ad7cd3e870d93192215bd6e084f7182794d0208bf90b36b484ce) | 905 | 0.20 | 0.2% | 0.1% |
-| [Fraud, step of six transfers](https://preprod.cardanoscan.io/transaction/4f3e16be6acc435473672d7311debfdd56d22c172d5c1b93b74ce528b86a6726) | 11,982 | 1.41 | 34.2% | 22.7% |
-| [Demand](https://preprod.cardanoscan.io/transaction/547dce7d8367d33ea62accd5fbab52b27f646811ae06392e9fc202c0a1d631a4) | 2,301 | 0.56 | 4.8% | 3.4% |
-| [Answer](https://preprod.cardanoscan.io/transaction/9dcb83b56ec8969e7c3e6c454e3b70fab4bd1755946d02929675ed93de0d2e7f) | 4,986 | 0.90 | 20.3% | 13.5% |
-| [Force an exit](https://preprod.cardanoscan.io/transaction/464e342286c4389cf3672009eb557eff3b5a2e1b2d7209a938474ad4811e7132) | 2,471 | 0.54 | 3.1% | 1.9% |
-| [Finalise](https://preprod.cardanoscan.io/transaction/80579c53e5fc16fc19b968f7c0229f22d1842496865ce3953548e2154a216dca) | 1,756 | 0.51 | 2.6% | 1.8% |
-| [Claim](https://preprod.cardanoscan.io/transaction/c401dd211b475d8eae6dc76fdb4073a41e01616a16dcde9f47ed1343a4f63c12) | 2,468 | 0.56 | 4.5% | 2.7% |
-| [Return](https://preprod.cardanoscan.io/transaction/a827e06969f41486ac3b23e0d836262db672a195e566c895243ba07c34a20cb3) | 3,559 | 0.95 | 28.0% | 18.3% |
-| [Claim, by the account the return opened](https://preprod.cardanoscan.io/transaction/6574d8490a584615fe91cf07d3926978b4d326501b26b8fefd82b779749b7945) | 2,472 | 0.56 | 4.5% | 2.7% |
-| [Take the bond back](https://preprod.cardanoscan.io/transaction/a592c21bd2cb264e363f311109b9f486845352b6efb59b44434f13fd43648243) | 1,063 | 0.47 | 2.0% | 1.2% |
+| [Publish the signature policy](https://preprod.cardanoscan.io/transaction/7c7569b70f5472b54371fc4df99c986d42611f0c36763689ad769e8fd274a584) | 14,946 | 0.81 |  |  |
+| [Publish the settlement script](https://preprod.cardanoscan.io/transaction/9a1202fbbdc32e1062b6410c0a5107c0c2c6ad276fbbb334fda15ae73335ddc4) | 16,251 | 0.87 |  |  |
+| [Create the rollup](https://preprod.cardanoscan.io/transaction/aa23e201a66ec7ab35880535110d6171dbc18ee1bfa3311d717144f06bd9828c) | 981 | 0.46 | 1.5% | 1.0% |
+| [Deposit](https://preprod.cardanoscan.io/transaction/493463f6decb81ae48906f5f6d04610618ec0235de89379f83db074cf14995c5) | 1,695 | 0.52 | 3.4% | 2.0% |
+| [Commit, 16 transfers and 2 withdrawals](https://preprod.cardanoscan.io/transaction/ae9afaccc9c6e3086c70e863357df72da383df0de47cb242fe990c4fbe83e140) | 1,951 | 0.54 | 4.0% | 2.7% |
+| [Commit, 820 transfers](https://preprod.cardanoscan.io/transaction/f112829de1dc315a6e901005a21a2f6416639cea1b034d4154b31421a23825ef) | 15,827 | 1.40 | 21.8% | 13.7% |
+| [Lock the bond](https://preprod.cardanoscan.io/transaction/89f166ecd117ab3d9f896d7afe893f409940ee6e370f07d3a2c89cf2ac1ccd0c) | 980 | 0.46 | 1.7% | 1.0% |
+| [Give notice of a fraud proof](https://preprod.cardanoscan.io/transaction/204bfdfcda555e889f8cd6bb8efb5d70064ae325e9ba3352f4ebd9902db5d862) | 905 | 0.20 | 0.2% | 0.1% |
+| [Fraud, step of six transfers](https://preprod.cardanoscan.io/transaction/b6a2efde1f2f2178ace1c0a0956c075debb82126bf784f0153973940897f5983) | 11,970 | 1.40 | 33.8% | 22.1% |
+| [Demand](https://preprod.cardanoscan.io/transaction/d47bd08250347781ad77cd3fff68f12dbd425a48b7667d9ec7ddebfb585c1846) | 2,301 | 0.57 | 4.9% | 3.4% |
+| [ML-DSA check, first half](https://preprod.cardanoscan.io/transaction/2ba5c905d6021f1b4553d65ca25f64f26ecd6e55472515c6c4b096243c248070) | 10,300 | 1.35 | 30.9% | 31.1% |
+| [ML-DSA check, second half](https://preprod.cardanoscan.io/transaction/dfacf44b94ac2b79d0fb322e92c406bc8a0d9e3f14bd3823925c28171ff52851) | 12,465 | 1.78 | 55.5% | 45.4% |
+| [Answer, showing the token](https://preprod.cardanoscan.io/transaction/5353f7803ea4c3fb9ba5b15cac9b35fd781272bfe61fe6d0464fa61dc9528c2a) | 4,242 | 0.71 | 8.8% | 5.9% |
+| [Force an exit](https://preprod.cardanoscan.io/transaction/8b0097f032a5854f15e6f23238d060c2f27eb99a7e08c90457c38d87ed97207c) | 1,773 | 0.52 | 3.6% | 2.1% |
+| [Finalise](https://preprod.cardanoscan.io/transaction/57b816c46e2d77f926bef2164c2e3f3c6ad5274000137a5e804376d22264bc3f) | 1,756 | 0.51 | 2.7% | 1.8% |
+| [Claim](https://preprod.cardanoscan.io/transaction/03b5405e1efb62f3232df09eef3fd454b223ce5a342142e4a51f938ddb3f4207) | 2,468 | 0.57 | 4.6% | 2.7% |
+| [Return](https://preprod.cardanoscan.io/transaction/a60592a1c5456f86c01f32f9a9364bee8b27e16d36687d1df55497a49dc94b8f) | 3,559 | 0.95 | 28.1% | 18.4% |
+| [Claim, by the account the return opened](https://preprod.cardanoscan.io/transaction/9a389896ed31d08457df118d7009005186f583241a18e4e1444b358276f60f7d) | 2,472 | 0.57 | 4.6% | 2.7% |
+| [Take the bond back](https://preprod.cardanoscan.io/transaction/4dbc5063a5a984435c0d37d51b1de33c8d08db9104dbca2f3f131eba907e1b34) | 1,063 | 0.47 | 2.1% | 1.2% |
 
-A full commit works out at about 0.0017 ada a transfer, before finalising. The
-same run in Lucid's emulator, which CI repeats, also tries altered versions of
+Answering the demand took 3.84 ada in fees over three transactions, and
+forcing the exit 3.67. A full commit works out at about 0.0017 ada a transfer,
+before finalising. The same run in Lucid's emulator, which CI repeats, also tries altered versions of
 these transactions: a lovelace missing, the old state kept, no sequencer
 signature, a payout short or tagged for another action, a return with one
-signature or for another amount or key, and a copied fraud proof with the
-copier's own name, with no notice or with one too new. The contract refused all
-134.
+signature or for another amount or key, a copied fraud proof with the
+copier's own name, with no notice or with one too new, each half of a signature
+check with a bit of one of its fields turned or with the wrong token, and an
+answer or forced exit with no token or only the first half's. The contract
+refused all 166.
 Only the emulator run has someone step in for a silent sequencer, and a demand
 that nobody answers.
 
 **On Midnight Preview (Measured, the same day).** The contract
-`a231e4d7dccb5d32578c1e7c68006c7519a1ba9a74f620ac6bef0a80345144ab`
+`64200caf252be4a97cc976d13d4f98634ee030cd15460c68a4751225b4759a11`
 took the withdrawal root of that run's batch 3 from two of three attestors,
 then paid the layer 2 withdrawal of 5 ada to a wallet that holds no NIGHT and
 no DUST. That wallet then gave 4 of them back. It signed for the tokens, and
@@ -314,11 +363,11 @@ sent to the chain.
 
 | Transaction | Bytes | Fee (DUST) | Proof | Id |
 |---|---|---|---|---|
-| Deploy | 10,942 | 4.92 | none | `009a85999f849144ed2a1ebaad3dbe96dec8aa31f37748b47f398381823a3d29e7` |
-| First attestation | 9,455 | 0.42 | 4.7 s | `00f3f919bc86beaadee7580bec4e120dec9d9a2ee4e30b02c439a8205482585222` |
-| Second attestation | 9,619 | 0.44 | 4.4 s | `000a5341ff66e0d1346e4be18ed08c5538fd2f21a1deb0238760869ba30cb74b62` |
-| Claim | 9,911 | 0.38 | 69.0 s | `0070594d0df497fe6eac56f18b30e3d0b1e75d3cb845879d5a8a00d089a06f68b3` |
-| Give back | 9,865 | 0.38 | 2.2 s | `00428e879f06af975376cb3399305dc206b508b2ed51e45be590c9ec6812c05f0b` |
+| Deploy | 10,941 | 4.92 | none | `000afbf0fcc54181176d13409303f598eccebd1f7acb84a838e55a5701c17aa99c` |
+| First attestation | 9,455 | 0.42 | 4.7 s | `00efae6a083ad290b54fdfa50b4b71549c7dc2b454a87cdb27464e496353449d97` |
+| Second attestation | 9,618 | 0.44 | 3.9 s | `00aa05687e6046d3b405a6971bf52ef2c5296646c2ab2ca45043cb072a04f4330a` |
+| Claim | 9,911 | 0.38 | 68.0 s | `00ab492085acdc353b99f349ebfefa1a0f355d6f1b25ed4e645e103f2f402685b3` |
+| Give back | 9,865 | 0.38 | 2.3 s | `00675e29fde66554a3c6fe4262eb9ba003624d8e8c225580f7c2cc4e29a610ad02` |
 
 These proofs shared the machine with the wallet's syncing.
 
@@ -328,28 +377,38 @@ attestors included, and the windows were 5 minutes.
 
 ## 7. What the security claim is, and is not
 
-**Conjectured**, for the layer 2 rules alone: funds are safe if SHA-256
-resists the attacks WOTS+ and Merkle trees assume away, Cardano works, wallets
-never sign twice at one position, and **at least one honest watcher** can get
-a transaction into Cardano within the window. There is no written proof.
+**Conjectured**, for the layer 2 rules alone: funds are safe if ML-DSA-44 is
+unforgeable, SHA-256 resists the attacks WOTS+ and Merkle trees assume away,
+Cardano works, attestors never sign twice at one number, and **at least one
+honest watcher** can get a transaction into Cardano within the window. There is
+no written proof.
 
 Not claimed:
 
 - **Not quantum-safe end to end.** Every signature the layer 2 itself relies
-  on is hash-based: its users' and, for returns, its attestors'. The chains
-  under it are not. Cardano's and Midnight's signatures and Midnight's proofs
+  on is post-quantum: its users' are ML-DSA and, for returns, its attestors'
+  are hash-based. The chains under it are not. Cardano's and Midnight's signatures and Midnight's proofs
   are classical, deposits come from classical wallets and exits go to classical
   addresses. An attacker who can rewrite Cardano can rewrite this, and only
   those networks can change that.
-- **Not the largest hash size.** Keys use 16-byte hashes, as the smallest
-  parameter sets of NIST's hash-based standard do (**Cited**:
+- **Not the largest parameters.** Accounts use ML-DSA-44, the smallest set of
+  FIPS 204 (**Cited**: [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)).
+  Attestor keys use 16-byte hashes, as the smallest parameter sets of NIST's
+  hash-based standard do (**Cited**:
   [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final)). Larger ones would
-  make every signature and proof bigger and have not been tried.
+  make every check costlier and have not been tried.
 - **Not decentralised.** There is one sequencer. Choosing sequencers with
   Tesseract's private leader election is a possible later step, and would
   bring its proof Gaps with it.
 
 Known weaknesses, all **Gap**:
+
+- **The ML-DSA check is new code.** It accepts every one of 124 signatures made
+  by the `fips204` crate, and refuses each altered field tried (§6). Nobody
+  has reviewed it, and it is not the standard's own algorithm step by step.
+- **A signature now costs three transactions.** Answering a demand or forcing
+  an exit takes two to check the signature and one to use it, about 3.7 to 3.9
+  ada in all (§6). A built-in (CIP-0206) would bring that back to one.
 
 - **The bond does not cover a loss.** It pays for watching and makes a false
   batch cost something. A fraud nobody notices can still take everything in the
@@ -392,7 +451,7 @@ from the record that creates the rollup.
 | Value | Default | Why |
 |---|---|---|
 | Bond | 100 ada | Half of it is about 30 times what a fraud proof costs to send |
-| Price of a demand | 2 ada | More than an answer costs, and the least a payout can be |
+| Price of a demand | 5 ada | More than an answer costs: about 3.9 ada in three transactions (§6) |
 | Time to dispute a batch | 24 hours | Someone who looks once a day still has time. Withdrawals wait this long |
 | Time to answer a demand | 12 hours | A night's failure should not cost the operator a bond |
 | Silence before others may post | 72 hours | One reverted batch is not yet silence |

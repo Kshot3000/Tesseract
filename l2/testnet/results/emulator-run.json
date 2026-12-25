@@ -1,6 +1,6 @@
 {
   "note": "Lucid's emulator, not a network: the real contract, its default protocol parameters, made-up time.",
-  "refused": 134,
+  "refused": 166,
   "txs": [
     {
       "what": "set an output aside to name the rollup",
@@ -10,80 +10,101 @@
       "bytes": 239
     },
     {
-      "what": "publish the script",
-      "fee": 859205,
+      "what": "publish the check of a signature",
+      "fee": 812697,
       "mem": 0,
       "steps": 0,
-      "bytes": 15992
+      "bytes": 14935
+    },
+    {
+      "what": "publish the settlement script",
+      "fee": 870161,
+      "mem": 0,
+      "steps": 0,
+      "bytes": 16241
     },
     {
       "what": "create the rollup",
-      "fee": 456242,
-      "mem": 254893,
-      "steps": 101656359,
+      "fee": 460014,
+      "mem": 255625,
+      "steps": 101788501,
       "bytes": 967
     },
     {
       "what": "the sequencer locks its bond",
-      "fee": 456390,
-      "mem": 267196,
-      "steps": 94470584,
-      "bytes": 966
+      "fee": 461326,
+      "mem": 282474,
+      "steps": 98494083,
+      "bytes": 967
     },
     {
       "what": "Alice deposits 50 ada",
-      "fee": 511037,
-      "mem": 542640,
-      "steps": 195019476,
+      "fee": 515928,
+      "mem": 557918,
+      "steps": 199042975,
       "bytes": 1682
     },
     {
       "what": "Bob deposits 200 ada",
-      "fee": 511037,
-      "mem": 542640,
-      "steps": 195019476,
+      "fee": 515928,
+      "mem": 557918,
+      "steps": 199042975,
       "bytes": 1682
     },
     {
       "what": "batch 1: both deposits",
-      "fee": 518191,
-      "mem": 617193,
-      "steps": 251066770,
+      "fee": 523083,
+      "mem": 632471,
+      "steps": 255090269,
       "bytes": 1655
     },
     {
       "what": "batch 1 is final",
-      "fee": 505363,
-      "mem": 425296,
-      "steps": 177276038,
+      "fee": 510254,
+      "mem": 440574,
+      "steps": 181299537,
       "bytes": 1736
     },
     {
       "what": "batch 2: 16 transfers, a withdrawal to each chain",
-      "fee": 533458,
-      "mem": 649776,
-      "steps": 263416131,
+      "fee": 538350,
+      "mem": 665054,
+      "steps": 267439630,
       "bytes": 1939
     },
     {
       "what": "someone demands the signature of transfer 10",
-      "fee": 562532,
-      "mem": 795273,
-      "steps": 336630154,
+      "fee": 567423,
+      "mem": 810551,
+      "steps": 340653653,
       "bytes": 2289
     },
     {
+      "what": "Bob's signature of it: the first half of its check",
+      "fee": 1348675,
+      "mem": 5120428,
+      "steps": 3117225056,
+      "bytes": 10288
+    },
+    {
+      "what": "Bob's signature of it: the other half of its check",
+      "fee": 1772888,
+      "mem": 9078856,
+      "steps": 4511835161,
+      "bytes": 12453
+    },
+    {
       "what": "the sequencer shows it",
-      "fee": 907123,
-      "mem": 3406449,
-      "steps": 1387754425,
-      "bytes": 4974
+      "fee": 707807,
+      "mem": 1449442,
+      "steps": 591914257,
+      "bytes": 4230
     },
     {
       "what": "batch 3: 820 transfers with made-up balances",
-      "fee": 1392204,
-      "mem": 3574505,
-      "steps": 1365287193,
+      "fee": 1397095,
+      "mem": 3589783,
+      "steps": 1369310692,
       "bytes": 15815
     },
     {
@@ -95,135 +116,149 @@
     },
     {
       "what": "the watcher's fraud proof reverts batch 3",
-      "fee": 1407960,
-      "mem": 5649602,
-      "steps": 2269635094,
-      "bytes": 11970
+      "fee": 1401407,
+      "mem": 5565188,
+      "steps": 2202023129,
+      "bytes": 11958
     },
     {
       "what": "the sequencer locks another bond",
-      "fee": 456478,
-      "mem": 267196,
-      "steps": 94470584,
+      "fee": 461370,
+      "mem": 282474,
+      "steps": 98494083,
       "bytes": 968
     },
     {
+      "what": "Bob's signature of an exit: the first half of its check",
+      "fee": 1348760,
+      "mem": 5120385,
+      "steps": 3118433196,
+      "bytes": 10288
+    },
+    {
+      "what": "Bob's signature of an exit: the other half of its check",
+      "fee": 1793976,
+      "mem": 9338923,
+      "steps": 4596188699,
+      "bytes": 12453
+    },
+    {
       "what": "Bob forces an exit through Cardano",
-      "fee": 543332,
-      "mem": 518724,
-      "steps": 187905232,
-      "bytes": 2459
+      "fee": 522257,
+      "mem": 591841,
+      "steps": 211458230,
+      "bytes": 1761
     },
     {
       "what": "batch 2 is final",
-      "fee": 505716,
-      "mem": 425296,
-      "steps": 177298626,
+      "fee": 510608,
+      "mem": 440574,
+      "steps": 181322125,
       "bytes": 1744
     },
     {
       "what": "Cardano pays Alice's 10 ada",
-      "fee": 562175,
-      "mem": 744697,
-      "steps": 270245253,
+      "fee": 567067,
+      "mem": 759975,
+      "steps": 274268752,
       "bytes": 2456
     },
     {
       "what": "batch 3 again: Bob's forced exit",
-      "fee": 514728,
-      "mem": 589389,
-      "steps": 241143388,
+      "fee": 519619,
+      "mem": 604667,
+      "steps": 245166887,
       "bytes": 1629
     },
     {
       "what": "batch 3 is final",
-      "fee": 505716,
-      "mem": 425296,
-      "steps": 177298626,
+      "fee": 510608,
+      "mem": 440574,
+      "steps": 181322125,
       "bytes": 1744
     },
     {
       "what": "Cardano pays Bob's 8 ada",
-      "fee": 562175,
-      "mem": 744697,
-      "steps": 270245253,
+      "fee": 567067,
+      "mem": 759975,
+      "steps": 274268752,
       "bytes": 2456
     },
     {
       "what": "two attestors bring 4 ada back from Midnight",
-      "fee": 961165,
-      "mem": 4764103,
-      "steps": 1921642971,
+      "fee": 955399,
+      "mem": 4676854,
+      "steps": 1859900806,
       "bytes": 3547
     },
     {
       "what": "batch 4: it opens Carol's account",
-      "fee": 514904,
-      "mem": 589389,
-      "steps": 241143388,
+      "fee": 519795,
+      "mem": 604667,
+      "steps": 245166887,
       "bytes": 1633
     },
     {
       "what": "batch 5: Carol leaves for Cardano",
-      "fee": 516539,
-      "mem": 589397,
-      "steps": 241235128,
+      "fee": 521430,
+      "mem": 604675,
+      "steps": 245258627,
       "bytes": 1670
     },
     {
       "what": "batch 4 is final",
-      "fee": 505892,
-      "mem": 425296,
-      "steps": 177298626,
+      "fee": 510784,
+      "mem": 440574,
+      "steps": 181322125,
       "bytes": 1748
     },
     {
       "what": "batch 5 is final",
-      "fee": 505892,
-      "mem": 425296,
-      "steps": 177298626,
+      "fee": 510784,
+      "mem": 440574,
+      "steps": 181322125,
       "bytes": 1748
     },
     {
       "what": "Cardano pays Carol's 4 ada",
-      "fee": 562351,
-      "mem": 744697,
-      "steps": 270245253,
+      "fee": 567243,
+      "mem": 759975,
+      "steps": 274268752,
       "bytes": 2460
     },
     {
       "what": "the sequencer takes its bond back",
-      "fee": 465348,
-      "mem": 326071,
-      "steps": 119728945,
+      "fee": 470240,
+      "mem": 341349,
+      "steps": 123752444,
       "bytes": 1051
     },
     {
       "what": "someone steps in for the silent sequencer",
-      "fee": 522239,
-      "mem": 621873,
-      "steps": 252202280,
+      "fee": 527131,
+      "mem": 637151,
+      "steps": 256225779,
       "bytes": 1739
     },
     {
       "what": "their batch is final and their bond comes back",
-      "fee": 515362,
-      "mem": 493530,
-      "steps": 204596754,
+      "fee": 520253,
+      "mem": 508808,
+      "steps": 208620253,
       "bytes": 1829
     },
     {
       "what": "the sequencer is back",
-      "fee": 456830,
-      "mem": 267196,
-      "steps": 94470584,
+      "fee": 461722,
+      "mem": 282474,
+      "steps": 98494083,
       "bytes": 976
     },
     {
       "what": "a small false batch",
-      "fee": 515301,
-      "mem": 589391,
-      "steps": 241166323,
+      "fee": 520193,
+      "mem": 604669,
+      "steps": 245189822,
       "bytes": 1642
     },
     {
@@ -235,93 +270,93 @@
     },
     {
       "what": "the watcher demands its signature",
-      "fee": 573196,
-      "mem": 849531,
-      "steps": 366670923,
+      "fee": 580049,
+      "mem": 888539,
+      "steps": 378898613,
       "bytes": 2411
     },
     {
       "what": "nobody could show it",
-      "fee": 549284,
-      "mem": 634599,
-      "steps": 260723331,
+      "fee": 554176,
+      "mem": 649877,
+      "steps": 264746830,
       "bytes": 2323
     },
     {
       "what": "another bond",
-      "fee": 456830,
-      "mem": 267196,
-      "steps": 94470584,
+      "fee": 461722,
+      "mem": 282474,
+      "steps": 98494083,
       "bytes": 976
     },
     {
       "what": "filler batch 1",
-      "fee": 515301,
-      "mem": 589391,
-      "steps": 241166323,
+      "fee": 520193,
+      "mem": 604669,
+      "steps": 245189822,
       "bytes": 1642
     },
     {
       "what": "filler batch 2",
-      "fee": 515301,
-      "mem": 589391,
-      "steps": 241166323,
+      "fee": 520193,
+      "mem": 604669,
+      "steps": 245189822,
       "bytes": 1642
     },
     {
       "what": "filler batch 3",
-      "fee": 515301,
-      "mem": 589391,
-      "steps": 241166323,
+      "fee": 520193,
+      "mem": 604669,
+      "steps": 245189822,
       "bytes": 1642
     },
     {
       "what": "filler batch 4",
-      "fee": 515301,
-      "mem": 589391,
-      "steps": 241166323,
+      "fee": 520193,
+      "mem": 604669,
+      "steps": 245189822,
       "bytes": 1642
     },
     {
       "what": "filler batch 5",
-      "fee": 515301,
-      "mem": 589391,
-      "steps": 241166323,
+      "fee": 520193,
+      "mem": 604669,
+      "steps": 245189822,
       "bytes": 1642
     },
     {
       "what": "filler batch 6",
-      "fee": 515301,
-      "mem": 589391,
-      "steps": 241166323,
+      "fee": 520193,
+      "mem": 604669,
+      "steps": 245189822,
       "bytes": 1642
     },
     {
       "what": "filler batch 7",
-      "fee": 515301,
-      "mem": 589391,
-      "steps": 241166323,
+      "fee": 520193,
+      "mem": 604669,
+      "steps": 245189822,
       "bytes": 1642
     },
     {
       "what": "filler batch 8",
-      "fee": 515301,
-      "mem": 589391,
-      "steps": 241166323,
+      "fee": 520193,
+      "mem": 604669,
+      "steps": 245189822,
       "bytes": 1642
     },
     {
       "what": "filler batch 9",
-      "fee": 515301,
-      "mem": 589391,
-      "steps": 241166323,
+      "fee": 520193,
+      "mem": 604669,
+      "steps": 245189822,
       "bytes": 1642
     },
     {
       "what": "the tenth batch in a row, with made-up balances",
-      "fee": 1392556,
-      "mem": 3574505,
-      "steps": 1365287193,
+      "fee": 1397447,
+      "mem": 3589783,
+      "steps": 1369310692,
       "bytes": 15823
     },
     {
@@ -333,10 +368,10 @@
     },
     {
       "what": "a fraud proof still fits",
-      "fee": 1408312,
-      "mem": 5649602,
-      "steps": 2269635094,
-      "bytes": 11978
+      "fee": 1401759,
+      "mem": 5565188,
+      "steps": 2202023129,
+      "bytes": 11966
     }
   ]
 }

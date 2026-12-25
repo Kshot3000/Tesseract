@@ -483,6 +483,7 @@ fn cases() -> Cases {
     );
 
     groups(&mut c);
+    deep_key(&mut c);
     pending(&mut c);
     bonds(&mut c);
     largest_proof(&mut c);
@@ -816,6 +817,32 @@ fn groups(c: &mut Cases) {
     q.demand(2, (0, 1)).unwrap();
     let a = q.answer_action(2, (0, 1), &sigs[0]).unwrap();
     c.add("answer_group_junk", &q, &q.env(), &a);
+}
+
+/// An account whose key has a level more than accounts' keys do.
+fn deep_key(c: &mut Cases) {
+    let (mut r, _, _) = two_users(c);
+    let pay = Record::Transfer {
+        from: 2,
+        to: 0,
+        amount: ADA,
+    };
+    // Any bytes of the right length sign under some key.
+    let sig = vec![0x5c; key::sig_len(KEY_DEPTH + 1)];
+    let deep = key::implied(&r.id, 2, 0, 0, &pay.encode(), &sig).unwrap();
+    r.deposit(deep, 3 * ADA);
+    r.commit(&[]);
+    let ctx = r.next_context();
+    r.ledger.apply(&ctx, &pay.encode(), &r.inbox);
+    let post = r.ledger.state.clone();
+    let b = Built {
+        entries: vec![entry(&post.root(), &pay.encode())],
+        ..Built::default()
+    };
+    r.post_as(&r.env(), b, post).unwrap();
+    r.demand(3, (0, 0)).unwrap();
+    let a = r.answer_action(3, (0, 0), &sig).unwrap();
+    c.add("answer_deep_key", &r, &r.env(), &a);
 }
 
 /// Several batches waiting at once.

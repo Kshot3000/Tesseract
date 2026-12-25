@@ -383,6 +383,10 @@ test answer_group_junk() fail {
   refuses(vectors.answer_group_junk())
 }
 
+test answer_deep_key() fail {
+  refuses(vectors.answer_deep_key())
+}
+
 test fraud_in_the_middle() {
   accepts(vectors.fraud_in_the_middle())
 }

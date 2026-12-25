@@ -258,7 +258,7 @@ pub fn verify(
 
 /// The key commitment under which `sig` signs `record` with the one-time key
 /// at `pos`, or `None` if it has no such length.
-fn implied(
+pub fn implied(
     rollup: &[u8],
     account: u64,
     nonce: u64,

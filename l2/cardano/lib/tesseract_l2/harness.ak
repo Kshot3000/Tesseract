@@ -2,6 +2,7 @@
 //// its cost is the script's and not one function's.
 
 use aiken/builtin
+use aiken/collection/list
 use aiken/interval
 use cardano/address
 use cardano/assets.{Value}
@@ -10,8 +11,11 @@ use cardano/transaction.{
 }
 use tesseract_l2/contract
 use tesseract_l2/key
-use tesseract_l2/settlement.{Fraud, Funds, In, Out, Settlement, Still, genesis}
-use tesseract_l2/state.{Invalid, step}
+use tesseract_l2/merkle.{empty_leaf, fold}
+use tesseract_l2/settlement.{
+  Fraud, Funds, In, Out, Settlement, Still, genesis, notice_token,
+}
+use tesseract_l2/state.{Account, Context, Invalid, Rotate, debit, step}
 use tesseract_l2/vectors.{Case}
 
 const locked: Int = 500000000
@@ -28,6 +32,10 @@ const own_ref =
     output_index: 1,
   }
 
+/// The policy of notices, which the contract is told when it is made.
+const notices: ByteArray =
+  #"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+
 fn holding(policy: ByteArray, lovelace: Int) -> Value {
   assets.from_asset(policy, contract.token_name, 1)
     |> assets.add(assets.ada_policy_id, assets.ada_asset_name, lovelace)
@@ -35,6 +43,19 @@ fn holding(policy: ByteArray, lovelace: Int) -> Value {
 
 fn output(at, value, datum) -> Output {
   Output { address: at, value, datum, reference_script: None }
+}
+
+/// An output with this token in it, at some address.
+fn shown(policy: ByteArray, name: ByteArray) -> Input {
+  Input {
+    output_reference: seed,
+    output: output(
+      address.from_verification_key(""),
+      assets.from_asset(policy, name, 1)
+        |> assets.merge(assets.from_lovelace(2000000)),
+      transaction.NoDatum,
+    ),
+  }
 }
 
 /// The transaction an honest author builds for `case`: `after` and `funds`
@@ -70,6 +91,10 @@ fn build(case: Case, after: Data, funds: Funds) -> Transaction {
         ),
       },
     ],
+    reference_inputs: list.map(
+      case.env.notices,
+      fn(name) { shown(notices, name) },
+    ),
     outputs,
     validity_range: interval.between(case.env.from, case.env.to),
     extra_signatories: case.env.signers,
@@ -77,7 +102,7 @@ fn build(case: Case, after: Data, funds: Funds) -> Transaction {
 }
 
 fn run(case: Case, tx: Transaction) -> Bool {
-  contract.spend(Some(case.before), case.action, own_ref, tx)
+  contract.spend(notices, Some(case.before), case.action, own_ref, tx)
 }
 
 pub fn accepts(case: Case) -> Bool {
@@ -370,6 +395,18 @@ test mint_smallest_bond_and_demand() {
   )
 }
 
+test mint_no_notice_period() fail {
+  mint_params(fn(p) { settlement.Params { ..p, notice: 0 } })
+}
+
+test mint_notice_as_long_as_the_window() fail {
+  mint_params(fn(p) { settlement.Params { ..p, notice: p.window } })
+}
+
+test mint_longest_notice() {
+  mint_params(fn(p) { settlement.Params { ..p, notice: p.window - 1 } })
+}
+
 test mint_same_attestor_twice() fail {
   mint_params(
     fn(p) {
@@ -410,7 +447,125 @@ test mint_keeping_the_token() fail {
 }
 
 // ---------------------------------------------------------------------------
+// Notices.
+
+fn noticed_with(change: fn(Transaction) -> Transaction) -> Bool {
+  let case = vectors.fraud_more_bond_left()
+  expect Some((after, funds)) = case.after
+  run(case, change(build(case, after, funds)))
+}
+
+test notice_as_built() {
+  noticed_with(fn(tx) { tx })
+}
+
+test notice_of_another_policy() fail {
+  let case = vectors.fraud_more_bond_left()
+  expect [name] = case.env.notices
+  noticed_with(
+    fn(tx) {
+      Transaction { ..tx, reference_inputs: [shown(case.env.rollup, name)] }
+    },
+  )
+}
+
+const now: Int = 1800000000000
+
+const said: ByteArray = #"77"
+
+fn notice_with(change: fn(Transaction) -> Transaction) -> Bool {
+  let tx = Transaction {
+    ..placeholder,
+    mint: assets.from_asset(notices, notice_token(now, said), 1),
+    validity_range: interval.before(now),
+  }
+  contract.notice(said, notices, change(tx))
+}
+
+test mint_notice() {
+  notice_with(fn(tx) { tx })
+}
+
+test mint_notice_backdated() {
+  !notice_with(
+    fn(tx) { Transaction { ..tx, validity_range: interval.before(now + 1) } },
+  )
+}
+
+test mint_notice_without_end() fail {
+  notice_with(
+    fn(tx) { Transaction { ..tx, validity_range: interval.after(now) } },
+  )
+}
+
+test mint_notice_of_something_else() {
+  !notice_with(
+    fn(tx) {
+      Transaction {
+        ..tx,
+        mint: assets.from_asset(notices, notice_token(now, "other"), 1),
+      }
+    },
+  )
+}
+
+test mint_two_notices() fail {
+  notice_with(
+    fn(tx) {
+      Transaction {
+        ..tx,
+        mint: assets.add(tx.mint, notices, notice_token(now, "other"), 1),
+      }
+    },
+  )
+}
+
+test burn_notice() {
+  notice_with(
+    fn(tx) {
+      Transaction {
+        ..tx,
+        mint: assets.from_asset(notices, notice_token(5, "old"), -1),
+      }
+    },
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Bounds.
+
+// Two rules no valid state puts to the test, since other ones hold first.
+
+fn folds(length: Int) -> Bool {
+  let path: Data = list.repeat(empty_leaf, length)
+  fold(empty_leaf, 0, path, 20) == empty_leaf
+}
+
+test path_too_short() fail {
+  folds(19) || True
+}
+
+test path_too_long() fail {
+  folds(21) || True
+}
+
+test path_as_long_as_the_tree() {
+  !folds(20)
+}
+
+test no_key_past_the_last() {
+  let ctx = Context { rollup: "", batch: 1, inbox_root: "", inbox_len: 0 }
+  let account = fn(nonce) {
+    Account { key: "", balance: 9, nonce, key_start: 0, window: 0, used: 0 }
+  }
+  let change = Rotate { from: 0, key: "new" }
+  debit(account(1023), ctx, change, True) != None && debit(
+    account(1024),
+    ctx,
+    change,
+    True,
+  ) == None
+}
 
 /// The most hash steps a signature can cost, alone.
 test worst_signature() {

@@ -7,235 +7,259 @@
     "stale": 3600000,
     "bond": 100000000,
     "demand": 2000000,
+    "notice": 60000,
     "quorum": 2
   },
   "txs": [
     {
-      "what": "create the rollup",
-      "hash": "3c553f18a28732d1938465f7dc7de4ea844fe5e8f4405fb65cb59c3f1accf203",
-      "fee": 889480,
-      "mem": 242669,
-      "steps": 96928887,
-      "bytes": 16203
+      "what": "set an output aside to name the rollup",
+      "hash": "0bd81f0cbf015eaecc0713c6e49926330d1325af467fa2fa466a3d0f25ede814",
+      "fee": 166557,
+      "mem": 0,
+      "steps": 0,
+      "bytes": 250
     },
     {
       "what": "publish the script",
-      "hash": "064d1d4a06b43ec0eadf2869ab2bdaf26e50457709c36c097d9a9746c09b9180",
-      "fee": 840065,
+      "hash": "dda85c8e346abd9a5196bcac542d90a9e55c50c892e904b3f9681b5e5119afcc",
+      "fee": 859689,
       "mem": 0,
       "steps": 0,
-      "bytes": 15557
+      "bytes": 16003
+    },
+    {
+      "what": "create the rollup",
+      "hash": "7dc3ba65e48da1b6841f512b1067ebb252c2c316f2dda5820a29c54226e86504",
+      "fee": 456858,
+      "mem": 254893,
+      "steps": 101652678,
+      "bytes": 981
     },
     {
       "what": "the sequencer locks its bond",
-      "hash": "e2c73e3fb8bcb15cc94430060c506a0c58f794615ac01672ff3b3a35ffd73add",
-      "fee": 448921,
-      "mem": 249764,
-      "steps": 90909593,
-      "bytes": 977
+      "hash": "2289d28ab51e01d97845317b7a77aa4c4c2cadf3b8affe63a8d1d651fef2bf3a",
+      "fee": 457006,
+      "mem": 267196,
+      "steps": 94467908,
+      "bytes": 980
     },
     {
       "what": "Alice deposits 50 ada",
-      "hash": "8960ef55a423e20673006015d6b204be43be817364079de4d8978af1be3e3c4a",
-      "fee": 508497,
-      "mem": 592706,
-      "steps": 206413267,
-      "bytes": 1692
+      "hash": "962485ab23192153b28111a03c0192fcd50c66c4165c21f956d8180356c31a6c",
+      "fee": 511611,
+      "mem": 542640,
+      "steps": 195049085,
+      "bytes": 1695
     },
     {
       "what": "Bob deposits 200 ada",
-      "hash": "889f0b9a9cc540157704f2c03569b435ee5b5503bf9e8e3d72af96a54ed39951",
-      "fee": 508497,
-      "mem": 592706,
-      "steps": 206413267,
-      "bytes": 1692
+      "hash": "4517630cad597c444f25e162f08b8593dfc2991aca9a2e1d47483f8ff16862bf",
+      "fee": 511611,
+      "mem": 542640,
+      "steps": 195049085,
+      "bytes": 1695
     },
     {
       "what": "batch 1: both deposits",
-      "hash": "e7c06df6be05816650adaf6a7495f1085828f95f17eaf4b7b9298f37a590b82d",
-      "fee": 514343,
-      "mem": 649919,
-      "steps": 258191229,
-      "bytes": 1665
+      "hash": "8e110b160f023c91fef0b357e6877d794cb86364faf5e319f599cd43464ca719",
+      "fee": 518765,
+      "mem": 617193,
+      "steps": 251088792,
+      "bytes": 1668
     },
     {
       "what": "batch 1 is final",
-      "hash": "b28a3d962046afdb8768434d831d40e37dc0627cdb341151d58c0cb33e0db56a",
-      "fee": 501245,
-      "mem": 454754,
-      "steps": 183886695,
-      "bytes": 1745
+      "hash": "124b0656d21b10d4754af1af0aa3c6f3f002278df97ffe75104204bc516f2476",
+      "fee": 505891,
+      "mem": 425296,
+      "steps": 177286325,
+      "bytes": 1748
     },
     {
       "what": "batch 2: 16 transfers, a withdrawal to each chain",
-      "hash": "71e6c7c9c5b2d38640d997ca1c535214f77b18475cd18c8c72ef13745cd2d642",
-      "fee": 529566,
-      "mem": 682502,
-      "steps": 270540590,
-      "bytes": 1948
+      "hash": "625a67c27ae8ed5562f0ec2fd6acec94f41056eec45ddacc217152ff5947b46d",
+      "fee": 533987,
+      "mem": 649776,
+      "steps": 263438153,
+      "bytes": 1951
     },
     {
       "what": "someone demands the signature of transfer 10",
-      "hash": "ab164c26bd4d0fa60c9c248699cc410aada9df037cace88e6dc31ab3516bbd2b",
-      "fee": 555998,
-      "mem": 858803,
-      "steps": 345931164,
-      "bytes": 2194
+      "hash": "547dce7d8367d33ea62accd5fbab52b27f646811ae06392e9fc202c0a1d631a4",
+      "fee": 563063,
+      "mem": 795273,
+      "steps": 336673142,
+      "bytes": 2301
     },
     {
       "what": "the sequencer shows it",
-      "hash": "e57aa009ab03b85661469f30a43ba2ab76f66a6dd3516bb9f070b001989e5518",
-      "fee": 913005,
-      "mem": 3598760,
-      "steps": 1425315899,
-      "bytes": 4946
+      "hash": "9dcb83b56ec8969e7c3e6c454e3b70fab4bd1755946d02929675ed93de0d2e7f",
+      "fee": 901532,
+      "mem": 3347094,
+      "steps": 1350386611,
+      "bytes": 4986
     },
     {
       "what": "batch 3: 820 transfers with made-up balances",
-      "hash": "6284636d8da68d813913d9a6d5d447b02b506b8f96ad791325efd5a481548c67",
-      "fee": 1388312,
-      "mem": 3607231,
-      "steps": 1372411652,
-      "bytes": 15824
+      "hash": "aa1dc134e7942869a6396cb878b507781dd613c64a420d2c93a85fe9b05ec426",
+      "fee": 1392733,
+      "mem": 3574505,
+      "steps": 1365309215,
+      "bytes": 15827
     },
     {
-      "what": "a watcher's fraud proof reverts batch 3",
-      "hash": "363aa276323062b6f833813581e196f9463241d7388ac8de7bb107d3e2928952",
-      "fee": 1468229,
-      "mem": 6562338,
-      "steps": 2472157838,
-      "bytes": 11963
+      "what": "a watcher gives notice of a proof",
+      "hash": "55595d2f0ab2ad7cd3e870d93192215bd6e084f7182794d0208bf90b36b484ce",
+      "fee": 198114,
+      "mem": 31005,
+      "steps": 13147919,
+      "bytes": 905
+    },
+    {
+      "what": "the watcher's fraud proof reverts batch 3",
+      "hash": "4f3e16be6acc435473672d7311debfdd56d22c172d5c1b93b74ce528b86a6726",
+      "fee": 1408524,
+      "mem": 5649602,
+      "steps": 2270132624,
+      "bytes": 11982
     },
     {
       "what": "the sequencer locks another bond",
-      "hash": "b7673572e19c8e4939f7ccb410b5dbf4c6fa1d36dc41fe78b3fb72b43e45e94b",
-      "fee": 448511,
-      "mem": 245870,
-      "steps": 88332116,
-      "bytes": 977
+      "hash": "3099f821ef7ac8f49ffd3fe917f66ca1900d97e558c06cabaf9858cc52779c4b",
+      "fee": 457006,
+      "mem": 267196,
+      "steps": 94467908,
+      "bytes": 980
     },
     {
       "what": "Bob forces an exit through Cardano",
-      "hash": "7d4da710a86bf6737fa4ad662dd6279528c2e47ab746a4e74845cedb078ebade",
-      "fee": 540748,
-      "mem": 568790,
-      "steps": 199300435,
-      "bytes": 2468
+      "hash": "464e342286c4389cf3672009eb557eff3b5a2e1b2d7209a938474ad4811e7132",
+      "fee": 543862,
+      "mem": 518724,
+      "steps": 187936253,
+      "bytes": 2471
     },
     {
       "what": "batch 2 is final",
-      "hash": "dab0eec02b87cc18b8abe29b53dccba3c7609b8227dcd9478d69f3ac4c24f52f",
-      "fee": 501599,
-      "mem": 454754,
-      "steps": 183909283,
-      "bytes": 1753
+      "hash": "80579c53e5fc16fc19b968f7c0229f22d1842496865ce3953548e2154a216dca",
+      "fee": 506245,
+      "mem": 425296,
+      "steps": 177308913,
+      "bytes": 1756
     },
     {
       "what": "Cardano pays Alice's 10 ada",
-      "hash": "6fc16268fa315fd2c473eaf7f1f8b2f3119ac8d5be7cae9ab461335b2417e8b3",
-      "fee": 564673,
-      "mem": 861787,
-      "steps": 298475384,
-      "bytes": 2465
+      "hash": "c401dd211b475d8eae6dc76fdb4073a41e01616a16dcde9f47ed1343a4f63c12",
+      "fee": 562706,
+      "mem": 744697,
+      "steps": 270289295,
+      "bytes": 2468
     },
     {
       "what": "batch 3 again: Bob's forced exit",
-      "hash": "6f3a2d58de7e57da84bd8091fb80b865e79c882a8e11e2378a8a5e75055b5cfe",
-      "fee": 510836,
-      "mem": 622115,
-      "steps": 248267847,
-      "bytes": 1638
+      "hash": "d85fd06a8fe12a5c3dbf69fcab461630c9f98381ba0f50801a4fee23417c8663",
+      "fee": 515257,
+      "mem": 589389,
+      "steps": 241165410,
+      "bytes": 1641
     },
     {
       "what": "batch 3 is final",
-      "hash": "c5f599a3ba746ddbca0d6116807868ffc92b14b91344ab1954c9b831370698b0",
-      "fee": 501599,
-      "mem": 454754,
-      "steps": 183909283,
-      "bytes": 1753
+      "hash": "657aa016cecd004145fa0bb1255ba0afee02496ec793e475f005e0d458053dd7",
+      "fee": 506245,
+      "mem": 425296,
+      "steps": 177308913,
+      "bytes": 1756
     },
     {
       "what": "Cardano pays Bob's 8 ada",
-      "hash": "65533039c93687276475cbf93fa0e5ab7346b04df24eef02402df1c3fd5aae73",
-      "fee": 564673,
-      "mem": 861787,
-      "steps": 298475384,
-      "bytes": 2465
+      "hash": "6cb7d75a09ae5f1a34866eb899654d2cfc352d9c521af4a45dbdbe498f583b7c",
+      "fee": 562706,
+      "mem": 744697,
+      "steps": 270289295,
+      "bytes": 2468
     },
     {
       "what": "two attestors bring 4 ada back from Midnight",
-      "hash": "14a40c2d48df08edb8116d88fb6a4a0b9ed04cb5af4d788040d94825c80f9343",
-      "fee": 950441,
-      "mem": 4735429,
-      "steps": 1883153314,
-      "bytes": 3556
+      "hash": "a827e06969f41486ac3b23e0d836262db672a195e566c895243ba07c34a20cb3",
+      "fee": 947397,
+      "mem": 4625608,
+      "steps": 1834198462,
+      "bytes": 3559
     },
     {
       "what": "batch 4: it opens Carol's account",
-      "hash": "c426c0d13c3139a32fa3c806e59ae9b44b6a17991e037a787b983cf0f7987b5b",
-      "fee": 511012,
-      "mem": 622115,
-      "steps": 248267847,
-      "bytes": 1642
+      "hash": "292c9fa4a760d9857b02af5332eba2d998bdc5eb6eef2149b8b5ba09051b9cb2",
+      "fee": 515433,
+      "mem": 589389,
+      "steps": 241165410,
+      "bytes": 1645
     },
     {
       "what": "batch 5: Carol leaves for Cardano",
-      "hash": "7c0698301bd10709ea0e5c34cb5e34650daafcb1d3fe7a45e581207b7541797d",
-      "fee": 512647,
-      "mem": 622123,
-      "steps": 248359587,
-      "bytes": 1679
+      "hash": "b8bf9da7d74511a27282abc01b5711bd95f3b36c62b79bc5722b1aa7abab86ae",
+      "fee": 517068,
+      "mem": 589397,
+      "steps": 241257150,
+      "bytes": 1682
     },
     {
       "what": "batch 4 is final",
-      "hash": "f888429084a9a6785c4ab3b43aece5bbd0a9ae2acdb45e9d1d442cd85ba138ee",
-      "fee": 501775,
-      "mem": 454754,
-      "steps": 183909283,
-      "bytes": 1757
+      "hash": "a3ddd43cee1be09d2c333b8020a557c1ff54e8766615e55c5cfa88db245bd09a",
+      "fee": 506421,
+      "mem": 425296,
+      "steps": 177308913,
+      "bytes": 1760
     },
     {
       "what": "batch 5 is final",
-      "hash": "0ea29074612ab5c59e528b4401251979ab18d98c535e62fa6a70651732e55b93",
-      "fee": 501775,
-      "mem": 454754,
-      "steps": 183909283,
-      "bytes": 1757
+      "hash": "aa60d46d3a96760703ee25383844139eb4658e88e2373e33c2c510fc495650dd",
+      "fee": 506421,
+      "mem": 425296,
+      "steps": 177308913,
+      "bytes": 1760
     },
     {
       "what": "Cardano pays Carol's 4 ada",
-      "hash": "41decbccc505418d6a3ab0c4700bc9cd346c9518c4eb3c5f43ebe778ff0f6d19",
-      "fee": 564849,
-      "mem": 861787,
-      "steps": 298475384,
-      "bytes": 2469
+      "hash": "6574d8490a584615fe91cf07d3926978b4d326501b26b8fefd82b779749b7945",
+      "fee": 562882,
+      "mem": 744697,
+      "steps": 270289295,
+      "bytes": 2472
     },
     {
       "what": "the sequencer takes its bond back",
-      "hash": "ed99a52bd8199a1b4f2868091ac02f2ffed949280dcab35077cdb1f2994f872c",
-      "fee": 457381,
-      "mem": 304745,
-      "steps": 113588470,
-      "bytes": 1060
+      "hash": "a592c21bd2cb264e363f311109b9f486845352b6efb59b44434f13fd43648243",
+      "fee": 465876,
+      "mem": 326071,
+      "steps": 119724262,
+      "bytes": 1063
     }
   ],
   "seed": {
-    "txHash": "493046b14e074f3fb80dbcd4e1d2c6ecc0b174252494367c89ee3b8fd0259d66",
-    "outputIndex": 2
+    "txHash": "0bd81f0cbf015eaecc0713c6e49926330d1325af467fa2fa466a3d0f25ede814",
+    "outputIndex": 0
   },
-  "policy": "7b707f0ae9a5e28b4180ed61739778127dc78eddac561bf287bce162",
-  "address": "addr_test1wpahqlc2axj79z6psrkkzuuh0qf8m3uwmkk9vxljs77wzcsxmmlay",
+  "policy": "a247eb2976aa7d124cbc44ffecb638f6645057144f7b97a6d65748e6",
+  "address": "addr_test1wz3y06efw6486yjvh3z0lm9k8rmxg5zhz38hh9ax6et53esf783eg",
+  "script": {
+    "txHash": "dda85c8e346abd9a5196bcac542d90a9e55c50c892e904b3f9681b5e5119afcc",
+    "outputIndex": 0
+  },
   "at": {
-    "txHash": "ed99a52bd8199a1b4f2868091ac02f2ffed949280dcab35077cdb1f2994f872c",
+    "txHash": "a592c21bd2cb264e363f311109b9f486845352b6efb59b44434f13fd43648243",
     "outputIndex": 0
   },
   "locked": "278000000",
-  "payeeHeld": "84000000",
-  "script": {
-    "txHash": "064d1d4a06b43ec0eadf2869ab2bdaf26e50457709c36c097d9a9746c09b9180",
-    "outputIndex": 0
+  "payeeHeld": "106000000",
+  "honestAt": 1798184687000,
+  "notice": {
+    "at": {
+      "txHash": "55595d2f0ab2ad7cd3e870d93192215bd6e084f7182794d0208bf90b36b484ce",
+      "outputIndex": 0
+    },
+    "to": 1798183199000
   },
-  "honestAt": 1798181098000,
   "toMidnight": {
     "locked": 382000000,
     "owed": 232000000,

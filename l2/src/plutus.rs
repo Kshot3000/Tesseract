@@ -3,7 +3,7 @@
 //! counted without a node.
 
 use crate::hash::Hash;
-use crate::settlement::{Action, Batch, BatchOpening, Settlement, StepOpening, Tip};
+use crate::settlement::{Action, Asked, Batch, BatchOpening, Notice, Settlement, StepOpening, Tip};
 use crate::state::{Account, State, Witness};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,12 +137,37 @@ fn pending(o: &BatchOpening) -> Data {
     Constr(0, vec![batch(&o.batch), path(&o.path)])
 }
 
-/// `Option` as Plutus has it.
-fn before(o: &Option<Box<BatchOpening>>) -> Data {
+fn option(o: Option<Data>) -> Data {
     match o {
-        Some(o) => Constr(0, vec![pending(o)]),
+        Some(x) => Constr(0, vec![x]),
         None => Constr(1, vec![]),
     }
+}
+
+fn before(o: &Option<Box<BatchOpening>>) -> Data {
+    option(o.as_deref().map(pending))
+}
+
+pub fn asked(a: &Asked) -> Data {
+    let noticed = Constr(a.noticed.into(), vec![]);
+    Constr(0, vec![Int(a.deadline), bytes(&a.by), noticed])
+}
+
+/// What a notice hides.
+pub fn noticed(owner: &[u8; 28], steps_root: &Hash, place: u64, salt: &Hash) -> Data {
+    List(vec![
+        bytes(owner),
+        bytes(steps_root),
+        Int(place),
+        bytes(salt),
+    ])
+}
+
+fn notice(n: &Option<Notice>) -> Data {
+    option(
+        n.as_ref()
+            .map(|n| Constr(0, vec![bytes(&n.owner), Int(n.at), bytes(&n.salt)])),
+    )
 }
 
 pub fn settlement(s: &Settlement) -> Data {
@@ -161,6 +186,7 @@ pub fn settlement(s: &Settlement) -> Data {
                     Int(p.stale),
                     Int(p.bond),
                     Int(p.demand),
+                    Int(p.notice),
                 ],
             ),
             Int(s.inbox_len),
@@ -265,8 +291,12 @@ pub fn action(a: &Action) -> Data {
             batch,
             step,
             record,
+            notice: n,
             path: p,
-        } => Constr(3, vec![pending(batch), Int(*step), Int(*record), path(p)]),
+        } => Constr(
+            3,
+            vec![pending(batch), Int(*step), Int(*record), notice(n), path(p)],
+        ),
         Action::Answer {
             batch,
             step,
@@ -274,7 +304,7 @@ pub fn action(a: &Action) -> Data {
             open,
             witness: w,
             sig,
-            deadline,
+            asked: a,
             path: p,
         } => Constr(
             4,
@@ -285,7 +315,7 @@ pub fn action(a: &Action) -> Data {
                 opening(open),
                 witness(w),
                 bytes(sig),
-                Int(*deadline),
+                asked(a),
                 path(p),
             ],
         ),
@@ -295,6 +325,7 @@ pub fn action(a: &Action) -> Data {
             step,
             open,
             witnesses,
+            notice: n,
         } => Constr(
             5,
             vec![
@@ -303,6 +334,7 @@ pub fn action(a: &Action) -> Data {
                 Int(*step),
                 opening(open),
                 List(witnesses.iter().map(witness).collect()),
+                notice(n),
             ],
         ),
         Action::Timeout {
@@ -310,7 +342,7 @@ pub fn action(a: &Action) -> Data {
             before: b,
             step,
             record,
-            deadline,
+            asked: a,
             path: p,
         } => Constr(
             6,
@@ -319,7 +351,7 @@ pub fn action(a: &Action) -> Data {
                 before(b),
                 Int(*step),
                 Int(*record),
-                Int(*deadline),
+                asked(a),
                 path(p),
             ],
         ),

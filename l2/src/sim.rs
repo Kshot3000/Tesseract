@@ -9,11 +9,12 @@ use crate::hash::{h, Hash};
 use crate::key::{AccountKey, AttestorKey};
 use crate::ledger::{Inbox, Ledger};
 use crate::settlement::{
-    claimed_leaf, Action, Batches, Env, Funds, Params, Rejected, Settlement, StepOpening,
+    claimed_leaf, fraud_place, Action, Batches, Env, Funds, Notice, Params, Rejected, Settlement,
+    StepOpening,
 };
 use crate::smt::Smt;
 use crate::state::{deposit_msg, forced_msg, Context, Record, State, CHAIN_CARDANO, TREE_DEPTH};
-use crate::watcher::{self, Built};
+use crate::watcher::{self, Built, Fault};
 
 pub const SEQUENCER: [u8; 28] = [0x5e; 28];
 pub const MINUTE: u64 = 60_000;
@@ -39,6 +40,7 @@ pub fn params() -> Params {
         stale: defaults::STALE,
         bond: defaults::BOND,
         demand: defaults::DEMAND,
+        notice: defaults::NOTICE,
     }
 }
 
@@ -86,6 +88,8 @@ pub struct Rollup {
     pub final_ledger: Ledger,
     /// Data and signatures of the pending batches, oldest first.
     pub posted: VecDeque<Built>,
+    /// Names of the notice tokens minted.
+    pub notices: Vec<Hash>,
 }
 
 /// Empty, with the sequencer's bond in place.
@@ -107,6 +111,7 @@ impl Default for Rollup {
             ledger: Ledger::default(),
             final_ledger: Ledger::default(),
             posted: VecDeque::new(),
+            notices: vec![],
         }
     }
 }
@@ -118,7 +123,33 @@ impl Rollup {
             from: self.now,
             to: self.now + MINUTE,
             signers: vec![SEQUENCER],
+            notices: self.notices.clone(),
         }
+    }
+
+    /// Mint `owner`'s notice about `place` in pending batch `n`. Also what
+    /// its policy is told, `Notice::hash`.
+    pub fn notice_as(
+        &mut self,
+        env: &Env,
+        owner: [u8; 28],
+        (n, place): (u64, u64),
+        salt: Hash,
+    ) -> Result<(Notice, Hash), Rejected> {
+        let b = &self.batches.live[self.batches.find(n)?];
+        let hash = Notice::hash(&owner, &b.steps_root, place, &salt);
+        self.notices.push(Notice::token(env.to, &hash));
+        self.now += MINUTE;
+        let at = env.to;
+        Ok((Notice { owner, at, salt }, hash))
+    }
+
+    /// The same, and wait until it counts.
+    pub fn notice(&mut self, owner: [u8; 28], at: (u64, u64)) -> Notice {
+        let salt = h("tesseract/l2/demo-salt", &[&self.now.to_le_bytes()]);
+        let given = self.notice_as(&self.env(), owner, at, salt);
+        self.now += self.l1.params.notice;
+        given.expect("it is pending").0
     }
 
     /// Submit an action to the contract as the sequencer.
@@ -276,26 +307,48 @@ impl Rollup {
         Ok(a)
     }
 
-    /// The first wrong step of the pending batches, as a proof.
-    pub fn proof(&self) -> Option<Action> {
+    /// The first wrong step of the pending batches, and its batch.
+    pub fn fault(&self) -> Option<(u64, Fault)> {
         let mut l = self.final_ledger.clone();
         for (b, d) in self.batches.live.iter().zip(&self.posted) {
             if let Err(f) = watcher::check(&mut l, &self.id, b, &d.entries, &self.inbox) {
-                return Some(f.proof(&self.batches, b.tip.number).expect("it is pending"));
+                return Some((b.tip.number, f));
             }
         }
         None
     }
 
+    /// A proof of it, which pays nobody.
+    pub fn proof(&self) -> Option<Action> {
+        let (n, f) = self.fault()?;
+        Some(f.proof(&self.batches, n, None).expect("it is pending"))
+    }
+
+    /// The same for `owner`, who gives notice of it first and waits.
+    pub fn noticed_proof(&mut self, owner: [u8; 28]) -> Option<Action> {
+        let (n, f) = self.fault()?;
+        let notice = self.notice(owner, (n, fraud_place(f.step)));
+        Some(
+            f.proof(&self.batches, n, Some(notice))
+                .expect("it is pending"),
+        )
+    }
+
     /// Demand the signature of record `j` of step `i`.
-    pub fn demand_as(&mut self, env: &Env, n: u64, at: (u64, u64)) -> Result<Action, Rejected> {
-        let a = self.batches.demand(n, at)?;
+    pub fn demand_as(
+        &mut self,
+        env: &Env,
+        n: u64,
+        at: (u64, u64),
+        notice: Option<Notice>,
+    ) -> Result<Action, Rejected> {
+        let a = self.batches.demand(n, at, notice)?;
         self.submit_as(env, &a)?;
         Ok(a)
     }
 
     pub fn demand(&mut self, n: u64, at: (u64, u64)) -> Result<Action, Rejected> {
-        self.demand_as(&self.env(), n, at)
+        self.demand_as(&self.env(), n, at, None)
     }
 
     /// The answer to that demand with `sig`.
@@ -319,7 +372,6 @@ impl Rollup {
             rest = &rest[Record::parse(rest).map_or(rest.len(), |(_, n)| n)..];
         }
         let size = Record::parse(rest).map_or(0, |(_, n)| n);
-        let (deadline, path) = self.batches.demanded(n, at)?;
         Ok(Action::Answer {
             batch,
             step: at.0,
@@ -327,8 +379,8 @@ impl Rollup {
             witness: Box::new(l.witness(&ctx, &rest[..size], &seen)),
             open: Box::new(StepOpening::new(entries, at.0 as usize, l.state)),
             sig: sig.to_vec(),
-            deadline,
-            path,
+            asked: self.batches.asked(n, at)?,
+            path: self.batches.place(n, at)?,
         })
     }
 

@@ -1,12 +1,18 @@
 //// Merkle paths, as `l2/src/smt.rs`.
 
-use aiken/builtin.{append_bytearray, sha2_256}
+use aiken/builtin.{append_bytearray, sha2_256, un_b_data, un_list_data}
 use tesseract_l2/hash.{prefix, u64}
 
 const len32: ByteArray = u64(32)
 
 const node_prefix: ByteArray =
   append_bytearray(prefix("tesseract/l2/node"), len32)
+
+/// A list of hashes, lowest level first. It comes from a redeemer and is not
+/// checked to be one: `fold` fails on anything else, and a wrong one opens
+/// nothing. Checking the type first would cost more than following the path.
+pub type Path =
+  Data
 
 pub const empty_leaf: ByteArray = sha2_256(prefix("tesseract/l2/empty"))
 
@@ -23,10 +29,14 @@ pub fn node(l: ByteArray, r: ByteArray) -> ByteArray {
 
 /// The root that `leaf` at `index` implies. Fails unless the path is exactly
 /// `depth` long and the index fits in it.
-pub fn fold(
+pub fn fold(leaf: ByteArray, index: Int, path: Path, depth: Int) -> ByteArray {
+  follow(leaf, index, un_list_data(path), depth)
+}
+
+fn follow(
   leaf: ByteArray,
   index: Int,
-  path: List<ByteArray>,
+  path: List<Data>,
   depth: Int,
 ) -> ByteArray {
   when path is {
@@ -34,12 +44,15 @@ pub fn fold(
       expect depth == 0 && index == 0
       leaf
     }
-    [sib, ..rest] ->
-      if index % 2 == 0 {
-        fold(node(leaf, sib), index / 2, rest, depth - 1)
+    [sib, ..rest] -> {
+      let sib = un_b_data(sib)
+      let up = if index % 2 == 0 {
+        node(leaf, sib)
       } else {
-        fold(node(sib, leaf), index / 2, rest, depth - 1)
+        node(sib, leaf)
       }
+      follow(up, index / 2, rest, depth - 1)
+    }
   }
 }
 

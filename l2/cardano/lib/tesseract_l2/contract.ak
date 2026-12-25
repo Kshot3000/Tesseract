@@ -2,6 +2,7 @@
 //// and the settlement record. The token's policy is this script, minted once,
 //// so its hash names the rollup in every signature.
 
+use aiken/collection/dict
 use aiken/collection/list
 use aiken/interval.{Finite, Interval}
 use cardano/address.{Address, Script}
@@ -10,7 +11,7 @@ use cardano/transaction.{
   InlineDatum, Input, Output, OutputReference, Transaction, ValidityRange,
 }
 use tesseract_l2/settlement.{
-  Action, Env, In, Out, Settlement, Still, apply, genesis,
+  Action, Env, In, Out, Settlement, Still, apply, genesis, notice_token,
 }
 
 pub const token_name: ByteArray = "tesseract-l2"
@@ -73,8 +74,20 @@ pub fn mint(seed: OutputReference, policy: PolicyId, self: Transaction) -> Bool 
   s == genesis(s.params, to)
 }
 
+/// Mint a notice of `hash`: one token, named by it and by a time not before
+/// now. So whoever shows the token later proves when it was given, and it can
+/// lie anywhere meanwhile. Whoever holds it may burn it.
+pub fn notice(hash: ByteArray, policy: PolicyId, self: Transaction) -> Bool {
+  expect [Pair(name, quantity)] = dict.to_pairs(
+    assets.tokens(self.mint, policy),
+  )
+  expect Finite(to) = self.validity_range.upper_bound.bound_type
+  quantity < 0 || name == notice_token(to, hash)
+}
+
 /// Spend and recreate the settlement UTxO.
 pub fn spend(
+  notices: PolicyId,
   datum: Option<Data>,
   redeemer: Data,
   own_ref: OutputReference,
@@ -92,7 +105,16 @@ pub fn spend(
   // address.
   expect assets.quantity_of(own.value, policy, token_name) == 1
   let (from, to) = bounds(self.validity_range)
-  let env = Env { rollup: policy, from, to, signers: self.extra_signatories }
+  let env = Env {
+    rollup: policy,
+    from,
+    to,
+    signers: self.extra_signatories,
+    notices: list.flat_map(
+      self.reference_inputs,
+      fn(i) { dict.keys(assets.tokens(i.output.value, notices)) },
+    ),
+  }
   let (next, funds) = apply(s, env, action)
   let out = continuing(self.outputs, own.address)
   let next: Data = next

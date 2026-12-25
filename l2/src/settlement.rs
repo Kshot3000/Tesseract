@@ -43,6 +43,8 @@ pub struct Params {
     pub bond: u64,
     /// What a demand costs until it goes unanswered, in lovelace.
     pub demand: u64,
+    /// How long before a proof its notice must have been given, in ms.
+    pub notice: u64,
 }
 
 /// Depth of the tree of demands: `step * 8 + record` is an index in it.
@@ -52,9 +54,58 @@ pub const MAX_STEPS: usize = 1 << (DEMAND_DEPTH - 3);
 /// Longest entry a valid step can need.
 pub const MAX_ENTRY: usize = 32 + GROUP * MAX_RECORD;
 
-/// A demand for a signature, to be answered by `deadline`; 0 once answered.
-pub fn demand_leaf(deadline: u64) -> Hash {
-    h("tesseract/l2/demand", &[&deadline.to_le_bytes()])
+/// An unanswered demand for a signature.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    /// Until when it can be answered.
+    pub deadline: u64,
+    /// Who is paid if it is not: its price, and if they gave notice of the
+    /// demand, the reward too.
+    pub by: [u8; 28],
+    pub noticed: bool,
+}
+
+/// The leaf of a demand, or of one that was answered.
+pub fn demand_leaf(open: Option<&Asked>) -> Hash {
+    let data = open.map_or(vec![], |a| plutus::asked(a).cbor());
+    h("tesseract/l2/demand", &[&data])
+}
+
+/// Shows that `owner` said at time `at` that they had a proof, without saying
+/// against what. Without one a proof works, but pays nothing: anyone can copy
+/// it out of a waiting transaction, and a copier's notice comes too late.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub owner: [u8; 28],
+    pub at: u64,
+    pub salt: Hash,
+}
+
+/// Where a demand for this record sits among a batch's demands, and what a
+/// notice of it names.
+pub fn demand_place(step: u64, record: u64) -> u64 {
+    step * 8 + record
+}
+
+/// What a notice of a wrong step names: a place no demand can have.
+pub fn fraud_place(step: u64) -> u64 {
+    step * 8 + 7
+}
+
+impl Notice {
+    /// What the notice says, hidden by `salt`: that `owner` has a proof
+    /// against `place` in the batch with these steps.
+    pub fn hash(owner: &[u8; 28], steps_root: &Hash, place: u64, salt: &Hash) -> Hash {
+        let said = plutus::noticed(owner, steps_root, place, salt).cbor();
+        h("tesseract/l2/notice", &[&said])
+    }
+
+    /// The name of the token that carries notice `hash`, given at time `at`.
+    /// Its minting policy sees to the time.
+    pub fn token(at: u64, hash: &Hash) -> Hash {
+        let data = [&at.to_le_bytes()[..], hash].concat();
+        h("tesseract/l2/notice-token", &[&data])
+    }
 }
 
 /// What the next batch builds on.
@@ -183,10 +234,10 @@ pub fn claimed_leaf() -> Hash {
     h("tesseract/l2/claimed", &[])
 }
 
-/// Where a demand for this record sits.
+/// `demand_place`, if there can be such a record.
 fn slot(b: &Batch, step: u64, record: u64) -> Result<u64, Rejected> {
     ensure(step < b.steps && record < GROUP as u64, "no such step")?;
-    Ok(step * 8 + record)
+    Ok(demand_place(step, record))
 }
 
 /// Opens step `i` of a batch: its entry, the entry before it (which carries
@@ -245,6 +296,7 @@ pub enum Action {
         batch: Box<BatchOpening>,
         step: u64,
         record: u64,
+        notice: Option<Notice>,
         path: Vec<Hash>,
     },
     /// Give it.
@@ -255,7 +307,7 @@ pub enum Action {
         open: Box<StepOpening>,
         witness: Box<Witness>,
         sig: Vec<u8>,
-        deadline: u64,
+        asked: Asked,
         path: Vec<Hash>,
     },
     /// Show that a step's posted root is wrong. Reverts the batch and all
@@ -267,6 +319,7 @@ pub enum Action {
         step: u64,
         open: Box<StepOpening>,
         witnesses: Vec<Witness>,
+        notice: Option<Notice>,
     },
     /// A demand went unanswered: same effect.
     Timeout {
@@ -274,7 +327,7 @@ pub enum Action {
         before: Option<Box<BatchOpening>>,
         step: u64,
         record: u64,
-        deadline: u64,
+        asked: Asked,
         path: Vec<Hash>,
     },
     /// The oldest batch outlived its window.
@@ -308,9 +361,10 @@ pub struct Env {
     /// Validity interval, in ms.
     pub from: u64,
     pub to: u64,
-    /// Key hashes the transaction names as signers. The first one is paid
-    /// for a proof.
+    /// Key hashes the transaction names as signers.
     pub signers: Vec<[u8; 28]>,
+    /// Names of the notice tokens it shows.
+    pub notices: Vec<Hash>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -369,6 +423,8 @@ impl Params {
             && (self.quorum == 2 || self.quorum == 3)
             && self.bond >= 2 * MIN_AMOUNT
             && self.demand >= MIN_AMOUNT
+            && self.notice > 0
+            && self.notice < self.window
     }
 }
 
@@ -410,6 +466,22 @@ impl Settlement {
         }
     }
 
+    /// What a demand at `place` in `b` puts on record.
+    fn asked(
+        &self,
+        env: &Env,
+        b: &Batch,
+        place: u64,
+        notice: Option<&Notice>,
+    ) -> Result<Asked, Rejected> {
+        let who = self.noticed(env, b, place, notice)?;
+        Ok(Asked {
+            deadline: env.to + self.params.response,
+            by: who.map_or_else(|| env.first(), Ok)?,
+            noticed: who.is_some(),
+        })
+    }
+
     /// Check that `o` is a pending batch.
     fn pending<'a>(&self, o: &'a BatchOpening) -> Result<&'a Batch, Rejected> {
         let n = o.batch.tip.number;
@@ -432,15 +504,37 @@ impl Settlement {
             smt::fold(&new.leaf(), i, &o.path, BATCH_DEPTH).expect("it opened the batch");
     }
 
-    /// Drop `b` and all after it. Its author loses a bond, and half of that
-    /// goes to whoever shows it: `extra` more than that is what they get.
-    fn revert(
-        &mut self,
+    /// Who gave notice, in time, of a proof against `place` in `b`.
+    fn noticed(
+        &self,
         env: &Env,
         b: &Batch,
+        place: u64,
+        notice: Option<&Notice>,
+    ) -> Result<Option<[u8; 28]>, Rejected> {
+        let Some(Notice { owner, at, salt }) = notice else {
+            return Ok(None);
+        };
+        let hash = Notice::hash(owner, &b.steps_root, place, salt);
+        ensure(
+            env.notices.contains(&Notice::token(*at, &hash)),
+            "no such notice",
+        )?;
+        ensure(
+            env.from >= at.saturating_add(self.params.notice),
+            "the notice is too new",
+        )?;
+        Ok(Some(*owner))
+    }
+
+    /// Drop `b` and all after it. Its author loses a bond, and half of that
+    /// goes to `reward`, if anyone gave notice.
+    fn revert(
+        &mut self,
+        b: &Batch,
         before: Option<&BatchOpening>,
-        extra: u64,
-    ) -> Result<Funds, Rejected> {
+        reward: bool,
+    ) -> Result<u64, Rejected> {
         let number = b.tip.number;
         self.tip = if number - 1 == self.finalized.tip.number {
             ensure(before.is_none(), "the batch before is final")?;
@@ -461,15 +555,7 @@ impl Settlement {
         if b.by == self.params.sequencer {
             self.bond -= lost;
         }
-        let amount = lost / 2 + extra;
-        Ok(if amount == 0 {
-            Funds::None
-        } else {
-            Funds::Out {
-                key_hash: env.first()?,
-                amount,
-            }
-        })
+        Ok(if reward { lost / 2 } else { 0 })
     }
 
     pub fn context(b: &Batch, rollup: &[u8]) -> Context {
@@ -606,6 +692,7 @@ impl Settlement {
                 batch,
                 step,
                 record,
+                notice,
                 path,
             } => {
                 let mut b = self.pending(batch)?.clone();
@@ -614,12 +701,14 @@ impl Settlement {
                     env.to <= b.committed_at + self.params.window,
                     "challenge window is over",
                 )?;
+                let at = slot(&b, *step, *record)?;
+                let asked = self.asked(env, &b, at, notice.as_ref())?;
                 b.demands_root = replace(
                     &b.demands_root,
-                    slot(&b, *step, *record)?,
+                    at,
                     path,
                     &empty_leaf(),
-                    &demand_leaf(env.to + self.params.response),
+                    &demand_leaf(Some(&asked)),
                     DEMAND_DEPTH,
                 )?;
                 b.open_demands += 1;
@@ -633,7 +722,7 @@ impl Settlement {
                 open,
                 witness,
                 sig,
-                deadline,
+                asked,
                 path,
             } => {
                 let mut b = self.pending(batch)?.clone();
@@ -642,13 +731,13 @@ impl Settlement {
                 let ok = state::signed_by(&open.pre, &ctx, records, *record, witness, sig)
                     .map_err(|_| Rejected("bad witness"))?;
                 ensure(ok, "signature does not verify")?;
-                ensure(*deadline != 0 && env.to <= *deadline, "too late")?;
+                ensure(env.to <= asked.deadline, "too late")?;
                 b.demands_root = replace(
                     &b.demands_root,
                     slot(&b, *step, *record)?,
                     path,
-                    &demand_leaf(*deadline),
-                    &demand_leaf(0),
+                    &demand_leaf(Some(asked)),
+                    &demand_leaf(None),
                     DEMAND_DEPTH,
                 )?;
                 b.open_demands -= 1;
@@ -664,6 +753,7 @@ impl Settlement {
                 step,
                 open,
                 witnesses,
+                notice,
             } => {
                 let b = self.pending(batch)?;
                 let (claimed, records) = Self::open(b, *step, open)?;
@@ -675,25 +765,33 @@ impl Settlement {
                     }
                     Ok(Outcome::Invalid) => {}
                 }
-                funds = s.revert(env, b, before.as_deref(), 0)?;
+                let who = self.noticed(env, b, fraud_place(*step), notice.as_ref())?;
+                let amount = s.revert(b, before.as_deref(), who.is_some())?;
+                if let (Some(key_hash), 1..) = (who, amount) {
+                    funds = Funds::Out { key_hash, amount };
+                }
             }
             Action::Timeout {
                 batch,
                 before,
                 step,
                 record,
-                deadline,
+                asked,
                 path,
             } => {
                 let b = self.pending(batch)?;
-                ensure(*deadline != 0 && env.from > *deadline, "not expired")?;
+                ensure(env.from > asked.deadline, "not expired")?;
                 let at = slot(b, *step, *record)?;
                 ensure(
-                    smt::fold(&demand_leaf(*deadline), at, path, DEMAND_DEPTH)
+                    smt::fold(&demand_leaf(Some(asked)), at, path, DEMAND_DEPTH)
                         == Some(b.demands_root),
                     "no such open demand",
                 )?;
-                funds = s.revert(env, b, before.as_deref(), self.params.demand)?;
+                let reward = s.revert(b, before.as_deref(), asked.noticed)?;
+                funds = Funds::Out {
+                    key_hash: asked.by,
+                    amount: self.params.demand + reward,
+                };
             }
             Action::Finalize { batch } => {
                 let b = self.pending(batch)?;
@@ -800,7 +898,7 @@ impl Settlement {
 #[derive(Clone, Debug)]
 struct Demands {
     tree: Smt,
-    deadlines: HashMap<u64, u64>,
+    asked: HashMap<u64, Asked>,
 }
 
 /// What the contract keeps only roots of, as anyone can rebuild it from the
@@ -856,31 +954,43 @@ impl Batches {
         }
     }
 
-    /// The deadline of the demand for record `j` of step `i`, and its path.
-    pub fn demanded(&self, number: u64, (i, j): (u64, u64)) -> Result<(u64, Vec<Hash>), Rejected> {
+    /// The open demand for record `j` of step `i`.
+    pub fn asked(&self, number: u64, (i, j): (u64, u64)) -> Result<Asked, Rejected> {
         let d = &self.demands[self.find(number)?];
-        let at = i * 8 + j;
-        Ok((d.deadlines.get(&at).copied().unwrap_or(0), d.tree.path(at)))
+        let asked = d.asked.get(&demand_place(i, j)).cloned();
+        asked.ok_or(Rejected("no such open demand"))
     }
 
-    pub fn demand(&self, number: u64, at: (u64, u64)) -> Result<Action, Rejected> {
+    /// The path of its place among the demands.
+    pub fn place(&self, number: u64, (i, j): (u64, u64)) -> Result<Vec<Hash>, Rejected> {
+        Ok(self.demands[self.find(number)?]
+            .tree
+            .path(demand_place(i, j)))
+    }
+
+    pub fn demand(
+        &self,
+        number: u64,
+        at: (u64, u64),
+        notice: Option<Notice>,
+    ) -> Result<Action, Rejected> {
         Ok(Action::Demand {
             batch: self.open(number)?,
             step: at.0,
             record: at.1,
-            path: self.demanded(number, at)?.1,
+            notice,
+            path: self.place(number, at)?,
         })
     }
 
     pub fn timeout(&self, number: u64, at: (u64, u64)) -> Result<Action, Rejected> {
-        let (deadline, path) = self.demanded(number, at)?;
         Ok(Action::Timeout {
             batch: self.open(number)?,
             before: self.before(number),
             step: at.0,
             record: at.1,
-            deadline,
-            path,
+            asked: self.asked(number, at)?,
+            path: self.place(number, at)?,
         })
     }
 
@@ -910,7 +1020,7 @@ impl Batches {
                 });
                 self.demands.push(Demands {
                     tree: Smt::new(DEMAND_DEPTH),
-                    deadlines: HashMap::new(),
+                    asked: HashMap::new(),
                 });
                 self.store(self.live.len() - 1);
             }
@@ -918,14 +1028,19 @@ impl Batches {
                 batch,
                 step,
                 record,
+                notice,
                 ..
-            } => self.mark(batch, step * 8 + record, env.to + was.params.response),
+            } => {
+                let at = demand_place(*step, *record);
+                let asked = was.asked(env, &batch.batch, at, notice.as_ref());
+                self.mark(batch, at, Some(asked.expect("it was taken")));
+            }
             Action::Answer {
                 batch,
                 step,
                 record,
                 ..
-            } => self.mark(batch, step * 8 + record, 0),
+            } => self.mark(batch, demand_place(*step, *record), None),
             Action::Fraud { batch, .. } | Action::Timeout { batch, .. } => {
                 let i = self.find(batch.batch.tip.number).expect("it was pending");
                 self.live.truncate(i);
@@ -945,16 +1060,20 @@ impl Batches {
         assert_eq!(self.tree.root(), now.batches_root);
     }
 
-    fn mark(&mut self, o: &BatchOpening, at: u64, deadline: u64) {
+    fn mark(&mut self, o: &BatchOpening, at: u64, asked: Option<Asked>) {
         let i = self.find(o.batch.tip.number).expect("it was pending");
         let (b, d) = (&mut self.live[i], &mut self.demands[i]);
-        d.deadlines.insert(at, deadline);
-        d.tree.set(at, demand_leaf(deadline));
+        d.tree.set(at, demand_leaf(asked.as_ref()));
         b.demands_root = d.tree.root();
-        if deadline == 0 {
-            b.open_demands -= 1;
-        } else {
-            b.open_demands += 1;
+        match asked {
+            Some(asked) => {
+                d.asked.insert(at, asked);
+                b.open_demands += 1;
+            }
+            None => {
+                d.asked.remove(&at);
+                b.open_demands -= 1;
+            }
         }
         self.store(i);
     }

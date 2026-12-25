@@ -36,13 +36,13 @@ Behind an HTTPS proxy, set `NODE_USE_ENV_PROXY=1`.
 
 ## The run
 
-1. Mint the settlement token with an empty layer 2, and publish the script.
+1. Publish the script, then mint the settlement token with an empty layer 2.
 2. The sequencer locks its bond. Alice and Bob deposit; a batch takes both in and becomes final.
 3. A batch of 16 transfers and two withdrawals, one to each chain. Someone
    pays to demand a signature, and the sequencer shows it and is paid.
-4. The sequencer posts 820 transfers with made-up balances. A watcher's
-   fraud proof reverts them and is paid half the bond. The sequencer locks
-   another.
+4. The sequencer posts 820 transfers with made-up balances. A watcher gives
+   notice of a proof. The proof then reverts the batch and pays the watcher
+   half the bond, though the operator sends it. The sequencer locks another.
 5. Bob forces an exit through Cardano. Both Cardano withdrawals are paid.
 6. On Midnight, two of three attestors state the final withdrawal root, and
    the operator claims Alice's other withdrawal for a receiver who holds

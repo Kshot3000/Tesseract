@@ -31,6 +31,13 @@ pub const RESPONSE: u64 = 12 * HOUR;
 /// a response fit twice: one reverted batch is not yet silence.
 pub const STALE: u64 = 72 * HOUR;
 
+/// How long before a proof, or a demand, its notice must have been given for
+/// it to earn the reward, in ms. Someone who copies a waiting proof gives
+/// notice only then, and would have to keep the original off the chain this
+/// long: about 180 blocks, at some 0.45 ada for each transaction in its way,
+/// against a reward of 50.
+pub const NOTICE: u64 = HOUR;
+
 /// Attestors that must agree, of three. No one party should hold two of the
 /// keys. By role: the operator, a watcher, and someone who only uses the
 /// layer 2. Two, so that one lost key does not stop returns from Midnight.

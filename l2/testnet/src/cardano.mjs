@@ -91,7 +91,7 @@ const startNode = () => {
 const { ask, stop } = startNode();
 // The defaults (../src/defaults.rs), except for windows short enough to watch
 // and far too short to be safe.
-const PARAMS = { ...(await ask('defaults')), window: 5 * MINUTE, response: 5 * MINUTE, stale: 60 * MINUTE };
+const PARAMS = { ...(await ask('defaults')), window: 5 * MINUTE, response: 5 * MINUTE, stale: 60 * MINUTE, notice: MINUTE };
 
 // --- Transactions. ---
 const measure = (tx) => {
@@ -174,15 +174,22 @@ if (state.sent) {
 
 // --- The contract, named by the output its token's mint spends. ---
 const blueprint = JSON.parse(readFileSync(here('../../cardano/plutus.json'), 'utf8'));
-const code = blueprint.validators.find((v) => v.title === 'rollup.rollup.spend').compiledCode;
+const code = (name) =>
+  applyDoubleCborEncoding(blueprint.validators.find((v) => v.title === `rollup.${name}`).compiledCode);
+const noticeScript = { type: 'PlutusV3', script: code('notice.mint') };
+const notices = validatorToScriptHash(noticeScript);
 if (!state.seed) {
-  const [u] = (await lucid.wallet().getUtxos()).sort((a, b) => Number(b.assets.lovelace - a.assets.lovelace));
-  if (!u) throw new Error(`nothing to spend: fund ${operator}`);
-  state.seed = { txHash: u.txHash, outputIndex: u.outputIndex };
+  if (!(await lucid.wallet().getUtxos()).length) throw new Error(`nothing to spend: fund ${operator}`);
+  const [from, to] = interval();
+  const tx = await lucid.newTx()
+    .pay.ToAddress(operator, { lovelace: 5n * ADA })
+    .validFrom(from).validTo(to)
+    .complete();
+  await send('set an output aside to name the rollup', tx, to, (seed) => ({ seed }));
 }
 const script = {
   type: 'PlutusV3',
-  script: applyParamsToScript(applyDoubleCborEncoding(code), [new Constr(0, [state.seed.txHash, BigInt(state.seed.outputIndex)])]),
+  script: applyParamsToScript(code('rollup.spend'), [new Constr(0, [state.seed.txHash, BigInt(state.seed.outputIndex)]), notices]),
 };
 const policy = validatorToScriptHash(script);
 const address = validatorToAddress(live ? 'Preprod' : 'Custom', script);
@@ -192,16 +199,30 @@ console.log(`settlement contract ${address}`);
 
 const payeeHolds = async () => (await lucid.utxosAt(payee)).reduce((n, u) => n + u.assets.lovelace, 0n);
 
-// Mint the token with the genesis record, and publish the script beside it.
+// Publish the script, without spending the output it is named by. It is too
+// long to go along with anything else.
+if (!state.script) {
+  const [from, to] = interval();
+  const others = (await lucid.wallet().getUtxos()).filter(
+    (u) => u.txHash !== state.seed.txHash || u.outputIndex !== state.seed.outputIndex);
+  const tx = await lucid.newTx()
+    .pay.ToAddressWithData(vault, undefined, {}, script)
+    .validFrom(from).validTo(to)
+    .complete({ presetWalletInputs: others });
+  await send('publish the script', tx, to, (script) => ({ script }));
+}
+const scriptUtxo = await fetchOne(state.script, vault);
+
+// Mint the token with the genesis record.
 if (!state.init) {
   const seed = await fetchOne(state.seed, operator);
   const [from, to] = interval();
-  const init = `init ${policy} ${keyHash(operator)} ${[0, 1, 2].map((i) => attestorKey(ATTESTORS, i, policy)).join(' ')} ${PARAMS.quorum} ${PARAMS.window} ${PARAMS.response} ${PARAMS.stale} ${PARAMS.bond} ${PARAMS.demand} ${to} ${s.l2Users}`;
+  const init = `init ${policy} ${keyHash(operator)} ${[0, 1, 2].map((i) => attestorKey(ATTESTORS, i, policy)).join(' ')} ${PARAMS.quorum} ${PARAMS.window} ${PARAMS.response} ${PARAMS.stale} ${PARAMS.bond} ${PARAMS.demand} ${PARAMS.notice} ${to} ${s.l2Users}`;
   const { datum } = await ask(init);
   const tx = await lucid.newTx()
     .collectFrom([seed])
     .mintAssets({ [unit]: 1n }, Data.void())
-    .attach.MintingPolicy(script)
+    .readFrom([scriptUtxo])
     .pay.ToContract(address, { kind: 'inline', value: datum }, { lovelace: BASE, [unit]: 1n })
     .validFrom(from).validTo(to)
     .complete({ localUPLCEval: true });
@@ -213,15 +234,6 @@ if (!state.init) {
   for (const c of state.commands) await ask(c);
   console.log(`replayed ${state.commands.length} commands`);
 }
-if (!state.script) {
-  const [from, to] = interval();
-  const tx = await lucid.newTx()
-    .pay.ToAddressWithData(vault, undefined, {}, script)
-    .validFrom(from).validTo(to)
-    .complete();
-  await send('publish the script', tx, to, (script) => ({ script }));
-}
-const scriptUtxo = await fetchOne(state.script, vault);
 
 // One layer 2 command as one transaction. `skip` counts what a resumed run
 // has done already.
@@ -242,27 +254,56 @@ const refused = async (what, build) => {
   if (!/failed script execution/.test(String(error))) throw error;
   refusals++;
 };
+// The watcher's notice, a token. What it is of stays hidden until its proof.
+const notice = async (what, line) => {
+  if (!done()) {
+    const [from, to] = interval();
+    const full = `notice ${from} ${to} ${keyHash(watcher)} ${line}`;
+    const { hash, token } = await ask(full);
+    const assets = { [notices + token]: 1n };
+    const build = (until = to) => lucid.newTx()
+      .mintAssets(assets, Data.to(hash))
+      .attach.MintingPolicy(noticeScript)
+      .pay.ToAddress(watcher, assets)
+      .validFrom(from).validTo(until)
+      .complete({ localUPLCEval: true });
+    if (!live) await refused('a backdated notice', () => build(to + SECOND));
+    await send(what, await build(), to, (at) => ({ notice: { at, to } }), full);
+  }
+  // It counts from the end of its transaction's interval.
+  if (skip === 0) await until(state.notice.to + PARAMS.notice + (live ? BEHIND : 0));
+};
 const act = async (what, line) => {
   if (done()) return;
   const [from, to] = interval();
   const [verb, ...rest] = line.split(' ');
-  // Proofs and stand-in batches name who made them; the operator does the rest.
-  const author = people.find((p) => keyHash(p.address) === rest[0]) ?? people[0];
+  // Demands and stand-in batches name who made them; the operator does the
+  // rest, and pays for all of it.
+  const author = (['demand', 'step-in'].includes(verb) && people.find((p) => keyHash(p.address) === rest[0])) || people[0];
   const full = [verb, from, to, ...rest].join(' ');
   const reply = await ask(full);
   const at = await fetchOne(state.at, address);
   const locked = BigInt(state.locked) + BigInt(reply.in ?? 0) - BigInt(reply.out ?? 0);
+  // A proof or a demand may come with a notice, in its last field but one or
+  // its last.
+  const action = Data.from(reply.redeemer);
+  const noticeAt = { demand: 3, fraud: 5 }[verb];
+  const noticed = noticeAt !== undefined && action.fields[noticeAt].index === 0;
+  const shown = noticed ? [await fetchOne(state.notice.at, watcher)] : [];
   const paidTo = reply.out && credentialToAddress(live ? 'Preprod' : 'Custom', { type: 'Key', hash: reply.key_hash });
-  const build = ({ datum = reply.datum, redeemer = reply.redeemer, kept = 0n, short = 0n, signer = author.address, tagged = state.at } = {}) => {
+  const build = ({
+    datum = reply.datum, redeemer = reply.redeemer, kept = 0n, short = 0n, signer = author.address, tagged = state.at,
+    start = from, seen = shown, payTo = paidTo,
+  } = {}) => {
     const tx = lucid.newTx()
       .collectFrom([at], redeemer)
-      .readFrom([scriptUtxo])
+      .readFrom([scriptUtxo, ...seen])
       .pay.ToContract(address, { kind: 'inline', value: datum }, { lovelace: BASE + locked - kept, [unit]: 1n })
-      .validFrom(from).validTo(to);
+      .validFrom(start).validTo(to);
     if (signer) tx.addSignerKey(keyHash(signer));
     if (reply.out) {
       const tag = Data.to(new Constr(0, [tagged.txHash, BigInt(tagged.outputIndex)]));
-      tx.pay.ToAddressWithData(paidTo, { kind: 'inline', value: tag }, { lovelace: BigInt(reply.out) - short });
+      tx.pay.ToAddressWithData(payTo, { kind: 'inline', value: tag }, { lovelace: BigInt(reply.out) - short });
     }
     return tx.complete({ localUPLCEval: true });
   };
@@ -271,14 +312,22 @@ const act = async (what, line) => {
     await refused('the old state kept', () => build({ datum: at.datum }));
     if (verb === 'commit') await refused('a batch the sequencer did not sign', () => build({ signer: null }));
     if (verb === 'return') {
-      const a = Data.from(reply.redeemer);
-      const [key, amount, path, sigs] = a.fields;
+      const [key, amount, path, sigs] = action.fields;
       const other = (...fields) => refused(`another return: ${fields}`, () =>
-        build({ redeemer: Data.to(new Constr(a.index, fields)) }));
+        build({ redeemer: Data.to(new Constr(action.index, fields)) }));
       await other(key, amount, path, [sigs[0], '', '']);
       await other(key, amount, path, [sigs[0], sigs[0], '']);
       await other(key, amount + 1n, path, sigs);
       await other('ee'.repeat(32), amount, path, sigs);
+    }
+    if (noticed) {
+      const told = (n) => Data.to(new Constr(action.index, action.fields.with(noticeAt, n)));
+      const [, at, salt] = action.fields[noticeAt].fields[0].fields;
+      const copy = told(new Constr(0, [new Constr(0, [keyHash(standIn), at, salt])]));
+      await refused('a copier\'s name on the notice', () => build({ redeemer: copy, payTo: reply.out && standIn }));
+      await refused('a notice that is not shown', () => build({ seen: [] }));
+      await refused('a notice that is too new', () => build({ start: state.notice.to + PARAMS.notice - SECOND }));
+      if (reply.out) await refused('a reward without notice', () => build({ redeemer: told(new Constr(1, [])) }));
     }
     if (reply.out) {
       await refused('a payout one lovelace short', () => build({ short: 1n }));
@@ -309,10 +358,11 @@ for (let i = 0; i < 8; i++) {
 await say(`queue alice withdraw midnight ${receiver} ${5n * ADA}`);
 await say(`queue alice withdraw cardano ${to} ${10n * ADA}`);
 await act('batch 2: 16 transfers, a withdrawal to each chain', 'commit');
-await act('someone demands the signature of transfer 10', 'demand 2 1 3');
+await act('someone demands the signature of transfer 10', `demand ${keyHash(standIn)} 2 1 3`);
 await act('the sequencer shows it', 'answer 2 1 3');
 await act('batch 3: 820 transfers with made-up balances', `commit-false 820 ${25n * ADA}`);
-await act('a watcher\'s fraud proof reverts batch 3', `fraud ${keyHash(watcher)}`);
+await notice('a watcher gives notice of a proof', 'fraud');
+await act('the watcher\'s fraud proof reverts batch 3', `fraud ${keyHash(watcher)}`);
 await act('the sequencer locks another bond', `bond ${PARAMS.bond}`);
 await act('Bob forces an exit through Cardano', `force bob withdraw cardano ${to} ${8n * ADA}`);
 await windowOver();
@@ -383,9 +433,10 @@ if (!live) {
   await act('their batch is final and their bond comes back', 'finalize');
   await act('the sequencer is back', `bond ${PARAMS.bond}`);
   await act('a small false batch', `commit-false 1 ${ADA}`);
-  await act('a watcher demands its signature', 'demand 7 0 0');
+  await notice('a watcher gives notice of a demand', 'demand 7 0 0');
+  await act('the watcher demands its signature', `demand ${keyHash(watcher)} 7 0 0`);
   await until(clock() + PARAMS.response + 4 * MINUTE);
-  await act('nobody could show it', `timeout ${keyHash(watcher)} 7 0 0`);
+  await act('nobody could show it', 'timeout 7 0 0');
   await act('another bond', `bond ${PARAMS.bond}`);
   // A proof against a full batch, behind more batches than used to fit.
   for (let i = 0; i < 9; i++) {
@@ -393,6 +444,7 @@ if (!live) {
     await act(`filler batch ${i + 1}`, 'commit');
   }
   await act('the tenth batch in a row, with made-up balances', `commit-false 820 ${25n * ADA}`);
+  await notice('a watcher gives notice again', 'fraud');
   await act('a fraud proof still fits', `fraud ${keyHash(watcher)}`);
   await balanced(22n * ADA);
 }

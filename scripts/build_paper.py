@@ -335,7 +335,7 @@ def main():
 
     desc = (
         f"Draft {version} of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader "
-        "election, block signing and cold keys. New component benchmarks cover C ABI signing, "
+        "election, block signing and cold keys. Component measurements cover C ABI signing, "
         "Leios prototype certificates and Midnight AURA seal verification. "
         "Research only: all four Praos proof gaps remain open."
     )
@@ -377,6 +377,7 @@ def main():
         repo=REPO,
         version=version,
         date=html.escape(date),
+        modified=ld["dateModified"],
         status=html.escape(status),
         changes=changes_html,
         abstract=abstract_html,
@@ -426,7 +427,7 @@ TEMPLATE = """<!DOCTYPE html>
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Tesseract white paper, draft {version}: a fine-line tesseract beside the title, with the paper's key figures.">
 <meta property="article:published_time" content="2026-12-09">
-<meta property="article:modified_time" content="2026-12-14">
+<meta property="article:modified_time" content="{modified}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{short_title}">
 <meta name="twitter:description" content="{desc}">

@@ -12,13 +12,13 @@
   <meta property="og:type" content="website">
   <meta property="og:title" content="Tesseract: Post-Quantum Ouroboros Consensus">
   <meta property="og:description" content="Ouroboros Praos rebuilt for the quantum era: hash-only iVRF, hash KES and SLH-DSA cold keys. Not yet proven, not audited, and every claim is labelled.">
-  <meta property="og:url" content="https://kshot3000.github.io/Tesseract/">
-  <meta property="og:image" content="https://kshot3000.github.io/Tesseract/share-card.png">
+  <meta property="og:url" content="https://tesseract.kshot.tech/">
+  <meta property="og:image" content="https://tesseract.kshot.tech/share-card.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Tesseract: Post-Quantum Ouroboros Consensus">
   <meta name="twitter:description" content="Ouroboros Praos rebuilt for the quantum era: hash-only iVRF, hash KES and SLH-DSA cold keys. Not yet proven, not audited, and every claim is labelled.">
-  <meta name="twitter:image" content="https://kshot3000.github.io/Tesseract/share-card.png">
-  <link rel="stylesheet" href="styles.css?v=7" />
+  <meta name="twitter:image" content="https://tesseract.kshot.tech/share-card.png">
+  <link rel="stylesheet" href="styles.css?v=8" />
 </head>
 <body>
   <header class="nav">
@@ -49,7 +49,7 @@
     <!-- First screen: the paper's title page -->
     <section class="band hero">
       <div class="hero-text">
-        <p class="kicker">White paper draft 0.10, 19 December 2026. A research prototype for Cardano and Midnight.</p>
+        <p class="kicker">White paper draft 0.12, 26 December 2026. A research prototype for Cardano and Midnight.</p>
         <h1>Ouroboros Praos, rebuilt for the quantum era</h1>
         <p class="abstract">
           Praos depends on elliptic curves in three places: the VRF that privately elects slot leaders,
@@ -66,7 +66,7 @@
         </aside>
         <div class="cta">
           <a class="btn btn-primary" href="paper/">Read the white paper</a>
-          <a class="btn" href="paper/tesseract-whitepaper-draft-0.10.pdf">Download PDF</a>
+          <a class="btn" href="paper/tesseract-whitepaper-draft-0.12.pdf">Download PDF</a>
           <a class="btn" href="https://github.com/Kshot3000/Tesseract" rel="noopener">Code on GitHub</a>
         </div>
       </div>
@@ -87,15 +87,15 @@
 
     <section class="band" id="research-update" aria-labelledby="research-update-title">
       <div class="sec-head">
-        <h2 id="research-update-title">New in draft 0.10</h2>
-        <p>Component benchmarks merged through <a href="https://github.com/Kshot3000/Tesseract/commit/4b5f2d46f69f211340fea6be3d02728337903f2b"><code>4b5f2d4</code></a>. One CPU test rig; no new proof, upstream adoption, or network deployment.</p>
+        <h2 id="research-update-title">New in draft 0.12: a layer 2 that has run on both test networks</h2>
+        <p>It settles on Cardano, pays out on Midnight and comes back. Accounts sign with ML-DSA-44, a post-quantum standard, and users pay no fee inside it. It is a separate prototype, with test funds only, and it closes none of the four proof gaps.</p>
       </div>
       <dl class="figures">
-        <div><dt>Cardano C ABI signing</dt><dd>50.8 <small>µs</small></dd><p>Steady-state median; the first signatures of the two periods took 13.43 and 12.86 seconds.</p></div>
-        <div><dt>Leios prototype verification</dt><dd>1.459 <small>s</small></dd><p>Median for 100 sequential short-vote certificate verifications at 1,500 seats, not network throughput.</p></div>
-        <div><dt>Midnight AURA reference verifier</dt><dd>55–57 <small>µs</small></dd><p>Approximate per-seal time over two CPU runs, not live-chain performance.</p></div>
+        <div><dt>One Cardano transaction</dt><dd>820 <small>transfers</small></dd><p>The first version held 280. On Preprod a full batch cost 1.40 test ada.</p></div>
+        <div><dt>A false batch</dt><dd>1 <small>transaction</small></dd><p>That is what reverting it takes. Its author loses a bond of 100 test ada, and half goes to the watcher who proved it.</p></div>
+        <div><dt>A post-quantum signature check</dt><dd>2 <small>transactions</small></dd><p>An ML-DSA-44 signature checked by a Cardano script, because Plutus has no built-in for it yet.</p></div>
       </dl>
-      <p><a href="paper/#87-recent-implementation-benchmarks-measured">Read the measurements and their limits in §8.7</a>.</p>
+      <p><a href="paper/#12-a-layer-2-for-cardano-and-midnight">Read how it works, what it cost and whom it trusts in section 12</a>, or see <a href="paper/#since">everything that changed since draft 0.10</a>.</p>
     </section>
 
     <!-- The short film -->
@@ -108,7 +108,7 @@
         <video controls preload="none" playsinline poster="media/tesseract-evidence.jpg" aria-label="Tesseract: the evidence, an 83-second video of the project's figures, tests and Midnight runs">
           <source src="media/tesseract-evidence.mp4" type="video/mp4" />
         </video>
-        <figcaption>The evidence, 83 seconds, with an original synthesized soundtrack in the first video's style. Each number keeps the evidence label it has in the repository; the Midnight transactions are on the Preview testnet, with test funds only, and nothing is deployed on Cardano.</figcaption>
+        <figcaption>The evidence, 83 seconds, with an original synthesized soundtrack in the first video's style. Each number keeps the evidence label it has in the repository; the Midnight transactions are on the Preview testnet, with test funds only, and nothing is deployed on Cardano mainnet.</figcaption>
       </figure>
       <figure class="chart vid film">
         <video controls preload="none" playsinline poster="media/tesseract-hype.jpg" aria-label="A 56-second overview video of Tesseract">
@@ -256,18 +256,19 @@
     <!-- 3. Claims -->
     <section class="band" id="claims">
       <div class="sec-head">
-        <h2>Forty claims, each with its evidence</h2>
+        <h2>Fifty-two claims, each with its evidence</h2>
         <p>"Proven" here means proved in the paper, short enough to check by hand, and not yet peer reviewed. Lemma 2 and the hash KES remain unproved, all four proof gaps remain open, and simulator claims are pre-#285 where their runs span three or more epochs.</p>
       </div>
-      <div class="tally" aria-label="8 proven, 3 cited, 25 measured, 4 conjectured">
-        <span class="t-proven" style="flex:8"><span class="w">Proven&nbsp;</span>8</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:25"><span class="w">Measured&nbsp;</span>25</span><span class="t-conj" style="flex:4"><span class="w">Conjectured&nbsp;</span>4</span>
+      <div class="tally" aria-label="8 proven, 3 cited, 35 measured, 5 conjectured, 1 gap">
+        <span class="t-proven" style="flex:8"><span class="w">Proven&nbsp;</span>8</span><span class="t-cited" style="flex:3"><span class="w">Cited&nbsp;</span>3</span><span class="t-measured" style="flex:35"><span class="w">Measured&nbsp;</span>35</span><span class="t-conj" style="flex:5"><span class="w">Conjectured&nbsp;</span>5</span><span class="t-conj" style="flex:1"><span class="w">Gap&nbsp;</span>1</span>
       </div>
       <div class="filters" role="group" aria-label="Filter claims by label">
-        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 40</button>
+        <button type="button" class="chip on" data-f="all" aria-pressed="true">All 52</button>
         <button type="button" class="chip" data-f="proven" aria-pressed="false">Proven</button>
         <button type="button" class="chip" data-f="cited" aria-pressed="false">Cited</button>
         <button type="button" class="chip" data-f="measured" aria-pressed="false">Measured</button>
         <button type="button" class="chip" data-f="conjectured" aria-pressed="false">Conjectured</button>
+        <button type="button" class="chip" data-f="gap" aria-pressed="false">Gap</button>
       </div>
       <ol class="claims" id="claim-list">
         <li data-k="cited"><span class="c-text">Shor breaks every elliptic-curve component of Praos</span><span class="lbl cited">Cited</span></li>
@@ -310,6 +311,18 @@
         <li data-k="measured"><span class="c-text">C and Haskell bindings expose the primitives, and a verify-only WebAssembly client validates a chain from public genesis <small>Prototype; no node integration, fork choice, networking or phone result</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">A recorded decoder fuzz run covered 69,000,000 cases with zero decoder panics or canonical re-encoding violations in its stated scope <small>PR #217; not an audit</small></span><span class="lbl measured">Measured</span></li>
         <li data-k="measured"><span class="c-text">CUDA Merkle outputs matched the BLAKE2b-256 oracle, while GPU end-to-end medians were slower than the CPU baseline at 524,288 pairs <small>Synthetic public inputs; parity, not speed or security</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">A Telescope certificate over short votes, at a three-quarter head-count quorum, is 117,518 B at 208 seats and 209,732 B at 1,500, with a median check of 8.6 to 14.5 ms <small>One machine, one thread; not a Leios integration</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">Through the C ABI a hash-KES signature takes 50.8 µs once the period's tree exists; the first of a period took 12.86 to 13.43 s <small>One key; no checkpoint or production anchor</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">The reference verifier checks a post-quantum Midnight AURA seal in 55.3 to 57.4 µs <small>One thread; not chain sync</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">With honest stake split evenly, finality safety holds at 33% adversarial stake and breaks at 1/3, where the arithmetic fixed beforehand puts it, in the simulator <small>Pre-#285 where the run spans 3+ epochs, weak evidence</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">No altered copy was accepted in sweeps of a full-vote certificate (every bit), Peras certificates, GRANDPA justifications and Midnight AURA headers: 198,450 in all <small>Fixed test inputs; not a proof</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">2,400,000 fuzz cases over 24 targets in an overflow-trapping build gave no trap or panic <small>Fixed seeds; not an audit</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">One Cardano transaction settles 820 layer 2 transfers, in 15,827 B and for 1.40 test ada <small>On Cardano Preprod (testnet)</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">One Cardano transaction reverts a false layer 2 batch and pays the watcher half of the bond, and a user can force an exit past the operator <small>On Cardano Preprod (testnet); one operator played every part</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">An ML-DSA-44 signature is checked on Cardano without a built-in, in two transactions of 10,300 B and 12,465 B <small>On Cardano Preprod (testnet); the check is unreviewed code</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="measured"><span class="c-text">Layer 2 funds went to Midnight and back, with the operator's DUST paying for a wallet that had none <small>On Cardano Preprod and Midnight Preview (testnets)</small></span><span class="lbl measured">Measured</span></li>
+        <li data-k="conjectured"><span class="c-text">Layer 2 funds are safe if ML-DSA-44 and SHA-256 hold, Cardano works, attestors never reuse a one-time key, and one honest watcher can reach Cardano in time <small>No written proof</small></span><span class="lbl conjectured">Conjectured</span></li>
+        <li data-k="gap"><span class="c-text">The Midnight side of the layer 2 needs no trusted group <small>Two of three attestors are trusted</small></span><span class="lbl gap">Gap</span></li>
       </ol>
     </section>
 
@@ -445,7 +458,7 @@
           <table class="risks stack">
             <thead><tr><th>Where AI helps attackers</th><th>Status in Tesseract</th></tr></thead>
             <tbody>
-              <tr><td data-l="Risk">Bugs found by automated audit and fuzzing</td><td data-l="Status">Every peer message except GRANDPA justifications goes through a strict decoder that cannot panic, over-allocate or accept two encodings of one value. CI flips every byte of valid headers, votes, certificates and Midnight block seals and checks none gets through, and fuzzes every decoder and the checks behind it. That fuzzing found one way for a single peer to stall every node (a block-producer commitment for an epoch far in the future); it is fixed. No external audit yet.</td></tr>
+              <tr><td data-l="Risk">Bugs found by automated audit and fuzzing</td><td data-l="Status">Every peer message goes through a strict decoder that cannot panic, over-allocate or accept two encodings of one value. CI flips every byte of valid headers, votes, certificates and Midnight block seals and checks none gets through, and fuzzes every decoder and the checks behind it. That fuzzing found one way for a single peer to stall every node (a block-producer commitment for an epoch far in the future); it is fixed. No external audit yet.</td></tr>
               <tr><td data-l="Risk">Side channels on post-quantum signing, especially on phones</td><td data-l="Status">ML-DSA signing is constant time per attempt in the crate used. The Rust key paths named in PR #84 have had a code-level review: no secret-dependent branching found there. Reviewed Rust key types erase key material when dropped or evolved, but Haskell ByteString seeds are not mlocked or zeroized. Open: bindings review and timing measurements.</td></tr>
               <tr><td data-l="Risk">Strategies that push parameters to the edge of the assumptions</td><td data-l="Status">Keep margins on &Delta; and the stake condition. The simulator now runs an optimising attacker that plans its withholding from its own leader schedule: at 30% stake it gains 1 to 4 points of chain share, and settlement held in all 18 runs.</td></tr>
               <tr><td data-l="Risk">Targeted denial of service on predicted leaders</td><td data-l="Status">Honest leaders stay private until they publish (secret-seed argument).</td></tr>
@@ -459,7 +472,7 @@
     <section class="band tint" id="open">
       <div class="sec-head">
         <h2>What stands between this and a proven protocol</h2>
-        <p>The roadmap from section 12 of the paper, in order, followed by the known gaps it has to close.</p>
+        <p>The roadmap from section 13 of the paper, in order, followed by the known gaps it has to close.</p>
       </div>
       <div class="two">
         <ol class="roadmap">
@@ -481,13 +494,15 @@
               <tr><td data-l="Gap">Commitment registrations carry no signature, so a bogus first one can lock a pool out of an epoch</td><td data-l="Status"><span class="st open">Open, pinned by a test</span></td></tr>
               <tr><td data-l="Gap">Anchored block forger is a reference model; production adapter and vote/AURA/GRANDPA wiring missing</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Epoch-0 outputs leak into the epoch-2 nonce; 3+-epoch simulator numbers are pre-fix</td><td data-l="Status"><span class="st open">Open, issue #285</span></td></tr>
-              <tr><td data-l="Gap">Genesis adoption has no finalized-block check</td><td data-l="Status"><span class="st open">Open, issue #197</span></td></tr>
+              <tr><td data-l="Gap">Layer 2: two of three attestors are trusted for the Midnight side</td><td data-l="Status"><span class="st open">Open</span></td></tr>
+              <tr><td data-l="Gap">Layer 2: no written proof, one sequencer, unreviewed signature check</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Phone measurements</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">&Delta; under 1.6 KB headers on the real network</td><td data-l="Status"><span class="st mid">Modelled: +0.3&ndash;2% at p95</span></td></tr>
               <tr><td data-l="Gap">Anti-grinding (Phalanx) uses class-group VDFs that a quantum computer can shortcut</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">Funds and pools whose owners never migrate</td><td data-l="Status"><span class="st open">Open</span></td></tr>
               <tr><td data-l="Gap">An attacker that plans from its own leader schedule</td><td data-l="Status"><span class="st mid">Measured, no mitigation</span></td></tr>
-              <tr><td data-l="Gap">Peer formats without a strict decoder</td><td data-l="Status"><span class="st mid">All but GRANDPA justifications, issue #195</span></td></tr>
+              <tr><td data-l="Gap">Peer formats without a strict decoder</td><td data-l="Status"><span class="st done">Closed, PR #508</span></td></tr>
+              <tr><td data-l="Gap">Genesis adoption had no finalized-block check</td><td data-l="Status"><span class="st done">Closed, PR #504</span></td></tr>
               <tr><td data-l="Gap">A finality round that uses the vote certificate</td><td data-l="Status"><span class="st done">Closed, PR #64</span></td></tr>
               <tr><td data-l="Gap">Finality certificates stalled under a network split</td><td data-l="Status"><span class="st done">Closed, draft 0.6</span></td></tr>
               <tr><td data-l="Gap">Finality certificates needed the verifier's own chain</td><td data-l="Status"><span class="st done">Closed, draft 0.7</span></td></tr>
@@ -509,7 +524,7 @@
         <p>Every number on this page comes from the white paper and the repository. If you work on Ouroboros or post-quantum signatures, review of Conjecture 9 is the most useful help.</p>
         <div class="cta">
           <a class="btn btn-light" href="paper/">Read the white paper</a>
-          <a class="btn btn-ghost" href="paper/tesseract-whitepaper-draft-0.10.pdf">Download PDF</a>
+          <a class="btn btn-ghost" href="paper/tesseract-whitepaper-draft-0.12.pdf">Download PDF</a>
           <a class="btn btn-ghost" href="https://github.com/Kshot3000/Tesseract/issues" rel="noopener">Open an issue</a>
         </div>
       </div>
@@ -517,7 +532,7 @@
   </main>
 
   <footer class="band footer">
-    <p><b>Tesseract</b>, white paper draft 0.10, 19 December 2026. Research prototype, not audited, not for production use.</p>
+    <p><b>Tesseract</b>, white paper draft 0.12, 26 December 2026. Research prototype, not audited, not for production use.</p>
     <p>Code and paper at <a href="https://github.com/Kshot3000/Tesseract" rel="noopener">github.com/Kshot3000/Tesseract</a>. Built by Kyle Cox and team. Licensed under <a href="https://github.com/Kshot3000/Tesseract/blob/main/LICENSE" rel="noopener">Apache 2.0</a>.</p>
   </footer>
 

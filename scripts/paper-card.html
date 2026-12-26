@@ -7,52 +7,36 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Spectral:ital,wght@0,300;0,400;0,500;1,400&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/site/paper/paper.css">
 <style>
-  html,body{margin:0;width:1200px;height:630px;overflow:hidden;background:#fff}
-  .card{position:relative;width:1200px;height:630px;display:grid;grid-template-columns:690px 510px;
-    background:radial-gradient(55% 75% at 80% 45%,rgba(29,43,216,.10),transparent 70%),
-    linear-gradient(rgba(29,43,216,.055) 1px,transparent 1px) 0 0/30px 30px,
-    linear-gradient(90deg,rgba(29,43,216,.055) 1px,transparent 1px) 0 0/30px 30px,#fff}
-  .left{padding:58px 0 0 64px;display:flex;flex-direction:column}
-  .brand{display:flex;align-items:center;gap:12px;font:600 26px Spectral,serif;color:#14110f}
-  .brand .bi{stroke:#1d2bd8}
-  .kick{margin:40px 0 16px;font:600 15px Inter,sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#1d2bd8}
-  .kick span+span::before{content:"·";margin:0 10px;color:#b4b8c6}
-  h1{margin:0;font:400 60px/1.04 Spectral,serif;letter-spacing:-.022em;color:#14110f}
-  h1 em{font-style:italic;color:#1d2bd8}
-  .sub{margin:20px 0 0;font:400 22px/1.42 Spectral,serif;color:#2b2a33;max-width:560px}
-  .solved{list-style:none;margin:26px 0 0;padding:0;display:flex;flex-direction:column;gap:11px}
-  .solved li{display:flex;align-items:center;gap:12px;font:500 19px/1.2 Inter,sans-serif;color:#14110f}
-  .solved li b{font-weight:600;color:#1d2bd8}
-  .solved i{flex:none;width:24px;height:24px;border-radius:50%;background:#1d2bd8 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.4l2.6 2.6L12 5.6' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/18px no-repeat}
-  .kick .new{color:#14110f}
-  .stats{position:absolute;left:64px;right:64px;bottom:0;height:92px;display:grid;grid-template-columns:repeat(4,1fr);border-top:1.5px solid #14110f;background:rgba(255,255,255,.85)}
-  .stats div{padding:16px 0 0;display:flex;flex-direction:column;gap:3px}
-  .stats div+div{padding-left:22px;border-left:1px solid #dfe1e8}
-  .stats b{font:400 32px/1 Spectral,serif;color:#14110f;letter-spacing:-.02em}
-  .stats span{font:500 13.5px Inter,sans-serif;color:#585d6b}
-  .fig{position:relative;height:440px;margin-top:84px}
-  .fig canvas{width:510px;height:440px;display:block}
-  .url{position:absolute;right:64px;top:62px;font:500 14px "JetBrains Mono",monospace;color:#585d6b}
+  html,body{margin:0;width:1200px;height:630px;overflow:hidden}
+  .card{--cv:#1a27cc;position:relative;width:1200px;height:630px;background:var(--cv);color:#fff;overflow:hidden}
+  .left{position:absolute;left:64px;top:52px;width:640px}
+  .brand{display:flex;align-items:center;gap:12px;font:600 26px Spectral,serif;color:#fff}
+  .brand .bi{stroke:#aab4ff}
+  .kick{margin:34px 0 14px;font:500 19px Inter,sans-serif;color:#d3d9ff}
+  h1{margin:0;font:400 66px/1.02 Spectral,serif;letter-spacing:-.024em}
+  .sub{margin:22px 0 0;font:400 25px/1.36 Spectral,serif;color:#e6e9ff;max-width:570px}
+  .stats{position:absolute;left:64px;right:64px;bottom:0;height:128px;display:grid;grid-template-columns:repeat(4,1fr);border-top:1.5px solid rgba(255,255,255,.6)}
+  .stats div{padding:18px 14px 0 0;display:flex;flex-direction:column;gap:5px}
+  .stats div+div{padding-left:22px;border-left:1px solid rgba(255,255,255,.25)}
+  .stats b{font:400 44px/1 Spectral,serif;letter-spacing:-.02em}
+  .stats span{font:500 16px/1.25 Inter,sans-serif;color:#d3d9ff}
+  .fig{position:absolute;right:16px;top:-6px;width:520px;height:520px}
+  .fig canvas{width:520px;height:520px;display:block}
 </style>
 </head>
 <body>
 <div class="card">
   <div class="left">
     <div class="brand"><svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="26" height="26" rx="2"/><rect x="10" y="10" width="12" height="12" rx="1" class="bi"/><path d="M3 3l7 7M29 3l-7 7M3 29l7-7M29 29l-7-7" class="bi"/></svg>Tesseract</div>
-    <p class="kick"><span>White paper</span><span>Draft 0.10</span><span class="new">New in this draft</span></p>
-    <h1>Post&#8209;quantum Ouroboros for <em>Cardano</em> and <em>Midnight</em></h1>
-    <ul class="solved">
-      <li><i></i><span><b>C ABI signing</b> benchmark</span></li>
-      <li><i></i><span><b>Leios certificate</b> and Midnight AURA timings</span></li>
-      <li><i></i><span>Proof and nonce corrections <b>kept explicit</b></span></li>
-    </ul>
+    <p class="kick">White paper, draft 0.12</p>
+    <h1>Post&#8209;quantum Ouroboros, and a layer&nbsp;2</h1>
+    <p class="sub">A research prototype for Cardano and Midnight. The layer 2 has run on both test networks.</p>
   </div>
-  <div class="fig"><canvas id="hero"></canvas></div>
-  <div class="url">kshot3000.github.io/Tesseract/paper</div>
+  <div class="fig deep"><canvas id="hero"></canvas></div>
   <div class="stats">
-    <div><b>1,598 B</b><span>post-quantum header, was 2,280</span></div>
-    <div><b>54 KB</b><span>Midnight justification, 100 authorities</span></div>
-    <div><b>40</b><span>claims, each labelled</span></div>
+    <div><b>1,598 B</b><span>post-quantum header</span></div>
+    <div><b>820</b><span>transfers in one Cardano transaction</span></div>
+    <div><b>52</b><span>claims, each labelled</span></div>
     <div><b>4</b><span>proof gaps still open</span></div>
   </div>
 </div>

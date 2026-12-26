@@ -26,11 +26,11 @@ from latex2mathml.converter import convert as tex_to_mathml
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "docs" / "whitepaper.md"
 OUT = ROOT / "site" / "paper" / "index.html"
-SITE = "https://kshot3000.github.io/Tesseract/"
+SITE = "https://tesseract.kshot.tech/"
 REPO = "https://github.com/Kshot3000/Tesseract"
 
 # Bump when paper.css or paper.js change, so browsers fetch the new files.
-ASSET_VERSION = "7"
+ASSET_VERSION = "8"
 
 LABELS = {
     "proven": "Proven",
@@ -106,6 +106,33 @@ FIGURES = {
         "drop to a withheld row, then rise together and replace two honest blocks. Below, a chart of "
         "chain share against stake: lookahead-aware points sit on or just above the share-equals-stake "
         "line at 5%, 20% and 30%, private-chain points mostly at zero.",
+    ),
+    "rollup": (
+        "How a false batch falls",
+        "Payments are collected into batches and posted to Cardano. Here batch 42 claims a balance that "
+        "is not there. A watcher posts a notice, waits an hour, then sends the proof. The contract runs "
+        "that one step again, reverts the batch and splits the bond: half to the watcher, half kept for "
+        "good. Batch 41 is untouched and becomes final.",
+        "Animation: payments fly from wallets to a sequencer, which posts two batches to a contract on "
+        "Cardano. The second batch is false. A watcher spots it, posts a notice, and after an hour sends a "
+        "fraud proof. The batch is crossed out and the 100 ada bond splits into two halves.",
+    ),
+    "capacity": (
+        "One Cardano transaction, three ways to fill it",
+        "Each dot is one transfer, and each square is one transaction of at most 16,384 bytes. Posting "
+        "every ML-DSA-44 signature with its key would leave room for about four (an estimate). The first version left "
+        "signatures out and held 280. Sharing one state root between up to six records brought it to 820 (measured).",
+        "Three squares of dots at the same scale: about 4 transfers with every signature posted, 280 in "
+        "the first version, and 820 now.",
+    ),
+    "bridge": (
+        "The round trip that ran on both test networks",
+        "Five test ada leave the layer 2 for Midnight and four come back, while the ada itself stays "
+        "locked on Cardano until the last step. Each crossing needs two of three attestors, which is the "
+        "part that has to be trusted.",
+        "Animation: three columns for Cardano, the layer 2 and Midnight. A token worth 5 passes three "
+        "attestors, two of whom agree, and arrives on Midnight. A token worth 4 comes back the same way "
+        "and is then paid out on Cardano. One stays on Midnight.",
     ),
 }
 
@@ -192,7 +219,7 @@ def style_labels(body):
     return body
 
 
-def style_claim_register(body, heading_id="13-claim-register", key_phrase="open proof"):
+def style_claim_register(body, heading_id="14-claim-register", key_phrase="open proof"):
     """Label cells of the claim register become pills; returns (body, counts)."""
     counts = {k: 0 for k in LABELS}
     m = re.search(rf'(<h2 id="{heading_id}">.*?</h2>\s*<table>)(.*?)(</table>)', body, re.S)
@@ -270,6 +297,29 @@ def figures(body):
     return re.sub(r"<!-- fig:(\w+) -->", fig, body)
 
 
+def ledger_html(src):
+    """The '## Since draft x' table becomes the before-and-now page that follows the cover."""
+    m = re.search(r"^## (Since draft [\d.]+)\n\n((?:\|.*\n)+)", src, re.M)
+    if not m:
+        sys.exit("no 'Since draft' table found")
+    rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in m.group(2).splitlines()]
+    head, body = rows[0], rows[2:]
+    out = []
+    for what, then, now, where in body:
+        # A number leads the row; an unchanged row says so instead of showing progress.
+        kind = "same" if then == now else "new"
+        num = " num" if re.fullmatch(r"[\d,.]+", now) else ""
+        link = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', where)
+        out.append(
+            f'<tr class="{kind}"><th scope="row">{html.escape(what)}</th>'
+            f'<td class="then" data-l="{html.escape(head[1])}">{html.escape(then)}</td>'
+            f'<td class="now{num}" data-l="{html.escape(head[2])}">{html.escape(now)}</td>'
+            f'<td class="at">{link}</td></tr>'
+        )
+    cols = "".join(f'<th scope="col">{html.escape(c)}</th>' for c in head)
+    return m.group(1), f'<table class="ledger"><thead><tr>{cols}</tr></thead><tbody>{"".join(out)}</tbody></table>'
+
+
 def wrap_tables(body):
     return re.sub(r"(?<!table-wrap\">)<table>(.*?)</table>", r'<div class="table-wrap"><table>\1</table></div>', body, flags=re.S)
 
@@ -321,6 +371,7 @@ def main():
         return restore_math(markdown.markdown(t), st)
 
     abstract_html = inline(abstract)
+    since, ledger = ledger_html(src)
     # "Draft x solves ...:" then "- " items: a lead line and a checked list.
     lead, *items = re.split(r"\n- ", changes)
     changes_html = inline(lead)
@@ -335,11 +386,10 @@ def main():
 
     desc = (
         f"Draft {version} of the Tesseract white paper: Ouroboros Praos with hash-based post-quantum leader "
-        "election, block signing and cold keys. New component benchmarks cover C ABI signing, "
-        "Leios prototype certificates and Midnight AURA seal verification. "
-        "Research only: all four Praos proof gaps remain open."
+        "election, block signing and cold keys, and a layer 2 for Cardano and Midnight that has run on both "
+        "test networks. Research only: not audited, and all four Praos proof gaps remain open."
     )
-    short_title = "Tesseract white paper: post-quantum Ouroboros for Cardano and Midnight"
+    short_title = "Tesseract white paper: post-quantum Ouroboros and a layer 2 for Cardano and Midnight"
     ld = {
         "@context": "https://schema.org",
         "@type": "ScholarlyArticle",
@@ -357,9 +407,9 @@ def main():
 
     stats = [
         ("1,598 B", "post-quantum block header, 30% smaller", "#81-headers-measured"),
-        ("134 KB", "vote certificate for a 500-seat committee", "#84-votes-and-certificates-measured"),
-        (f"{total}", "claims, each with its evidence label", "#13-claim-register"),
-        ("1", "open proof: Praos with the iVRF", "#62-the-claim"),
+        ("820", "transfers in one Cardano transaction, on a test network", "#123-what-fits-in-a-batch-measured"),
+        (f"{total}", "claims, each with its evidence label", "#14-claim-register"),
+        ("4", "Praos proof gaps, still open", "#63-proof-strategy"),
     ]
     stats_html = "".join(
         f'<a class="stat" href="{h}"><b>{v}</b><span>{t}</span></a>' for v, t, h in stats
@@ -379,6 +429,9 @@ def main():
         date=html.escape(date),
         status=html.escape(status),
         changes=changes_html,
+        since=html.escape(since),
+        ledger=ledger,
+        modified=datetime.strptime(date, "%d %B %Y").date().isoformat(),
         abstract=abstract_html,
         toc=toc_html(tokens),
         body=body,
@@ -413,7 +466,7 @@ TEMPLATE = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <meta name="description" content="{desc}">
-<meta name="claude:search" content="The Tesseract white paper as its own website: a long-form research paper on post-quantum Ouroboros consensus with animated figures (a turning tesseract, iVRF leader election, hash KES forward security, the migration checkpoint, an ALBA Telescope certificate, an interactive finality split and a lookahead withholding attack), labelled claims and a printable PDF.">
+<meta name="claude:search" content="The Tesseract white paper as its own website: a long-form research paper on post-quantum Ouroboros consensus with animated figures (a turning tesseract, iVRF leader election, hash KES forward security, the migration checkpoint, an ALBA Telescope certificate, an interactive finality split, a lookahead withholding attack, and a layer 2 with its fraud proof, batch capacity and Midnight round trip), labelled claims and a printable PDF.">
 <link rel="canonical" href="{site}paper/">
 <meta name="theme-color" content="#1d2bd8">
 <meta property="og:type" content="article">
@@ -426,7 +479,7 @@ TEMPLATE = """<!DOCTYPE html>
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Tesseract white paper, draft {version}: a fine-line tesseract beside the title, with the paper's key figures.">
 <meta property="article:published_time" content="2026-12-09">
-<meta property="article:modified_time" content="2026-12-14">
+<meta property="article:modified_time" content="{modified}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{short_title}">
 <meta name="twitter:description" content="{desc}">
@@ -461,13 +514,13 @@ TEMPLATE = """<!DOCTYPE html>
 </header>
 
 <main id="top">
-<section class="cover">
+<section class="cover-band"><div class="cover deep">
   <figure class="cover-fig"><canvas id="hero" role="img" aria-label="A tesseract, the four-dimensional cube, turning slowly. Drag to turn it."></canvas>
     <figcaption><b>Fig. 1.</b> A tesseract turning in four dimensions. Drag to turn it.</figcaption></figure>
   <div class="cover-text">
     <p class="kicker"><span>White paper</span><span>Draft {version}</span><span>{date}</span></p>
     <h1>{h1}</h1>
-    <p class="dek">Ouroboros Praos keeps its structure. Its elliptic-curve VRF, block signatures, cold keys and committee votes are replaced by constructions whose security rests on hash functions alone.</p>
+    <p class="dek">Ouroboros Praos keeps its structure. Its elliptic-curve VRF, block signatures, cold keys and committee votes are replaced by constructions whose security rests on hash functions alone. Beside it, a layer 2 prototype brings post-quantum payments to the Cardano and Midnight test networks.</p>
     <p class="status"><b>{status}</b> Lemma 2 is under repair, the hand-written hash KES still needs an exact-construction proof or audit, and all four iVRF-to-Praos proof gaps remain open.</p>
     <div class="cover-cta">
       <a class="btn primary" href="#abstract">Read the paper <span aria-hidden="true">&darr;</span></a>
@@ -477,6 +530,13 @@ TEMPLATE = """<!DOCTYPE html>
     <p class="meta">About {minutes} minutes to read &middot; <a href="{repo}/blob/main/docs/whitepaper.md">Source</a> &middot; <a href="#cite">Cite</a></p>
   </div>
   <div class="stats">{stats}</div>
+</div></section>
+
+<section class="since" id="since" aria-labelledby="since-h">
+  <div class="since-in">
+    <h2 id="since-h">{since}</h2>
+    {ledger}
+  </div>
 </section>
 
 <div class="layout">

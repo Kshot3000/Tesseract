@@ -1,6 +1,6 @@
 # Tesseract website
 
-Static site for https://kshot3000.github.io/Tesseract/ — landing page plus the
+Static site for https://tesseract.kshot.tech/ — landing page plus the
 white paper's own site at `paper/` (current draft), with a PDF download.
 
 The landing page (`index.html` + `styles.css` + `app.js`) was redesigned on
@@ -37,7 +37,9 @@ into coloured labels and counts the claim register, and replaces
 `<!-- fig:NAME -->` markers in the Markdown with the animated figures that
 `paper/paper.js` draws on canvas: iVRF leader election, hash-KES forward
 security, the migration checkpoint, a Telescope certificate, measured
-certificate sizes, and an interactive finality split. Figures run only on
+certificate sizes, an interactive finality split, a lookahead withholding attack, and three
+for the layer 2 (a false batch and its fraud proof, batch capacity, the Midnight round trip).
+The `## Since draft x` table in the Markdown becomes the before-and-now page after the cover. Figures run only on
 screen, each has a pause button, and under reduced motion (or `?still`) they
 show one still frame. Bump `ASSET_VERSION` in the build script when
 `paper.css` or `paper.js` change.

@@ -407,7 +407,7 @@ def main():
 
     stats = [
         ("1,598 B", "post-quantum block header, 30% smaller", "#81-headers-measured"),
-        ("820", "transfers in one Cardano transaction, on a test network", "#123-what-fits-in-a-batch-measured"),
+        ("820", "transfers in one Cardano testnet transaction", "#123-what-fits-in-a-batch-measured"),
         (f"{total}", "claims, each with its evidence label", "#14-claim-register"),
         ("4", "Praos proof gaps, still open", "#63-proof-strategy"),
     ]

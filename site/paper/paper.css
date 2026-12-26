@@ -282,7 +282,7 @@ math{font-family:"STIX Two Math","Latin Modern Math","Cambria Math",math;font-si
   .toc.open{transform:none;box-shadow:0 0 0 100vmax color-mix(in srgb,var(--ink) 25%,transparent)}
   .bar-sec{display:none}
 }
-@media (max-width:860px){
+@media screen and (max-width:860px){
   .cover{grid-template-columns:minmax(0,1fr);grid-template-areas:"fig" "text" "stats";padding-top:12px}
   .cover-fig{max-width:420px;max-height:none;margin:0 auto -10px;aspect-ratio:1.15}
   .cover-fig figcaption{position:static;text-align:center}
@@ -337,7 +337,8 @@ math{font-family:"STIX Two Math","Latin Modern Math","Cambria Math",math;font-si
   .cover::before{display:none}
   .cover-band{page:cover;height:297mm;break-after:page;--cv:#1a27cc}
   .cover.deep{padding:14mm 17mm 0;break-after:auto;page-break-after:auto}
-  .deep .cover-fig{width:78%;margin-bottom:2mm}
+  .deep .cover-fig{width:112mm;height:112mm;margin-bottom:0}
+  .deep .cover-fig canvas{object-fit:contain;background:var(--cv);outline:3px solid var(--cv);outline-offset:-2px}
   .deep h1{font-size:34pt}
   .since{background:none;border:0;break-after:page}
   .since-in{padding:0;max-width:none}
@@ -356,7 +357,6 @@ math{font-family:"STIX Two Math","Latin Modern Math","Cambria Math",math;font-si
   .fig,.thm,.math-display,table,.news,.legend{break-inside:avoid;page-break-inside:avoid}
   .fig-stage{background:#fff}
   .fig-stage::after,.cover-band::before{display:none}
-  .deep .cover-fig::after{content:"";position:absolute;inset:-2px;border:5px solid var(--cv)}
   .paper table{font-size:8.5pt}
   .table-wrap{overflow:visible}
   a{color:inherit;text-decoration:none}

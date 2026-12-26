@@ -63,6 +63,12 @@ The page reuses `paper/paper.css` and `paper/paper.js` (so publish `paper/` with
 the build script; keep them equal to the tables in the Markdown. Fig. 1 is a canvas on the
 cover. The share card is drawn from `scripts/quantum-leios-card.html`.
 
+## The Bitcoin paper (`bitcoin/`, on `gh-pages` only)
+
+Added 2026-12-26. The front page links to `bitcoin/`, which is a copy of `paper/` from
+[Tesseract-on-Bitcoin](https://github.com/Kshot3000/Tesseract-on-Bitcoin) and is built there.
+It is not in this folder: keep it on `gh-pages` when you copy `site/` over.
+
 ## Hash lab regression tests
 
 Run `node --test site/tests/hash-lab.test.cjs` (Node 22+ and Python 3).

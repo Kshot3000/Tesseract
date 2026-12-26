@@ -189,7 +189,7 @@ td{padding:16px 16px 16px 0;border-bottom:1px solid var(--rule);vertical-align:t
 .lbl.cited{color:var(--violet)}
 .lbl.measured{color:var(--green)}
 .lbl.estimate{color:var(--grey)}
-.lbl.conjectured{color:var(--warm)}
+.lbl.conjectured,.lbl.gap{color:var(--warm)}
 
 /* Migration */
 .eras{list-style:none;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;position:relative}

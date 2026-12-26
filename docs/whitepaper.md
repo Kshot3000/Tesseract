@@ -1,13 +1,15 @@
 
 # Tesseract: Post-Quantum Ouroboros Consensus for Cardano and Midnight
 
-White paper, draft 0.10, 19 December 2026. Research prototype, not audited.
+White paper, draft 0.12, 26 December 2026. Research prototype, not audited.
 
-Draft 0.10 records implementation measurements merged through [`4b5f2d4`](https://github.com/Kshot3000/Tesseract/commit/4b5f2d46f69f211340fea6be3d02728337903f2b) (19 December 2026). These are benchmark results and integration research, not new security proofs or deployment evidence:
-- **Cardano signing through the C ABI.** The bench measured 50.8 µs median after the first signature in a period; first signatures in the two measured periods took 13.43 s and 12.86 s. A separate matched run measured a 0.3 µs median difference for an in-memory anchor callback, within timing jitter. Production anchor and durable checkpoint costs remain unmeasured (PRs #523 and #525; section 8.7).
-- **Cardano Leios research.** Merged certificate measurements report sizes at multiple committee scales and single-threaded verification of sequential batches. They do not establish network capacity, a Leios integration, or a change to Cardano (PRs #516, #518, #522 and #526; section 8.7).
-- **Midnight AURA seal verification.** The local CPU benchmark reports 55.3–57.4 µs per seal across two runs. It times the reference verifier, not a running Midnight network (PR #527; section 8.7).
-- **What did not change.** All four Praos proof gaps remain open. The epoch-nonce caveat for older simulation results still applies. No audit, upstream adoption, or production deployment is claimed (sections 6.3 and 10).
+Draft 0.12 adds a second part to Tesseract, a layer 2 for Cardano and Midnight, and brings the consensus sections up to date with main at [`01d0589`](https://github.com/Kshot3000/Tesseract/commit/01d0589e7c28d502d00e42f43eb4081bf91a0064) (25 December 2026):
+- **A layer 2 that has run on both test networks.** It settles on Cardano Preprod, pays out on Midnight Preview and comes back, with no fee for the user inside it (PRs #608 to #624; section 12).
+- **820 transfers in one Cardano transaction.** The first version fitted 280 (PR #617; section 12.3).
+- **Post-quantum accounts, checked on Cardano.** Accounts sign with ML-DSA-44. Plutus has no built-in for it, so a script checks one signature in two transactions (PR #624; section 12.4).
+- **A price on cheating.** A false batch costs its author a bond, and only the watcher who found the fault can be paid for it (PRs #618 and #622; section 12.2).
+- **Two gaps closed and one edge measured.** GRANDPA justifications have a strict decoder, a Genesis switch can no longer leave a finalized block, and finality breaks at one third of stake under an even split, where the arithmetic puts it (PRs #504, #507 and #508; sections 3.8, 8.5 and 9).
+- **What did not change.** All four Praos proof gaps remain open, issue #285 still qualifies older simulator numbers, and nothing here is audited, adopted or in production (sections 6.3, 10 and 12.6).
 
 ## Abstract
 
@@ -34,10 +36,11 @@ schedule, gains a few points of chain share without breaking settlement. Registr
 eclipsed, bounded, adversarially routed or confined to a sparse graph changed no recorded chain
 outcome there, and blocks confined to a sparse graph cost rollbacks but not settlement.
 
-Since draft 0.8, the block forger has gained a tested external monotonic-anchor reference model
-against local rollback, the primitives have C and Haskell bindings, and a verify-only WebAssembly
-client validates chains from public genesis. None of that is node integration or a production
-anchor adapter.
+New in this draft is a layer 2: an optimistic rollup that settles on Cardano and pays out on
+Midnight and back. Its accounts sign with ML-DSA-44, its operator pays the fees on both chains,
+and a false batch is reverted by one Cardano transaction. It has run from end to end on Cardano
+Preprod and Midnight Preview with test funds. It is separate from the consensus protocol and does
+not rest on the proof gaps below, and it has trust assumptions of its own.
 
 This paper says exactly how much of that is proven. The central claim, that Praos keeps its
 guarantees when its VRF is replaced by the iVRF under Tesseract's commitment-timing rules, is
@@ -45,6 +48,20 @@ guarantees when its VRF is replaced by the iVRF under Tesseract's commitment-tim
 targets and needs explicit distinct-root scope; a repair is open and unmerged. All four
 iVRF-to-Praos proof gaps remain gaps, and seeded simulator numbers spanning three or more epochs
 predate the open epoch-nonce defect in issue #285 and may move.
+
+## Since draft 0.10
+
+| What | In draft 0.10 | In draft 0.12 | Where |
+|---|---|---|---|
+| Layer 2 for Cardano and Midnight | None | Run on both test networks | [Section 12](#12-a-layer-2-for-cardano-and-midnight) |
+| Transfers in one Cardano transaction | None | 820 | [Section 12.3](#123-what-fits-in-a-batch-measured) |
+| Moving funds to Midnight and back | None | Full round trip, on test networks | [Section 12.5](#125-to-midnight-and-back) |
+| ML-DSA-44 signature checked on Cardano | None | In two transactions | [Section 12.4](#124-checking-a-post-quantum-signature-on-cardano-measured) |
+| GRANDPA justifications from the wire | No strict decoder | Decoded, 0 of 32,256 altered copies accepted | [Section 9](#9-hardware-and-ai-attacks) |
+| A Genesis switch away from a finalized block | Possible | Refused | [Section 3.8](#38-chain-selection-spec-8a-pr-13) |
+| Finality under an even split of honest stake | Not tested | Breaks at 1/3, as predicted | [Section 8.5](#85-finality-with-post-quantum-votes-measured-weak-evidence) |
+| Labelled claims | 40 | 52 | [Section 14](#14-claim-register) |
+| Praos proof gaps still open | 4 | 4 | [Section 6.3](#63-proof-strategy) |
 
 ## 1. How to read this paper
 
@@ -118,8 +135,8 @@ Tesseract targets the following adversary, which is Praos's adversary with quant
 4. It may use any strategy. In particular, machine-learning-driven strategies are covered by
    this definition (section 9).
 
-Out of scope: wallet and transaction signatures (ledger layer; ML-DSA is the intended choice),
-the network layer (eclipse attacks, peer selection), and Midnight's zero-knowledge proof system.
+Out of scope for the consensus protocol: wallet and transaction signatures (ledger layer; ML-DSA is
+the intended choice, and section 12 uses it for layer 2 accounts), the network layer (eclipse attacks, peer selection), and Midnight's zero-knowledge proof system.
 
 ## 3. The protocol
 
@@ -245,8 +262,10 @@ refused when it is not, with the boundary exactly at $k$; equal density falls ba
 a full tie keeps the current chain. This measures selection among chains a node already holds, not
 how a bootstrapping node finds them. An optional finality gadget (section 8.5)
 pins the ordinary chain-selection path at a block that more than two thirds of stake voted for.
-Genesis adoption still lacks a finalized-block check, so that switch path can leave a finalized
-block **[Gap, issue #197]**.
+The
+bootstrap switch now has the same guard: it refuses a denser chain that does not descend from the
+finalized block, which closes issue #197 (PR #504). Tests pin the refusal in the chain store; the
+simulator has not measured the two rules together.
 
 ## 4. Security of the building blocks
 
@@ -964,8 +983,16 @@ The threshold is the stake arithmetic. The nine honest pools split 4 against 5; 
 finalizes its own branch once its honest stake plus the adversary's passes two thirds,
 $\tfrac{4}{9}(1-a) + a > \tfrac{2}{3}$, which needs $a > 0.40$, and violations start exactly
 there. Below it, the larger half finalizes and the smaller half stalls: a loss of liveness, never
-of safety. GRANDPA's bound is one third for an adversary that splits honest stake evenly; this
-network's uneven split moves the edge to 40%, so these runs do not test the one-third edge itself.
+of safety. GRANDPA's bound is one third for an adversary that splits honest stake evenly, and this
+network's uneven split moves the edge to 40%.
+
+**The one-third edge itself [Measured, weak evidence].** A run with eleven pools splits the ten
+honest ones 5 against 5 (PR #507, `bench/results/even-split-edge-196.md`). The arithmetic was fixed
+before any run and put the break at one third. At 30% and 33% safety held on both seeds, and both
+halves stalled at the same height. At 1/3, 33.34%, 34% and 40% it was violated on both seeds. At
+exactly 1/3 the simulator already breaks, because truncating honest stake to whole units leaves
+each half three units above two thirds, as the arithmetic had said it would.
+
 Without an adversary, finality trails the tip by about 5 blocks, and a block is final for every
 honest node a mean of 60.3 slots after it is forged, against 450.2 slots to reach depth 20 (PR #49;
 seeds 1 and 2: 55.6 and 58.5 against 412.7 and 434.7). Against a 20% private chain it is 70.6
@@ -1023,8 +1050,8 @@ committee; the 500-seat compression of section 8.4 needs a large committee and i
 
 **Justifications [Measured, weak evidence].** A descendant certificate is only useful to a verifier
 without the chain, such as a light client, a node catching up or a bridge, if it carries the
-headers between the certified block and each voted block, as GRANDPA's justifications do (issue
-#88, `src/justification.rs`). The verifier hashes each shipped header itself and follows the
+headers between the certified block and each voted block, as GRANDPA's justifications do (issue #88, `src/justification.rs`).
+The verifier hashes each shipped header itself and follows the
 parent links; a forged link needs a hash collision. In the simulator every descendant certificate
 is now checked from its shipped headers alone. In all 20 runs (full and short votes over the nine
 scenarios above, plus two with anchored KES headers) every finalized height, finalization, latency
@@ -1169,6 +1196,28 @@ sections; they are not end-to-end node benchmarks.
 | Leios short-vote certificate prototype | **117,518 B** at 208 seats and **209,732 B** at 1,500 seats in the size run. In a separate run, median wall time for 100 sequential verifications was **0.866 s** and **1.459 s** at those two scales. | Two local experiments with different scopes; batches are sequential, not a parallel verifier. No network latency or throughput, node integration, or timing under load is established. [Size record](https://github.com/Kshot3000/Tesseract/blob/4b5f2d46f69f211340fea6be3d02728337903f2b/bench/results/leios-cert-scales.md) and [verification record](https://github.com/Kshot3000/Tesseract/blob/4b5f2d46f69f211340fea6be3d02728337903f2b/bench/results/leios-cert-verify-batch.md). |
 | Midnight AURA reference seal verifier | **55.3–57.4 µs** per seal across two 10,000-operation runs; **52.6–55.2 ms** total for 1,000 sequential verifications. | Single-threaded measurements of the reference `check_header` path, not chain sync or finality. [Raw record](https://github.com/Kshot3000/Tesseract/blob/4b5f2d46f69f211340fea6be3d02728337903f2b/bench/results/aura-verify.md). |
 
+**First signature against the rest.** The two signing figures above describe one operation at two
+moments. The first signature of a period builds that period's 129,600-leaf tree, which takes about
+13 seconds, and every later one reuses it. A pool has 36 hours to build the next tree ahead of time.
+
+**Leios certificates at four committee sizes.** Telescope certificates over short votes, each
+proving a three-quarter quorum by head count, on one thread
+([sizes](https://github.com/Kshot3000/Tesseract/blob/main/bench/results/leios-cert-scales.md),
+[verification](https://github.com/Kshot3000/Tesseract/blob/main/bench/results/leios-cert-verify-batch.md)):
+
+| Seats | Quorum | Every vote | Certificate | One check (median of 5) | 100 checks in a row |
+|---|---|---|---|---|---|
+| 208 | 156 | 219,648 B | 117,518 B | 8.6 ms | 0.866 s |
+| 500 | 375 | 528,000 B | 171,976 B | 11.6 ms | 1.179 s |
+| 900 | 675 | 950,400 B | 196,662 B | 13.8 ms | 1.386 s |
+| 1,500 | 1,125 | 1,584,000 B | 209,732 B | 14.5 ms | 1.459 s |
+
+The certificate grows by 78% while the committee grows sevenfold. It still does not fit where Leios
+wants it: a ranking block body holds 90,112 bytes, and today's BLS certificate at 900 seats is 161
+bytes. A companion paper, [Quantum Leios](https://github.com/Kshot3000/Tesseract/blob/main/docs/quantum-leios.md)
+(draft 0.1, 23 December 2026), sets out a path that keeps hash-signed votes out of the block. Its
+central step is a conjecture, and nobody on the Leios team has reviewed it.
+
 ## 9. Hardware and "AI attacks"
 
 **Hardware adds no cryptographic security [Proven, by definition].** The theorems and
@@ -1205,6 +1254,21 @@ malformed weight, stake, timing and arithmetic refusal, exact chain-record dupli
 Telescope search work and preflight before forward-only keys are touched. These merged tests and
 fixes narrow implementation risk; they are not an external audit or a consensus proof.
 
+**Every altered copy refused [Measured, fixed test inputs].** Each sweep takes valid messages,
+changes them one place at a time, and checks that none is accepted:
+
+| Sweep | Altered copies | Accepted |
+|---|---|---|
+| Full-vote certificate, every single bit (PR #607) | 126,720 | 0 |
+| Peras certificates with unequal weights, three masks a byte (PR #510) | 33,240 | 0 |
+| GRANDPA justifications, both forms, three masks a byte (PR #512) | 32,256 | 0 |
+| Midnight AURA headers, both seals, three masks a byte (PR #513) | 6,234 | 0 |
+
+The first sweep earns its cost. With a deliberate fault planted in the code, the older three-mask
+test still passed and the single-bit one failed. Separately, a debug build that traps integer
+overflow ran 2,400,000 fuzz cases over 24 targets without a trap or a panic (PR #611). These are
+fixed inputs and fixed seeds: evidence, not proof.
+
 **AI adversaries are inside the model [Proven, by definition].** A machine-learning system that
 searches for attack strategies is a particular PPT (or QPT) algorithm. If Conjecture 9 holds, it
 holds against that algorithm too. No known learning method gives a speed-up against hash
@@ -1215,7 +1279,7 @@ finding the gaps *between* the model and the deployed system:
 
 | Risk | Status in Tesseract |
 |---|---|
-| Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Every peer message except GRANDPA justifications (issue #195) goes through a total, bounded, canonical decoder (SPEC §6a): since draft 0.7 that includes standalone registration gossip, Substrate headers end to end into AURA, descendant-support certificates and their justifications, full-collection and lottery certificates, and all four Peras certificate forms (PRs #165, #171, #179, #182, #186). The one peer format still without a decoder is the GRANDPA justification. CI flips bits at every byte of valid headers, votes, certificates and Midnight AURA seals and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings, then runs whatever decodes through the full verifier, the parallel sync path included, and checks it neither panics nor is accepted **[Measured]**. That found one remote stall, now fixed: a commitment for a far-future epoch, then a header for that epoch, made every node fold the epoch nonce through every epoch in between, about $2^{40}$ hashes for 70 bytes; commitments now reach at most four epochs ahead and such headers are refused first (SPEC §6a). No coverage-guided fuzzing or external audit yet. |
+| Implementation bugs found by automated audit and fuzzing | Small, spec-first code, one written rule per check, a test per rejection path. Every peer message goes through a total, bounded, canonical decoder (SPEC §6a): since draft 0.7 that includes standalone registration gossip, Substrate headers end to end into AURA, descendant-support certificates and their justifications, full-collection and lottery certificates, and all four Peras certificate forms (PRs #165, #171, #179, #182, #186). GRANDPA justifications, the last format without one, have a decoder since PR #508. CI flips bits at every byte of valid headers, votes, certificates and Midnight AURA seals and checks none is accepted, and fuzzes every decoder for panics and non-canonical encodings, then runs whatever decodes through the full verifier, the parallel sync path included, and checks it neither panics nor is accepted **[Measured]**. That found one remote stall, now fixed: a commitment for a far-future epoch, then a header for that epoch, made every node fold the epoch nonce through every epoch in between, about $2^{40}$ hashes for 70 bytes; commitments now reach at most four epochs ahead and such headers are refused first (SPEC §6a). No coverage-guided fuzzing or external audit yet. |
 | Side channels on PQ signing, especially on phones | ML-DSA signing is constant time per attempt in the crate used. The Rust key paths named in PR #84 (`src/hashkes.rs`, `src/kes.rs`, `src/block.rs`, `src/checkpoint.rs`, `src/forge.rs`; `docs/side-channel-review.md`) have had a code-level review: signing branches only on public values, verification holds no secrets, and the checkpoint store holds no keys. That review predates the FFI/bindings paths. Reviewed Rust key types zero key material on drop and both KES keys zero the old period's secret when they evolve, with a test pinning that behaviour; Rust also zeroizes key state it owns when an FFI handle is freed, but Haskell `ByteString` seeds are not mlocked or zeroized (`ffi/README.md`). Copies the compiler or allocator made earlier are out of reach. No timing, cache or power measurements were taken. FN-DSA excluded as default partly for this reason. |
 | Learned strategies that push parameters to the edge of the assumptions | Keep margins on $\Delta$ and the stake condition. The simulator now runs an optimising adversary as well as fixed heuristics: LAM plans its withholding from its own schedule and gains 1 to 4 points at 30% stake without breaking settlement (section 8.3) **[Measured]**. It is a planner, not a search over all strategies. |
 | Targeted DoS on predicted leaders | Private leader election (Lemma 2, note on honest pools). |
@@ -1229,8 +1293,6 @@ finding the gaps *between* the model and the deployed system:
 | Epoch-0 outputs leak into $\eta_2$; seeded simulator numbers spanning three or more epochs are pre-fix and may move | Issue #285; section 8 | Published simulator numbers and nonce freshness |
 | Commitment registrations carry no signature: a bogus root naming another pool, if it lands first, is kept, and that pool's genuine headers are refused for the epoch (pinned by a test, PR #176); no fix chosen | SPEC §12; `tests/registrations.rs` | Liveness of a targeted pool |
 | Anchored block forger is a reference model: no production adapter, anchoring is opt-in, lost-anchor recovery and exportable-key protection are missing, and vote/AURA/GRANDPA paths are unwired (PRs #222, #227, #262) | Section 4.4; SPEC §12; issue #158 | Forward security in operation |
-| GRANDPA justifications have no strict decoder | Issue #195; section 9 | Midnight wire safety |
-| Genesis adoption has no finalized-block check | Issue #197; section 3.8 | Finality on the Genesis switch path |
 | QROM and quantum composition | Section 7 | Security against quantum adversaries, formally |
 | Hash KES proof and audit | Proposition 3; SPEC §12 | Forward security |
 | Finality protocol: prevote/precommit, catch-up, slashing, authority-set handover; slashing alone would not deter a coordinated equivocation (arXiv:2609.30509) | Section 8.5; SPEC §8b, §8c | Peras and GRANDPA finality |
@@ -1239,6 +1301,8 @@ finding the gaps *between* the model and the deployed system:
 | WOTS+ verification in a Midnight contract: no BLAKE2b in Compact; one transaction is a $k = 23$ circuit Midnight's tooling cannot prove on 16 GB, so Preview verification takes 14 transactions. Over the field hash it takes one, with a key that is not Tesseract's and a hash not promised across upgrades | Section 11; `demo/midnight-preview`; issue #126 | Midnight integration |
 | Own-schedule lookahead: LAM gains above its stake at 20% to 30%; no mitigation adopted | Section 8.3; `docs/threat-model.md` A7 | Chain quality and rewards |
 | No multi-pool Tesseract testnet and no Cardano or Midnight node integration; Cardano migration text is unsubmitted draft preparation (PR #393) | Sections 5, 9, 11 | Deployment evidence |
+| Layer 2: two dishonest attestors of three can mint unbacked tokens on Midnight, or hold up every return from it | Section 12.5; `docs/layer2.md` §4 | Holders of the Midnight token |
+| Layer 2: no written proof, one sequencer, and an on-chain ML-DSA check nobody outside the project has reviewed | Section 12.6; `docs/layer2.md` §7 | Funds in the layer 2 |
 | Funds and pools whose owners never migrate | Section 5; `docs/threat-model.md` §8 | Cutover policy |
 | Committee sampling for vote certificates | Section 4.9 | Certificate soundness inside a protocol |
 | Who carries period anchors (chain state or gossip) | Section 4.9; `docs/vote-aggregation.md` | Short-vote bandwidth |
@@ -1275,7 +1339,11 @@ without upgrading the proof: the external monotonic-anchor reference model and k
 (PRs #222, #262), measured unwired-path exposure (PR #227), C/Haskell bindings (PR #225), the
 verify-only WebAssembly client (PR #235), the recorded decoder fuzz run (PR #217), CUDA Merkle
 parity with a slower end-to-end GPU result (PR #316), and unsubmitted Cardano migration draft
-preparation (PR #393).
+preparation (PR #393). Closed in draft 0.12: the strict decoder for GRANDPA justifications
+(issue #195, PR #508), the finalized-block check on Genesis adoption (issue #197, PR #504) and the
+even-split finality edge (issue #196, PR #507). The first two were already merged when draft 0.10
+listed them as open. A draft 0.11 was prepared but never merged; section 8.7 covers the same
+measurements.
 
 ## 11. Midnight
 
@@ -1424,7 +1492,144 @@ own plan. Midnight has opened two problem statements on the ledger side, MPS-005
 confidentiality for shielded notes, the harvest-now, decrypt-later risk) and MPS-0051 (post-quantum
 authorisation for unshielded spending); both are outside consensus and outside Tesseract's scope.
 
-## 12. Roadmap to a proven protocol
+## 12. A layer 2 for Cardano and Midnight
+
+Sections 3 to 11 change how a chain agrees on blocks, which only the chain's own community can
+adopt. A layer 2 needs no such change. It is a set of contracts that anyone can put on Cardano
+and Midnight as they are today, and it brings post-quantum signatures to payments first.
+
+This one is a prototype in `l2/`, separate from the consensus protocol. It does not use the iVRF
+or the hash KES, nothing in it rests on the open Praos proof, and it closes none of the four gaps.
+`docs/layer2.md` is its full description. Every run below used test funds.
+
+### 12.1 What it is
+
+An **optimistic rollup**: an operator, the *sequencer*, collects payments, posts them to Cardano in
+batches, and each batch counts unless someone shows within a set time that it is wrong.
+
+- **Post-quantum accounts.** Moving funds inside the layer 2 takes an ML-DSA-44 signature
+  (FIPS 204), never an elliptic-curve one. A key can sign as often as its owner likes.
+- **No fee for the user inside it.** There is no fee field. The operator pays ada on Cardano and
+  DUST on Midnight, and a quota of 16 transactions per account and batch limits spam. Depositing,
+  or forcing an exit, is an ordinary Cardano transaction that the user pays for.
+- **The data is on Cardano.** The contract hashes every record and every state root itself, so the
+  operator cannot hide them, and anyone can rebuild every balance from Cardano alone.
+- **No trust in the operator for safety**, as long as one honest watcher can reach Cardano in time
+  (section 12.6).
+
+### 12.2 How a false batch falls
+
+A batch is a list of records in steps of up to six, with the state root after each step. Signatures
+are left out, because with its key each one takes 3,732 bytes against about 18 for a transfer. Four
+rules make up for that:
+
+| Dishonest act | What stops it |
+|---|---|
+| A wrong balance, or a record the rules forbid | **Fraud proof.** The contract runs that one step again and reverts the batch and every later one, in one transaction |
+| A payment its owner never signed | **Demand.** The sequencer must show the owner's signature on Cardano in time, or the batch is reverted |
+| Ignoring a user | **Forced exit.** The user has their signature checked on Cardano, then posts the record to an inbox there that batches must consume in order |
+| Going silent | After a set time without a final batch, anyone may post one |
+
+<!-- fig:rollup -->
+
+**Cheating has a price.** The sequencer locks a bond, 100 ada on the test networks, and loses it
+when a batch is reverted. Half goes to whoever found the fault and half stays in the contract for
+good. If all of it were paid out, a dishonest sequencer could revert its own batch and lose nothing.
+
+**Only the finder is paid.** A fraud proof waiting to land is public, so anyone could copy it and
+put their own name in. A watcher therefore first posts a *notice*, a small token that shows they
+have something but not what. The proof opens the notice, and the reward needs one that is an hour
+old, which a copier does not have. Safety never waits for this: a proof without a notice still
+reverts the batch at once and simply pays nobody. A dishonest sequencer can give notice first and
+win back half of its own bond, so a watcher cannot count on the reward. That is one more reason why half is never
+paid out.
+
+### 12.3 What fits in a batch [Measured]
+
+One Cardano transaction holds 820 transfers. The first version held 280.
+
+<!-- fig:capacity -->
+
+Most of the gain comes from posting one state root for up to six records instead of one for each. A
+transfer went from 51.3 bytes to 18.1. On Preprod the full batch was a transaction of 15,827 bytes
+that cost 1.40 test ada, about 0.0017 ada a transfer before finalising. One full batch in every
+20-second block would be 41 transfers a second **[Estimate]**. No run tried for that rate.
+
+### 12.4 Checking a post-quantum signature on Cardano [Measured]
+
+Plutus has no built-in for ML-DSA. One is proposed (CIP-0206, open, not merged) **[Cited]**. Until
+then a script does the arithmetic itself, and the check is too large for one transaction, so it is
+split in two. The first half computes two of the four rows of $Az - c \cdot t_1 \cdot 2^{13}$ and
+mints a token that records what it found. The second computes the other two rows and the hashing,
+looks for the first token, and mints a token that says this key signed this message. The settlement
+contract only looks for that second token.
+
+| On Cardano Preprod, 25 December 2026 | Bytes | Fee (test ada) | Memory | Steps |
+|---|---|---|---|---|
+| [Post 820 transfers](https://preprod.cardanoscan.io/transaction/f112829de1dc315a6e901005a21a2f6416639cea1b034d4154b31421a23825ef) | 15,827 | 1.40 | 21.8% | 13.7% |
+| [Fraud proof, a step of six](https://preprod.cardanoscan.io/transaction/b6a2efde1f2f2178ace1c0a0956c075debb82126bf784f0153973940897f5983) | 11,970 | 1.40 | 33.8% | 22.1% |
+| [ML-DSA check, first half](https://preprod.cardanoscan.io/transaction/2ba5c905d6021f1b4553d65ca25f64f26ecd6e55472515c6c4b096243c248070) | 10,300 | 1.35 | 30.9% | 31.1% |
+| [ML-DSA check, second half](https://preprod.cardanoscan.io/transaction/dfacf44b94ac2b79d0fb322e92c406bc8a0d9e3f14bd3823925c28171ff52851) | 12,465 | 1.78 | 55.5% | 45.4% |
+| [Force an exit](https://preprod.cardanoscan.io/transaction/8b0097f032a5854f15e6f23238d060c2f27eb99a7e08c90457c38d87ed97207c) | 1,773 | 0.52 | 3.6% | 2.1% |
+| [Return from Midnight](https://preprod.cardanoscan.io/transaction/a60592a1c5456f86c01f32f9a9364bee8b27e16d36687d1df55497a49dc94b8f) | 3,559 | 0.95 | 28.1% | 18.4% |
+
+Memory and steps are shares of what one transaction may use. The whole run took 33 transactions and
+23.64 test ada in fees. It posted a batch of 820 false balances and reverted it, answered a demand
+with a real ML-DSA-44 signature, and paid a user who forced an exit past the operator. A signature
+costs three transactions wherever one is needed, 3.67 to 3.84 test ada in this run. A built-in would
+bring that back to one. The same run in an emulator, which CI repeats, also tried 166 altered
+transactions, and the contract refused all of them.
+
+### 12.5 To Midnight and back
+
+Neither chain can read the other, so a group of three *attestors* carries two facts across, and two
+of the three must agree. Going out, they state a final batch's withdrawals to a Midnight contract,
+which mints a token for each while the ada stays locked on Cardano. Coming back, the holder gives
+the tokens to that contract, the attestors sign the entry, and it enters the layer 2 as a deposit.
+Their signatures on returns are hash-based, from the same WOTS+ construction as Tesseract's KES,
+with SHA-256 so that both chains can compute it.
+
+<!-- fig:bridge -->
+
+**On Midnight Preview [Measured].** A wallet that held no NIGHT and no DUST received a withdrawal of
+5 test ada and gave 4 of them back. The operator's DUST paid every fee, including that wallet's.
+The proof for the payout took 68.0 seconds and the one for the return 2.3 seconds, on a machine
+that was also syncing a wallet.
+
+**What the attestors are trusted with [Gap].** Two dishonest attestors can mint tokens that nothing
+backs, or bring back tokens that nobody gave up, and holders of the Midnight token lose. If two
+refuse to sign, a return is stuck, and so are the ones after it. They cannot reach the money of
+anyone who stayed on the layer 2: the Cardano contract adds up what final batches sent to Midnight
+and never lets more than that come back.
+
+### 12.6 What is claimed, and what is not
+
+**[Conjectured]** Funds in the layer 2 are safe if ML-DSA-44 is unforgeable, SHA-256 resists the
+attacks that WOTS+ and Merkle trees assume away, Cardano works, attestors never sign twice at one
+number, and at least one honest watcher can get a transaction into Cardano before a batch is final.
+There is no written proof.
+
+What it is not:
+
+- **Not quantum-safe from end to end.** Every signature the layer 2 itself relies on for payments and
+  returns is post-quantum. The chains under it are not: Cardano's and Midnight's signatures and Midnight's
+  proofs are classical, and an attacker who can rewrite Cardano can rewrite this. That is the
+  problem sections 3 to 11 address.
+- **Not decentralised.** There is one sequencer.
+- **Not covered by its bond.** The bond makes a false batch cost something. A fraud nobody notices
+  in time could still take everything in the contract.
+- **Not private.** Amounts and receivers are public on Cardano.
+- **Not reviewed.** The ML-DSA check accepted all 124 signatures that a separate library made and
+  refused every altered field tried, but nobody outside the project has read it.
+- **Not a service.** One operator played every part in these runs, the attestors included, and the
+  waiting times were cut to minutes. The runs show that the transactions work and what they cost.
+  They do not test the trust assumptions.
+
+The test-network values are a 100 ada bond, 24 hours to dispute a batch, 12 hours to answer a
+demand, and 72 hours of silence before someone else may post. Each has its reason in
+`l2/src/defaults.rs`. They are not recommendations for real funds.
+
+## 13. Roadmap to a proven protocol
 
 In order:
 
@@ -1437,8 +1642,10 @@ In order:
    committee sampling, and the threshold a compressed Peras certificate may prove.
 6. Measure $\Delta$ with realistic header sizes and run the benchmarks on phones.
 7. Decide the never-migrate policy, and whether own-schedule lookahead needs a mitigation.
+8. For the layer 2, write its safety argument down as a proof, have the on-chain ML-DSA check
+   reviewed, and settle who the attestors are and what the bond should be before any real funds.
 
-## 13. Claim register
+## 14. Claim register
 
 | # | Claim | Label |
 |---|---|---|
@@ -1482,6 +1689,18 @@ In order:
 | 38 | C and Haskell bindings expose the primitives, and a verify-only WebAssembly client validates a chain from public genesis in Node and Chromium | Measured (prototype; no node integration, fork choice, networking or phone result) |
 | 39 | A recorded decoder fuzz run covered 69,000,000 cases with zero decoder panics or canonical re-encoding violations in its stated scope | Measured (PR #217; not an audit) |
 | 40 | CUDA Merkle outputs matched the BLAKE2b-256 oracle, while GPU end-to-end medians were slower than the CPU baseline at 524,288 pairs | Measured (synthetic public inputs; parity, not speed or security) |
+| 41 | A Telescope certificate over short votes, at a three-quarter head-count quorum, is 117,518 B at 208 seats and 209,732 B at 1,500, with a median check of 8.6 to 14.5 ms | Measured (one machine, one thread; not a Leios integration) |
+| 42 | Through the C ABI a hash-KES signature takes 50.8 µs once the period's tree exists; the first of a period took 12.86 to 13.43 s | Measured (one key; no checkpoint or production anchor) |
+| 43 | The reference verifier checks a post-quantum Midnight AURA seal in 55.3 to 57.4 µs | Measured (one thread; not chain sync) |
+| 44 | With honest stake split evenly, finality safety holds at 33% adversarial stake and breaks at 1/3, where the arithmetic fixed beforehand puts it, in the simulator | Measured, pre-#285 where the run spans 3+ epochs, weak evidence |
+| 45 | No altered copy was accepted in sweeps of a full-vote certificate (every bit), Peras certificates, GRANDPA justifications and Midnight AURA headers: 198,450 in all | Measured (fixed test inputs; not a proof) |
+| 46 | 2,400,000 fuzz cases over 24 targets in an overflow-trapping build gave no trap or panic | Measured (fixed seeds; not an audit) |
+| 47 | One Cardano transaction settles 820 layer 2 transfers, in 15,827 B and for 1.40 test ada | Measured on Cardano Preprod (testnet) |
+| 48 | One Cardano transaction reverts a false layer 2 batch and pays the watcher half of the bond, and a user can force an exit past the operator | Measured on Cardano Preprod (testnet); one operator played every part |
+| 49 | An ML-DSA-44 signature is checked on Cardano without a built-in, in two transactions of 10,300 B and 12,465 B | Measured on Cardano Preprod (testnet); the check is unreviewed code |
+| 50 | Layer 2 funds went to Midnight and back, with the operator's DUST paying for a wallet that had none | Measured on Cardano Preprod and Midnight Preview (testnets) |
+| 51 | Layer 2 funds are safe if ML-DSA-44 and SHA-256 hold, Cardano works, attestors never reuse a one-time key, and one honest watcher can reach Cardano in time | Conjectured (no written proof) |
+| 52 | The Midnight side of the layer 2 needs no trusted group | Gap (two of three attestors are trusted) |
 
 ## References
 
@@ -1518,6 +1737,9 @@ In order:
 - Hülsing, Kudinov. *Recovering the Tight Security Proof of SPHINCS+.* Asiacrypt 2022.
 - Midnight Proposals MPS-0050 (post-quantum confidentiality for shielded note delivery) and
   MPS-0051 (post-quantum authorisation for unshielded spending).
+- Cardano Improvement Proposal CIP-0206 (ML-DSA built-in for Plutus; cardano-foundation/CIPs PR
+  #1300, open), and CIP-0164 (Ouroboros Leios, proposed).
+- Midnight documentation: *DUST sponsorship* and *DUST architecture*, docs.midnight.network.
 - NIST FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), SP 800-208 (stateful hash-based signatures).
 - NIST IR 8547, *Transition to Post-Quantum Cryptography Standards* (final, October 2026).
 - Unruh. *Universally Composable Quantum Multi-Party Computation.* Eurocrypt 2010.
@@ -1525,7 +1747,7 @@ In order:
   lemma).
 - Zhandry. *A Note on the Quantum Collision and Set Equality Problems.* Quantum Information and
   Computation, 2015.
-- Repository documents: `docs/SPEC.md`, `docs/threat-model.md`, `docs/ouroboros-pq.md`,
+- Repository documents: `docs/SPEC.md`, `docs/layer2.md`, `docs/quantum-leios.md`, `docs/threat-model.md`, `docs/ouroboros-pq.md`,
   `docs/signature-choice.md`, `docs/HARDWARE.md`, `docs/vote-aggregation.md`,
   `bench/results/vote-cert.md`, `bench/results/lam-withholding.md`, `bench/results/finality-cert.md`,
   `bench/results/wots-w256.md`, `bench/results/finality-desc.md`, `bench/results/per-node-mempools.md`; independent reviews VERIFY-1 and VERIFY-2 on issue #6.

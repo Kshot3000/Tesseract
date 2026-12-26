@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Quantum Leios: A Post-Quantum Path for Ouroboros Leios Votes and Certificates</title>
 <meta name="description" content="Draft 0.1 of Quantum Leios: a post-quantum path for Ouroboros Leios votes and certificates. A one-byte scheme tag before the hard fork, hash-signed votes checked at the tip with nothing post-quantum stored in a block, and a lattice proof as a second line. Research proposal: unaudited, unreviewed, and not from the Leios team.">
-<link rel="canonical" href="https://kshot3000.github.io/Tesseract/quantum-leios/">
+<link rel="canonical" href="https://tesseract.kshot.tech/quantum-leios/">
 <meta name="theme-color" content="#1d2bd8">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Tesseract">
 <meta property="og:title" content="Quantum Leios: a post-quantum path for Ouroboros Leios">
 <meta property="og:description" content="Draft 0.1 of Quantum Leios: a post-quantum path for Ouroboros Leios votes and certificates. A one-byte scheme tag before the hard fork, hash-signed votes checked at the tip with nothing post-quantum stored in a block, and a lattice proof as a second line. Research proposal: unaudited, unreviewed, and not from the Leios team.">
-<meta property="og:url" content="https://kshot3000.github.io/Tesseract/quantum-leios/">
-<meta property="og:image" content="https://kshot3000.github.io/Tesseract/quantum-leios/card.png">
+<meta property="og:url" content="https://tesseract.kshot.tech/quantum-leios/">
+<meta property="og:image" content="https://tesseract.kshot.tech/quantum-leios/card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Quantum Leios white paper, draft 0.1: a ring of committee seats sending votes to a node, beside the title and the paper's key figures.">
@@ -21,15 +21,15 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Quantum Leios: a post-quantum path for Ouroboros Leios">
 <meta name="twitter:description" content="Draft 0.1 of Quantum Leios: a post-quantum path for Ouroboros Leios votes and certificates. A one-byte scheme tag before the hard fork, hash-signed votes checked at the tip with nothing post-quantum stored in a block, and a lattice proof as a second line. Research proposal: unaudited, unreviewed, and not from the Leios team.">
-<meta name="twitter:image" content="https://kshot3000.github.io/Tesseract/quantum-leios/card.png">
+<meta name="twitter:image" content="https://tesseract.kshot.tech/quantum-leios/card.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke='%231d2bd8' stroke-width='2'%3E%3Ccircle cx='16' cy='16' r='12'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%231d2bd8'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Spectral:ital,wght@0,300;0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../paper/paper.css?v=7">
+<link rel="stylesheet" href="../paper/paper.css?v=8">
 <link rel="stylesheet" href="leios.css?v=1">
 <script>try{var t=localStorage.getItem('tesseract-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": "Quantum Leios: A Post-Quantum Path for Ouroboros Leios Votes and Certificates", "version": "0.1", "datePublished": "2026-12-23", "dateModified": "2026-12-23", "description": "Draft 0.1 of Quantum Leios: a post-quantum path for Ouroboros Leios votes and certificates. A one-byte scheme tag before the hard fork, hash-signed votes checked at the tip with nothing post-quantum stored in a block, and a lattice proof as a second line. Research proposal: unaudited, unreviewed, and not from the Leios team.", "url": "https://kshot3000.github.io/Tesseract/quantum-leios/", "image": "https://kshot3000.github.io/Tesseract/quantum-leios/card.png", "isPartOf": {"@type": "WebSite", "name": "Tesseract", "url": "https://kshot3000.github.io/Tesseract/"}, "codeRepository": "https://github.com/Kshot3000/Tesseract", "author": {"@type": "Organization", "name": "Tesseract contributors", "url": "https://github.com/Kshot3000/Tesseract"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": "Quantum Leios: A Post-Quantum Path for Ouroboros Leios Votes and Certificates", "version": "0.1", "datePublished": "2026-12-23", "dateModified": "2026-12-23", "description": "Draft 0.1 of Quantum Leios: a post-quantum path for Ouroboros Leios votes and certificates. A one-byte scheme tag before the hard fork, hash-signed votes checked at the tip with nothing post-quantum stored in a block, and a lattice proof as a second line. Research proposal: unaudited, unreviewed, and not from the Leios team.", "url": "https://tesseract.kshot.tech/quantum-leios/", "image": "https://tesseract.kshot.tech/quantum-leios/card.png", "isPartOf": {"@type": "WebSite", "name": "Tesseract", "url": "https://tesseract.kshot.tech/"}, "codeRepository": "https://github.com/Kshot3000/Tesseract", "author": {"@type": "Organization", "name": "Tesseract contributors", "url": "https://github.com/Kshot3000/Tesseract"}}</script>
 </head>
 <body class="ql">
 <a class="skip" href="#paper">Skip to the paper</a>
@@ -676,7 +676,7 @@ of votes, and for building hash-based proofs if a small enough one is found.</p>
   author = {{Tesseract contributors}},
   note   = {White paper, draft 0.1. Research proposal, not audited},
   year   = {2026},
-  url    = {https://kshot3000.github.io/Tesseract/quantum-leios/}
+  url    = {https://tesseract.kshot.tech/quantum-leios/}
 }</code></pre>
       <button type="button" class="btn copy" data-copy="#cite pre">Copy BibTeX</button>
     </section>
@@ -690,7 +690,7 @@ of votes, and for building hash-based proofs if a small enough one is found.</p>
     <p><a href="../">Project site</a> &middot; <a href="../paper/">Tesseract paper</a> &middot; <a href="https://github.com/Kshot3000/Tesseract">Repository</a> &middot; <a href="quantum-leios-draft-0.1.pdf">PDF</a> &middot; <a href="#top">Back to top</a></p>
   </div>
 </footer>
-<script src="../paper/paper.js?v=7" defer></script>
+<script src="../paper/paper.js?v=8" defer></script>
 <script src="leios.js?v=1" defer></script>
 </body>
 </html>

@@ -171,6 +171,8 @@
   for (let i = 0; i < 16; i++) V.push([i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1, i & 8 ? 1 : -1]);
   const E = [];
   for (let i = 0; i < 16; i++) for (let b = 0; b < 4; b++) { const j = i ^ (1 << b); if (j > i) E.push([i, j, b]); }
+  const FACES = [];
+  for (let a = 0; a < 4; a++) for (let b = a + 1; b < 4; b++) for (let i = 0; i < 16; i++) { if (!(i & (1 << a)) && !(i & (1 << b))) FACES.push([i, i | 1 << a, i | 1 << a | 1 << b, i | 1 << b]); }
   const rot = (p, i, j, a) => { const c = Math.cos(a), s = Math.sin(a), x = p[i], y = p[j]; p[i] = x * c - y * s; p[j] = x * s + y * c; };
   const hero = {
     period: 1e9, start: 0, still: 1.2, always: false,
@@ -188,13 +190,19 @@
       cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
     },
     draw(f, g, t) {
-      const { w, h } = f, cx = w / 2, cy = h * .48, R = Math.min(w, h) * .36;
+      // On the white paper's blue cover the figure is drawn in white light.
+      const deep = !!f.cv.closest('.deep');
+      const LIGHT = { blue: [255, 255, 255], ink: [178, 188, 255], muted: [201, 208, 255], rule: [118, 131, 246], bg: [26, 39, 204] };
+      const hc = deep ? (n, a = 1) => `rgba(${LIGHT[n].join(',')},${a})` : col;
+      // Printed canvases lose their transparency, so the cover's blue goes underneath.
+      if (deep && matchMedia('print').matches) { g.fillStyle = hc('bg'); g.fillRect(0, 0, f.w, f.h); }
+      const { w, h } = f, cx = w / 2, cy = h * (deep ? .49 : .48), R = Math.min(w, h) * .36;
       const d = hero.drag;
       if (!hero.held && f.playing) { d.x += d.vx; d.y += d.vy; d.vx *= .94; d.vy *= .94; }
 
       // Instrument rings behind the figure.
       g.save(); g.translate(cx, cy);
-      g.strokeStyle = col('rule', .9); g.lineWidth = 1;
+      g.strokeStyle = hc('rule', .9); g.lineWidth = 1;
       for (const r of [1.28, 1.02]) { g.beginPath(); g.arc(0, 0, R * r, 0, TAU); g.stroke(); }
       for (let i = 0; i < 72; i++) {
         const a = i / 72 * TAU + t * .02, r1 = R * 1.28, r2 = r1 + (i % 6 === 0 ? 9 : 4);
@@ -215,24 +223,28 @@
       });
       const edges = E.map(([i, j, b]) => ({ i, j, b, z: (P[i].z + P[j].z) / 2 })).sort((p, q) => p.z - q.z);
       const zMin = -1.4, zMax = 1.4;
+      if (deep) for (const q of FACES) {
+        g.beginPath(); q.forEach((i, n) => (n ? g.lineTo(P[i].x, P[i].y) : g.moveTo(P[i].x, P[i].y))); g.closePath();
+        g.fillStyle = 'rgba(255,255,255,.035)'; g.fill();
+      }
       // Soft glow pass.
       g.lineCap = 'round';
       for (const e of edges) {
         const p = P[e.i], q = P[e.j], depth = clamp((e.z - zMin) / (zMax - zMin));
-        g.strokeStyle = col('blue', .06 + depth * .1); g.lineWidth = 6 + depth * 6;
+        g.strokeStyle = hc('blue', .06 + depth * .1); g.lineWidth = 6 + depth * 6;
         g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(q.x, q.y); g.stroke();
       }
       for (const e of edges) {
         const p = P[e.i], q = P[e.j], depth = clamp((e.z - zMin) / (zMax - zMin));
         const inner = P[e.i].w + P[e.j].w > 0;
-        g.strokeStyle = e.b === 3 ? col('blue', .35 + depth * .55) : inner ? col('blue', .5 + depth * .5) : col('ink', .28 + depth * .62);
+        g.strokeStyle = e.b === 3 ? hc('blue', .35 + depth * .55) : inner ? hc('blue', .5 + depth * .5) : hc('ink', .28 + depth * .62);
         g.lineWidth = .9 + depth * 1.5;
         g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(q.x, q.y); g.stroke();
       }
       for (const p of P.slice().sort((a, b) => a.z - b.z)) {
         const depth = clamp((p.z - zMin) / (zMax - zMin)), r = 2 + depth * 2.6;
-        g.beginPath(); g.arc(p.x, p.y, r + 1.5, 0, TAU); g.fillStyle = col('bg'); g.fill();
-        g.beginPath(); g.arc(p.x, p.y, r, 0, TAU); g.fillStyle = p.w > 0 ? col('blue', .6 + depth * .4) : col('ink', .5 + depth * .5); g.fill();
+        g.beginPath(); g.arc(p.x, p.y, r + 1.5, 0, TAU); g.fillStyle = hc('bg'); g.fill();
+        g.beginPath(); g.arc(p.x, p.y, r, 0, TAU); g.fillStyle = p.w > 0 ? hc('blue', .6 + depth * .4) : hc('ink', .5 + depth * .5); g.fill();
       }
     },
   };
@@ -936,8 +948,184 @@
     },
   };
 
+  /* =========================================================================
+     Layer 2: how a false batch falls (an illustration, not measured data).
+     ========================================================================= */
+  const rollup = {
+    period: 19, still: 15.2,
+    draw(f, g, t) {
+      const { w, h } = f, k = f.k, narrow = w < 560;
+      const say = (str, x, y, o) => f.text(str, x, y, { ...o, size: o.size * (narrow ? 1.34 : 1) });
+      const fade = 1 - seg(t, 18.2, 19), mx = 18 * k;
+      g.globalAlpha = fade;
+      const yTop = h * .27, bandY = h * .47, bandH = h * .35, yB = bandY + bandH * .5;
+      const wx = mx + 20 * k, sx = w * .4, ox = w - mx - 34 * k;
+      const X = [w * .16, w * .4, w * .64], bw = Math.min(92 * k, w * .2), bh = 50 * k;
+      const T = { b1: 3, b2: 5, see: 6.8, note: 8.2, wait: 9.4, proof: 11.6, run: 12.6, fall: 14, split: 14.4, fin: 16 };
+      // Cardano band
+      roundRect(g, mx, bandY, w - 2 * mx, bandH, 8 * k); g.fillStyle = col('blue', .07); g.fill(); g.strokeStyle = col('blue', .35); g.lineWidth = 1; g.stroke();
+      say('Contract on Cardano', mx + 12 * k, bandY + 15 * k, { size: 12, weight: 600, color: col('blue') });
+      const steps = [[0, 'Wallets send payments to the sequencer. No fee.', 'Wallets send payments'], [T.b1, 'It posts batches of up to 820 to Cardano, with a bond behind them.', 'It posts batches to Cardano'], [T.see, 'A watcher recomputes batch 42 and finds a balance that is not there.', 'A watcher finds a false balance'], [T.note, 'It posts a notice, which says that it has something but not what.', 'It posts a sealed notice'], [T.wait + .3, 'The notice has to be an hour old to earn the reward.', 'The notice ages for an hour'], [T.proof, 'The proof lands. The contract runs that one step again.', 'The contract checks one step'], [T.fall, 'Batch 42 is reverted, and the bond is split.', 'The batch falls, the bond splits'], [T.fin, 'Batch 41 was honest. Its window passes and it is final.', 'Batch 41 becomes final']];
+      say(steps.filter((q) => t >= q[0]).pop()[narrow ? 2 : 1], mx, 27, { size: 14, weight: 600, color: col('ink') });
+      // wallets
+      const Wn = 6, wy = (i) => yTop + (i - (Wn - 1) / 2) * 15 * k;
+      for (let i = 0; i < Wn; i++) { g.beginPath(); g.arc(wx + (i % 2) * 16 * k, wy(i), 4.5 * k, 0, TAU); g.fillStyle = col('ink', .75); g.fill(); }
+      say('wallets', wx + 8 * k, yTop + 58 * k, { size: 11.5, color: col('muted'), align: 'center', weight: 400 });
+      // sequencer
+      roundRect(g, sx - 48 * k, yTop - 21 * k, 96 * k, 42 * k, 5 * k); g.fillStyle = col('paper'); g.fill(); g.strokeStyle = col('ink', .6); g.lineWidth = 1.3; g.stroke();
+      say('sequencer', sx, yTop + 1, { size: 12.5, weight: 600, align: 'center' });
+      // payments in flight
+      if (t < 5.4) for (let i = 0; i < 12; i++) {
+        const p = (t * .62 + rnd(i, 3)) % 1, a = i % Wn, x0 = wx + (a % 2) * 16 * k + 6 * k, x1 = sx - 50 * k;
+        g.beginPath(); g.arc(lerp(x0, x1, p), lerp(wy(a), yTop, ease(p)), 2.6 * k, 0, TAU); g.fillStyle = col('blue', .85 * Math.sin(p * Math.PI)); g.fill();
+      }
+      // watcher: an eye
+      const lit = t > T.see;
+      g.beginPath(); g.ellipse(ox, yTop, 23 * k, 13 * k, 0, 0, TAU); g.fillStyle = col('paper'); g.fill(); g.strokeStyle = lit ? col('blue') : col('ink', .6); g.lineWidth = lit ? 2 : 1.3; g.stroke();
+      g.beginPath(); g.arc(ox - (lit ? 5 * k : 0), yTop + (lit ? 3 * k : 0), 6 * k, 0, TAU); g.fillStyle = lit ? col('blue') : col('ink', .7); g.fill();
+      say('watcher', ox, yTop + 28 * k, { size: 11.5, color: col('muted'), align: 'center', weight: 400 });
+      // batches
+      const batch = (i, label, t0, bad) => {
+        const p = t0 < 0 ? 1 : ease(seg(t, t0, t0 + 1.1)); if (p <= 0) return;
+        const x = lerp(sx, X[i], p), y = lerp(yTop + 24 * k, yB, p), s = lerp(.35, 1, p);
+        const fell = bad ? seg(t, T.fall, T.fall + .7) : 0, final = i === 0 || (i === 1 && t > T.fin);
+        const seen = bad && t > T.see + .7;
+        g.save(); g.translate(x, y); g.scale(s, s); g.globalAlpha = fade * (1 - fell * .5);
+        roundRect(g, -bw / 2, -bh / 2, bw, bh, 5 * k);
+        g.fillStyle = final ? col('blue') : seen ? col('warm-soft') : col('paper'); g.fill();
+        g.strokeStyle = seen ? col('warm') : col('blue'); g.lineWidth = 1.5; if (fell) g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]);
+        say(label, 0, -7 * k, { size: 12.5, weight: 600, align: 'center', color: final ? col('bg') : seen ? col('warm') : col('ink') });
+        say(final ? 'final' : seen ? 'false' : 'waiting', 0, 10 * k, { size: 11.5, weight: 400, align: 'center', color: final ? col('bg') : seen ? col('warm') : col('muted') });
+        g.restore();
+        if (fell > 0) { cross(g, x + bw / 2, y - bh / 2, 15 * k, col('warm'), fell); if (t > T.fall + .9) say('reverted', x, y + bh / 2 + 14 * k, { size: 12, weight: 600, align: 'center', color: col('warm') }); }
+        g.globalAlpha = fade;
+      };
+      g.strokeStyle = col('ink', .3); g.lineWidth = 1.2; g.beginPath(); g.moveTo(X[0], yB); g.lineTo(t > T.b2 + 1 && t < T.fall ? X[2] : t > T.b1 + 1 ? X[1] : X[0], yB); g.stroke();
+      batch(0, narrow ? '40' : 'batch 40', -1); batch(1, narrow ? '41' : 'batch 41', T.b1); batch(2, narrow ? '42' : 'batch 42', T.b2, true);
+      // watcher looks
+      if (t > T.see && t < T.proof) {
+        const p = easeOut(seg(t, T.see, T.see + .6));
+        g.strokeStyle = col('blue', .55); g.lineWidth = 1.3; g.setLineDash([3, 4]); g.beginPath(); g.moveTo(ox - 12 * k, yTop + 14 * k); g.lineTo(lerp(ox - 12 * k, X[2] + bw * .3, p), lerp(yTop + 14 * k, yB - bh / 2, p)); g.stroke(); g.setLineDash([]);
+      }
+      // notice token and its hour
+      const nx = ox - 2 * k, pn = ease(seg(t, T.note, T.note + .9));
+      if (pn > 0) {
+        const ny = lerp(yTop + 14 * k, yB, pn), r = 15 * k;
+        g.beginPath(); g.arc(nx, ny, r, 0, TAU); g.fillStyle = col('paper'); g.fill(); g.strokeStyle = col('blue', .35); g.lineWidth = 3; g.stroke();
+        const hr = seg(t, T.wait, T.proof - .2);
+        g.beginPath(); g.arc(nx, ny, r, -TAU / 4, -TAU / 4 + TAU * hr); g.strokeStyle = col('blue'); g.lineWidth = 3; g.stroke();
+        if (hr >= 1) check(g, nx, ny, 12 * k, col('blue')); else { g.strokeStyle = col('blue'); g.lineWidth = 1.6; g.beginPath(); g.moveTo(nx, ny); g.lineTo(nx + Math.sin(TAU * hr) * r * .6, ny - Math.cos(TAU * hr) * r * .6); g.stroke(); }
+        if (pn >= 1) say('notice', nx, ny + 26 * k, { size: 11.5, align: 'center', color: col('blue'), weight: 600 });
+      }
+      // proof and the step run again
+      const pp = ease(seg(t, T.proof, T.proof + .9));
+      if (pp > 0 && t < T.fall + 1) arrow(g, ox - 14 * k, yTop + 15 * k, lerp(ox - 14 * k, X[2] + bw * .28, pp), lerp(yTop + 15 * k, yB - bh / 2 - 3 * k, pp), 8 * k, col('blue'), 2.2);
+      if (t > T.run && t < T.fall + .9) for (let i = 0; i < 6; i++) {
+        const q = seg(t, T.run + i * .18, T.run + i * .18 + .2); if (!q) continue;
+        const x = X[2] + (i - 2.5) * 14 * k, y = yB + bh / 2 + 13 * k;
+        i === 5 ? cross(g, x, y, 9 * k, col('warm'), q) : check(g, x, y, 10 * k, col('green'), q);
+      }
+      // the bond, in two halves
+      const by = h * .91, sp = ease(seg(t, T.split, T.split + 1.2)), bwid = Math.min(150 * k, w * .3), cxB = w * .5;
+      const halves = [[-1, 'kept in the contract', 'muted'], [1, 'to the watcher', 'green']];
+      if (t > T.b1) {
+        g.globalAlpha = fade * seg(t, T.b1, T.b1 + .5);
+        if (!sp) { roundRect(g, cxB - bwid / 2, by - 11 * k, bwid, 22 * k, 4 * k); g.fillStyle = col('ink', .82); g.fill(); }
+        else halves.forEach(([d, lab, c]) => {
+          const x = cxB + d * (bwid / 4 + sp * w * .06), hw = bwid / 2;
+          roundRect(g, x - hw / 2, by - 11 * k, hw, 22 * k, 4 * k);
+          g.fillStyle = col(c); g.fill();
+          if (sp > .4) { say('50 ada', x, by + 1, { size: 12, weight: 600, align: 'center', color: col('bg') }); say(lab, x + d * (hw / 2 + 8 * k), by + 1, { size: 11.5, align: d < 0 ? 'right' : 'left', color: col('ink-2') }); }
+        });
+        if (!sp) say('bond: 100 ada', cxB, by + 1, { size: 12, weight: 600, align: 'center', color: col('bg') });
+        g.globalAlpha = fade;
+      }
+      g.globalAlpha = 1;
+    },
+  };
+
+  /* =========================================================================
+     Layer 2: transfers in one Cardano transaction. One dot per transfer.
+     ========================================================================= */
+  const CAP = [
+    ['4', 'about 4', 'signatures posted', 4, 'muted'],
+    ['280', '280', 'first version', 280, 'ink-2'],
+    ['820', '820', 'this draft', 820, 'blue'],
+  ];
+  const capacity = {
+    period: 3.6, still: 3.6, loop: false,
+    draw(f, g, t) {
+      const { w, h } = f, k = f.k, narrow = w < 560, C = 29, mx = 18 * k, gap = narrow ? 12 * k : 26 * k;
+      const say = (str, x, y, o) => f.text(str, x, y, { ...o, size: o.size * (narrow ? 1.34 : 1) });
+      const S = Math.min((w - 2 * mx - 2 * gap) / 3, h - 96 * k), x0 = (w - 3 * S - 2 * gap) / 2, y0 = 66 * k, c = (S - 6) / C;
+      CAP.forEach(([, big, sub, n, colr], pi) => {
+        const x = x0 + pi * (S + gap);
+        say(big, x, 26 * k, { size: 30, weight: 400, family: 'Spectral', color: colr === 'blue' ? col('blue') : col('ink') });
+        say(sub, x, 51 * k, { size: 12, weight: 400, color: col('muted') });
+        g.fillStyle = col('paper'); g.strokeStyle = colr === 'blue' ? col('blue') : col('ink', .4); g.lineWidth = colr === 'blue' ? 1.6 : 1;
+        roundRect(g, x, y0, S, S, 3); g.fill(); g.stroke();
+        const shown = Math.round(n * easeOut(seg(t, .2 + pi * .5, 1.4 + pi * .9)));
+        g.fillStyle = col(colr);
+        for (let i = 0; i < shown; i++) { g.beginPath(); g.arc(x + 3 + c * (i % C + .5), y0 + S - 3 - c * (Math.floor(i / C) + .5), c * .34, 0, TAU); g.fill(); }
+      });
+      say('one square = one Cardano transaction', x0, y0 + S + 16 * k, { size: 11.5, weight: 400, color: col('muted') });
+    },
+  };
+
+  /* =========================================================================
+     Layer 2: the round trip to Midnight (amounts from the test network run).
+     ========================================================================= */
+  const bridge = {
+    period: 16, still: 13,
+    draw(f, g, t) {
+      const { w, h } = f, k = f.k, narrow = w < 560, mx = 14 * k, gap = narrow ? 56 * k : 74 * k;
+      const say = (str, x, y, o) => f.text(str, x, y, { ...o, size: o.size * (narrow ? 1.34 : 1) });
+      const fade = 1 - seg(t, 15.2, 16), cw = (w - 2 * mx - 2 * gap) / 3, y0 = 54, ch = h - y0 - 16 * k;
+      const cx = (i) => mx + i * (cw + gap) + cw / 2, yTok = y0 + ch * .5;
+      const names = [['Cardano', 'Preprod'], ['Layer 2', ''], ['Midnight', 'Preview']];
+      g.globalAlpha = fade;
+      names.forEach(([n, sub], i) => {
+        const x = cx(i) - cw / 2;
+        roundRect(g, x, y0, cw, ch, 8 * k);
+        g.fillStyle = i === 2 ? '#17142e' : i === 0 ? col('blue', .1) : col('paper'); g.fill();
+        g.strokeStyle = i === 2 ? col('violet', .7) : col('blue', i ? .8 : .4); g.lineWidth = 1.2; g.stroke();
+        say(n, cx(i), y0 + 19 * k, { size: 14, weight: 600, align: 'center', color: i === 2 ? '#fff' : col('ink') });
+        if (sub) say(narrow ? sub : `${sub} testnet`, cx(i), y0 + 36 * k, { size: 11.5, weight: 400, align: 'center', color: i === 2 ? 'rgba(255,255,255,.75)' : col('muted') });
+      });
+      // the ada that never leaves until the end
+      const out = ease(seg(t, 11, 12.4)), vy = y0 + ch * .8, vw = Math.min(cw * .84, 118 * k);
+      roundRect(g, cx(0) - vw / 2, vy - 16 * k, vw, 32 * k, 4 * k); g.fillStyle = col('blue'); g.fill();
+      say(out >= 1 ? '1 ada locked' : '5 ada locked', cx(0), vy + 1, { size: narrow ? 11.5 : 13, weight: 600, align: 'center', color: col('bg') });
+      // attestors, between the layer 2 and Midnight
+      const ax = (cx(1) + cx(2)) / 2, ys = [-1, 0, 1].map((d) => yTok + d * 30 * k);
+      const sign1 = seg(t, 2, 3), sign2 = seg(t, 7, 8), on = (t > 2 && t < 5) || (t > 7 && t < 10);
+      ys.forEach((y, i) => {
+        const yes = on && i < 2 && (t < 5 ? sign1 : sign2) > i * .45;
+        g.beginPath(); g.arc(ax, y, 9 * k, 0, TAU); g.fillStyle = yes ? col('green') : col('paper'); g.fill(); g.strokeStyle = yes ? col('green') : col('ink', .55); g.lineWidth = 1.4; g.stroke();
+        if (yes) check(g, ax, y, 9 * k, col('bg'));
+      });
+      say(narrow ? '2 of 3' : 'attestors', ax, ys[2] + 23 * k, { size: 11.5, align: 'center', color: col('ink-2'), weight: 600 });
+      if (!narrow) say('2 of 3 agree', ax, ys[2] + 38 * k, { size: 11, align: 'center', color: col('muted'), weight: 400 });
+      // tokens
+      const coin = (x, y, n, a = 1) => { if (a <= 0) return; g.globalAlpha = fade * a; g.beginPath(); g.arc(x, y, 17 * k, 0, TAU); g.fillStyle = col('warm'); g.fill(); g.strokeStyle = col('bg'); g.lineWidth = 2; g.stroke(); say(String(n), x, y + 1, { size: 15, weight: 600, align: 'center', color: col('bg') }); g.globalAlpha = fade; };
+      const hop = (p, a, b, lift) => [lerp(a, b, p), yTok - Math.sin(p * Math.PI) * lift];
+      if (t < 6) { const p = ease(seg(t, 3, 4.6)); coin(...hop(p, cx(1), cx(2), 74 * k), 5, seg(t, .3, .8)); }
+      else {
+        const p = ease(seg(t, 8, 9.6)), split = ease(seg(t, 6, 6.6));
+        coin(cx(2), yTok + split * 42 * k, 1);
+        if (t < 11) coin(...hop(p, cx(2), cx(1), 74 * k), 4);
+        else coin(...hop(out, cx(1), cx(0), 34 * k), 4);
+      }
+      // what is happening
+      const steps = [[0, 'An account sends 5 ada to Midnight. The ada stays locked on Cardano.', '5 ada set off for Midnight'], [2, 'Two of three attestors state the withdrawal to Midnight.', 'Two attestors confirm it'], [4.6, 'A wallet with no NIGHT and no DUST receives 5. The operator pays the fee.', 'An empty wallet receives 5'], [6, 'The wallet gives 4 back.', 'It gives 4 back'], [7, 'Two attestors sign the return, with hash-based keys.', 'Two attestors sign the return'], [9.6, 'The return opens a new layer 2 account.', 'It opens a new account'], [11, 'That account withdraws 4 ada to Cardano.', '4 ada are paid out on Cardano']];
+      const st = steps.filter((s) => t >= s[0]).pop();
+      say(narrow ? st[2] : st[1], mx, 27, { size: 14, color: col('ink'), weight: 600 });
+      g.globalAlpha = 1;
+    },
+  };
+
   /* ---------- mount ---------- */
-  const SPECS = { ivrf, kes, migration, telescope, sizes, finality: fin, lam };
+  const SPECS = { ivrf, kes, migration, telescope, sizes, finality: fin, lam, rollup, capacity, bridge };
   const heroCv = document.getElementById('hero');
   if (heroCv) new Fig(heroCv, hero, null);
   document.querySelectorAll('.fig').forEach((el) => {

@@ -1,0 +1,38 @@
+name: Windows example discovery
+
+on:
+  pull_request:
+    paths:
+      - 'tests/example_cli.rs'
+      - '.github/workflows/windows-example-discovery.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/example_cli.rs'
+      - '.github/workflows/windows-example-discovery.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  example-discovery:
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check Windows example paths without running examples
+        shell: pwsh
+        run: |
+          $env:CARGO_MANIFEST_DIR = $env:GITHUB_WORKSPACE
+          $binary = Join-Path $env:RUNNER_TEMP 'tesseract-example-cli.exe'
+          rustc --edition 2021 --test tests/example_cli.rs -o $binary
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $test = 'example_lookup_uses_platform_executable_suffix'
+          $list = & $binary --list --exact $test
+          if ($LASTEXITCODE -ne 0 -or $list -notcontains "${test}: test") {
+            throw "The isolated example-discovery test was not found."
+          }
+          & $binary --exact $test
+          exit $LASTEXITCODE

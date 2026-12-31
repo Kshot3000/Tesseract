@@ -1,6 +1,7 @@
 /target
 video/music.wav
 ffi/target/
+break-it/target/
 wasm/target/
 wasm/node_modules/
 __pycache__/

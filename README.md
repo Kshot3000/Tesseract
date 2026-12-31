@@ -80,6 +80,7 @@ The scheme is a protocol parameter (`Params::kes_scheme`).
 | `examples/bench.rs` | Costs at Cardano mainnet parameters |
 | [`ffi/`](ffi/README.md) | C ABI for hash KES, the iVRF, the leader check and SLH-DSA opcerts, with Haskell bindings, for a node written in another language |
 | `src/genesis.rs` | A chain's genesis as public data, so any client can rebuild the genesis ledger |
+| [`break-it/`](break-it/README.md) | The page at `site/break`: rewrite blocks with stolen test keys and see which the ledger refuses |
 | [`wasm/`](wasm/README.md) | Verify-only light client for WebAssembly: validates every block in a browser or Node |
 | [`l2/`](docs/layer2.md) | Layer 2 prototype for Cardano and Midnight: ML-DSA (post-quantum) accounts, a Cardano settlement contract with one-transaction fraud proofs, a way to Midnight and back. Test runs on Cardano Preprod and Midnight Preview only, not audited, and separate from the consensus protocol |
 

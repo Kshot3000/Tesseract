@@ -15,4 +15,7 @@ jobs:
         with:
           node-version: 22
       - run: node --check site/app.js
+      - run: node --check site/break/break.js
+      - run: node --check site/break/worker.js
       - run: node --test site/tests/hash-lab.test.cjs
+      - run: node --test site/tests/break.test.cjs

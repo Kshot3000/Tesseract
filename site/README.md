@@ -69,6 +69,14 @@ Added 2026-12-26. The front page links to `bitcoin/`, which is a copy of `paper/
 [Tesseract-on-Bitcoin](https://github.com/Kshot3000/Tesseract-on-Bitcoin) and is built there.
 It is not in this folder: keep it on `gh-pages` when you copy `site/` over.
 
+## Rewrite the chain (`break/`)
+
+Added 2026-12-31. Visitors change a block and sign it again with the keys that an
+attacker would have, and the ledger's own code decides which blocks pass. `break.wasm`
+is built from [`break-it/`](../break-it/README.md).
+Bump `?v=` on `break.css`, `break.js` and, inside `break.js`, `worker.js` when they change.
+`node --test site/tests/break.test.cjs` runs every attack on the published file.
+
 ## Hash lab regression tests
 
 Run `node --test site/tests/hash-lab.test.cjs` (Node 22+ and Python 3).

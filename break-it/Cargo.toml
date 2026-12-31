@@ -1,0 +1,29 @@
+[package]
+name = "tesseract-break-it"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "The page at site/break: forge blocks with stolen test keys and see which the consensus rules refuse"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "tesseract_break_it"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tesseract = { path = ".." }
+ed25519-dalek = "2"
+
+# As in ../wasm: a source of randomness that always fails. The page needs none.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["custom"] }
+
+# Its own workspace, so the Tesseract crate and its CI stay as they are.
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+debug = false

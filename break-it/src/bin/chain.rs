@@ -1,7 +1,8 @@
-//! Writes the chain that `site/break` attacks. Fixed test seeds, so it always
-//! comes out the same.
+//! Writes the chain that `site/break` attacks. The seeds are fixed, so the
+//! blocks always come out the same. The certificates in the genesis don't:
+//! the cold keys sign them with fresh randomness.
 //!
-//!     cargo run --release --bin chain -- ../site/break/chain.bin
+//!     cargo run --release --bin chain -- chain.bin
 
 use tesseract::block::Registration;
 use tesseract::forge::Forger;

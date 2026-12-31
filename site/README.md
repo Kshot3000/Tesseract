@@ -73,9 +73,9 @@ It is not in this folder: keep it on `gh-pages` when you copy `site/` over.
 
 Added 2026-12-31. Visitors change a block and sign it again with the keys that an
 attacker would have, and the ledger's own code decides which blocks pass. `break.wasm`
-and `chain.bin` are built from [`break-it/`](../break-it/README.md): never edit them by hand.
+is built from [`break-it/`](../break-it/README.md).
 Bump `?v=` on `break.css`, `break.js` and, inside `break.js`, `worker.js` when they change.
-`node --test site/tests/break.test.cjs` runs every attack on the published files.
+`node --test site/tests/break.test.cjs` runs every attack on the published file.
 
 ## Hash lab regression tests
 

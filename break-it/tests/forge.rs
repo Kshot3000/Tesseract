@@ -5,13 +5,6 @@ use tesseract::ledger::Error;
 use tesseract::scheme::{lookup, Era};
 use tesseract_break_it::{Chain, Outcome, HASH_FLAW, QUANTUM};
 
-fn chain() -> Chain {
-    let file = include_bytes!("../../site/break/chain.bin");
-    let (len, rest) = file.split_first_chunk::<4>().unwrap();
-    let (genesis, blocks) = rest.split_at(u32::from_le_bytes(*len) as usize);
-    Chain::decode(genesis, blocks).unwrap()
-}
-
 /// Forges the middle block of `era`: how many blocks passed out of how many
 /// the attacker had to replace, and what stopped it.
 fn attack(chain: &Chain, era: Era, power: u32) -> (Outcome, usize) {
@@ -25,7 +18,7 @@ fn attack(chain: &Chain, era: Era, power: u32) -> (Outcome, usize) {
 
 #[test]
 fn every_era_has_blocks_and_the_right_signatures() {
-    let c = chain();
+    let c = Chain::of_the_page();
     for (era, classical, hash) in [
         (Era::Classical, true, false),
         (Era::Hybrid, true, true),
@@ -45,7 +38,7 @@ fn every_era_has_blocks_and_the_right_signatures() {
 
 #[test]
 fn without_keys_nothing_can_be_changed() {
-    let c = chain();
+    let c = Chain::of_the_page();
     for (era, why) in [
         (Era::Classical, Error::BadClassicalSignature),
         (Era::Hybrid, Error::BadClassicalSignature),
@@ -58,7 +51,7 @@ fn without_keys_nothing_can_be_changed() {
 
 #[test]
 fn a_quantum_computer_takes_the_classical_era_and_nothing_else() {
-    let c = chain();
+    let c = Chain::of_the_page();
     let (o, left) = attack(&c, Era::Classical, QUANTUM);
     // All of the era, and not one block of the next.
     assert_eq!(
@@ -73,7 +66,7 @@ fn a_quantum_computer_takes_the_classical_era_and_nothing_else() {
 
 #[test]
 fn a_flaw_in_the_hash_signatures_takes_the_last_era_and_nothing_else() {
-    let c = chain();
+    let c = Chain::of_the_page();
     for era in [Era::Classical, Era::Hybrid] {
         let (o, _) = attack(&c, era, HASH_FLAW);
         assert_eq!(
@@ -87,7 +80,7 @@ fn a_flaw_in_the_hash_signatures_takes_the_last_era_and_nothing_else() {
 
 #[test]
 fn both_together_take_everything() {
-    let c = chain();
+    let c = Chain::of_the_page();
     for era in [Era::Classical, Era::Hybrid, Era::PqOnly] {
         let (o, _) = attack(&c, era, QUANTUM | HASH_FLAW);
         assert_eq!((o.from + o.accepted, o.refused), (c.blocks.len(), None));

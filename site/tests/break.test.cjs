@@ -1,24 +1,19 @@
 'use strict';
-// Runs the attacks of site/break on the files the page serves.
+// Runs the attacks of site/break on the file the page serves.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const file = (name) => fs.readFileSync(path.join(__dirname, '../break', name));
-
 test('each attacker rewrites what the page says', async () => {
-  const {instance: {exports: engine}} = await WebAssembly.instantiate(file('break.wasm'), {});
+  const {instance: {exports: engine}} = await WebAssembly.instantiate(fs.readFileSync(path.join(__dirname, '../break/break.wasm')), {});
   const put = (bytes) => {
     const at = engine.input(bytes.length);
     new Uint8Array(engine.memory.buffer, at, bytes.length).set(bytes);
   };
   const answer = () => JSON.parse(Buffer.from(engine.memory.buffer, engine.text_at(), engine.text_len()).toString());
 
-  put(file('chain.bin').subarray(0, 1000));
-  assert.equal(engine.load_chain(), 0, 'a cut file is refused');
-  put(file('chain.bin'));
-  assert.equal(engine.load_chain(), 1);
+  engine.load_chain();
   const chain = answer();
 
   const nothing = 0;

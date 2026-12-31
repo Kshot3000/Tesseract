@@ -132,14 +132,16 @@ $('attack').addEventListener('submit', async (event) => {
     }
     if (outcome.refused) buttons[end].classList.add('refused');
     verdict(outcome, power);
+    $('go').disabled = false;
+    for (const b of buttons) b.disabled = false;
   } catch {
     fail();
   }
-  $('go').disabled = false;
-  for (const b of buttons) b.disabled = false;
 });
 
 function fail() {
+  $('go').disabled = true;
+  $('go').textContent = 'Not available';
   $('verdict').textContent = 'The ledger could not run in this browser. Reload the page to try again.';
 }
 

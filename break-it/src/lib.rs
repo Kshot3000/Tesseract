@@ -64,18 +64,27 @@ pub struct Outcome {
 }
 
 impl Chain {
-    pub fn decode(genesis: &[u8], mut blocks: &[u8]) -> Option<Chain> {
-        let genesis = wire::decode_genesis(genesis).ok()?;
-        let mut list = Vec::new();
-        while let Some((len, rest)) = blocks.split_first_chunk::<4>() {
-            let (one, rest) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
-            list.push(wire::decode_block(one, &genesis.params).ok()?);
-            blocks = rest;
+    /// The chain in `chain.bin`, which `src/bin/chain.rs` writes: the genesis'
+    /// length, the genesis, then each block after its own length.
+    pub fn of_the_page() -> Chain {
+        Chain::decode(include_bytes!("../chain.bin")).expect("chain.bin is up to date")
+    }
+
+    fn decode(file: &[u8]) -> Option<Chain> {
+        let mut parts = Vec::new();
+        let mut left = file;
+        while let Some((len, rest)) = left.split_first_chunk::<4>() {
+            let (part, rest) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
+            parts.push(part);
+            left = rest;
         }
-        blocks.is_empty().then_some(Chain {
-            genesis,
-            blocks: list,
-        })
+        let (genesis, blocks) = parts.split_first()?;
+        let genesis = wire::decode_genesis(genesis).ok()?;
+        let blocks = blocks
+            .iter()
+            .map(|b| wire::decode_block(b, &genesis.params).ok())
+            .collect::<Option<_>>()?;
+        left.is_empty().then_some(Chain { genesis, blocks })
     }
 
     fn pool(&self, id: &Hash) -> usize {
@@ -192,7 +201,7 @@ thread_local! {
     static CHAIN: RefCell<Option<Chain>> = const { RefCell::new(None) };
 }
 
-/// Room for `len` bytes that the page fills in before `load_chain` or `forge`.
+/// Room for `len` bytes that the page fills in before `forge`.
 #[no_mangle]
 pub extern "C" fn input(len: usize) -> *mut u8 {
     INPUT.with_borrow_mut(|i| {
@@ -212,19 +221,12 @@ pub extern "C" fn text_len() -> usize {
     TEXT.with_borrow(|t| t.len())
 }
 
-/// Opens the chain file in the input: the genesis' length, the genesis, the
-/// blocks. Returns 0 if it does not decode.
+/// Opens the page's chain and describes it.
 #[no_mangle]
-pub extern "C" fn load_chain() -> u32 {
-    let chain = INPUT.with_borrow(|i| {
-        let (len, rest) = i.split_first_chunk::<4>()?;
-        let (genesis, blocks) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
-        Chain::decode(genesis, blocks)
-    });
-    let ok = chain.is_some();
-    TEXT.set(chain.as_ref().map_or(String::new(), Chain::describe));
-    CHAIN.set(chain);
-    ok.into()
+pub extern "C" fn load_chain() {
+    let chain = Chain::of_the_page();
+    TEXT.set(chain.describe());
+    CHAIN.set(Some(chain));
 }
 
 /// Forges block `from` with the input as its payload.

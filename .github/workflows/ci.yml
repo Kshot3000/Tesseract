@@ -57,7 +57,7 @@ jobs:
 
   break-it:
     # The attacks at site/break: each one against the ledger, then that the
-    # page's files are the ones this source makes. Rust is pinned because
+    # page's WebAssembly is what this source makes. Rust is pinned because
     # another version gives other bytes.
     runs-on: ubuntu-latest
     steps:
@@ -71,8 +71,6 @@ jobs:
       - run: cargo clippy --locked --manifest-path break-it/Cargo.toml --all-targets -- -D warnings
       - run: cargo clippy --locked --manifest-path break-it/Cargo.toml --lib --target wasm32-unknown-unknown -- -D warnings
       - run: cargo test --locked --release --manifest-path break-it/Cargo.toml
-      - run: cargo run --locked --release --manifest-path break-it/Cargo.toml --bin chain -- "$RUNNER_TEMP/chain.bin"
-      - run: cmp "$RUNNER_TEMP/chain.bin" site/break/chain.bin
       - run: break-it/build.sh "$RUNNER_TEMP/break.wasm"
       - run: cmp "$RUNNER_TEMP/break.wasm" site/break/break.wasm
 

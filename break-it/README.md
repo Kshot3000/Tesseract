@@ -23,19 +23,21 @@ part of this chain. `tests/eras.rs` in the main crate tests it.
 
 - `src/lib.rs`: decodes the chain, forges, and the functions the page calls.
 - `src/bin/chain.rs`: makes the chain from fixed test seeds.
-- `build.sh`: builds the WebAssembly.
+- `chain.bin`: that chain, which goes into the WebAssembly.
+- `build.sh`: builds `site/break/break.wasm`.
 
 After a change here, or to the ledger's rules:
 
 ```sh
-cargo run --release --bin chain -- ../site/break/chain.bin   # in break-it/, about 15 s
+cargo run --release --bin chain -- chain.bin   # in break-it/, about 15 s
 ./build.sh
 cargo test --release
 node --test ../site/tests/break.test.cjs
 ```
 
-CI compares both files with a fresh build. Rust 1.100.1 gives the committed bytes; another version
-can give others. `rustup toolchain install 1.100.1 --target wasm32-unknown-unknown` and
+Skip the first step if the chain's format and rules are unchanged: it gives the same blocks but new
+certificates, and so another `break.wasm`. CI compares `break.wasm` with a fresh build. Rust 1.100.1
+gives the committed bytes; another version can give others. `rustup toolchain install 1.100.1 --target wasm32-unknown-unknown` and
 `RUSTUP_TOOLCHAIN=1.100.1 ./build.sh` get them on any machine.
 
 This crate signs with secret keys, all of them public test seeds. The verify-only light client in

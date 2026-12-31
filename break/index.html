@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rewrite the chain: Tesseract</title>
+  <meta name="description" content="Take the keys a quantum computer would find and try to change an old payment on a small Tesseract chain. The real ledger rules, running in your browser, decide what gets through.">
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Spectral:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet" />
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Rewrite the chain">
+  <meta property="og:description" content="Take the keys a quantum computer would find and try to change an old payment on a small Tesseract chain.">
+  <meta property="og:url" content="https://tesseract.kshot.tech/break/">
+  <meta property="og:image" content="https://tesseract.kshot.tech/share-card.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="../styles.css?v=8" />
+  <link rel="stylesheet" href="break.css?v=1" />
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-in">
+      <a href="../" class="brand" aria-label="Tesseract, home">
+        <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
+          <rect x="3" y="3" width="26" height="26" rx="2" />
+          <rect x="10" y="10" width="12" height="12" rx="1" class="brand-inner" />
+          <path d="M3 3l7 7M29 3l-7 7M3 29l7-7M29 29l-7-7" class="brand-inner" />
+        </svg>
+        <span>Tesseract</span>
+      </a>
+      <a class="nav-cta" href="../paper/">White paper</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="band break-top">
+      <h1>Rewrite the chain</h1>
+      <p class="abstract">Pick a block, change its payment and choose which keys you have. The block and every block after it must be signed again. The ledger code that a Tesseract node runs then decides, in your browser, how far you get.</p>
+
+      <form id="attack" class="attack">
+        <div class="field">
+          <label for="says">What block <output id="number">5</output> should say</label>
+          <input id="says" type="text" maxlength="60" autocomplete="off" spellcheck="false" />
+          <p class="was">It says “<span id="was"></span>” now.</p>
+        </div>
+        <fieldset class="field">
+          <legend>What you have</legend>
+          <label class="power"><input type="checkbox" id="quantum" checked /> <span><b>A large quantum computer.</b> It works out every pool’s Ed25519 key from the public key.</span></label>
+          <label class="power"><input type="checkbox" id="flaw" /> <span><b>A flaw in the hash signatures.</b> You can sign as every pool’s hash KES key.</span></label>
+        </fieldset>
+        <button class="btn btn-primary" id="go" disabled>Loading the ledger</button>
+      </form>
+
+      <p id="verdict" class="verdict" role="status"></p>
+      <div id="eras" class="chain" role="group" aria-label="The chain. Pick a block to change."></div>
+    </section>
+
+    <section class="band tint">
+      <div class="sec-head">
+        <h2>What each attacker can rewrite</h2>
+        <p>Your browser fills this table by running each attack on the middle block of each era.</p>
+      </div>
+      <table id="results" class="results">
+        <thead><tr><th scope="col">The attacker has</th><th scope="col">Classical</th><th scope="col">Hybrid</th><th scope="col">Post-quantum only</th></tr></thead>
+        <tbody>
+          <tr data-power="0"><th scope="row">No keys</th><td></td><td></td><td></td></tr>
+          <tr data-power="1"><th scope="row">A quantum computer</th><td></td><td></td><td></td></tr>
+          <tr data-power="2"><th scope="row">A flaw in the hash signatures</th><td></td><td></td><td></td></tr>
+          <tr data-power="3"><th scope="row">Both</th><td></td><td></td><td></td></tr>
+        </tbody>
+      </table>
+      <p class="note">This is why the hybrid era exists. While both signatures are required, neither break is enough by itself.</p>
+    </section>
+
+    <section class="band">
+      <div class="sec-head"><h2>What this does and doesn’t show</h2></div>
+      <ul class="limits">
+        <li><b>You are handed the keys.</b> Nothing here breaks Ed25519. The keys come from public test seeds, and the page gives you the ones your attacker would have.</li>
+        <li><b>The rules are real and the chain is small.</b> The chain has four pools and uses Tesseract’s test parameters. Its ledger is the same Rust code as the prototype node, compiled to WebAssembly.</li>
+        <li><b>Cardano today has more to lose than the classical era here.</b> Cardano elects slot leaders with an elliptic-curve VRF, which a quantum computer would also break. This chain elects leaders with hashes in every era. Its Ed25519 signature stands in for Cardano’s KES, which is built from Ed25519.</li>
+        <li><b>The end of the classical era still needs a checkpoint.</b> A quantum attacker can write a false classical history here, but can’t continue it into the hybrid era. The <a href="../#migration">migration plan</a> fixes the true history with a checkpoint as well.</li>
+        <li><b>Tesseract is a research prototype.</b> It has not been audited, and some of its proofs are <a href="../#open">still open</a>.</li>
+      </ul>
+      <div class="cta">
+        <a class="btn" href="https://github.com/Kshot3000/Tesseract/tree/main/break-it" rel="noopener">Code and tests for this page</a>
+        <a class="btn" href="https://github.com/Kshot3000/Tesseract/issues" rel="noopener">Report a real break</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="band footer">
+    <p><b>Tesseract</b>. Research prototype, not audited, not for production use.</p>
+    <p>Code and paper at <a href="https://github.com/Kshot3000/Tesseract" rel="noopener">github.com/Kshot3000/Tesseract</a>. Licensed under <a href="https://github.com/Kshot3000/Tesseract/blob/main/LICENSE" rel="noopener">Apache 2.0</a>.</p>
+  </footer>
+  <script src="break.js?v=1"></script>
+</body>
+</html>
